@@ -350,6 +350,18 @@ extension View {
     }
 
     @ViewBuilder
+    func floatingSafeAreaBar<Content: View>(
+        edge: VerticalEdge,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        if #available(macOS 26.0, *) {
+            self.safeAreaBar(edge: edge, spacing: 0, content: content)
+        } else {
+            self.safeAreaInset(edge: edge, spacing: 0, content: content)
+        }
+    }
+
+    @ViewBuilder
     func popoverWindowBackdrop() -> some View {
         if #available(macOS 26.0, *) {
             self.background(Color.clear)

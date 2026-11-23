@@ -5,7 +5,18 @@ struct SettingsView: View {
     @Bindable var state: AppState
 
     var body: some View {
-        VStack(spacing: 0) {
+        ScrollView {
+            VStack(spacing: 14) {
+                generalCard
+                menuBarCard
+                tabsCard
+                overviewCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .softScrollEdges()
+        .floatingSafeAreaBar(edge: .top) {
             HStack {
                 Text(state.t("settings.title"))
                     .font(.system(size: 14.5, weight: .semibold))
@@ -20,18 +31,6 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-
-            ScrollView {
-                VStack(spacing: 14) {
-                    generalCard
-                    menuBarCard
-                    tabsCard
-                    overviewCard
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .softScrollEdges()
         }
     }
 

@@ -263,7 +263,10 @@ struct BatteryTabView: View {
                 PowerFlowView(
                     telemetry: bat,
                     isDischargeActive: state.isDischargeActive,
-                    isPopoverOpen: state.isPopoverOpen
+                    isPopoverOpen: state.isPopoverOpen,
+                    adapterTitle: state.t("battery.power.adapter"),
+                    batteryTitle: state.t("battery.power.battery"),
+                    systemTitle: state.t("battery.power.system")
                 )
 
                 if let topNode = state.processTreeRoots.first {

@@ -1,11 +1,16 @@
+import AppKit
+import QuartzCore
 import SwiftUI
 import SysPulseCore
 
-/// AlDente-inspired curved Sankey power flow diagram using 20 FPS capped wave translation.
+/// Original SysPulse precision circuit-pulse power flow visualization powered by GPU CoreAnimation (`CAShapeLayer`).
 struct PowerFlowView: View {
     let telemetry: BatteryTelemetry
     let isDischargeActive: Bool
     let isPopoverOpen: Bool
+    let adapterTitle: String
+    let batteryTitle: String
+    let systemTitle: String
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,28 +48,28 @@ struct PowerFlowView: View {
     var body: some View {
         Group {
             if isDualChargingMode {
-                dualChargingDiagram
+                dualChargingCircuit
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else if isDischargingMode {
                 let flowW = telemetry.systemPowerW ?? abs(telemetry.batteryPowerW ?? 0)
-                singleFlowDiagram(
+                singleCircuit(
                     sourceIcon: "battery.75",
                     sourceColor: .orange,
-                    sourceText: "\(telemetry.chargePercent)%",
-                    waveColor: .orange,
-                    flowWatts: flowW,
-                    activeWatts: flowW
+                    sourceValue: "\(telemetry.chargePercent)%",
+                    sourceCaption: batteryTitle,
+                    pulseColor: .orange,
+                    systemWatts: flowW
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
-                let flowW = telemetry.systemPowerW ?? telemetry.adapterPowerW
-                singleFlowDiagram(
+                let flowW = telemetry.systemPowerW ?? telemetry.adapterPowerW ?? 0
+                singleCircuit(
                     sourceIcon: "powerplug.fill",
                     sourceColor: .primary,
-                    sourceText: adapterLabel,
-                    waveColor: Color(red: 0.45, green: 0.72, blue: 0.96),
-                    flowWatts: flowW,
-                    activeWatts: flowW ?? 0
+                    sourceValue: adapterValueLabel,
+                    sourceCaption: adapterTitle,
+                    pulseColor: Color(red: 0.25, green: 0.68, blue: 0.98),
+                    systemWatts: flowW
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
@@ -73,309 +78,510 @@ struct PowerFlowView: View {
         .animation(SysPulseMotion.smooth, value: isDischargingMode)
     }
 
-    private var adapterLabel: String {
+    private var adapterValueLabel: String {
         if let adapterW = telemetry.adapterPowerW {
-            return String(format: "%.0fW", adapterW)
+            return String(format: "%.0f W", adapterW)
         }
         if let ratedW = telemetry.adapterWatts {
-            return "\(ratedW)W"
+            return "\(ratedW) W"
         }
-        return telemetry.isExternalConnected ? "AC" : "0W"
+        return telemetry.isExternalConnected ? "AC" : "0 W"
     }
 
-    private var dualChargingDiagram: some View {
-        let chargeWatts = batteryChargeWatts
-        let systemWatts = telemetry.systemPowerW ?? max(0, (telemetry.adapterPowerW ?? 0) - chargeWatts)
-        let totalAdapterWatts = max(telemetry.adapterPowerW ?? 0, systemWatts + chargeWatts)
-        let dualAdapterCaption = totalAdapterWatts > 0.5 ? String(format: "%.0fW", totalAdapterWatts) : adapterLabel
-        let chargeWaveColor = Color(red: 0.62, green: 0.85, blue: 0.36)
-        let systemWaveColor = Color(red: 0.52, green: 0.76, blue: 0.96)
+    private var dualChargingCircuit: some View {
+        let chargeW = batteryChargeWatts
+        let systemW = telemetry.systemPowerW ?? max(0, (telemetry.adapterPowerW ?? 0) - chargeW)
+        let totalW = max(0.1, chargeW + systemW)
+        let adapterTotalW = max(telemetry.adapterPowerW ?? 0, chargeW + systemW)
+        let sourceText = adapterTotalW > 0.5 ? String(format: "%.0f W", adapterTotalW) : adapterValueLabel
 
-        return HStack(spacing: 8) {
-            sourceNode(
+        let chargeColor = Color(red: 0.24, green: 0.82, blue: 0.44)
+        let systemColor = Color(red: 0.25, green: 0.68, blue: 0.98)
+
+        return HStack(spacing: 0) {
+            sourceTile(
                 icon: "powerplug.fill",
                 iconColor: .primary,
-                caption: dualAdapterCaption,
-                width: 64,
-                height: 124
+                value: sourceText,
+                caption: adapterTitle,
+                height: 108
             )
 
-            ZStack {
-                EnergyFlowRibbon(
-                    branch: .upper,
-                    waveColor: chargeWaveColor,
-                    labelText: String(format: "%.1f W", chargeWatts),
-                    animate: isPopoverOpen && !reduceMotion && chargeWatts >= 1.0,
-                    duration: 2.0
-                )
-                EnergyFlowRibbon(
-                    branch: .lower,
-                    waveColor: systemWaveColor,
-                    labelText: String(format: "%.1f W", systemWatts),
-                    animate: isPopoverOpen && !reduceMotion && systemWatts >= 1.0,
-                    duration: 2.2
-                )
-            }
-            .frame(height: 124)
+            PowerConduitView(
+                isDual: true,
+                upperColor: NSColor(red: 0.24, green: 0.82, blue: 0.44, alpha: 1.0),
+                lowerColor: NSColor(red: 0.25, green: 0.68, blue: 0.98, alpha: 1.0),
+                upperWatts: chargeW,
+                lowerWatts: systemW,
+                isDark: colorScheme == .dark,
+                isAnimating: isPopoverOpen && !reduceMotion
+            )
+            .frame(height: 108)
 
-            VStack(spacing: 8) {
-                endpointNode(icon: "battery.100.bolt", iconColor: chargeWaveColor, height: 58)
-                endpointNode(icon: "laptopcomputer", iconColor: .primary, height: 58)
+            VStack(spacing: 10) {
+                destinationSplitTile(
+                    icon: "battery.100.bolt",
+                    accentColor: chargeColor,
+                    title: batteryTitle,
+                    watts: chargeW,
+                    share: min(1.0, max(0.0, chargeW / totalW))
+                )
+
+                destinationSplitTile(
+                    icon: "laptopcomputer",
+                    accentColor: systemColor,
+                    title: systemTitle,
+                    watts: systemW,
+                    share: min(1.0, max(0.0, systemW / totalW))
+                )
             }
-            .frame(width: 56)
+            .frame(width: 152)
         }
     }
 
-    private func singleFlowDiagram(
+    private func singleCircuit(
         sourceIcon: String,
         sourceColor: Color,
-        sourceText: String,
-        waveColor: Color,
-        flowWatts: Double?,
-        activeWatts: Double
+        sourceValue: String,
+        sourceCaption: String,
+        pulseColor: Color,
+        systemWatts: Double
     ) -> some View {
-        let labelText = flowWatts.map { String(format: "%.1f W", $0) } ?? "—"
+        let nsPulseColor: NSColor = (sourceColor == .orange)
+            ? NSColor(red: 0.98, green: 0.58, blue: 0.16, alpha: 1.0)
+            : NSColor(red: 0.25, green: 0.68, blue: 0.98, alpha: 1.0)
 
-        return HStack(spacing: 8) {
-            sourceNode(
+        return HStack(spacing: 0) {
+            sourceTile(
                 icon: sourceIcon,
                 iconColor: sourceColor,
-                caption: sourceText,
-                width: 64,
-                height: 70
+                value: sourceValue,
+                caption: sourceCaption,
+                height: 66
             )
 
-            EnergyFlowRibbon(
-                branch: .straight,
-                waveColor: waveColor,
-                labelText: labelText,
-                animate: isPopoverOpen && !reduceMotion && activeWatts >= 1.0,
-                duration: 2.1
+            PowerConduitView(
+                isDual: false,
+                upperColor: nsPulseColor,
+                lowerColor: nsPulseColor,
+                upperWatts: systemWatts,
+                lowerWatts: 0,
+                isDark: colorScheme == .dark,
+                isAnimating: isPopoverOpen && !reduceMotion && systemWatts >= 0.5
             )
-            .frame(height: 70)
+            .frame(height: 66)
 
-            endpointNode(icon: "laptopcomputer", iconColor: .primary, height: 70)
-                .frame(width: 56)
+            singleDestinationTile(
+                icon: "laptopcomputer",
+                accentColor: pulseColor,
+                title: systemTitle,
+                watts: systemWatts
+            )
+            .frame(width: 152)
         }
     }
 
-    private func sourceNode(
+    private func sourceTile(
         icon: String,
         iconColor: Color,
+        value: String,
         caption: String,
-        width: CGFloat,
         height: CGFloat
     ) -> some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 3) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(iconColor)
-            Text(caption)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-        }
-        .frame(width: width, height: height)
-        .background(nodeBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(nodeBorderColor, lineWidth: 0.85)
-        )
-    }
-
-    private func endpointNode(icon: String, iconColor: Color, height: CGFloat) -> some View {
-        Image(systemName: icon)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(iconColor)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(nodeBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(nodeBorderColor, lineWidth: 0.85)
-            )
-    }
-
-    private var nodeBackground: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.065 : 0.48)
-    }
-
-    private var nodeBorderColor: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.16 : 0.65)
-    }
-}
-
-private enum SankeyBranch {
-    case upper
-    case lower
-    case straight
-}
-
-private struct SankeyChannelShape: Shape {
-    let branch: SankeyBranch
-
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        guard w > 4, h > 4 else {
-            return Path(roundedRect: rect, cornerRadius: 12)
-        }
-
-        switch branch {
-        case .straight:
-            return Path(roundedRect: rect, cornerRadius: 14, style: .continuous)
-
-        case .upper:
-            let topLeftY = h * 0.08
-            let botLeftY = h * 0.485
-            let topRightY: CGFloat = 0
-            let botRightY = h * 0.455
-            return curvedBandPath(
-                width: w,
-                topLeftY: topLeftY,
-                botLeftY: botLeftY,
-                topRightY: topRightY,
-                botRightY: botRightY
-            )
-
-        case .lower:
-            let topLeftY = h * 0.515
-            let botLeftY = h * 0.92
-            let topRightY = h * 0.545
-            let botRightY = h
-            return curvedBandPath(
-                width: w,
-                topLeftY: topLeftY,
-                botLeftY: botLeftY,
-                topRightY: topRightY,
-                botRightY: botRightY
-            )
-        }
-    }
-
-    private func curvedBandPath(
-        width w: CGFloat,
-        topLeftY: CGFloat,
-        botLeftY: CGFloat,
-        topRightY: CGFloat,
-        botRightY: CGFloat
-    ) -> Path {
-        let c1x = w * 0.44
-        let c2x = w * 0.58
-
-        var p = Path()
-        p.move(to: CGPoint(x: 0, y: topLeftY))
-        p.addCurve(
-            to: CGPoint(x: w, y: topRightY),
-            control1: CGPoint(x: c1x, y: topLeftY),
-            control2: CGPoint(x: c2x, y: topRightY)
-        )
-        p.addLine(to: CGPoint(x: w, y: botRightY))
-        p.addCurve(
-            to: CGPoint(x: 0, y: botLeftY),
-            control1: CGPoint(x: c2x, y: botRightY),
-            control2: CGPoint(x: c1x, y: botLeftY)
-        )
-        p.closeSubpath()
-        return p
-    }
-}
-
-private struct EnergyFlowRibbon: View {
-    let branch: SankeyBranch
-    let waveColor: Color
-    let labelText: String
-    let animate: Bool
-    let duration: Double
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let shape = SankeyChannelShape(branch: branch)
-
-        ZStack {
-            shape
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.05 : 0.36),
-                            waveColor.opacity(colorScheme == .dark ? 0.18 : 0.22)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-
-            if animate {
-                GeometryReader { geo in
-                    FlowingWaveOverlay(
-                        color: waveColor,
-                        channelWidth: geo.size.width,
-                        duration: duration
-                    )
-                }
-                .clipShape(shape)
-                .allowsHitTesting(false)
-            }
-
-            shape
-                .stroke(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.62), lineWidth: 0.85)
-
-            Text(labelText)
+            Text(value)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
-                .shadow(
-                    color: (colorScheme == .dark ? Color.black : Color.white).opacity(0.40),
-                    radius: 2,
-                    y: 1
-                )
-                .offset(y: labelYOffset)
+                .lineLimit(1)
+            Text(caption)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Color.readableSecondary)
+                .lineLimit(1)
         }
+        .frame(width: 80, height: height)
+        .background(tileFill)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(tileStroke, lineWidth: 0.8)
+        )
     }
 
-    private var labelYOffset: CGFloat {
-        switch branch {
-        case .upper: return -29
-        case .lower: return 29
-        case .straight: return 0
+    private func destinationSplitTile(
+        icon: String,
+        accentColor: Color,
+        title: String,
+        watts: Double,
+        share: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(accentColor)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.readableSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(String(format: "%.1f W", watts))
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+            }
+
+            AnimatedGaugeBar(progress: share, tint: accentColor, height: 3.5)
         }
+        .padding(.horizontal, 10)
+        .frame(height: 49)
+        .frame(maxWidth: .infinity)
+        .background(tileFill)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(tileStroke, lineWidth: 0.8)
+        )
+    }
+
+    private func singleDestinationTile(
+        icon: String,
+        accentColor: Color,
+        title: String,
+        watts: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accentColor)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.readableSecondary)
+                    .lineLimit(1)
+            }
+            Text(String(format: "%.1f W", watts))
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 66)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tileFill)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(tileStroke, lineWidth: 0.8)
+        )
+    }
+
+    private var tileFill: Color {
+        Color.white.opacity(colorScheme == .dark ? 0.065 : 0.48)
+    }
+
+    private var tileStroke: Color {
+        Color.white.opacity(colorScheme == .dark ? 0.15 : 0.62)
     }
 }
 
-private struct FlowingWaveOverlay: View {
-    let color: Color
-    let channelWidth: CGFloat
-    let duration: Double
+// MARK: - CoreAnimation GPU Conduit View (0% SwiftUI CPU, 60 FPS GPU)
 
-    var body: some View {
-        let bandWidth = max(120, channelWidth * 0.85)
-        let travelSpan = channelWidth + bandWidth * 1.1
+private struct PowerConduitView: NSViewRepresentable {
+    let isDual: Bool
+    let upperColor: NSColor
+    let lowerColor: NSColor
+    let upperWatts: Double
+    let lowerWatts: Double
+    let isDark: Bool
+    let isAnimating: Bool
 
-        TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { context in
-            let elapsed = context.date.timeIntervalSinceReferenceDate
-            let rawProgress = elapsed.truncatingRemainder(dividingBy: duration) / duration
-            let progress = rawProgress < 0 ? rawProgress + 1 : rawProgress
-            let xOffset = -bandWidth * 0.95 + CGFloat(progress) * travelSpan
+    func makeNSView(context: Context) -> PowerConduitNSView {
+        let view = PowerConduitNSView()
+        view.configure(
+            isDual: isDual,
+            upperColor: upperColor,
+            lowerColor: lowerColor,
+            upperWatts: upperWatts,
+            lowerWatts: lowerWatts,
+            isDark: isDark,
+            isAnimating: isAnimating
+        )
+        return view
+    }
 
-            LinearGradient(
-                colors: [
-                    .clear,
-                    color.opacity(0.14),
-                    color.opacity(0.42),
-                    color.opacity(0.82),
-                    color.opacity(0.12),
-                    .clear
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: bandWidth)
-            .frame(maxHeight: .infinity)
-            .offset(x: xOffset)
+    func updateNSView(_ nsView: PowerConduitNSView, context: Context) {
+        nsView.configure(
+            isDual: isDual,
+            upperColor: upperColor,
+            lowerColor: lowerColor,
+            upperWatts: upperWatts,
+            lowerWatts: lowerWatts,
+            isDark: isDark,
+            isAnimating: isAnimating
+        )
+    }
+}
+
+@MainActor
+private final class PowerConduitNSView: NSView {
+    private let upperTrack = CAShapeLayer()
+    private let upperGlow = CAShapeLayer()
+    private let upperPulse = CAShapeLayer()
+
+    private let lowerTrack = CAShapeLayer()
+    private let lowerGlow = CAShapeLayer()
+    private let lowerPulse = CAShapeLayer()
+
+    private let junctionDot = CAShapeLayer()
+
+    private var isDual = false
+    private var upperColor: NSColor = .systemGreen
+    private var lowerColor: NSColor = .systemBlue
+    private var upperDuration: Double = 1.0
+    private var lowerDuration: Double = 1.0
+    private var isDark = true
+    private var isAnimating = false
+
+    private var activeUpperDuration: Double?
+    private var activeLowerDuration: Double?
+    private var lastBounds: CGRect = .zero
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        setupLayers()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupLayers() {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+
+        for shape in [upperTrack, lowerTrack] {
+            shape.fillColor = nil
+            shape.lineWidth = 2.4
+            shape.lineCap = .round
+            shape.lineJoin = .round
+            shape.contentsScale = scale
         }
+
+        for glow in [upperGlow, lowerGlow] {
+            glow.fillColor = nil
+            glow.lineWidth = 6.5
+            glow.lineCap = .round
+            glow.lineJoin = .round
+            glow.contentsScale = scale
+        }
+
+        for pulse in [upperPulse, lowerPulse] {
+            pulse.fillColor = nil
+            pulse.lineWidth = 3.0
+            pulse.lineCap = .round
+            pulse.lineJoin = .round
+            pulse.lineDashPattern = [14, 24]
+            pulse.shadowRadius = 4.0
+            pulse.shadowOpacity = 0.72
+            pulse.shadowOffset = .zero
+            pulse.contentsScale = scale
+        }
+
+        junctionDot.contentsScale = scale
+        junctionDot.shadowRadius = 3.5
+        junctionDot.shadowOpacity = 0.6
+        junctionDot.shadowOffset = .zero
+
+        [upperTrack, lowerTrack, upperGlow, lowerGlow, upperPulse, lowerPulse, junctionDot].forEach {
+            layer?.addSublayer($0)
+        }
+    }
+
+    func configure(
+        isDual: Bool,
+        upperColor: NSColor,
+        lowerColor: NSColor,
+        upperWatts: Double,
+        lowerWatts: Double,
+        isDark: Bool,
+        isAnimating: Bool
+    ) {
+        let modeChanged = self.isDual != isDual
+        let animStateChanged = self.isAnimating != isAnimating
+
+        self.isDual = isDual
+        self.upperColor = upperColor
+        self.lowerColor = lowerColor
+        self.upperDuration = Self.quantizedDuration(forWatts: upperWatts)
+        self.lowerDuration = Self.quantizedDuration(forWatts: lowerWatts)
+        self.isDark = isDark
+        self.isAnimating = isAnimating
+
+        updateColors()
+        if modeChanged {
+            updatePaths()
+        }
+        if animStateChanged || modeChanged || activeUpperDuration != self.upperDuration || activeLowerDuration != self.lowerDuration {
+            syncAnimations()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        if bounds != lastBounds {
+            lastBounds = bounds
+            updatePaths()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            stopAnimations()
+        } else {
+            syncAnimations()
+        }
+    }
+
+    private func updateColors() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        let trackColor = (isDark ? NSColor.white : NSColor.black).withAlphaComponent(isDark ? 0.14 : 0.12).cgColor
+        upperTrack.strokeColor = trackColor
+        lowerTrack.strokeColor = trackColor
+
+        upperGlow.strokeColor = upperColor.withAlphaComponent(isDark ? 0.18 : 0.14).cgColor
+        lowerGlow.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.18 : 0.14).cgColor
+
+        upperPulse.strokeColor = upperColor.cgColor
+        upperPulse.shadowColor = upperColor.cgColor
+        lowerPulse.strokeColor = lowerColor.cgColor
+        lowerPulse.shadowColor = lowerColor.cgColor
+
+        junctionDot.fillColor = (isDark ? NSColor.white : NSColor.labelColor).withAlphaComponent(0.75).cgColor
+        junctionDot.shadowColor = upperColor.cgColor
+
+        CATransaction.commit()
+    }
+
+    private func updatePaths() {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 6, h > 6 else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        let midY = h * 0.5
+        if isDual {
+            let junctionX = max(12, w * 0.18)
+            let topEndY: CGFloat = 24.5
+            let botEndY: CGFloat = h - 24.5
+            let span = w - junctionX
+
+            let upperPath = CGMutablePath()
+            upperPath.move(to: CGPoint(x: 0, y: midY))
+            upperPath.addLine(to: CGPoint(x: junctionX, y: midY))
+            upperPath.addCurve(
+                to: CGPoint(x: w, y: topEndY),
+                control1: CGPoint(x: junctionX + span * 0.45, y: midY),
+                control2: CGPoint(x: junctionX + span * 0.52, y: topEndY)
+            )
+
+            let lowerPath = CGMutablePath()
+            lowerPath.move(to: CGPoint(x: 0, y: midY))
+            lowerPath.addLine(to: CGPoint(x: junctionX, y: midY))
+            lowerPath.addCurve(
+                to: CGPoint(x: w, y: botEndY),
+                control1: CGPoint(x: junctionX + span * 0.45, y: midY),
+                control2: CGPoint(x: junctionX + span * 0.52, y: botEndY)
+            )
+
+            upperTrack.path = upperPath
+            upperGlow.path = upperPath
+            upperPulse.path = upperPath
+
+            lowerTrack.path = lowerPath
+            lowerGlow.path = lowerPath
+            lowerPulse.path = lowerPath
+
+            lowerTrack.isHidden = false
+            lowerGlow.isHidden = false
+            lowerPulse.isHidden = false
+
+            junctionDot.path = CGPath(ellipseIn: CGRect(x: junctionX - 3, y: midY - 3, width: 6, height: 6), transform: nil)
+            junctionDot.isHidden = false
+        } else {
+            let linePath = CGMutablePath()
+            linePath.move(to: CGPoint(x: 0, y: midY))
+            linePath.addLine(to: CGPoint(x: w, y: midY))
+
+            upperTrack.path = linePath
+            upperGlow.path = linePath
+            upperPulse.path = linePath
+
+            lowerTrack.isHidden = true
+            lowerGlow.isHidden = true
+            lowerPulse.isHidden = true
+            junctionDot.isHidden = true
+        }
+
+        CATransaction.commit()
+    }
+
+    private func syncAnimations() {
+        guard isAnimating, window != nil else {
+            stopAnimations()
+            return
+        }
+
+        if activeUpperDuration != upperDuration || upperPulse.animation(forKey: "pulseFlow") == nil {
+            upperPulse.removeAnimation(forKey: "pulseFlow")
+            upperPulse.add(Self.makePulseAnimation(duration: upperDuration), forKey: "pulseFlow")
+            activeUpperDuration = upperDuration
+        }
+
+        if isDual {
+            if activeLowerDuration != lowerDuration || lowerPulse.animation(forKey: "pulseFlow") == nil {
+                lowerPulse.removeAnimation(forKey: "pulseFlow")
+                lowerPulse.add(Self.makePulseAnimation(duration: lowerDuration), forKey: "pulseFlow")
+                activeLowerDuration = lowerDuration
+            }
+        } else {
+            lowerPulse.removeAnimation(forKey: "pulseFlow")
+            activeLowerDuration = nil
+        }
+    }
+
+    private func stopAnimations() {
+        upperPulse.removeAnimation(forKey: "pulseFlow")
+        lowerPulse.removeAnimation(forKey: "pulseFlow")
+        activeUpperDuration = nil
+        activeLowerDuration = nil
+    }
+
+    private static func makePulseAnimation(duration: Double) -> CABasicAnimation {
+        let anim = CABasicAnimation(keyPath: "lineDashPhase")
+        anim.fromValue = 38.0
+        anim.toValue = 0.0
+        anim.duration = duration
+        anim.repeatCount = .infinity
+        anim.isRemovedOnCompletion = false
+        anim.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+        return anim
+    }
+
+    private static func quantizedDuration(forWatts watts: Double) -> Double {
+        let raw = max(0.60, min(1.35, 1.35 - watts * 0.015))
+        return (raw / 0.15).rounded() * 0.15
     }
 }
