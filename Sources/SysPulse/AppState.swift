@@ -369,7 +369,7 @@ public final class AppState {
         if !enabled && !isTopUpActive && !isDischargeActive {
             Task {
                 _ = await SystemActions.applyBatteryChargeAllowed(true, allowInteractiveFallback: isSMCHelperInstalled, language: language)
-                self.battery = BatteryMonitor.readTelemetry(smcClient: self.smcClient)
+                await self.refreshBatteryOnlyAsync()
             }
         } else {
             Task { await enforceBatteryPolicyIfNeeded(force: true) }
@@ -404,7 +404,7 @@ public final class AppState {
                 self.isApplyingBattery = false
                 await enforceBatteryPolicyIfNeeded(force: true)
             }
-            self.battery = BatteryMonitor.readTelemetry(smcClient: self.smcClient)
+            await self.refreshBatteryOnlyAsync()
         }
     }
 
@@ -427,7 +427,7 @@ public final class AppState {
                 self.batteryActionMessage = err.localizedDescription
                 self.batteryActionIsError = true
             }
-            self.battery = BatteryMonitor.readTelemetry(smcClient: self.smcClient)
+            await self.refreshBatteryOnlyAsync()
         }
     }
 
@@ -596,7 +596,7 @@ public final class AppState {
             guard let self else { return }
             while !Task.isCancelled {
                 await self.refreshProcessesOnce(forceFull: self.isPopoverOpen)
-                let interval: Duration = self.isPopoverOpen ? .seconds(2) : .seconds(15)
+                let interval: Duration = self.isPopoverOpen ? .seconds(3) : .seconds(15)
                 try? await Task.sleep(for: interval)
             }
         }
@@ -610,11 +610,33 @@ public final class AppState {
         }
     }
 
+    private func refreshBatteryOnlyAsync() async {
+        let smc = self.smcClient
+        let readBat = await Task.detached(priority: .userInitiated) {
+            BatteryMonitor.readTelemetry(smcClient: smc)
+        }.value
+        if self.battery != readBat {
+            self.battery = readBat
+        }
+    }
+
     private func refreshVitalsOnce() async {
-        let sampled = await vitalsSampler.sample()
+        let smc = self.smcClient
+        async let sampledTask = vitalsSampler.sample()
+        async let hwTask = Task.detached(priority: .userInitiated) {
+            (BatteryMonitor.readTelemetry(smcClient: smc), try? smc.readFans())
+        }.value
+
+        let sampled = await sampledTask
+        let (readBat, readFans) = await hwTask
+
         self.vitals = sampled
-        self.battery = BatteryMonitor.readTelemetry(smcClient: smcClient)
-        refreshFansOnly()
+        if self.battery != readBat {
+            self.battery = readBat
+        }
+        if let readFans, self.fans != readFans {
+            self.fans = readFans
+        }
         self.lastUpdated = Date()
 
         cpuHistory.append(sampled.cpuTotalPercent)
@@ -652,28 +674,28 @@ public final class AppState {
             break
         case .allowCharging:
             _ = await SystemActions.applyBatteryChargeAllowed(true, allowInteractiveFallback: false, language: language)
-            self.battery = BatteryMonitor.readTelemetry(smcClient: smcClient)
+            await refreshBatteryOnlyAsync()
         case .pauseCharging:
             _ = await SystemActions.applyBatteryChargeAllowed(false, allowInteractiveFallback: false, language: language)
-            self.battery = BatteryMonitor.readTelemetry(smcClient: smcClient)
+            await refreshBatteryOnlyAsync()
         case .enableDischarge:
             _ = await SystemActions.applyBatteryDischarge(true, allowInteractiveFallback: false, language: language)
-            self.battery = BatteryMonitor.readTelemetry(smcClient: smcClient)
+            await refreshBatteryOnlyAsync()
         case .disableDischarge(let allow):
             _ = await SystemActions.applyBatteryDischarge(false, allowInteractiveFallback: false, language: language)
             _ = await SystemActions.applyBatteryChargeAllowed(allow, allowInteractiveFallback: false, language: language)
-            self.battery = BatteryMonitor.readTelemetry(smcClient: smcClient)
+            await refreshBatteryOnlyAsync()
         case .completeTopUp:
             isTopUpActive = false
             if prefs.chargeLimitEnabled {
                 _ = await SystemActions.applyBatteryChargeAllowed(false, allowInteractiveFallback: false, language: language)
             }
-            self.battery = BatteryMonitor.readTelemetry(smcClient: smcClient)
+            await refreshBatteryOnlyAsync()
         case .completeDischarge(let allow):
             isDischargeActive = false
             _ = await SystemActions.applyBatteryDischarge(false, allowInteractiveFallback: false, language: language)
             _ = await SystemActions.applyBatteryChargeAllowed(allow, allowInteractiveFallback: false, language: language)
-            self.battery = BatteryMonitor.readTelemetry(smcClient: smcClient)
+            await refreshBatteryOnlyAsync()
         }
     }
 
@@ -700,13 +722,16 @@ public final class AppState {
             lastAppliedPercent: lastCurveAppliedPercent
         )
 
+        let smc = self.smcClient
         switch decision {
         case .keepCurrent:
             break
         case .restoreAuto:
             _ = await SystemActions.applyFanControl(request: .restoreAuto(fanIndex: nil), language: language)
             lastCurveAppliedPercent = nil
-            refreshFansOnly()
+            if let readFans = await Task.detached(priority: .userInitiated, operation: { try? smc.readFans() }).value {
+                self.fans = readFans
+            }
         case .setPercent(let pct):
             let clampedPct = min(100, max(0, pct)) / 100.0
             let rpm = SMCClient.clampRPM(
@@ -716,13 +741,21 @@ public final class AppState {
             )
             _ = await SystemActions.applyFanControl(request: .setTargetRPM(fanIndex: nil, rpm: rpm), language: language)
             lastCurveAppliedPercent = pct
-            refreshFansOnly()
+            if let readFans = await Task.detached(priority: .userInitiated, operation: { try? smc.readFans() }).value {
+                self.fans = readFans
+            }
         }
     }
 
     private func refreshFansOnly() {
-        if let readFans = try? smcClient.readFans() {
-            self.fans = readFans
+        let smc = self.smcClient
+        Task { [weak self] in
+            let readFans = await Task.detached(priority: .userInitiated) {
+                try? smc.readFans()
+            }.value
+            if let self, let readFans, self.fans != readFans {
+                self.fans = readFans
+            }
         }
     }
 
@@ -739,9 +772,14 @@ public final class AppState {
     private func refreshProcessesOnce(forceFull: Bool) async {
         if forceFull || isPopoverOpen {
             let full = await processMonitor.sampleFullProcesses()
+            let sortByCPU = (processSortMode == .cpu)
+            let treeResult = await Task.detached(priority: .userInitiated) {
+                ProcessTreeBuilder.buildTree(from: full, sortByCPU: sortByCPU)
+            }.value
             self.topProcesses = full
             self.backgroundUserProcesses = full
-            rebuildProcessTree()
+            self.processTreeRoots = treeResult.roots
+            self.ancestorChainByPID = treeResult.ancestorChainByPID
         } else {
             let light = await processMonitor.sampleLightweightUserProcesses()
             self.backgroundUserProcesses = light
@@ -750,22 +788,28 @@ public final class AppState {
     }
 
     private func rebuildProcessTree() {
-        let result = ProcessTreeBuilder.buildTree(
-            from: topProcesses,
-            sortByCPU: processSortMode == .cpu
-        )
-        self.processTreeRoots = result.roots
-        self.ancestorChainByPID = result.ancestorChainByPID
+        let entries = topProcesses
+        let sortByCPU = (processSortMode == .cpu)
+        Task { [weak self] in
+            let treeResult = await Task.detached(priority: .userInitiated) {
+                ProcessTreeBuilder.buildTree(from: entries, sortByCPU: sortByCPU)
+            }.value
+            guard let self, (self.processSortMode == .cpu) == sortByCPU else { return }
+            self.processTreeRoots = treeResult.roots
+            self.ancestorChainByPID = treeResult.ancestorChainByPID
+        }
     }
 
     private func refreshAuditsOnce() async {
         async let startupTask = LaunchdAuditor.audit()
         async let portsTask = NetworkLogAuditor.auditListeningPorts()
-        let logs = NetworkLogAuditor.scanUserLargeLogs(minSizeBytes: 50 * 1024 * 1024)
+        async let logsTask = Task.detached(priority: .utility) {
+            NetworkLogAuditor.scanUserLargeLogs(minSizeBytes: 50 * 1024 * 1024)
+        }.value
 
         self.startupItems = await startupTask
         self.listeningPorts = await portsTask
-        self.largeLogs = logs
+        self.largeLogs = await logsTask
         self.lastAuditAt = Date()
         recomputeAnomalies()
     }
@@ -782,8 +826,12 @@ public final class AppState {
             highDiskWriteAlertMBPerSec: prefs.highDiskWriteAlertMBPerSec,
             language: language
         )
-        self.healthLevel = evaluation.level
-        self.anomalies = evaluation.anomalies
+        if self.healthLevel != evaluation.level {
+            self.healthLevel = evaluation.level
+        }
+        if self.anomalies != evaluation.anomalies {
+            self.anomalies = evaluation.anomalies
+        }
 
         if prefs.notificationsEnabled {
             NotificationManager.shared.notifyIfNeeded(anomalies: evaluation.anomalies)

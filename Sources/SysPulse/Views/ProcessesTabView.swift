@@ -3,6 +3,7 @@ import SysPulseCore
 
 struct ProcessesTabView: View {
     @Bindable var state: AppState
+    @Environment(\.colorScheme) private var colorScheme
     @State private var expandedPIDs: Set<Int32> = []
     @State private var inspectedPID: Int32?
     @State private var processPendingTermination: ProcessEntry?
@@ -51,11 +52,11 @@ struct ProcessesTabView: View {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.readableSecondary)
                     TextField(state.t("processes.search_placeholder"), text: $state.processSearchQuery)
                         .textFieldStyle(.plain)
-                        .font(.caption)
+                        .font(.system(size: 13))
                     if !state.processSearchQuery.isEmpty {
                         Button {
                             withAnimation(SysPulseMotion.snappy) {
@@ -63,16 +64,25 @@ struct ProcessesTabView: View {
                             }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.readableSecondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                         .transition(.scale.combined(with: .opacity))
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .liquidGlassCapsule(interactive: false)
+                .background(
+                    Capsule()
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.35 : 0.65))
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.60), lineWidth: 0.75)
+                )
                 .animation(SysPulseMotion.snappy, value: state.processSearchQuery.isEmpty)
 
                 HStack(spacing: 8) {
@@ -93,10 +103,9 @@ struct ProcessesTabView: View {
                     Spacer()
 
                     Text(state.f("processes.count_summary_fmt", state.filteredProcessTreeRoots.count, state.topProcesses.count))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
-                        .numericRoll(value: state.topProcesses.count)
                 }
             }
         }
@@ -122,9 +131,9 @@ struct ProcessesTabView: View {
                         )
                         if index < roots.count - 1 {
                             Rectangle()
-                                .fill(Color.primary.opacity(0.05))
+                                .fill(Color.primary.opacity(0.06))
                                 .frame(height: 0.7)
-                                .padding(.leading, 36)
+                                .padding(.leading, 40)
                         }
                     }
                 }
@@ -156,9 +165,9 @@ struct ProcessesTabView: View {
                         )
                         if index < rows.count - 1 {
                             Rectangle()
-                                .fill(Color.primary.opacity(0.05))
+                                .fill(Color.primary.opacity(0.06))
                                 .frame(height: 0.7)
-                                .padding(.leading, 36)
+                                .padding(.leading, 40)
                         }
                     }
                 }
@@ -169,8 +178,8 @@ struct ProcessesTabView: View {
     private var emptyStateCard: some View {
         SurfaceCard(padding: 14) {
             Text(state.t("processes.empty"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.readableSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
         }
@@ -207,24 +216,25 @@ struct ProcessesTabView: View {
                 if hasChildren {
                     Button(action: onToggleExpand) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .frame(width: 14, height: 16)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                 } else {
-                    Color.clear.frame(width: 14, height: 16)
+                    Color.clear.frame(width: 22, height: 22)
                 }
 
                 Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: entry.executablePath))
                     .resizable()
                     .frame(width: 18, height: 18)
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(displayTitle)
-                            .font(.caption.weight(.medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .lineLimit(1)
                         if childCount > 1 {
                             StatusBadge(text: state.f("processes.children_fmt", childCount - 1), color: .secondary)
@@ -237,8 +247,8 @@ struct ProcessesTabView: View {
                         }
                     }
                     Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -246,18 +256,16 @@ struct ProcessesTabView: View {
                 Spacer()
 
                 Text(String(format: "%.1f%%", cpuPercent))
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(cpuPercent >= 85 ? .orange : .primary)
                     .frame(width: 48, alignment: .trailing)
-                    .numericRoll(value: cpuPercent)
 
                 Text(SysPulseFormat.bytes(rssBytes))
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .frame(width: 58, alignment: .trailing)
-                    .numericRoll(value: rssBytes)
 
                 Button {
                     withAnimation(SysPulseMotion.snappy) {
@@ -265,13 +273,15 @@ struct ProcessesTabView: View {
                     }
                 } label: {
                     Image(systemName: inspectedPID == entry.pid ? "info.circle.fill" : "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.secondary)
+                        .font(.system(size: 14))
+                        .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.readableSecondary)
+                        .frame(width: 26, height: 26)
+                        .interactiveRow(cornerRadius: 7)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help(state.t("processes.inspect_tree"))
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .padding(.horizontal, 6)
             .interactiveRow(cornerRadius: 10)
 
@@ -327,7 +337,7 @@ private struct ProcessTreeNodeView: View {
                     state: state,
                     processPendingTermination: $processPendingTermination
                 )
-                .padding(.leading, CGFloat(min(depth, 5) * 14 + 18))
+                .padding(.leading, CGFloat(min(depth, 5) * 14 + 26))
                 .padding(.vertical, 2)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -385,24 +395,25 @@ private struct ProcessTreeNodeView: View {
                     }
                 } label: {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 14, height: 16)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
             } else {
-                Color.clear.frame(width: 14, height: 16)
+                Color.clear.frame(width: 22, height: 22)
             }
 
             Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: entry.executablePath))
                 .resizable()
                 .frame(width: 18, height: 18)
 
-            VStack(alignment: .leading, spacing: 1.5) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(title)
-                        .font(.caption.weight(depth == 0 ? .semibold : .regular))
+                        .font(.system(size: 12.5, weight: depth == 0 ? .semibold : .regular))
                         .lineLimit(1)
                     if node.totalProcessCount > 1 && !isExpanded {
                         StatusBadge(
@@ -418,8 +429,8 @@ private struct ProcessTreeNodeView: View {
                     }
                 }
                 Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -427,18 +438,16 @@ private struct ProcessTreeNodeView: View {
             Spacer()
 
             Text(String(format: "%.1f%%", displayCPU))
-                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(displayCPU >= 85 ? .orange : .primary)
                 .frame(width: 48, alignment: .trailing)
-                .numericRoll(value: displayCPU)
 
             Text(SysPulseFormat.bytes(displayRSS))
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .font(.system(size: 12, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 .frame(width: 58, alignment: .trailing)
-                .numericRoll(value: displayRSS)
 
             Button {
                 withAnimation(SysPulseMotion.snappy) {
@@ -446,13 +455,15 @@ private struct ProcessTreeNodeView: View {
                 }
             } label: {
                 Image(systemName: inspectedPID == entry.pid ? "info.circle.fill" : "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.secondary)
+                    .font(.system(size: 14))
+                    .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.readableSecondary)
+                    .frame(width: 26, height: 26)
+                    .interactiveRow(cornerRadius: 7)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(state.t("processes.inspect_tree"))
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .padding(.horizontal, 6)
         .interactiveRow(cornerRadius: 10)
     }
@@ -465,80 +476,65 @@ private struct ProcessInspectorDrawer: View {
     @Binding var processPendingTermination: ProcessEntry?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             let lineagePrefix = (chain.first?.ppid == 1) ? "launchd (1) › " : ""
             let lineageText = lineagePrefix + chain.map { "\($0.name) (\($0.pid))" }.joined(separator: " › ")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.lineage"))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
                 Text(lineageText)
-                    .font(.caption2)
+                    .font(.system(size: 11.5))
                     .textSelection(.enabled)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.command"))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
                 Text(entry.commandLine)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .lineLimit(3)
                     .textSelection(.enabled)
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.readableSecondary)
                     .monospacedDigit()
 
                 Spacer()
 
-                LiquidGlassGroup(spacing: 6) {
-                    HStack(spacing: 6) {
-                        Button {
-                            SystemActions.copyToClipboard(entry.commandLine)
-                            state.actionFeedback = state.t("feedback.cmd_copied")
-                            state.actionFeedbackIsError = false
-                        } label: {
-                            Text(state.t("processes.copy_cmd"))
-                        }
-                        .sysPulseGlassButton()
-                        .controlSize(.mini)
+                Button(state.t("processes.copy_cmd")) {
+                    SystemActions.copyToClipboard(entry.commandLine)
+                    state.actionFeedback = state.t("feedback.cmd_copied")
+                    state.actionFeedbackIsError = false
+                }
+                .compactPillButton(.neutral)
 
-                        if !entry.executablePath.isEmpty && entry.executablePath.hasPrefix("/") {
-                            Button {
-                                SystemActions.revealInFinder(path: entry.executablePath)
-                            } label: {
-                                Text(state.t("processes.reveal_finder"))
-                            }
-                            .sysPulseGlassButton()
-                            .controlSize(.mini)
-                        }
-
-                        if entry.isOwnedByCurrentUser {
-                            Button(role: .destructive) {
-                                processPendingTermination = entry
-                            } label: {
-                                Text(state.t("processes.terminate"))
-                                    .foregroundStyle(.red)
-                            }
-                            .sysPulseGlassButton()
-                            .tint(.red)
-                            .controlSize(.mini)
-                        }
+                if !entry.executablePath.isEmpty && entry.executablePath.hasPrefix("/") {
+                    Button(state.t("processes.reveal_finder")) {
+                        SystemActions.revealInFinder(path: entry.executablePath)
                     }
+                    .compactPillButton(.neutral)
+                }
+
+                if entry.isOwnedByCurrentUser {
+                    Button(state.t("processes.terminate"), role: .destructive) {
+                        processPendingTermination = entry
+                    }
+                    .compactPillButton(.destructive)
                 }
             }
         }
         .padding(12)
-        .background(Color.primary.opacity(0.045))
+        .background(Color.primary.opacity(0.05))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 0.6)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 0.6)
         )
     }
 }

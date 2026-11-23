@@ -2,13 +2,20 @@ import SwiftUI
 import SysPulseCore
 
 enum SysPulseMotion {
-    static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.82)
-    static let smooth: Animation = .spring(response: 0.36, dampingFraction: 0.86)
-    static let metric: Animation = .easeOut(duration: 0.35)
-    static let gentle: Animation = .easeInOut(duration: 0.18)
+    static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.84)
+    static let smooth: Animation = .spring(response: 0.34, dampingFraction: 0.86)
+    static let metric: Animation = .easeOut(duration: 0.28)
+    static let gentle: Animation = .easeInOut(duration: 0.16)
+}
+
+extension Color {
+    static var readableSecondary: Color {
+        Color.primary.opacity(0.68)
+    }
 }
 
 struct SurfaceCard<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     let padding: CGFloat
     let tint: Color?
     let content: Content
@@ -26,25 +33,35 @@ struct SurfaceCard<Content: View>: View {
             .background {
                 ZStack {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.42))
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.36 : 0.68))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white.opacity(colorScheme == .dark ? 0.045 : 0.25))
                     if let tint {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(tint.opacity(0.08))
+                            .fill(tint.opacity(0.05))
                     }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.22), Color.primary.opacity(0.06)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.8
-                    )
-            )
+            .overlay {
+                if let tint {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(tint.opacity(0.45), lineWidth: 0.9)
+                } else {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(colorScheme == .dark ? 0.22 : 0.80),
+                                    Color.white.opacity(colorScheme == .dark ? 0.06 : 0.20)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.9
+                        )
+                }
+            }
     }
 }
 
@@ -54,15 +71,15 @@ struct StatusBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.14))
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 3.5)
+            .background(color.opacity(0.18))
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(color.opacity(0.22), lineWidth: 0.5)
+                    .stroke(color.opacity(0.32), lineWidth: 0.6)
             )
     }
 }
@@ -88,19 +105,17 @@ struct HealthPill: View {
             }
         }()
 
-        HStack(spacing: 5) {
+        HStack(spacing: 5.5) {
             Circle()
                 .fill(color)
-                .frame(width: 6, height: 6)
+                .frame(width: 6.5, height: 6.5)
             Text(text)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(color)
-                .contentTransition(.numericText())
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3.5)
-        .liquidGlassCapsule(tint: color.opacity(0.16), interactive: false)
-        .animation(SysPulseMotion.snappy, value: anomalyCount)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4.5)
+        .liquidGlassCapsule(tint: nil, interactive: false)
     }
 }
 
@@ -120,12 +135,12 @@ struct AnimatedGaugeBar: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.09))
+                    .fill(Color.primary.opacity(0.10))
                 if clampedProgress > 0.001 {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [tint.opacity(0.82), tint],
+                                colors: [tint.opacity(0.84), tint],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -136,6 +151,97 @@ struct AnimatedGaugeBar: View {
         }
         .frame(height: height)
         .animation(SysPulseMotion.metric, value: clampedProgress)
+    }
+}
+
+enum CompactPillTone {
+    case neutral
+    case prominent
+    case destructive
+    case positive
+}
+
+struct CompactPillButtonStyle: ButtonStyle {
+    let tone: CompactPillTone
+    var fullWidth: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        CompactPillButtonBody(
+            configuration: configuration,
+            tone: tone,
+            fullWidth: fullWidth
+        )
+    }
+}
+
+private struct CompactPillButtonBody: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    let configuration: ButtonStyle.Configuration
+    let tone: CompactPillTone
+    let fullWidth: Bool
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 12, weight: tone == .neutral ? .medium : .semibold))
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5.5)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 26)
+            .background(Capsule().fill(backgroundColor))
+            .overlay {
+                if let borderColor {
+                    Capsule()
+                        .stroke(borderColor, lineWidth: tone == .positive ? 0.9 : 0.75)
+                }
+            }
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .animation(SysPulseMotion.gentle, value: configuration.isPressed)
+            .animation(SysPulseMotion.gentle, value: isHovered)
+            .onHover { hovered in
+                isHovered = hovered
+            }
+    }
+
+    private var foregroundColor: Color {
+        switch tone {
+        case .neutral:
+            return .primary
+        case .prominent, .destructive:
+            return .white
+        case .positive:
+            return colorScheme == .dark
+                ? Color(red: 0.36, green: 0.90, blue: 0.56)
+                : Color(red: 0.05, green: 0.45, blue: 0.22)
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch tone {
+        case .neutral:
+            return Color.primary.opacity(isHovered ? 0.16 : 0.10)
+        case .prominent:
+            return Color.accentColor.opacity(isHovered ? 0.96 : 0.86)
+        case .destructive:
+            return Color(red: 0.84, green: 0.19, blue: 0.19).opacity(isHovered ? 1.0 : 0.88)
+        case .positive:
+            return Color(red: 0.14, green: 0.65, blue: 0.35).opacity(isHovered ? 0.34 : 0.24)
+        }
+    }
+
+    private var borderColor: Color? {
+        switch tone {
+        case .neutral:
+            return Color.primary.opacity(0.18)
+        case .positive:
+            return Color(red: 0.22, green: 0.80, blue: 0.45).opacity(0.65)
+        case .prominent, .destructive:
+            return Color.white.opacity(colorScheme == .dark ? 0.18 : 0.28)
+        }
     }
 }
 
@@ -204,7 +310,7 @@ extension View {
                     }
                 }
                 .overlay(
-                    shape.stroke(Color.primary.opacity(0.1), lineWidth: 0.7)
+                    shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
                 )
         }
     }
@@ -230,6 +336,10 @@ extension View {
         }
     }
 
+    func compactPillButton(_ tone: CompactPillTone = .neutral, fullWidth: Bool = false) -> some View {
+        buttonStyle(CompactPillButtonStyle(tone: tone, fullWidth: fullWidth))
+    }
+
     @ViewBuilder
     func softScrollEdges() -> some View {
         if #available(macOS 26.0, *) {
@@ -250,11 +360,5 @@ extension View {
 
     func interactiveRow(cornerRadius: CGFloat = 10) -> some View {
         modifier(InteractiveRowModifier(cornerRadius: cornerRadius))
-    }
-
-    func numericRoll<V: Equatable>(value: V) -> some View {
-        self
-            .contentTransition(.numericText())
-            .animation(SysPulseMotion.metric, value: value)
     }
 }

@@ -4,6 +4,7 @@ import SysPulseCore
 struct PopoverRootView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Namespace private var tabNamespace
 
     @State private var copiedRecently = false
@@ -64,7 +65,7 @@ struct PopoverRootView: View {
 
             liquidGlassTabBar
                 .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                .padding(.bottom, 10)
 
             ScrollView {
                 VStack(spacing: 14) {
@@ -73,15 +74,12 @@ struct PopoverRootView: View {
                         .transition(tabContentTransition)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 10)
             }
             .softScrollEdges()
-            .animation(SysPulseMotion.smooth, value: state.selectedTab)
 
             footerBar
         }
-        .animation(SysPulseMotion.smooth, value: state.actionFeedback != nil)
-        .animation(SysPulseMotion.smooth, value: state.showQuitFanGuard)
         .onChange(of: state.selectedTab) { oldTab, newTab in
             let tabs = state.visibleTabs
             let oldIdx = tabs.firstIndex(of: oldTab) ?? 0
@@ -112,10 +110,10 @@ struct PopoverRootView: View {
         HStack(spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "waveform.path.ecg")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
                 Text(state.t("app.title"))
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .semibold))
             }
 
             HealthPill(level: state.healthLevel, anomalyCount: state.anomalies.count, state: state)
@@ -131,13 +129,13 @@ struct PopoverRootView: View {
                         state.refreshAllNow()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                             .rotationEffect(.degrees(Double(refreshSpinCount) * 360))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 32, height: 32)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .liquidGlassSurface(in: Circle(), interactive: true)
+                    .liquidGlassSurface(in: Circle(), tint: nil, interactive: true)
                     .help(state.t("header.refresh.help"))
 
                     Button {
@@ -146,12 +144,12 @@ struct PopoverRootView: View {
                         }
                     } label: {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 28, height: 28)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .frame(width: 32, height: 32)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .liquidGlassSurface(in: Circle(), interactive: true)
+                    .liquidGlassSurface(in: Circle(), tint: nil, interactive: true)
                     .help(state.t("header.settings.help"))
                 }
             }
@@ -162,12 +160,15 @@ struct PopoverRootView: View {
     }
 
     private func feedbackBanner(_ text: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
+        let accentColor: Color = isError ? .red : .green
+
+        return HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(isError ? .red : .green)
+                .font(.subheadline)
+                .foregroundStyle(accentColor)
             Text(text)
-                .font(.caption)
+                .font(.system(size: 12))
+                .foregroundStyle(.primary)
                 .lineLimit(2)
             Spacer()
             Button {
@@ -176,9 +177,10 @@ struct PopoverRootView: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.readableSecondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
         }
@@ -186,8 +188,12 @@ struct PopoverRootView: View {
         .padding(.vertical, 8)
         .liquidGlassSurface(
             in: RoundedRectangle(cornerRadius: 14, style: .continuous),
-            tint: (isError ? Color.red : Color.green).opacity(0.18),
+            tint: nil,
             interactive: false
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(accentColor.opacity(0.45), lineWidth: 0.9)
         )
     }
 
@@ -201,12 +207,13 @@ struct PopoverRootView: View {
             titleKey = "quit_guard.title"
         }
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                 Text(state.t(titleKey))
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
             }
             LiquidGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
@@ -214,14 +221,14 @@ struct PopoverRootView: View {
                         state.restoreSafeOverridesAndQuit()
                     }
                     .sysPulseGlassButton(prominent: true)
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .disabled(state.isApplyingFan || state.isApplyingBattery)
 
                     Button(state.t("quit_guard.keep_and_quit")) {
                         state.quitKeepingOverrides()
                     }
                     .sysPulseGlassButton()
-                    .controlSize(.small)
+                    .controlSize(.regular)
 
                     Spacer()
 
@@ -230,16 +237,20 @@ struct PopoverRootView: View {
                             state.showQuitFanGuard = false
                         }
                     }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
+                    .sysPulseGlassButton()
+                    .controlSize(.regular)
                 }
             }
         }
         .padding(12)
         .liquidGlassSurface(
             in: RoundedRectangle(cornerRadius: 14, style: .continuous),
-            tint: Color.orange.opacity(0.18),
+            tint: nil,
             interactive: false
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.orange.opacity(0.45), lineWidth: 0.9)
         )
     }
 
@@ -249,60 +260,71 @@ struct PopoverRootView: View {
         return LiquidGlassGroup(spacing: 4) {
             HStack(spacing: 2) {
                 ForEach(tabs) { tab in
-                    let isSelected = state.selectedTab == tab
-                    let indicatorColor = tabIndicatorColor(for: tab)
-
-                    Button {
-                        let oldIdx = tabs.firstIndex(of: state.selectedTab) ?? 0
-                        let newIdx = tabs.firstIndex(of: tab) ?? 0
-                        tabTransitionForward = newIdx >= oldIdx
-                        withAnimation(SysPulseMotion.snappy) {
-                            state.selectedTab = tab
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(tabTitle(for: tab))
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? .primary : .secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-
-                            if let indicatorColor {
-                                Circle()
-                                    .fill(indicatorColor)
-                                    .frame(width: 5, height: 5)
-                                    .transition(.scale.combined(with: .opacity))
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 4)
-                        .contentShape(Capsule())
-                        .background {
-                            if isSelected {
-                                Color.clear
-                                    .liquidGlassSurface(
-                                        in: Capsule(),
-                                        tint: Color.accentColor.opacity(0.18),
-                                        interactive: true
-                                    )
-                                    .matchedGeometryEffect(id: "activeTabPill", in: tabNamespace)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
+                    tabBarButton(for: tab, in: tabs)
                 }
             }
             .padding(3)
             .background(
                 Capsule()
-                    .fill(Color.primary.opacity(0.055))
+                    .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.34 : 0.50))
             )
             .overlay(
                 Capsule()
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
+                    .stroke(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.65), lineWidth: 0.75)
             )
-            .animation(SysPulseMotion.snappy, value: state.selectedTab)
+        }
+    }
+
+    @ViewBuilder
+    private func tabBarButton(for tab: AppState.Tab, in tabs: [AppState.Tab]) -> some View {
+        let isSelected = state.selectedTab == tab
+        let indicatorColor = tabIndicatorColor(for: tab)
+
+        let baseButton = Button {
+            let oldIdx = tabs.firstIndex(of: state.selectedTab) ?? 0
+            let newIdx = tabs.firstIndex(of: tab) ?? 0
+            tabTransitionForward = newIdx >= oldIdx
+            withAnimation(SysPulseMotion.snappy) {
+                state.selectedTab = tab
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(tabTitle(for: tab))
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                if let indicatorColor {
+                    Circle()
+                        .fill(indicatorColor)
+                        .frame(width: 5, height: 5)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7.5)
+            .padding(.horizontal, 4)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+
+        if #available(macOS 26.0, *) {
+            baseButton
+                .glassEffect(isSelected ? .regular.interactive() : .identity, in: Capsule())
+                .glassEffectID(isSelected ? "activeTab" : tab.rawValue, in: tabNamespace)
+        } else {
+            baseButton
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(.thinMaterial)
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
+                            )
+                            .matchedGeometryEffect(id: "activeTab", in: tabNamespace)
+                    }
+                }
         }
     }
 
@@ -342,14 +364,13 @@ struct PopoverRootView: View {
         HStack(spacing: 8) {
             if let updated = state.lastUpdated {
                 Text(state.f("footer.updated", updated.formatted(date: .omitted, time: .standard)))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.readableSecondary)
                     .monospacedDigit()
-                    .numericRoll(value: updated)
             } else {
                 Text(state.t("footer.sampling"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.readableSecondary)
             }
 
             Spacer()
@@ -368,21 +389,24 @@ struct PopoverRootView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Image(systemName: copiedRecently ? "checkmark" : "doc.on.doc")
                                 .contentTransition(.symbolEffect(.replace))
                             Text(copiedRecently ? state.t("footer.copied") : state.t("footer.copy_report"))
                         }
-                        .font(.caption)
+                        .font(.system(size: 12, weight: .medium))
                     }
                     .sysPulseGlassButton()
-                    .controlSize(.small)
+                    .controlSize(.regular)
 
-                    Button(state.t("footer.quit")) {
+                    Button {
                         state.requestQuit()
+                    } label: {
+                        Text(state.t("footer.quit"))
+                            .font(.system(size: 12, weight: .medium))
                     }
                     .sysPulseGlassButton()
-                    .controlSize(.small)
+                    .controlSize(.regular)
                 }
             }
         }

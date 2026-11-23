@@ -8,7 +8,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(state.t("settings.title"))
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .semibold))
                 Spacer()
                 Button(state.t("settings.done")) {
                     withAnimation(SysPulseMotion.smooth) {
@@ -16,7 +16,7 @@ struct SettingsView: View {
                     }
                 }
                 .sysPulseGlassButton(prominent: true)
-                .controlSize(.small)
+                .controlSize(.regular)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -39,12 +39,12 @@ struct SettingsView: View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.general"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
 
                 HStack {
                     Text(state.t("settings.language"))
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                     Spacer()
                     Picker("", selection: $state.language) {
                         Text(state.t("settings.language.system")).tag(AppLanguage.system)
@@ -60,7 +60,7 @@ struct SettingsView: View {
                     set: { state.setLaunchAtLogin($0) }
                 )) {
                     Text(state.t("settings.launch_at_login"))
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -71,10 +71,10 @@ struct SettingsView: View {
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.t("settings.notifications"))
-                            .font(.caption)
+                            .font(.system(size: 12.5))
                         Text(state.t("settings.notifications.subtitle"))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                     }
                 }
                 .toggleStyle(.switch)
@@ -82,7 +82,7 @@ struct SettingsView: View {
 
                 HStack {
                     Text(state.t("settings.runaway_threshold"))
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                     Spacer()
                     Picker("", selection: $state.prefs.runawayThresholdSeconds) {
                         Text("60s").tag(TimeInterval(60))
@@ -95,7 +95,7 @@ struct SettingsView: View {
 
                 HStack {
                     Text(state.t("settings.disk_write_threshold"))
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                     Spacer()
                     Picker("", selection: $state.prefs.highDiskWriteAlertMBPerSec) {
                         Text("80 MB/s").tag(80.0)
@@ -113,8 +113,8 @@ struct SettingsView: View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.menubar"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
 
                 settingToggle(
                     state.t("settings.menubar.dot_only"),
@@ -148,8 +148,8 @@ struct SettingsView: View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.tabs"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
 
                 let cols = [GridItem(.flexible()), GridItem(.flexible())]
                 LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
@@ -167,8 +167,8 @@ struct SettingsView: View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.overview"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
 
                 let cols = [GridItem(.flexible()), GridItem(.flexible())]
                 LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
@@ -193,7 +193,7 @@ struct SettingsView: View {
     private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(title, isOn: isOn)
             .toggleStyle(.switch)
-            .controlSize(.mini)
-            .font(.caption)
+            .controlSize(.small)
+            .font(.system(size: 12.5))
     }
 }

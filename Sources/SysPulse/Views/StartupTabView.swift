@@ -13,13 +13,12 @@ struct StartupTabView: View {
                     Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues.animation(SysPulseMotion.snappy))
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                     Spacer()
                     Text(state.f("startup.count_summary_fmt", state.filteredStartupItems.count, state.startupWarningCount))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
-                        .numericRoll(value: state.filteredStartupItems.count)
                 }
             }
 
@@ -30,8 +29,8 @@ struct StartupTabView: View {
                             .font(.title3)
                             .foregroundStyle(.green)
                         Text(state.showOnlyStartupIssues ? state.t("startup.empty_issues") : state.t("startup.empty_all"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.readableSecondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
@@ -46,7 +45,7 @@ struct StartupTabView: View {
                                 Rectangle()
                                     .fill(Color.primary.opacity(0.06))
                                     .frame(height: 0.7)
-                                    .padding(.leading, 24)
+                                    .padding(.leading, 28)
                             }
                         }
                     }
@@ -86,7 +85,7 @@ struct StartupTabView: View {
         let isExpanded = expandedItemIDs.contains(item.id)
 
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
                 Button {
                     withAnimation(SysPulseMotion.snappy) {
                         if isExpanded {
@@ -98,13 +97,13 @@ struct StartupTabView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .frame(width: 12, height: 14)
+                            .frame(width: 22, height: 22)
 
                         Text(item.label)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                     }
@@ -118,49 +117,39 @@ struct StartupTabView: View {
 
                 if item.canToggleInUserDomain {
                     if item.isDisabled {
-                        Button {
+                        Button(state.t("startup.enable")) {
                             itemPendingToggle = item
-                        } label: {
-                            Text(state.t("startup.enable"))
-                                .foregroundStyle(.green)
                         }
-                        .sysPulseGlassButton()
-                        .tint(.green)
-                        .controlSize(.mini)
+                        .compactPillButton(.positive)
                     } else {
-                        Button(role: .destructive) {
+                        Button(state.t("startup.disable"), role: .destructive) {
                             itemPendingToggle = item
-                        } label: {
-                            Text(state.t("startup.disable"))
-                                .foregroundStyle(.red)
                         }
-                        .sysPulseGlassButton()
-                        .tint(.red)
-                        .controlSize(.mini)
+                        .compactPillButton(.destructive)
                     }
                 }
             }
 
             if case .brokenPlist(let reason) = item.issue {
                 Text(reason)
-                    .font(.caption2)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
                     .lineLimit(2)
-                    .padding(.leading, 18)
+                    .padding(.leading, 28)
             } else if case .missingExecutable(let path) = item.issue {
                 Text(state.f("startup.missing_binary_fmt", path))
-                    .font(.caption2)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
                     .lineLimit(1)
-                    .padding(.leading, 18)
+                    .padding(.leading, 28)
             }
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     if let exec = item.executablePath {
                         Text(exec)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                             .lineLimit(2)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -169,14 +158,14 @@ struct StartupTabView: View {
                     HStack(spacing: 8) {
                         if let pid = item.pid {
                             Text(state.f("startup.pid_fmt", pid))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
                         }
                         if let runs = item.runs {
                             Text(state.f("startup.runs_fmt", runs))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
                         }
 
@@ -185,14 +174,13 @@ struct StartupTabView: View {
                         Button(state.t("startup.reveal_plist")) {
                             SystemActions.revealInFinder(path: item.plistPath)
                         }
-                        .sysPulseGlassButton()
-                        .controlSize(.mini)
+                        .compactPillButton(.neutral)
                     }
                 }
-                .padding(8)
-                .background(Color.primary.opacity(0.04))
+                .padding(10)
+                .background(Color.primary.opacity(0.045))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.leading, 18)
+                .padding(.leading, 28)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }

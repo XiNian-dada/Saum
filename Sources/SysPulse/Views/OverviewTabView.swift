@@ -45,12 +45,12 @@ struct OverviewTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label(state.t("overview.alerts"), systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(state.healthLevel == .critical ? .red : .orange)
                     Spacer()
                     Text(state.t("overview.click_to_inspect"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                 }
 
                 VStack(spacing: 4) {
@@ -67,17 +67,17 @@ struct OverviewTabView: View {
                                     .padding(.top, 5)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(anomaly.title)
-                                        .font(.caption.weight(.medium))
+                                        .font(.system(size: 12.5, weight: .medium))
                                         .foregroundStyle(.primary)
                                     Text(anomaly.detail)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Color.readableSecondary)
                                         .lineLimit(1)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Color.readableSecondary)
                             }
                             .padding(.vertical, 5)
                             .padding(.horizontal, 6)
@@ -135,15 +135,14 @@ struct OverviewTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("overview.cpu"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let temp = state.vitals?.socPeakTempC {
                         Text(state.f("overview.soc_temp_fmt", temp))
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(temp >= 85 ? .red : (temp >= 70 ? .orange : .secondary))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(temp >= 85 ? .red : (temp >= 70 ? .orange : Color.readableSecondary))
                             .monospacedDigit()
-                            .numericRoll(value: Int(temp.rounded()))
                     }
                 }
 
@@ -151,7 +150,6 @@ struct OverviewTabView: View {
                     Text(String(format: "%.1f%%", v.cpuTotalPercent))
                         .font(.system(size: 20, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .numericRoll(value: v.cpuTotalPercent)
                 } else {
                     Text("—")
                         .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -172,14 +170,14 @@ struct OverviewTabView: View {
 
                 if let v = state.vitals {
                     Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                         .lineLimit(1)
                 } else {
                     Text("—")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                 }
             }
         }
@@ -190,8 +188,8 @@ struct OverviewTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("overview.memory"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let v = state.vitals {
                         StatusBadge(
@@ -206,10 +204,9 @@ struct OverviewTabView: View {
                         Text(SysPulseFormat.bytes(v.memoryUsedBytes))
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .numericRoll(value: v.memoryUsedBytes)
                         Text("/ \(SysPulseFormat.bytes(v.memoryTotalBytes))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                             .lineLimit(1)
                     }
                 } else {
@@ -232,14 +229,14 @@ struct OverviewTabView: View {
 
                 if let v = state.vitals {
                     Text(state.f("overview.comp_swap_fmt", SysPulseFormat.bytes(v.memoryCompressedBytes), SysPulseFormat.bytes(v.swapUsedBytes)))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                         .lineLimit(1)
                 } else {
                     Text("—")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                 }
             }
         }
@@ -250,13 +247,13 @@ struct OverviewTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("overview.disk"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let v = state.vitals {
                         Text(state.f("overview.used_of_fmt", v.diskUsedPercent, SysPulseFormat.bytes(v.diskTotalBytes)))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
                     }
@@ -266,7 +263,6 @@ struct OverviewTabView: View {
                     Text(state.f("overview.free_fmt", SysPulseFormat.bytes(v.diskFreeBytes)))
                         .font(.system(size: 20, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .numericRoll(value: v.diskFreeBytes)
                         .lineLimit(1)
                 } else {
                     Text("—")
@@ -280,14 +276,14 @@ struct OverviewTabView: View {
 
                 if let v = state.vitals {
                     Text(state.f("overview.disk_io_fmt", SysPulseFormat.rate(v.diskReadBytesPerSec), SysPulseFormat.rate(v.diskWriteBytesPerSec)))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                         .lineLimit(1)
                 } else {
                     Text("—")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                 }
             }
         }
@@ -321,8 +317,8 @@ struct OverviewTabView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(state.t("overview.battery"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
                         Spacer()
                         StatusBadge(
                             text: statusText,
@@ -334,14 +330,12 @@ struct OverviewTabView: View {
                         Text("\(bat.chargePercent)%")
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .numericRoll(value: bat.chargePercent)
                         Spacer()
                         if let sysW = bat.systemPowerW {
                             Text(state.f("overview.power_fmt", sysW))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
-                                .numericRoll(value: sysW)
                         }
                     }
 
@@ -352,19 +346,19 @@ struct OverviewTabView: View {
 
                     if state.prefs.chargeLimitEnabled {
                         Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                             .lineLimit(1)
                     } else if let temp = bat.batteryTempC {
                         Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
                     } else {
                         Text("\(bat.cycleCount)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                     }
                 }
@@ -381,28 +375,27 @@ struct OverviewTabView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.up.arrow.down")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.readableSecondary)
                         Text(state.t("overview.net_fans"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
                     }
 
                     if let v = state.vitals {
                         Text("↓ \(SysPulseFormat.rate(v.netRxBytesPerSec)) · ↑ \(SysPulseFormat.rate(v.netTxBytesPerSec))")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .numericRoll(value: Int64(v.netRxBytesPerSec + v.netTxBytesPerSec))
                     } else {
                         Text("↓ — · ↑ —")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 1, height: 28)
+                    .fill(Color.primary.opacity(0.09))
+                    .frame(width: 1, height: 30)
 
                 Button {
                     if state.prefs.showFansTab {
@@ -416,7 +409,7 @@ struct OverviewTabView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "fan")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(state.hasManualFans ? .orange : .secondary)
+                                    .foregroundStyle(state.hasManualFans ? .orange : Color.readableSecondary)
                                 if !state.fans.isEmpty {
                                     StatusBadge(
                                         text: (state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language),
@@ -425,18 +418,17 @@ struct OverviewTabView: View {
                                 }
                             }
                             Text(fanSummaryText)
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
                                 .foregroundStyle(.primary)
                                 .monospacedDigit()
                                 .lineLimit(1)
-                                .numericRoll(value: state.fans.map { Int($0.actualRPM) })
                         }
 
                         if state.prefs.showFansTab {
                             Spacer(minLength: 2)
                             Image(systemName: "chevron.right")
                                 .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Color.readableSecondary)
                         }
                     }
                     .padding(.vertical, 4)
@@ -466,8 +458,8 @@ struct OverviewTabView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Text(state.t("overview.top_groups"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Picker("", selection: $state.processSortMode) {
                         Text(state.t("processes.sort.cpu")).tag(AppState.ProcessSortMode.cpu)
@@ -482,13 +474,16 @@ struct OverviewTabView: View {
                                 state.selectedTab = .processes
                             }
                         } label: {
-                            HStack(spacing: 2) {
+                            HStack(spacing: 3) {
                                 Text(state.t("overview.view_all"))
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.system(size: 10, weight: .semibold))
                             }
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .interactiveRow(cornerRadius: 8)
                         }
                         .buttonStyle(.plain)
                     }
@@ -496,8 +491,8 @@ struct OverviewTabView: View {
 
                 if topRoots.isEmpty {
                     Text(state.t("overview.collecting_processes"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.readableSecondary)
                         .padding(.vertical, 6)
                 } else {
                     VStack(spacing: 2) {
@@ -531,10 +526,10 @@ struct OverviewTabView: View {
                     .resizable()
                     .frame(width: 18, height: 18)
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(title)
-                            .font(.caption.weight(.medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         if node.totalProcessCount > 1 {
@@ -545,8 +540,8 @@ struct OverviewTabView: View {
                         }
                     }
                     Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -554,22 +549,20 @@ struct OverviewTabView: View {
                 Spacer()
 
                 Text(String(format: "%.1f%%", node.totalCPUPercent))
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(node.totalCPUPercent >= 85 ? .orange : .primary)
                     .frame(width: 48, alignment: .trailing)
-                    .numericRoll(value: node.totalCPUPercent)
 
                 Text(SysPulseFormat.bytes(node.totalRSSBytes))
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .frame(width: 60, alignment: .trailing)
-                    .numericRoll(value: node.totalRSSBytes)
 
                 Image(systemName: "chevron.right")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Color.readableSecondary)
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 6)

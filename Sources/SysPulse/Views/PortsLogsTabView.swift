@@ -55,19 +55,19 @@ struct PortsLogsTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("ports.title"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Toggle(state.t("ports.hide_system"), isOn: $state.hideExpectedSystemPorts.animation(SysPulseMotion.smooth))
                         .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .font(.caption2)
+                        .controlSize(.small)
+                        .font(.system(size: 12))
                 }
 
                 if ports.isEmpty {
                     Text(state.t("ports.empty"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.readableSecondary)
                         .padding(.vertical, 6)
                 } else {
                     VStack(spacing: 2) {
@@ -76,15 +76,15 @@ struct PortsLogsTabView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 4) {
                                         Text(port.command)
-                                            .font(.caption.weight(.medium))
+                                            .font(.system(size: 12.5, weight: .medium))
                                         Text("(\(port.pid))")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(Color.readableSecondary)
                                             .monospacedDigit()
                                     }
                                     Text("\(port.address):\(port.port) · \(port.protocolVersion)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Color.readableSecondary)
                                         .monospacedDigit()
                                 }
 
@@ -104,10 +104,12 @@ struct PortsLogsTabView: View {
                                     }
                                 } label: {
                                     Image(systemName: "point.3.connected.trianglepath.dotted")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Color.readableSecondary)
+                                        .frame(width: 26, height: 26)
+                                        .interactiveRow(cornerRadius: 7)
                                 }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.plain)
                                 .help(state.t("ports.inspect_process"))
 
                                 Button {
@@ -117,10 +119,12 @@ struct PortsLogsTabView: View {
                                     state.actionFeedbackIsError = false
                                 } label: {
                                     Image(systemName: "doc.on.doc")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Color.readableSecondary)
+                                        .frame(width: 26, height: 26)
+                                        .interactiveRow(cornerRadius: 7)
                                 }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.plain)
                                 .help(state.t("ports.copy_tooltip"))
 
                                 if !port.isExpectedSystemService && port.user == NSUserName() {
@@ -128,10 +132,12 @@ struct PortsLogsTabView: View {
                                         portPendingTermination = port
                                     } label: {
                                         Image(systemName: "xmark.circle")
-                                            .font(.caption2)
-                                            .foregroundStyle(.red.opacity(0.85))
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(.red)
+                                            .frame(width: 26, height: 26)
+                                            .interactiveRow(cornerRadius: 7)
                                     }
-                                    .buttonStyle(.borderless)
+                                    .buttonStyle(.plain)
                                     .help(state.t("ports.terminate_process"))
                                 }
                             }
@@ -157,14 +163,13 @@ struct PortsLogsTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("logs.title"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Text("\(state.largeLogs.count)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
-                        .numericRoll(value: state.largeLogs.count)
                 }
 
                 if state.largeLogs.isEmpty {
@@ -173,8 +178,8 @@ struct PortsLogsTabView: View {
                             .foregroundStyle(.green)
                             .font(.caption)
                         Text(state.t("logs.empty"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.readableSecondary)
                     }
                     .padding(.vertical, 4)
                 } else {
@@ -183,11 +188,11 @@ struct PortsLogsTabView: View {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(log.name)
-                                        .font(.caption.weight(.medium))
+                                        .font(.system(size: 12.5, weight: .medium))
                                         .lineLimit(1)
                                     Text(log.path)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Color.readableSecondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                 }
@@ -202,8 +207,7 @@ struct PortsLogsTabView: View {
                                 Button(state.t("logs.reveal")) {
                                     SystemActions.revealInFinder(path: log.path)
                                 }
-                                .sysPulseGlassButton()
-                                .controlSize(.mini)
+                                .compactPillButton(.neutral)
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
@@ -227,25 +231,24 @@ struct PortsLogsTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("caches.title"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Button(state.isScanningCaches ? state.t("caches.scanning") : state.t("caches.scan")) {
                         state.scanDevCachesNow()
                     }
-                    .sysPulseGlassButton()
-                    .controlSize(.mini)
+                    .compactPillButton(.neutral)
                     .disabled(state.isScanningCaches)
                 }
 
                 if !state.hasScannedCaches {
                     Text(state.t("caches.hint"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
                 } else if state.devCaches.isEmpty {
                     Text(state.t("caches.empty"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.readableSecondary)
                         .transition(.opacity)
                 } else {
                     VStack(spacing: 2) {
@@ -253,11 +256,11 @@ struct PortsLogsTabView: View {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name)
-                                        .font(.caption.weight(.medium))
+                                        .font(.system(size: 12.5, weight: .medium))
                                         .lineLimit(1)
                                     Text(item.path)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Color.readableSecondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                 }
@@ -269,8 +272,7 @@ struct PortsLogsTabView: View {
                                 Button(state.t("caches.reveal")) {
                                     SystemActions.revealInFinder(path: item.path)
                                 }
-                                .sysPulseGlassButton()
-                                .controlSize(.mini)
+                                .compactPillButton(.neutral)
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
