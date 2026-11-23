@@ -224,3 +224,129 @@
 "duration.hour" = "%dh";
 "duration.minute" = "%dm";
 "duration.second" = "%ds";
+
+"tab.battery" = "Battery";
+"quit_guard.battery_title" = "Battery discharge mode is active. Restore normal AC power before quitting?";
+"quit_guard.both_title" = "Manual fan or battery discharge overrides are active. Restore safe defaults before quitting?";
+"quit_guard.restore_safe" = "Restore & Quit";
+
+"settings.title" = "Customize SysPulse";
+"settings.done" = "Done";
+"settings.section.general" = "General & Alerts";
+"settings.section.menubar" = "Menu Bar Items";
+"settings.section.tabs" = "Visible Tabs";
+"settings.section.overview" = "Overview Cards";
+"settings.notifications" = "System Anomaly Notifications";
+"settings.notifications.subtitle" = "Notify on runaway CPU, crash loops, low disk, or write bursts (10m cooldown)";
+"settings.disk_write_threshold" = "Disk Write Burst Alert";
+
+"settings.menubar.dot_only" = "Icon / Dot Only";
+"settings.menubar.cpu" = "CPU %";
+"settings.menubar.memory" = "Memory %";
+"settings.menubar.battery" = "Battery %";
+"settings.menubar.power" = "Power (W)";
+"settings.menubar.temp" = "SoC Temp (°C)";
+"settings.menubar.fan" = "Fan RPM";
+
+"settings.tabs.processes" = "Processes";
+"settings.tabs.battery" = "Battery & Power";
+"settings.tabs.fans" = "Fans & Curve";
+"settings.tabs.startup" = "Startup";
+"settings.tabs.ports" = "Ports, Logs & Caches";
+
+"settings.overview.cpu" = "CPU";
+"settings.overview.memory" = "Memory";
+"settings.overview.disk" = "Disk & I/O";
+"settings.overview.battery" = "Battery & Power";
+"settings.overview.net_fans" = "Network & Fans";
+"settings.overview.top_groups" = "Top App & Process Trees";
+"settings.overview.sparklines" = "60s Mini Trend Sparklines";
+"settings.overview.caches" = "Show Dev Cache Scanner in Ports Tab";
+
+"overview.disk_io_fmt" = "R %@ · W %@";
+"overview.battery" = "Battery";
+"overview.battery_limit_fmt" = "Limit %d%%";
+"overview.battery_charging" = "Charging";
+"overview.battery_paused" = "Paused";
+"overview.battery_discharging" = "Discharging";
+"overview.battery_ac" = "On AC";
+"overview.soc_temp_fmt" = "SoC %.0f°C";
+"overview.power_fmt" = "%.1f W";
+
+"battery.not_present" = "No internal battery detected on this Mac.";
+"battery.aldente_conflict" = "AlDente is running. Keep SysPulse charge limit off or quit AlDente to avoid conflicting SMC writes.";
+"battery.limit.title" = "Charge Limit";
+"battery.limit.enable" = "Enable";
+"battery.limit.pill_fmt" = "Limit: %d%%";
+"battery.limit.presets" = "Presets";
+"battery.limit.hysteresis_fmt" = "Resumes charging below %d%% (-%d%%)";
+"battery.action.discharge" = "Discharge";
+"battery.action.stop_discharge" = "Stop Discharge";
+"battery.action.topup" = "Top Up 100%";
+"battery.action.stop_topup" = "Stop Top Up";
+"battery.status.paused" = "Charging Paused";
+"battery.status.normal" = "Normal";
+"battery.status.charging" = "Charging";
+"battery.status.discharging" = "Discharging (AC Bypassed)";
+"battery.status.topup" = "Topping Up to 100%";
+"battery.status.on_ac" = "AC Power";
+"battery.power.title" = "Live Power Flow";
+"battery.power.adapter" = "Adapter";
+"battery.power.system" = "System";
+"battery.power.battery" = "Battery";
+"battery.power.top_app" = "Top Consumer";
+"battery.health.title" = "Battery Health & Telemetry";
+"battery.health.details_toggle" = "Detailed Electrical & Adapter Info";
+"battery.health.design_cap" = "Design Capacity";
+"battery.health.raw_max" = "Actual Max Capacity";
+"battery.health.macos_nominal" = "macOS Capacity";
+"battery.health.cycles" = "Cycle Count";
+"battery.health.temp" = "Battery Temp";
+"battery.health.time_remaining" = "Time Remaining";
+"battery.health.serial" = "Battery Serial";
+"battery.elec.current" = "Battery Current";
+"battery.elec.voltage" = "Battery Voltage";
+"battery.elec.power" = "Battery Power";
+"battery.elec.system_load" = "System Load";
+"battery.elec.low_power" = "Low Power Mode";
+"battery.elec.low_power_on" = "Enabled";
+"battery.elec.low_power_off" = "Off";
+"battery.adapter.watts" = "Rated Power";
+"battery.adapter.voltage" = "Adapter Voltage";
+"battery.adapter.current" = "Adapter Current";
+"battery.adapter.name" = "Adapter Name";
+"battery.adapter.manufacturer" = "Manufacturer";
+"battery.adapter.serial" = "Adapter Serial";
+"battery.msg.paused" = "Charging paused via SMC.";
+"battery.msg.allowed" = "Charging allowed via SMC.";
+"battery.msg.discharge_on" = "Discharge mode enabled (auto-stops at limit or 15%).";
+"battery.msg.discharge_off" = "Discharge mode disabled; restored AC power.";
+"battery.msg.topup_started" = "Top-up to 100% started.";
+"battery.msg.limit_requires_helper" = "Install the passwordless SMC helper for automatic background limit control.";
+"battery.unsupported" = "This Mac does not expose supported SMC charge/discharge keys.";
+
+"fans.soc_temp_fmt" = "SoC Peak %.0f°C";
+"fans.curve.title" = "Simple Auto Fan Curve";
+"fans.curve.enable" = "Auto Curve";
+"fans.curve.requires_helper" = "Requires the passwordless SMC helper installed above.";
+"fans.curve.start_temp_fmt" = "Ramp Start: %.0f°C";
+"fans.curve.high_temp_fmt" = "Max Target Temp: %.0f°C";
+"fans.curve.high_pct_fmt" = "Max Fan Speed: %.0f%%";
+"fans.curve.hysteresis_note" = "Restores Auto automatically below Start Temp - 5°C.";
+"fans.helper.upgrade" = "Upgrade Helper";
+
+"ports.inspect_process" = "Inspect process tree";
+"ports.terminate_process" = "Terminate process";
+
+"caches.title" = "Dev Cache Quick Check";
+"caches.scan" = "Scan Caches";
+"caches.scanning" = "Scanning...";
+"caches.empty" = "No common dev caches >= 50 MB found.";
+"caches.hint" = "Read-only on-demand scan of common caches (Edge, Playwright, Colima, Homebrew, Xcode, pnpm, Go).";
+"caches.reveal" = "Reveal";
+
+"anomaly.disk_write.title" = "High disk write burst";
+"anomaly.disk_write.detail_fmt" = "Sustained disk writes at %@";
+
+"report.thermal_power_fmt" = "- SoC Peak: %.1f°C · System Load: %.1f W";
+"report.battery_fmt" = "- Battery: %d%% (Health %.0f%%, %d cycles, %@)";

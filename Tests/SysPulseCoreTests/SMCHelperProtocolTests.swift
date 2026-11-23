@@ -9,7 +9,11 @@ final class SMCHelperProtocolTests: XCTestCase {
             .auto(fanIndex: 1),
             .set(fanIndex: nil, rpm: 2800),
             .set(fanIndex: 0, rpm: 3200),
-            .batch([(fanIndex: 0, rpm: 2400), (fanIndex: 1, rpm: 3100)])
+            .batch([(fanIndex: 0, rpm: 2400), (fanIndex: 1, rpm: 3100)]),
+            .charge(allowed: true),
+            .charge(allowed: false),
+            .discharge(enabled: true),
+            .discharge(enabled: false)
         ]
 
         for cmd in cases {
@@ -30,6 +34,8 @@ final class SMCHelperProtocolTests: XCTestCase {
             "SET 99 2500",
             "AUTO foo",
             "BATCH 0:abc",
+            "CHARGE MAYBE",
+            "DISCHARGE YES",
             "UNKNOWN 123"
         ]
         for payload in badInputs {

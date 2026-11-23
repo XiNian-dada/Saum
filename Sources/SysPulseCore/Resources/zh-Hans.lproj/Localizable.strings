@@ -224,3 +224,129 @@
 "duration.hour" = "%d小时";
 "duration.minute" = "%d分";
 "duration.second" = "%d秒";
+
+"tab.battery" = "电池";
+"quit_guard.battery_title" = "电池强制放电模式正在运行，退出前是否恢复交流供电？";
+"quit_guard.both_title" = "风扇手动控速或电池放电模式生效中，退出前是否恢复默认？";
+"quit_guard.restore_safe" = "恢复默认并退出";
+
+"settings.title" = "客制化显示与偏好";
+"settings.done" = "完成";
+"settings.section.general" = "通用与通知";
+"settings.section.menubar" = "菜单栏显示项";
+"settings.section.tabs" = "显示的标签页";
+"settings.section.overview" = "概览卡片与功能";
+"settings.notifications" = "系统异常通知";
+"settings.notifications.subtitle" = "高 CPU 卡死、自启崩溃循环、磁盘告急或狂写时发原生通知（10分钟冷却）";
+"settings.disk_write_threshold" = "磁盘狂写告警阈值";
+
+"settings.menubar.dot_only" = "仅显示状态图标";
+"settings.menubar.cpu" = "CPU 占用 %";
+"settings.menubar.memory" = "内存占用 %";
+"settings.menubar.battery" = "电池电量 %";
+"settings.menubar.power" = "整机功耗 (W)";
+"settings.menubar.temp" = "芯片峰值温度 (°C)";
+"settings.menubar.fan" = "风扇转速 (RPM)";
+
+"settings.tabs.processes" = "进程";
+"settings.tabs.battery" = "电池与供电";
+"settings.tabs.fans" = "风扇与温控";
+"settings.tabs.startup" = "自启";
+"settings.tabs.ports" = "端口、日志与缓存";
+
+"settings.overview.cpu" = "CPU 卡片";
+"settings.overview.memory" = "内存卡片";
+"settings.overview.disk" = "磁盘与读写 I/O";
+"settings.overview.battery" = "电池与功耗卡片";
+"settings.overview.net_fans" = "网络与风扇卡片";
+"settings.overview.top_groups" = "高占用应用与进程树";
+"settings.overview.sparklines" = "60 秒迷你趋势折线";
+"settings.overview.caches" = "在端口页显示开发缓存快查";
+
+"overview.disk_io_fmt" = "读 %@ · 写 %@";
+"overview.battery" = "电池";
+"overview.battery_limit_fmt" = "限充 %d%%";
+"overview.battery_charging" = "充电中";
+"overview.battery_paused" = "已暂停";
+"overview.battery_discharging" = "放电中";
+"overview.battery_ac" = "电源供电";
+"overview.soc_temp_fmt" = "芯片 %.0f°C";
+"overview.power_fmt" = "%.1f W";
+
+"battery.not_present" = "当前 Mac 未检测到内置电池。";
+"battery.aldente_conflict" = "检测到 AlDente 正在运行：请保持本功能关闭或退出 AlDente，以免双方同时改写 SMC 冲突。";
+"battery.limit.title" = "充电限制";
+"battery.limit.enable" = "启用限充";
+"battery.limit.pill_fmt" = "限制：%d%%";
+"battery.limit.presets" = "快捷档位";
+"battery.limit.hysteresis_fmt" = "电量掉至 %d%% 以下自动回充（-%d%% 回差）";
+"battery.action.discharge" = "放电模式";
+"battery.action.stop_discharge" = "停止放电";
+"battery.action.topup" = "充满 100%";
+"battery.action.stop_topup" = "停止充满";
+"battery.status.paused" = "已暂停充电";
+"battery.status.normal" = "正常";
+"battery.status.charging" = "正在充电";
+"battery.status.discharging" = "放电中（已切断适配器供电）";
+"battery.status.topup" = "正在充满至 100%";
+"battery.status.on_ac" = "电源直供";
+"battery.power.title" = "实时功耗流向";
+"battery.power.adapter" = "适配器";
+"battery.power.system" = "系统负载";
+"battery.power.battery" = "电池";
+"battery.power.top_app" = "高耗能应用";
+"battery.health.title" = "电池健康与遥测";
+"battery.health.details_toggle" = "展开详细电学与适配器参数";
+"battery.health.design_cap" = "设计容量";
+"battery.health.raw_max" = "实际最大容量";
+"battery.health.macos_nominal" = "macOS 标称容量";
+"battery.health.cycles" = "循环次数";
+"battery.health.temp" = "电池温度";
+"battery.health.time_remaining" = "预计剩余时间";
+"battery.health.serial" = "电池序列号";
+"battery.elec.current" = "电池电流";
+"battery.elec.voltage" = "电池电压";
+"battery.elec.power" = "电池功率";
+"battery.elec.system_load" = "整机负载";
+"battery.elec.low_power" = "低电量模式";
+"battery.elec.low_power_on" = "已开启";
+"battery.elec.low_power_off" = "已关闭";
+"battery.adapter.watts" = "适配器额定功率";
+"battery.adapter.voltage" = "适配器电压";
+"battery.adapter.current" = "适配器电流";
+"battery.adapter.name" = "适配器名称";
+"battery.adapter.manufacturer" = "制造商";
+"battery.adapter.serial" = "适配器序列号";
+"battery.msg.paused" = "已通过 SMC 暂停充电。";
+"battery.msg.allowed" = "已恢复允许充电。";
+"battery.msg.discharge_on" = "已开启放电模式（降至目标上限或 15% 时自动停用）。";
+"battery.msg.discharge_off" = "已停止放电，恢复电源供电。";
+"battery.msg.topup_started" = "已开始单次充满至 100%。";
+"battery.msg.limit_requires_helper" = "开启自动限充需先安装免密 SMC 助手，避免后台弹窗要密码。";
+"battery.unsupported" = "当前机型未暴露受支持的 SMC 充放电控制键。";
+
+"fans.soc_temp_fmt" = "芯片峰值 %.0f°C";
+"fans.curve.title" = "极简温控自动曲线";
+"fans.curve.enable" = "启用温控曲线";
+"fans.curve.requires_helper" = "需先在上方安装免密 SMC 助手才可自动调速。";
+"fans.curve.start_temp_fmt" = "起转温度：%.0f°C";
+"fans.curve.high_temp_fmt" = "满档温度：%.0f°C";
+"fans.curve.high_pct_fmt" = "目标高档转速：%.0f%%";
+"fans.curve.hysteresis_note" = "温度回落至起转温度 - 5°C 以下自动恢复系统控制。";
+"fans.helper.upgrade" = "升级助手";
+
+"ports.inspect_process" = "查看所属进程树";
+"ports.terminate_process" = "终止进程";
+
+"caches.title" = "常见开发缓存体积快查";
+"caches.scan" = "扫描缓存";
+"caches.scanning" = "扫描中...";
+"caches.empty" = "未发现 ≥ 50 MB 的常见开发缓存。";
+"caches.hint" = "按需只读扫描常见目录（Edge、Playwright、Colima、Homebrew、Xcode、pnpm、Go 等）。";
+"caches.reveal" = "定位";
+
+"anomaly.disk_write.title" = "磁盘突发高写入";
+"anomaly.disk_write.detail_fmt" = "当前磁盘持续写入速度 %@";
+
+"report.thermal_power_fmt" = "- 芯片峰值温度：%.1f°C · 整机功耗：%.1f W";
+"report.battery_fmt" = "- 电池：%d%%（实际健康度 %.0f%%，循环 %d 次，%@）";

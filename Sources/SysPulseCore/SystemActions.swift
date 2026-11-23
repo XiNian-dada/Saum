@@ -133,6 +133,17 @@ public enum SystemActions {
             && fm.fileExists(atPath: SMCHelperProtocol.helperPlistPath)
     }
 
+    /// Probes the installed helper socket and returns `"PONG v2"` / `"PONG"` if reachable.
+    public static func checkHelperVersion() -> String? {
+        guard isSMCHelperInstalled() else { return nil }
+        switch SMCHelperClient.send(.ping, timeoutSeconds: 1.5) {
+        case .success(let payload):
+            return payload
+        case .failure:
+            return nil
+        }
+    }
+
     /// Installs the on-demand socket-activated root LaunchDaemon via a single administrator authorization prompt.
     public static func installSMCHelper(language: AppLanguage = .system) async -> Result<Void, ActionError> {
         guard let bundledHelper = resolveSMCHelperPath() else {
@@ -241,6 +252,36 @@ public enum SystemActions {
         return await runPrivilegedSMCShellCommands(commands, language: language)
     }
 
+    /// Enables or pauses battery charging. Automated loops pass `allowInteractiveFallback = false` to never interrupt with password prompts.
+    public static func applyBatteryChargeAllowed(
+        _ allowed: Bool,
+        allowInteractiveFallback: Bool = true,
+        language: AppLanguage = .system
+    ) async -> Result<String, ActionError> {
+        if isSMCHelperInstalled() {
+            return SMCHelperClient.send(.charge(allowed: allowed), timeoutSeconds: 4.0)
+        }
+        guard allowInteractiveFallback else {
+            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
+        }
+        return await runPrivilegedSMCShellCommands([["charge", allowed ? "allow" : "pause"]], language: language)
+    }
+
+    /// Enables or disables adapter discharge mode while plugged in.
+    public static func applyBatteryDischarge(
+        _ enabled: Bool,
+        allowInteractiveFallback: Bool = true,
+        language: AppLanguage = .system
+    ) async -> Result<String, ActionError> {
+        if isSMCHelperInstalled() {
+            return SMCHelperClient.send(.discharge(enabled: enabled), timeoutSeconds: 4.0)
+        }
+        guard allowInteractiveFallback else {
+            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
+        }
+        return await runPrivilegedSMCShellCommands([["discharge", enabled ? "on" : "off"]], language: language)
+    }
+
     private static func runPrivilegedSMCShellCommands(
         _ invocations: [[String]],
         language: AppLanguage
@@ -299,6 +340,7 @@ public enum SystemActions {
         listeningPorts: [ListeningPort],
         largeLogs: [LargeLogEntry],
         fans: [FanInfo],
+        battery: BatteryTelemetry? = nil,
         language: AppLanguage = .system
     ) -> String {
         var lines: [String] = []
@@ -328,10 +370,24 @@ public enum SystemActions {
                 SysPulseFormat.bytes(v.diskFreeBytes),
                 SysPulseFormat.bytes(v.diskTotalBytes)
             ))
+            if let temp = v.socPeakTempC, let power = v.systemPowerW {
+                lines.append(L10n.format("report.thermal_power_fmt", language: language, temp, power))
+            }
             lines.append(L10n.format(
                 "report.uptime",
                 language: language,
                 SysPulseFormat.duration(v.uptimeSeconds, language: language)
+            ))
+        }
+
+        if let bat = battery {
+            lines.append(L10n.format(
+                "report.battery_fmt",
+                language: language,
+                bat.chargePercent,
+                bat.rawHealthPercent,
+                bat.cycleCount,
+                bat.isChargingInhibitedSMC ? L10n.string("battery.status.paused", language: language) : L10n.string("battery.status.normal", language: language)
             ))
         }
 

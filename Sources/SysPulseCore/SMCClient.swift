@@ -75,6 +75,47 @@ public enum SMCError: Error, LocalizedError, Sendable, Equatable {
     }
 }
 
+public struct SMCThermalPowerSnapshot: Sendable, Equatable {
+    public let socPeakTempC: Double?
+    public let batteryTempC: Double?
+    public let systemPowerW: Double?
+    public let adapterPowerW: Double?
+    public let batteryPowerW: Double?
+
+    public init(
+        socPeakTempC: Double?,
+        batteryTempC: Double?,
+        systemPowerW: Double?,
+        adapterPowerW: Double?,
+        batteryPowerW: Double?
+    ) {
+        self.socPeakTempC = socPeakTempC
+        self.batteryTempC = batteryTempC
+        self.systemPowerW = systemPowerW
+        self.adapterPowerW = adapterPowerW
+        self.batteryPowerW = batteryPowerW
+    }
+}
+
+public struct SMCBatteryControlState: Sendable, Equatable {
+    public let chargingInhibited: Bool
+    public let dischargeActive: Bool
+    public let supportsChargeControl: Bool
+    public let supportsDischargeControl: Bool
+
+    public init(
+        chargingInhibited: Bool,
+        dischargeActive: Bool,
+        supportsChargeControl: Bool,
+        supportsDischargeControl: Bool
+    ) {
+        self.chargingInhibited = chargingInhibited
+        self.dischargeActive = dischargeActive
+        self.supportsChargeControl = supportsChargeControl
+        self.supportsDischargeControl = supportsDischargeControl
+    }
+}
+
 /// Root-free AppleSMC reader and privileged AppleSMC fan controller using the 80-byte Apple Silicon/Intel struct ABI.
 public struct SMCClient: Sendable {
     public static let structSize = MemoryLayout<SMCKeyData_t>.size
@@ -212,6 +253,118 @@ public struct SMCClient: Sendable {
         }
 
         return try readFans(on: conn)
+    }
+
+    /// Reads SoC peak temperature and system/adapter/battery power without root privileges.
+    public func readThermalAndPower() -> SMCThermalPowerSnapshot {
+        guard let conn = try? openConnection() else {
+            return SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil)
+        }
+        defer { IOServiceClose(conn) }
+
+        let cpuTempKeys = ["Tp01", "Tp05", "Tp09", "Tp0D", "Tp0T", "Tp0b", "Tc0a", "TC0P"]
+        var maxCPUTemp: Double?
+        for key in cpuTempKeys {
+            if let val = try? readNumericKey(key, on: conn).value {
+                let d = Double(val)
+                if d >= 10.0 && d <= 130.0 {
+                    maxCPUTemp = max(maxCPUTemp ?? d, d)
+                }
+            }
+        }
+
+        let batTemp: Double? = {
+            guard let raw = try? readNumericKey("TB0T", on: conn).value else { return nil }
+            let d = Double(raw)
+            return (d >= 5.0 && d <= 90.0) ? d : nil
+        }()
+
+        let sysW = (try? readNumericKey("PSTR", on: conn).value).map(Double.init).flatMap { ($0 >= 0 && $0 <= 300) ? $0 : nil }
+        let adpW = (try? readNumericKey("PDTR", on: conn).value).map(Double.init).flatMap { ($0 >= 0 && $0 <= 300) ? $0 : nil }
+        let batW = (try? readNumericKey("PPBR", on: conn).value).map(Double.init).flatMap { ($0 >= -150 && $0 <= 150) ? $0 : nil }
+
+        return SMCThermalPowerSnapshot(
+            socPeakTempC: maxCPUTemp,
+            batteryTempC: batTemp,
+            systemPowerW: sysW,
+            adapterPowerW: adpW,
+            batteryPowerW: batW
+        )
+    }
+
+    /// Reads hardware charge inhibit (`CHTE`/`CH0B`) and adapter discharge (`CHIE`/`CH0I`) flags without root.
+    public func readBatteryControlState() -> SMCBatteryControlState {
+        guard let conn = try? openConnection() else {
+            return SMCBatteryControlState(chargingInhibited: false, dischargeActive: false, supportsChargeControl: false, supportsDischargeControl: false)
+        }
+        defer { IOServiceClose(conn) }
+
+        let (supportsCharge, chargingInhibited): (Bool, Bool) = {
+            if keyExists("CHTE", on: conn), let raw = try? readKey("CHTE", on: conn) {
+                return (true, raw.bytes.contains(where: { $0 != 0 }))
+            }
+            if keyExists("CH0B", on: conn), let raw = try? readKey("CH0B", on: conn) {
+                return (true, (raw.bytes.first ?? 0) != 0)
+            }
+            return (false, false)
+        }()
+
+        let (supportsDischarge, dischargeActive): (Bool, Bool) = {
+            if keyExists("CHIE", on: conn), let raw = try? readKey("CHIE", on: conn) {
+                return (true, (raw.bytes.first ?? 0) != 0)
+            }
+            if keyExists("CH0I", on: conn), let raw = try? readKey("CH0I", on: conn) {
+                return (true, (raw.bytes.first ?? 0) != 0)
+            }
+            return (false, false)
+        }()
+
+        return SMCBatteryControlState(
+            chargingInhibited: chargingInhibited,
+            dischargeActive: dischargeActive,
+            supportsChargeControl: supportsCharge,
+            supportsDischargeControl: supportsDischarge
+        )
+    }
+
+    /// Enables or pauses battery charging (`CHTE` on modern Apple Silicon, fallback `CH0B`/`CH0C`). Requires root.
+    public func setChargingAllowed(_ allowed: Bool) throws {
+        guard geteuid() == 0 else { throw SMCError.notPrivileged }
+        let conn = try openConnection()
+        defer { IOServiceClose(conn) }
+        try writeChargingAllowed(allowed, on: conn)
+    }
+
+    /// Enables or disables forced battery discharge while plugged in (`CHIE` or `CH0I`). Requires root.
+    public func setDischargeMode(_ enabled: Bool) throws {
+        guard geteuid() == 0 else { throw SMCError.notPrivileged }
+        let conn = try openConnection()
+        defer { IOServiceClose(conn) }
+
+        if enabled {
+            try? writeChargingAllowed(false, on: conn)
+        }
+
+        if keyExists("CHIE", on: conn) {
+            try writeKey("CHIE", bytes: enabled ? [0x08] : [0x00], on: conn)
+        } else if keyExists("CH0I", on: conn) {
+            try writeKey("CH0I", bytes: enabled ? [0x01] : [0x00], on: conn)
+        } else {
+            throw SMCError.unsupportedType("CHIE/CH0I")
+        }
+    }
+
+    private func writeChargingAllowed(_ allowed: Bool, on conn: io_connect_t) throws {
+        if keyExists("CHTE", on: conn) {
+            try writeKey("CHTE", bytes: allowed ? [0x00, 0x00, 0x00, 0x00] : [0x01, 0x00, 0x00, 0x00], on: conn)
+        } else if keyExists("CH0B", on: conn) {
+            try writeKey("CH0B", bytes: allowed ? [0x00] : [0x02], on: conn)
+            if keyExists("CH0C", on: conn) {
+                try? writeKey("CH0C", bytes: allowed ? [0x00] : [0x02], on: conn)
+            }
+        } else {
+            throw SMCError.unsupportedType("CHTE/CH0B")
+        }
     }
 
     private func resolveIndices(fanIndex: Int?, fanCount: Int) throws -> [Int] {

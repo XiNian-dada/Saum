@@ -78,10 +78,14 @@ public struct SystemVitals: Sendable, Equatable {
     public let diskFreeBytes: UInt64
     public let diskImportantFreeBytes: UInt64
     public let diskMountPath: String
+    public let diskReadBytesPerSec: Double
+    public let diskWriteBytesPerSec: Double
 
     public let netRxBytesPerSec: Double
     public let netTxBytesPerSec: Double
     public let uptimeSeconds: TimeInterval
+    public let socPeakTempC: Double?
+    public let systemPowerW: Double?
 
     public init(
         timestamp: Date,
@@ -105,9 +109,13 @@ public struct SystemVitals: Sendable, Equatable {
         diskFreeBytes: UInt64,
         diskImportantFreeBytes: UInt64,
         diskMountPath: String,
+        diskReadBytesPerSec: Double = 0,
+        diskWriteBytesPerSec: Double = 0,
         netRxBytesPerSec: Double,
         netTxBytesPerSec: Double,
-        uptimeSeconds: TimeInterval
+        uptimeSeconds: TimeInterval,
+        socPeakTempC: Double? = nil,
+        systemPowerW: Double? = nil
     ) {
         self.timestamp = timestamp
         self.cpuTotalPercent = cpuTotalPercent
@@ -130,9 +138,13 @@ public struct SystemVitals: Sendable, Equatable {
         self.diskFreeBytes = diskFreeBytes
         self.diskImportantFreeBytes = diskImportantFreeBytes
         self.diskMountPath = diskMountPath
+        self.diskReadBytesPerSec = diskReadBytesPerSec
+        self.diskWriteBytesPerSec = diskWriteBytesPerSec
         self.netRxBytesPerSec = netRxBytesPerSec
         self.netTxBytesPerSec = netTxBytesPerSec
         self.uptimeSeconds = uptimeSeconds
+        self.socPeakTempC = socPeakTempC
+        self.systemPowerW = systemPowerW
     }
 
     public var memoryUsedPercent: Double {
@@ -442,6 +454,129 @@ public struct FanInfo: Sendable, Identifiable, Equatable {
     }
 }
 
+/// Battery & adapter telemetry merged from `AppleSmartBattery` and `AppleSMC`.
+public struct BatteryTelemetry: Sendable, Equatable {
+    public let isPresent: Bool
+    public let chargePercent: Int
+    public let isExternalConnected: Bool
+    public let isCharging: Bool
+    public let isFullyCharged: Bool
+    public let timeRemainingMinutes: Int?
+
+    public let designCapacityMah: Int
+    public let rawMaxCapacityMah: Int
+    public let nominalMaxCapacityMah: Int
+    public let rawCurrentCapacityMah: Int
+    public let cycleCount: Int
+
+    public let batteryTempC: Double?
+    public let batteryAmperageMa: Int
+    public let batteryVoltageMv: Int
+    public let batteryPowerW: Double?
+    public let systemPowerW: Double?
+    public let adapterPowerW: Double?
+
+    public let adapterWatts: Int?
+    public let adapterVoltageMv: Int?
+    public let adapterAmperageMa: Int?
+    public let adapterName: String?
+    public let adapterManufacturer: String?
+    public let adapterSerial: String?
+    public let batterySerial: String?
+
+    public let isLowPowerModeEnabled: Bool
+    public let isChargingInhibitedSMC: Bool
+    public let isAdapterInhibitedSMC: Bool
+    public let supportsChargeControl: Bool
+    public let supportsDischargeControl: Bool
+
+    public init(
+        isPresent: Bool,
+        chargePercent: Int,
+        isExternalConnected: Bool,
+        isCharging: Bool,
+        isFullyCharged: Bool,
+        timeRemainingMinutes: Int?,
+        designCapacityMah: Int,
+        rawMaxCapacityMah: Int,
+        nominalMaxCapacityMah: Int,
+        rawCurrentCapacityMah: Int,
+        cycleCount: Int,
+        batteryTempC: Double?,
+        batteryAmperageMa: Int,
+        batteryVoltageMv: Int,
+        batteryPowerW: Double?,
+        systemPowerW: Double?,
+        adapterPowerW: Double?,
+        adapterWatts: Int?,
+        adapterVoltageMv: Int?,
+        adapterAmperageMa: Int?,
+        adapterName: String?,
+        adapterManufacturer: String?,
+        adapterSerial: String?,
+        batterySerial: String?,
+        isLowPowerModeEnabled: Bool,
+        isChargingInhibitedSMC: Bool,
+        isAdapterInhibitedSMC: Bool,
+        supportsChargeControl: Bool,
+        supportsDischargeControl: Bool
+    ) {
+        self.isPresent = isPresent
+        self.chargePercent = chargePercent
+        self.isExternalConnected = isExternalConnected
+        self.isCharging = isCharging
+        self.isFullyCharged = isFullyCharged
+        self.timeRemainingMinutes = timeRemainingMinutes
+        self.designCapacityMah = designCapacityMah
+        self.rawMaxCapacityMah = rawMaxCapacityMah
+        self.nominalMaxCapacityMah = nominalMaxCapacityMah
+        self.rawCurrentCapacityMah = rawCurrentCapacityMah
+        self.cycleCount = cycleCount
+        self.batteryTempC = batteryTempC
+        self.batteryAmperageMa = batteryAmperageMa
+        self.batteryVoltageMv = batteryVoltageMv
+        self.batteryPowerW = batteryPowerW
+        self.systemPowerW = systemPowerW
+        self.adapterPowerW = adapterPowerW
+        self.adapterWatts = adapterWatts
+        self.adapterVoltageMv = adapterVoltageMv
+        self.adapterAmperageMa = adapterAmperageMa
+        self.adapterName = adapterName
+        self.adapterManufacturer = adapterManufacturer
+        self.adapterSerial = adapterSerial
+        self.batterySerial = batterySerial
+        self.isLowPowerModeEnabled = isLowPowerModeEnabled
+        self.isChargingInhibitedSMC = isChargingInhibitedSMC
+        self.isAdapterInhibitedSMC = isAdapterInhibitedSMC
+        self.supportsChargeControl = supportsChargeControl
+        self.supportsDischargeControl = supportsDischargeControl
+    }
+
+    public var rawHealthPercent: Double {
+        guard designCapacityMah > 0 else { return 0 }
+        return min(100, Double(rawMaxCapacityMah) / Double(designCapacityMah) * 100.0)
+    }
+
+    public var nominalHealthPercent: Double {
+        guard designCapacityMah > 0 else { return 0 }
+        return min(100, Double(nominalMaxCapacityMah) / Double(designCapacityMah) * 100.0)
+    }
+}
+
+/// Developer cache directory entry discovered during on-demand scans.
+public struct CacheEntry: Sendable, Identifiable, Equatable {
+    public var id: String { path }
+    public let name: String
+    public let path: String
+    public let sizeBytes: UInt64
+
+    public init(name: String, path: String, sizeBytes: UInt64) {
+        self.name = name
+        self.path = path
+        self.sizeBytes = sizeBytes
+    }
+}
+
 /// Category used to route an anomaly click to the relevant UI tab.
 public enum AnomalyCategory: String, Sendable, Equatable {
     case cpu
@@ -451,6 +586,7 @@ public enum AnomalyCategory: String, Sendable, Equatable {
     case network
     case logs
     case fans
+    case battery
 }
 
 /// Actionable diagnostic alert produced by `AnomalyEngine`.

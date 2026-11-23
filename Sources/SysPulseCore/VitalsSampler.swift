@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
+import IOKit
 
-/// Stateful native sampler for CPU, Mach memory pressure, APFS disk space, and network throughput.
+/// Stateful native sampler for CPU, Mach memory pressure, APFS disk space/I-O, network throughput, and thermal/power.
 public actor VitalsSampler {
     private struct CPUTicks {
         let user: UInt64
@@ -16,17 +17,25 @@ public actor VitalsSampler {
         let timestamp: Date
     }
 
+    private struct DiskIOTotals {
+        let readBytes: UInt64
+        let writeBytes: UInt64
+        let timestamp: Date
+    }
+
     private var previousCPU: CPUTicks?
     private var previousNet: NetTotals?
+    private var previousDiskIO: DiskIOTotals?
     private let cachedTotalMemoryBytes: UInt64
     private let cachedLogicalCores: Int
+    private let smcClient = SMCClient()
 
     public init() {
         self.cachedTotalMemoryBytes = Self.readTotalMemoryBytes()
         self.cachedLogicalCores = max(1, ProcessInfo.processInfo.activeProcessorCount)
     }
 
-    /// Samples current system vitals using zero-fork Darwin/Mach APIs.
+    /// Samples current system vitals using zero-fork Darwin/Mach/IOKit APIs.
     public func sample() -> SystemVitals {
         let now = Date()
 
@@ -36,8 +45,10 @@ public actor VitalsSampler {
         let swap = Self.readSwapUsage()
         let pressure = Self.readMemoryPressure()
         let disk = Self.readDiskUsage()
+        let diskIO = sampleDiskIO(now: now)
         let net = sampleNetwork(now: now)
         let uptime = Self.readUptime(now: now)
+        let thermalPower = smcClient.readThermalAndPower()
 
         return SystemVitals(
             timestamp: now,
@@ -61,9 +72,13 @@ public actor VitalsSampler {
             diskFreeBytes: disk.free,
             diskImportantFreeBytes: disk.importantFree,
             diskMountPath: disk.mountPath,
+            diskReadBytesPerSec: diskIO.readPerSec,
+            diskWriteBytesPerSec: diskIO.writePerSec,
             netRxBytesPerSec: net.rxPerSec,
             netTxBytesPerSec: net.txPerSec,
-            uptimeSeconds: uptime
+            uptimeSeconds: uptime,
+            socPeakTempC: thermalPower.socPeakTempC,
+            systemPowerW: thermalPower.systemPowerW
         )
     }
 
@@ -107,6 +122,46 @@ public actor VitalsSampler {
         let dRx = totals.rx >= prev.rxBytes ? totals.rx - prev.rxBytes : 0
         let dTx = totals.tx >= prev.txBytes ? totals.tx - prev.txBytes : 0
         return (Double(dRx) / dt, Double(dTx) / dt)
+    }
+
+    private func sampleDiskIO(now: Date) -> (readPerSec: Double, writePerSec: Double) {
+        let totals = Self.readDiskIOByteTotals()
+        defer {
+            previousDiskIO = DiskIOTotals(readBytes: totals.read, writeBytes: totals.write, timestamp: now)
+        }
+
+        guard let prev = previousDiskIO else {
+            return (0, 0)
+        }
+
+        let dt = now.timeIntervalSince(prev.timestamp)
+        guard dt > 0.05 else { return (0, 0) }
+
+        let dRead = totals.read >= prev.readBytes ? totals.read - prev.readBytes : 0
+        let dWrite = totals.write >= prev.writeBytes ? totals.write - prev.writeBytes : 0
+        return (Double(dRead) / dt, Double(dWrite) / dt)
+    }
+
+    private static func readDiskIOByteTotals() -> (read: UInt64, write: UInt64) {
+        var iter: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iter) == kIOReturnSuccess else {
+            return (0, 0)
+        }
+        defer { IOObjectRelease(iter) }
+
+        var totalRead: UInt64 = 0
+        var totalWrite: UInt64 = 0
+
+        var entry = IOIteratorNext(iter)
+        while entry != 0 {
+            if let stats = IORegistryEntryCreateCFProperty(entry, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any] {
+                totalRead &+= (stats["Bytes (Read)"] as? UInt64) ?? 0
+                totalWrite &+= (stats["Bytes (Write)"] as? UInt64) ?? 0
+            }
+            IOObjectRelease(entry)
+            entry = IOIteratorNext(iter)
+        }
+        return (totalRead, totalWrite)
     }
 
     private static func readCPUTicks() -> CPUTicks? {

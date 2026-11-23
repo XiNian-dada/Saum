@@ -82,6 +82,59 @@ public enum NetworkLogAuditor {
         return results.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
+    /// On-demand scan of common macOS developer cache directories (`>= minSizeBytes`).
+    public static func scanDevCaches(minSizeBytes: UInt64 = 50 * 1024 * 1024) -> [CacheEntry] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let candidates: [(name: String, url: URL)] = [
+            ("Microsoft Edge Cache", home.appendingPathComponent("Library/Caches/Microsoft Edge")),
+            ("Google Cache", home.appendingPathComponent("Library/Caches/Google")),
+            ("Playwright Browsers", home.appendingPathComponent("Library/Caches/ms-playwright")),
+            ("Colima", home.appendingPathComponent("Library/Caches/colima")),
+            ("Homebrew", home.appendingPathComponent("Library/Caches/Homebrew")),
+            ("pnpm", home.appendingPathComponent("Library/Caches/pnpm")),
+            ("Go Build", home.appendingPathComponent("Library/Caches/go-build")),
+            ("pip", home.appendingPathComponent("Library/Caches/pip")),
+            ("Adobe Cache", home.appendingPathComponent("Library/Caches/Adobe")),
+            ("Xcode DerivedData", home.appendingPathComponent("Library/Developer/Xcode/DerivedData")),
+            ("User ~/.cache", home.appendingPathComponent(".cache"))
+        ]
+
+        var entries: [CacheEntry] = []
+        let fm = FileManager.default
+        for item in candidates {
+            guard fm.fileExists(atPath: item.url.path) else { continue }
+            let size = directorySize(at: item.url)
+            if size >= minSizeBytes {
+                entries.append(CacheEntry(name: item.name, path: item.url.path, sizeBytes: size))
+            }
+        }
+        return entries.sorted { $0.sizeBytes > $1.sizeBytes }
+    }
+
+    private static func directorySize(at url: URL) -> UInt64 {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        guard let enumerator = fm.enumerator(
+            at: url,
+            includingPropertiesForKeys: keys,
+            options: [.skipsPackageDescendants]
+        ) else {
+            return 0
+        }
+
+        var total: UInt64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let vals = try? fileURL.resourceValues(forKeys: Set(keys)),
+                  vals.isSymbolicLink != true,
+                  vals.isRegularFile == true else {
+                continue
+            }
+            let bytes = vals.totalFileAllocatedSize ?? vals.fileSize ?? 0
+            total &+= UInt64(max(0, bytes))
+        }
+        return total
+    }
+
     /// Pure parser for `/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN` output.
     public static func parseLsofListening(_ output: String) -> [ListeningPort] {
         var ports: [ListeningPort] = []

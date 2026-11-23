@@ -13,6 +13,8 @@ public enum SMCHelperProtocol {
         case auto(fanIndex: Int?)
         case set(fanIndex: Int?, rpm: Int)
         case batch([(fanIndex: Int, rpm: Int)])
+        case charge(allowed: Bool)
+        case discharge(enabled: Bool)
 
         public static func == (lhs: Command, rhs: Command) -> Bool {
             switch (lhs, rhs) {
@@ -25,6 +27,10 @@ public enum SMCHelperProtocol {
             case (.batch(let lItems), .batch(let rItems)):
                 guard lItems.count == rItems.count else { return false }
                 return zip(lItems, rItems).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
+            case (.charge(let lAllowed), .charge(let rAllowed)):
+                return lAllowed == rAllowed
+            case (.discharge(let lEnabled), .discharge(let rEnabled)):
+                return lEnabled == rEnabled
             default:
                 return false
             }
@@ -43,6 +49,10 @@ public enum SMCHelperProtocol {
         case .batch(let targets):
             let pairs = targets.map { "\($0.fanIndex):\(max(1, $0.rpm))" }
             return "BATCH " + pairs.joined(separator: " ")
+        case .charge(let allowed):
+            return allowed ? "CHARGE ALLOW" : "CHARGE PAUSE"
+        case .discharge(let enabled):
+            return enabled ? "DISCHARGE ON" : "DISCHARGE OFF"
         }
     }
 
@@ -86,6 +96,18 @@ public enum SMCHelperProtocol {
                 targets.append((fanIndex: idx, rpm: rpm))
             }
             return .batch(targets)
+
+        case "CHARGE":
+            guard parts.count == 2 else { return nil }
+            if parts[1] == "ALLOW" { return .charge(allowed: true) }
+            if parts[1] == "PAUSE" { return .charge(allowed: false) }
+            return nil
+
+        case "DISCHARGE":
+            guard parts.count == 2 else { return nil }
+            if parts[1] == "ON" { return .discharge(enabled: true) }
+            if parts[1] == "OFF" { return .discharge(enabled: false) }
+            return nil
 
         default:
             return nil

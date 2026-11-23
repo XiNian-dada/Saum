@@ -9,6 +9,7 @@ public enum AnomalyEngine {
         listeningPorts: [ListeningPort],
         largeLogs: [LargeLogEntry],
         runawayThresholdSeconds: TimeInterval = 180,
+        highDiskWriteAlertMBPerSec: Double = 120,
         language: AppLanguage = .system
     ) -> (level: HealthLevel, anomalies: [Anomaly]) {
         var anomalies: [Anomaly] = []
@@ -135,6 +136,20 @@ public enum AnomalyEngine {
                         )
                     )
                 }
+            }
+
+            // 4b. High disk write burst
+            let writeThreshold = highDiskWriteAlertMBPerSec * 1024 * 1024
+            if writeThreshold > 0 && vitals.diskWriteBytesPerSec >= writeThreshold {
+                anomalies.append(
+                    Anomaly(
+                        id: "disk-write-burst",
+                        severity: .warning,
+                        title: L10n.string("anomaly.disk_write.title", language: language),
+                        detail: L10n.format("anomaly.disk_write.detail_fmt", language: language, SysPulseFormat.rate(vitals.diskWriteBytesPerSec)),
+                        category: .disk
+                    )
+                )
             }
         }
 

@@ -15,6 +15,8 @@ private func printUsage() {
       syspulse-smc status [--json]
       syspulse-smc auto [fanIndex|all]
       syspulse-smc set <fanIndex|all> <rpm>
+      syspulse-smc charge <allow|pause>
+      syspulse-smc discharge <on|off>
       syspulse-smc daemon --allowed-uid <uid>
     """
     print(usage)
@@ -154,7 +156,7 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
         do {
             switch cmd {
             case .ping:
-                writeReply(clientFD, "OK PONG")
+                writeReply(clientFD, "OK PONG v2")
             case .auto(let fanIndex):
                 try client.setFanAuto(fanIndex: fanIndex)
                 writeReply(clientFD, "OK")
@@ -165,6 +167,12 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
                 for entry in targets {
                     _ = try client.setFanTargetRPM(fanIndex: entry.fanIndex, rpm: Double(entry.rpm))
                 }
+                writeReply(clientFD, "OK")
+            case .charge(let allowed):
+                try client.setChargingAllowed(allowed)
+                writeReply(clientFD, "OK")
+            case .discharge(let enabled):
+                try client.setDischargeMode(enabled)
                 writeReply(clientFD, "OK")
             }
         } catch {
@@ -227,6 +235,34 @@ do {
         let updated = try client.setFanTargetRPM(fanIndex: target, rpm: rpm)
         print("Applied manual fan target.")
         print(formatFans(updated, json: false))
+        exit(0)
+
+    case "charge":
+        guard geteuid() == 0 else {
+            printError("Error: 'syspulse-smc charge' requires root privileges (use sudo or administrator prompt).")
+            exit(1)
+        }
+        guard args.count == 2, args[1] == "allow" || args[1] == "pause" else {
+            printUsage()
+            exit(1)
+        }
+        let allowed = (args[1] == "allow")
+        try client.setChargingAllowed(allowed)
+        print(allowed ? "Charging allowed." : "Charging paused.")
+        exit(0)
+
+    case "discharge":
+        guard geteuid() == 0 else {
+            printError("Error: 'syspulse-smc discharge' requires root privileges (use sudo or administrator prompt).")
+            exit(1)
+        }
+        guard args.count == 2, args[1] == "on" || args[1] == "off" else {
+            printUsage()
+            exit(1)
+        }
+        let enabled = (args[1] == "on")
+        try client.setDischargeMode(enabled)
+        print(enabled ? "Discharge mode enabled." : "Discharge mode disabled.")
         exit(0)
 
     case "daemon":

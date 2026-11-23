@@ -26,6 +26,20 @@ final class LiveSamplerSmokeTests: XCTestCase {
         }
     }
 
+    func testBatteryAndThermalTelemetryLive() throws {
+        let client = SMCClient()
+        let thermal = client.readThermalAndPower()
+        let socTemp = try XCTUnwrap(thermal.socPeakTempC)
+        XCTAssertGreaterThan(socTemp, 10)
+        XCTAssertLessThan(socTemp, 120)
+
+        let bat = try XCTUnwrap(BatteryMonitor.readTelemetry(smcClient: client))
+        XCTAssertTrue(bat.isPresent)
+        XCTAssertGreaterThan(bat.designCapacityMah, 0)
+        XCTAssertGreaterThan(bat.cycleCount, 0)
+        XCTAssertTrue(bat.supportsChargeControl)
+    }
+
     func testScanLargeLogsFiltersByThreshold() throws {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent("syspulse-log-test-\(UUID().uuidString)")
