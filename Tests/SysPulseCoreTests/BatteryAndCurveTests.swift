@@ -208,4 +208,45 @@ final class BatteryAndCurveTests: XCTestCase {
         let decoded = try JSONDecoder().decode(UserPreferences.self, from: encoded)
         XCTAssertEqual(decoded, prefs)
     }
+
+    func testResolveBatteryPowerUsesCurrentVoltageWhenSMCPPBREqualsZero() throws {
+        // Charging on Apple Silicon where PPBR returns 0 W
+        let chargingW = try XCTUnwrap(
+            BatteryMonitor.resolveBatteryPowerW(
+                amperageMa: 2550,
+                voltageMv: 12417,
+                isCharging: true,
+                adapterPowerW: 83.0,
+                systemPowerW: 51.0,
+                smcBatteryPowerW: 0.0
+            )
+        )
+        XCTAssertEqual(chargingW, 31.66335, accuracy: 0.05)
+
+        // Zero reported current while IsCharging = true falls back to Adapter - System
+        let inferredW = try XCTUnwrap(
+            BatteryMonitor.resolveBatteryPowerW(
+                amperageMa: 0,
+                voltageMv: 12400,
+                isCharging: true,
+                adapterPowerW: 83.0,
+                systemPowerW: 51.0,
+                smcBatteryPowerW: 0.0
+            )
+        )
+        XCTAssertEqual(inferredW, 32.0, accuracy: 0.01)
+
+        // Discharging produces negative watts
+        let dischargingW = try XCTUnwrap(
+            BatteryMonitor.resolveBatteryPowerW(
+                amperageMa: -2000,
+                voltageMv: 12000,
+                isCharging: false,
+                adapterPowerW: 0.0,
+                systemPowerW: 24.0,
+                smcBatteryPowerW: 0.0
+            )
+        )
+        XCTAssertEqual(dischargingW, -24.0, accuracy: 0.01)
+    }
 }

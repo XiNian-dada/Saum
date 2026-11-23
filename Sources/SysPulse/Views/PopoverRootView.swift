@@ -10,6 +10,7 @@ struct PopoverRootView: View {
     @State private var copiedRecently = false
     @State private var refreshSpinCount = 0
     @State private var tabTransitionForward = true
+    @State private var hoveredTab: AppState.Tab?
 
     var body: some View {
         ZStack {
@@ -257,34 +258,33 @@ struct PopoverRootView: View {
     private var liquidGlassTabBar: some View {
         let tabs = state.visibleTabs
 
-        return LiquidGlassGroup(spacing: 4) {
-            HStack(spacing: 2) {
-                ForEach(tabs) { tab in
-                    tabBarButton(for: tab, in: tabs)
-                }
+        return HStack(spacing: 2) {
+            ForEach(tabs) { tab in
+                tabBarButton(for: tab, in: tabs)
             }
-            .padding(3)
-            .background(
-                Capsule()
-                    .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.34 : 0.50))
-            )
-            .overlay(
-                Capsule()
-                    .stroke(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.65), lineWidth: 0.75)
-            )
         }
+        .padding(3.5)
+        .background(
+            Capsule()
+                .fill(Color.black.opacity(colorScheme == .dark ? 0.30 : 0.08))
+        )
+        .overlay(
+            Capsule()
+                .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55), lineWidth: 0.75)
+        )
+        .animation(.spring(response: 0.32, dampingFraction: 0.76), value: state.selectedTab)
     }
 
-    @ViewBuilder
     private func tabBarButton(for tab: AppState.Tab, in tabs: [AppState.Tab]) -> some View {
         let isSelected = state.selectedTab == tab
+        let isHovered = hoveredTab == tab
         let indicatorColor = tabIndicatorColor(for: tab)
 
-        let baseButton = Button {
+        return Button {
             let oldIdx = tabs.firstIndex(of: state.selectedTab) ?? 0
             let newIdx = tabs.firstIndex(of: tab) ?? 0
             tabTransitionForward = newIdx >= oldIdx
-            withAnimation(SysPulseMotion.snappy) {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.76)) {
                 state.selectedTab = tab
             }
         } label: {
@@ -305,26 +305,54 @@ struct PopoverRootView: View {
             .padding(.vertical, 7.5)
             .padding(.horizontal, 4)
             .contentShape(Capsule())
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: colorScheme == .dark
+                                    ? [Color.white.opacity(0.24), Color.white.opacity(0.11), Color.white.opacity(0.16)]
+                                    : [Color.white.opacity(0.96), Color.white.opacity(0.78)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(colorScheme == .dark ? 0.58 : 0.95),
+                                            Color.white.opacity(colorScheme == .dark ? 0.14 : 0.30),
+                                            Color.white.opacity(colorScheme == .dark ? 0.30 : 0.60)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 1.0
+                                )
+                        )
+                        .shadow(
+                            color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.14),
+                            radius: 4,
+                            y: 1.5
+                        )
+                        .matchedGeometryEffect(id: "activeTabSlider", in: tabNamespace)
+                } else if isHovered {
+                    Capsule()
+                        .fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.30))
+                }
+            }
         }
         .buttonStyle(.plain)
-
-        if #available(macOS 26.0, *) {
-            baseButton
-                .glassEffect(isSelected ? .regular.interactive() : .identity, in: Capsule())
-                .glassEffectID(isSelected ? "activeTab" : tab.rawValue, in: tabNamespace)
-        } else {
-            baseButton
-                .background {
-                    if isSelected {
-                        Capsule()
-                            .fill(.thinMaterial)
-                            .overlay(
-                                Capsule()
-                                    .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
-                            )
-                            .matchedGeometryEffect(id: "activeTab", in: tabNamespace)
-                    }
+        .onHover { hovering in
+            withAnimation(SysPulseMotion.gentle) {
+                if hovering {
+                    hoveredTab = tab
+                } else if hoveredTab == tab {
+                    hoveredTab = nil
                 }
+            }
         }
     }
 

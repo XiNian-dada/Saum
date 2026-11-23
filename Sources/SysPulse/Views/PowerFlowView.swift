@@ -14,33 +14,52 @@ struct PowerFlowView: View {
         !telemetry.isExternalConnected || telemetry.isAdapterInhibitedSMC || isDischargeActive
     }
 
+    private var batteryChargeWatts: Double {
+        if let batW = telemetry.batteryPowerW, batW > 0.1 {
+            return batW
+        }
+        if telemetry.batteryAmperageMa > 0 && telemetry.batteryVoltageMv > 0 {
+            return (Double(telemetry.batteryAmperageMa) * Double(telemetry.batteryVoltageMv)) / 1_000_000.0
+        }
+        if telemetry.isCharging, let adpW = telemetry.adapterPowerW, let sysW = telemetry.systemPowerW {
+            return max(0, adpW - sysW)
+        }
+        return 0
+    }
+
     private var isDualChargingMode: Bool {
         telemetry.isExternalConnected
             && !isDischargingMode
-            && telemetry.isCharging
-            && abs(telemetry.batteryPowerW ?? 0) >= 0.5
+            && (telemetry.isCharging || batteryChargeWatts >= 0.5)
     }
 
     var body: some View {
-        if isDualChargingMode {
-            dualChargingDiagram
-        } else if isDischargingMode {
-            singleFlowDiagram(
-                sourceIcon: "battery.75",
-                sourceColor: .orange,
-                sourceText: "\(telemetry.chargePercent)%",
-                waveColor: .orange,
-                flowWatts: telemetry.systemPowerW ?? abs(telemetry.batteryPowerW ?? 0)
-            )
-        } else {
-            singleFlowDiagram(
-                sourceIcon: "powerplug.fill",
-                sourceColor: .primary,
-                sourceText: adapterLabel,
-                waveColor: Color(red: 0.45, green: 0.72, blue: 0.96),
-                flowWatts: telemetry.systemPowerW ?? telemetry.adapterPowerW
-            )
+        Group {
+            if isDualChargingMode {
+                dualChargingDiagram
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            } else if isDischargingMode {
+                singleFlowDiagram(
+                    sourceIcon: "battery.75",
+                    sourceColor: .orange,
+                    sourceText: "\(telemetry.chargePercent)%",
+                    waveColor: .orange,
+                    flowWatts: telemetry.systemPowerW ?? abs(telemetry.batteryPowerW ?? 0)
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            } else {
+                singleFlowDiagram(
+                    sourceIcon: "powerplug.fill",
+                    sourceColor: .primary,
+                    sourceText: adapterLabel,
+                    waveColor: Color(red: 0.45, green: 0.72, blue: 0.96),
+                    flowWatts: telemetry.systemPowerW ?? telemetry.adapterPowerW
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
         }
+        .animation(SysPulseMotion.smooth, value: isDualChargingMode)
+        .animation(SysPulseMotion.smooth, value: isDischargingMode)
     }
 
     private var adapterLabel: String {
@@ -54,8 +73,10 @@ struct PowerFlowView: View {
     }
 
     private var dualChargingDiagram: some View {
-        let batteryWatts = abs(telemetry.batteryPowerW ?? 0)
-        let systemWatts = telemetry.systemPowerW ?? max(0, (telemetry.adapterPowerW ?? 0) - batteryWatts)
+        let chargeWatts = batteryChargeWatts
+        let systemWatts = telemetry.systemPowerW ?? max(0, (telemetry.adapterPowerW ?? 0) - chargeWatts)
+        let totalAdapterWatts = max(telemetry.adapterPowerW ?? 0, systemWatts + chargeWatts)
+        let dualAdapterCaption = totalAdapterWatts > 0.5 ? String(format: "%.0fW", totalAdapterWatts) : adapterLabel
         let chargeWaveColor = Color(red: 0.62, green: 0.85, blue: 0.36)
         let systemWaveColor = Color(red: 0.52, green: 0.76, blue: 0.96)
 
@@ -63,7 +84,7 @@ struct PowerFlowView: View {
             sourceNode(
                 icon: "powerplug.fill",
                 iconColor: .primary,
-                caption: adapterLabel,
+                caption: dualAdapterCaption,
                 width: 64,
                 height: 124
             )
@@ -72,16 +93,16 @@ struct PowerFlowView: View {
                 EnergyFlowRibbon(
                     branch: .upper,
                     waveColor: chargeWaveColor,
-                    labelText: String(format: "%.1f W", batteryWatts),
+                    labelText: String(format: "%.1f W", chargeWatts),
                     animate: isPopoverOpen && !reduceMotion,
-                    duration: 2.1
+                    duration: 2.0
                 )
                 EnergyFlowRibbon(
                     branch: .lower,
                     waveColor: systemWaveColor,
                     labelText: String(format: "%.1f W", systemWatts),
                     animate: isPopoverOpen && !reduceMotion,
-                    duration: 2.3
+                    duration: 2.2
                 )
             }
             .frame(height: 124)
@@ -117,7 +138,7 @@ struct PowerFlowView: View {
                 waveColor: waveColor,
                 labelText: labelText,
                 animate: isPopoverOpen && !reduceMotion,
-                duration: 2.2
+                duration: 2.1
             )
             .frame(height: 70)
 
@@ -196,10 +217,10 @@ private struct SankeyChannelShape: Shape {
             return Path(roundedRect: rect, cornerRadius: 14, style: .continuous)
 
         case .upper:
-            let topLeftY = h * 0.14
-            let botLeftY = h * 0.46
+            let topLeftY = h * 0.08
+            let botLeftY = h * 0.485
             let topRightY: CGFloat = 0
-            let botRightY = h * 0.44
+            let botRightY = h * 0.455
             return curvedBandPath(
                 width: w,
                 topLeftY: topLeftY,
@@ -209,9 +230,9 @@ private struct SankeyChannelShape: Shape {
             )
 
         case .lower:
-            let topLeftY = h * 0.54
-            let botLeftY = h * 0.86
-            let topRightY = h * 0.56
+            let topLeftY = h * 0.515
+            let botLeftY = h * 0.92
+            let topRightY = h * 0.545
             let botRightY = h
             return curvedBandPath(
                 width: w,
@@ -230,8 +251,8 @@ private struct SankeyChannelShape: Shape {
         topRightY: CGFloat,
         botRightY: CGFloat
     ) -> Path {
-        let c1x = w * 0.46
-        let c2x = w * 0.56
+        let c1x = w * 0.44
+        let c2x = w * 0.58
 
         var p = Path()
         p.move(to: CGPoint(x: 0, y: topLeftY))
@@ -268,8 +289,8 @@ private struct EnergyFlowRibbon: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.045 : 0.36),
-                            waveColor.opacity(colorScheme == .dark ? 0.16 : 0.20)
+                            Color.white.opacity(colorScheme == .dark ? 0.05 : 0.36),
+                            waveColor.opacity(colorScheme == .dark ? 0.18 : 0.22)
                         ],
                         startPoint: .leading,
                         endPoint: .trailing
@@ -289,14 +310,14 @@ private struct EnergyFlowRibbon: View {
             }
 
             shape
-                .stroke(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.60), lineWidth: 0.85)
+                .stroke(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.62), lineWidth: 0.85)
 
             Text(labelText)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .shadow(
-                    color: (colorScheme == .dark ? Color.black : Color.white).opacity(0.35),
+                    color: (colorScheme == .dark ? Color.black : Color.white).opacity(0.40),
                     radius: 2,
                     y: 1
                 )
@@ -306,8 +327,8 @@ private struct EnergyFlowRibbon: View {
 
     private var labelYOffset: CGFloat {
         switch branch {
-        case .upper: return -34
-        case .lower: return 34
+        case .upper: return -29
+        case .lower: return 29
         case .straight: return 0
         }
     }
@@ -321,14 +342,15 @@ private struct FlowingWaveOverlay: View {
     @State private var travel = false
 
     var body: some View {
-        let bandWidth = max(90, channelWidth * 0.72)
+        let bandWidth = max(120, channelWidth * 0.85)
 
         LinearGradient(
             colors: [
                 .clear,
-                color.opacity(0.22),
-                color.opacity(0.68),
-                color.opacity(0.18),
+                color.opacity(0.14),
+                color.opacity(0.42),
+                color.opacity(0.82),
+                color.opacity(0.12),
                 .clear
             ],
             startPoint: .leading,

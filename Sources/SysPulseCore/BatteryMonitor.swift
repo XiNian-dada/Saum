@@ -34,7 +34,9 @@ public enum BatteryMonitor {
         let rawTemp = dict["Temperature"] as? Int
         let fallbackTempC = rawTemp.map { Double($0) / 100.0 }
 
-        let amperageMa = dict["InstantAmperage"] as? Int ?? (dict["Amperage"] as? Int ?? 0)
+        let amperageMa = (dict["InstantAmperage"] as? NSNumber)?.intValue
+            ?? (dict["Amperage"] as? NSNumber)?.intValue
+            ?? 0
         let voltageMv = dict["Voltage"] as? Int ?? 0
         let batterySerial = dict["Serial"] as? String
 
@@ -48,6 +50,14 @@ public enum BatteryMonitor {
 
         let thermalPower = smcClient.readThermalAndPower()
         let controlState = smcClient.readBatteryControlState()
+        let resolvedBatteryPowerW = Self.resolveBatteryPowerW(
+            amperageMa: amperageMa,
+            voltageMv: voltageMv,
+            isCharging: isCharging,
+            adapterPowerW: thermalPower.adapterPowerW,
+            systemPowerW: thermalPower.systemPowerW,
+            smcBatteryPowerW: thermalPower.batteryPowerW
+        )
 
         return BatteryTelemetry(
             isPresent: true,
@@ -64,7 +74,7 @@ public enum BatteryMonitor {
             batteryTempC: thermalPower.batteryTempC ?? fallbackTempC,
             batteryAmperageMa: amperageMa,
             batteryVoltageMv: voltageMv,
-            batteryPowerW: thermalPower.batteryPowerW,
+            batteryPowerW: resolvedBatteryPowerW,
             systemPowerW: thermalPower.systemPowerW,
             adapterPowerW: thermalPower.adapterPowerW,
             adapterWatts: adapterWatts,
@@ -80,6 +90,26 @@ public enum BatteryMonitor {
             supportsChargeControl: controlState.supportsChargeControl,
             supportsDischargeControl: controlState.supportsDischargeControl
         )
+    }
+
+    public static func resolveBatteryPowerW(
+        amperageMa: Int,
+        voltageMv: Int,
+        isCharging: Bool,
+        adapterPowerW: Double?,
+        systemPowerW: Double?,
+        smcBatteryPowerW: Double?
+    ) -> Double? {
+        if voltageMv > 0 && amperageMa != 0 {
+            let iv = (Double(amperageMa) * Double(voltageMv)) / 1_000_000.0
+            if abs(iv) >= 0.05 {
+                return iv
+            }
+        }
+        if isCharging, let adpW = adapterPowerW, let sysW = systemPowerW, adpW - sysW > 0.3 {
+            return adpW - sysW
+        }
+        return smcBatteryPowerW
     }
 }
 
