@@ -1,0 +1,401 @@
+import AppKit
+import Darwin
+import Foundation
+
+public enum ActionError: Error, LocalizedError, Sendable {
+    case permissionDenied(String)
+    case processError(String)
+    case helperNotFound(String)
+    case userCancelled
+    case executionFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .permissionDenied(let msg),
+             .processError(let msg),
+             .helperNotFound(let msg),
+             .executionFailed(let msg):
+            return msg
+        case .userCancelled:
+            return L10n.string("error.helper.cancelled")
+        }
+    }
+}
+
+/// Safe user-space actions, socket-helper lifecycle, and privileged fan invocation.
+public enum SystemActions {
+    @MainActor
+    public static func revealInFinder(path: String) {
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @MainActor
+    public static func copyToClipboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    /// Terminates a user-owned process (`uid == getuid()`) via `SIGTERM`.
+    public static func terminateUserProcess(
+        pid: Int32,
+        uid: UInt32,
+        language: AppLanguage = .system
+    ) -> Result<Void, ActionError> {
+        let currentUID = getuid()
+        guard uid == currentUID else {
+            return .failure(.permissionDenied(L10n.format("error.permission.other_user_fmt", language: language, uid)))
+        }
+        guard pid > 1 && pid != getpid() else {
+            return .failure(.permissionDenied(L10n.format("error.permission.refuse_pid_fmt", language: language, pid)))
+        }
+        if kill(pid, SIGTERM) == 0 {
+            return .success(())
+        }
+        return .failure(.processError(L10n.format("error.process.kill_failed_fmt", language: language, pid, String(cString: strerror(errno)))))
+    }
+
+    /// Enables or disables a user-domain LaunchAgent (`userAgent` or `globalAgent` per-user override).
+    public static func setUserLaunchAgentEnabled(
+        item: StartupItem,
+        enabled: Bool,
+        language: AppLanguage = .system
+    ) async -> Result<Void, ActionError> {
+        guard item.canToggleInUserDomain else {
+            return .failure(.permissionDenied(L10n.string("error.permission.daemon_readonly", language: language)))
+        }
+
+        let uid = getuid()
+        let serviceTarget = "gui/\(uid)/\(item.label)"
+
+        if enabled {
+            let enableRes = await CommandRunner.run(
+                executable: "/bin/launchctl",
+                arguments: ["enable", serviceTarget],
+                timeout: 4.0
+            )
+            if enableRes.exitCode != 0 {
+                let msg = enableRes.stderr.isEmpty
+                    ? L10n.string("error.launchctl.enable_failed", language: language)
+                    : enableRes.stderr
+                return .failure(.executionFailed(msg))
+            }
+            _ = await CommandRunner.run(
+                executable: "/bin/launchctl",
+                arguments: ["bootstrap", "gui/\(uid)", item.plistPath],
+                timeout: 4.0
+            )
+            return .success(())
+        } else {
+            let disableRes = await CommandRunner.run(
+                executable: "/bin/launchctl",
+                arguments: ["disable", serviceTarget],
+                timeout: 4.0
+            )
+            if disableRes.exitCode != 0 {
+                let msg = disableRes.stderr.isEmpty
+                    ? L10n.string("error.launchctl.disable_failed", language: language)
+                    : disableRes.stderr
+                return .failure(.executionFailed(msg))
+            }
+            _ = await CommandRunner.run(
+                executable: "/bin/launchctl",
+                arguments: ["bootout", serviceTarget],
+                timeout: 4.0
+            )
+            return .success(())
+        }
+    }
+
+    /// Resolves the bundled or sibling `syspulse-smc` executable path.
+    public static func resolveSMCHelperPath() -> String? {
+        let fm = FileManager.default
+        if let mainExec = Bundle.main.executableURL {
+            let sibling = mainExec.deletingLastPathComponent().appendingPathComponent("syspulse-smc").path
+            if fm.isExecutableFile(atPath: sibling) {
+                return sibling
+            }
+        }
+        if let arg0 = CommandLine.arguments.first {
+            let execURL = URL(fileURLWithPath: arg0).resolvingSymlinksInPath()
+            let sibling = execURL.deletingLastPathComponent().appendingPathComponent("syspulse-smc").path
+            if fm.isExecutableFile(atPath: sibling) {
+                return sibling
+            }
+        }
+        return nil
+    }
+
+    public static func isSMCHelperInstalled() -> Bool {
+        let fm = FileManager.default
+        return fm.isExecutableFile(atPath: SMCHelperProtocol.helperBinaryPath)
+            && fm.fileExists(atPath: SMCHelperProtocol.helperPlistPath)
+    }
+
+    /// Installs the on-demand socket-activated root LaunchDaemon via a single administrator authorization prompt.
+    public static func installSMCHelper(language: AppLanguage = .system) async -> Result<Void, ActionError> {
+        guard let bundledHelper = resolveSMCHelperPath() else {
+            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
+        }
+
+        let plistContent = SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: getuid())
+        let tempPlist = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("syspulse-smc-helper-\(UUID().uuidString).plist")
+
+        do {
+            try plistContent.write(to: tempPlist, atomically: true, encoding: .utf8)
+        } catch {
+            return .failure(.executionFailed(error.localizedDescription))
+        }
+        defer { try? FileManager.default.removeItem(at: tempPlist) }
+
+        let shellCmd = [
+            "mkdir -p /Library/PrivilegedHelperTools",
+            "install -m 755 -o root -g wheel \(shellQuote(bundledHelper)) \(shellQuote(SMCHelperProtocol.helperBinaryPath))",
+            "install -m 644 -o root -g wheel \(shellQuote(tempPlist.path)) \(shellQuote(SMCHelperProtocol.helperPlistPath))",
+            "launchctl bootout system/\(SMCHelperProtocol.helperLabel) 2>/dev/null || true",
+            "launchctl bootstrap system \(shellQuote(SMCHelperProtocol.helperPlistPath))"
+        ].joined(separator: " && ")
+
+        let authResult = await runPrivilegedShell(shellCmd, language: language)
+        if case .failure(let err) = authResult {
+            return .failure(err)
+        }
+
+        // Verify socket activation works immediately.
+        switch SMCHelperClient.send(.ping, timeoutSeconds: 3.0) {
+        case .success:
+            return .success(())
+        case .failure:
+            try? await Task.sleep(for: .milliseconds(250))
+            switch SMCHelperClient.send(.ping, timeoutSeconds: 3.0) {
+            case .success:
+                return .success(())
+            case .failure(let err):
+                return .failure(err)
+            }
+        }
+    }
+
+    /// Uninstalls the socket-activated SMC LaunchDaemon and binary via one administrator authorization prompt.
+    public static func uninstallSMCHelper(language: AppLanguage = .system) async -> Result<Void, ActionError> {
+        let shellCmd = [
+            "launchctl bootout system/\(SMCHelperProtocol.helperLabel) 2>/dev/null || true",
+            "rm -f \(shellQuote(SMCHelperProtocol.helperPlistPath)) \(shellQuote(SMCHelperProtocol.helperBinaryPath)) \(shellQuote(SMCHelperProtocol.helperSocketPath))"
+        ].joined(separator: " && ")
+
+        switch await runPrivilegedShell(shellCmd, language: language) {
+        case .success:
+            return .success(())
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    /// Applies manual or auto fan control, routing passwordlessly through the socket helper when installed.
+    public static func applyFanControl(
+        request: FanControlRequest,
+        language: AppLanguage = .system
+    ) async -> Result<String, ActionError> {
+        if isSMCHelperInstalled() {
+            let cmd: SMCHelperProtocol.Command
+            switch request {
+            case .restoreAuto(let fanIndex):
+                cmd = .auto(fanIndex: fanIndex)
+            case .setTargetRPM(let fanIndex, let rpm):
+                cmd = .set(fanIndex: fanIndex, rpm: max(1, Int(rpm.rounded())))
+            }
+            return SMCHelperClient.send(cmd, timeoutSeconds: 4.0)
+        }
+
+        switch request {
+        case .restoreAuto(let fanIndex):
+            let target = fanIndex.map { String($0) } ?? "all"
+            return await runPrivilegedSMCShellCommands([["auto", target]], language: language)
+        case .setTargetRPM(let fanIndex, let rpm):
+            let target = fanIndex.map { String($0) } ?? "all"
+            let intRPM = max(1, Int(rpm.rounded()))
+            return await runPrivilegedSMCShellCommands([["set", target, String(intRPM)]], language: language)
+        }
+    }
+
+    /// Applies multiple per-fan RPM targets inside one socket request or one administrator prompt.
+    public static func applyFanBatch(
+        _ targets: [(fanIndex: Int, rpm: Double)],
+        language: AppLanguage = .system
+    ) async -> Result<String, ActionError> {
+        let validPairs = targets.compactMap { entry -> (fanIndex: Int, rpm: Int)? in
+            guard entry.fanIndex >= 0 else { return nil }
+            return (fanIndex: entry.fanIndex, rpm: max(1, Int(entry.rpm.rounded())))
+        }
+        guard !validPairs.isEmpty else {
+            return .failure(.executionFailed("No valid fan targets specified."))
+        }
+
+        if isSMCHelperInstalled() {
+            return SMCHelperClient.send(.batch(validPairs), timeoutSeconds: 4.0)
+        }
+
+        let commands = validPairs.map { ["set", String($0.fanIndex), String($0.rpm)] }
+        return await runPrivilegedSMCShellCommands(commands, language: language)
+    }
+
+    private static func runPrivilegedSMCShellCommands(
+        _ invocations: [[String]],
+        language: AppLanguage
+    ) async -> Result<String, ActionError> {
+        guard let helperPath = resolveSMCHelperPath() else {
+            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
+        }
+
+        let quotedHelper = shellQuote(helperPath)
+        let joinedShell = invocations.map { args in
+            ([quotedHelper] + args.map(shellQuote)).joined(separator: " ")
+        }.joined(separator: " && ")
+
+        return await runPrivilegedShell(joinedShell, language: language)
+    }
+
+    private static func runPrivilegedShell(
+        _ shellCommand: String,
+        language: AppLanguage
+    ) async -> Result<String, ActionError> {
+        let escapedForAppleScript = shellCommand
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+
+        let script = "do shell script \"\(escapedForAppleScript)\" with administrator privileges"
+        let res = await CommandRunner.run(
+            executable: "/usr/bin/osascript",
+            arguments: ["-e", script],
+            timeout: 45.0
+        )
+
+        if res.timedOut {
+            return .failure(.executionFailed(L10n.string("error.helper.timeout", language: language)))
+        }
+        if res.exitCode == 0 {
+            return .success(res.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let err = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if err.contains("-128") || err.localizedCaseInsensitiveContains("cancelled") || err.localizedCaseInsensitiveContains("canceled") {
+            return .failure(.userCancelled)
+        }
+        return .failure(.executionFailed(err.isEmpty ? L10n.format("error.helper.osascript_exit_fmt", language: language, res.exitCode) : err))
+    }
+
+    private static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Formats a clean Markdown diagnostic snapshot for clipboard sharing.
+    public static func buildDiagnosticReport(
+        vitals: SystemVitals?,
+        healthLevel: HealthLevel,
+        anomalies: [Anomaly],
+        topProcesses: [ProcessEntry],
+        startupItems: [StartupItem],
+        listeningPorts: [ListeningPort],
+        largeLogs: [LargeLogEntry],
+        fans: [FanInfo],
+        language: AppLanguage = .system
+    ) -> String {
+        var lines: [String] = []
+        let formatter = ISO8601DateFormatter()
+        lines.append(L10n.string("report.title", language: language))
+        lines.append(L10n.format("report.timestamp", language: language, formatter.string(from: Date())))
+        lines.append(L10n.format("report.health_fmt", language: language, healthLevel.localizedLabel(language: language), anomalies.count))
+
+        if let v = vitals {
+            lines.append(L10n.format(
+                "report.cpu_fmt",
+                language: language,
+                v.cpuTotalPercent, v.load1, v.load5, v.load15, v.logicalCores
+            ))
+            lines.append(L10n.format(
+                "report.memory_fmt",
+                language: language,
+                SysPulseFormat.bytes(v.memoryUsedBytes),
+                SysPulseFormat.bytes(v.memoryTotalBytes),
+                v.memoryPressure.localizedLabel(language: language),
+                SysPulseFormat.bytes(v.swapUsedBytes)
+            ))
+            lines.append(L10n.format(
+                "report.disk_fmt",
+                language: language,
+                v.diskMountPath,
+                SysPulseFormat.bytes(v.diskFreeBytes),
+                SysPulseFormat.bytes(v.diskTotalBytes)
+            ))
+            lines.append(L10n.format(
+                "report.uptime",
+                language: language,
+                SysPulseFormat.duration(v.uptimeSeconds, language: language)
+            ))
+        }
+
+        if !fans.isEmpty {
+            lines.append("\n" + L10n.string("report.section.fans", language: language))
+            for fan in fans {
+                lines.append(L10n.format(
+                    "report.fan_fmt",
+                    language: language,
+                    fan.localizedName(totalFans: fans.count, language: language),
+                    fan.actualRPM,
+                    fan.targetRPM,
+                    fan.minRPM,
+                    fan.maxRPM,
+                    fan.mode.localizedLabel(language: language)
+                ))
+            }
+        }
+
+        if !anomalies.isEmpty {
+            lines.append("\n" + L10n.string("report.section.anomalies", language: language))
+            for a in anomalies {
+                lines.append("- [\(a.severity.localizedLabel(language: language))] \(a.title) — \(a.detail)")
+            }
+        }
+
+        if !topProcesses.isEmpty {
+            lines.append("\n" + L10n.string("report.section.processes", language: language))
+            for p in topProcesses.sorted(by: { $0.cpuPercent > $1.cpuPercent }).prefix(8) {
+                let context = p.contextDetail.map { " [\($0)]" } ?? ""
+                lines.append(L10n.format(
+                    "report.proc_fmt",
+                    language: language,
+                    p.name + context,
+                    p.pid,
+                    p.cpuPercent,
+                    SysPulseFormat.bytes(p.rssBytes)
+                ))
+            }
+        }
+
+        let issueItems = startupItems.filter { $0.issue.hasProblem }
+        if !issueItems.isEmpty {
+            lines.append("\n" + L10n.string("report.section.startup", language: language))
+            for item in issueItems {
+                lines.append("- \(item.label) [\(item.scope.localizedDisplayName(language: language))]: \(item.plistPath)")
+            }
+        }
+
+        let exposedPorts = listeningPorts.filter { $0.isExposedToNetwork }
+        if !exposedPorts.isEmpty {
+            lines.append("\n" + L10n.string("report.section.ports", language: language))
+            for port in exposedPorts {
+                lines.append("- \(port.command) (PID \(port.pid)) -> \(port.address):\(port.port) [\(port.protocolVersion)]")
+            }
+        }
+
+        if !largeLogs.isEmpty {
+            lines.append("\n" + L10n.string("report.section.logs", language: language))
+            for log in largeLogs {
+                lines.append("- \(SysPulseFormat.bytes(log.sizeBytes)): \(log.path)")
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+}

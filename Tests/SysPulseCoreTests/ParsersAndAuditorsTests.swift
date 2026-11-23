@@ -1,0 +1,189 @@
+import XCTest
+@testable import SysPulseCore
+
+final class ParsersAndAuditorsTests: XCTestCase {
+    func testParseLaunchctlList() {
+        let sample = """
+        PID\tStatus\tLabel
+        817\t0\tai.outlookmanager.local
+        -\t0\tcom.adobe.ccxprocess
+        -\t1\tcom.bernard.hymt2-translator
+        -\t-9\tcom.sogou.SogouTaskManager
+        """
+
+        let parsed = LaunchdAuditor.parseLaunchctlList(sample)
+        XCTAssertEqual(parsed["ai.outlookmanager.local"], LaunchctlListEntry(pid: 817, exitCode: 0, label: "ai.outlookmanager.local"))
+        XCTAssertEqual(parsed["com.adobe.ccxprocess"], LaunchctlListEntry(pid: nil, exitCode: 0, label: "com.adobe.ccxprocess"))
+        XCTAssertEqual(parsed["com.bernard.hymt2-translator"], LaunchctlListEntry(pid: nil, exitCode: 1, label: "com.bernard.hymt2-translator"))
+        XCTAssertEqual(parsed["com.sogou.SogouTaskManager"], LaunchctlListEntry(pid: nil, exitCode: -9, label: "com.sogou.SogouTaskManager"))
+    }
+
+    func testParseLaunchctlPrintSummaryAndDisabled() {
+        let printSample = """
+        gui/501/com.bernard.hymt2-translator = {
+            active count = 0
+            state = spawn scheduled
+            program = /opt/homebrew/bin/llama-server
+            runs = 157
+            last exit code = 1
+        }
+        """
+        let summary = LaunchdAuditor.parseLaunchctlPrintSummary(printSample)
+        XCTAssertEqual(summary.state, "spawn scheduled")
+        XCTAssertEqual(summary.runs, 157)
+        XCTAssertEqual(summary.lastExitCode, 1)
+
+        let disabledSample = """
+        disabled services = {
+            "com.adobe.ccxprocess" => disabled
+            "netdisk_service" => disabled
+            "com.scu.autoresolve" => enabled
+        }
+        """
+        let disabledMap = LaunchdAuditor.parseDisabledServices(disabledSample)
+        XCTAssertEqual(disabledMap["com.adobe.ccxprocess"], true)
+        XCTAssertEqual(disabledMap["netdisk_service"], true)
+        XCTAssertEqual(disabledMap["com.scu.autoresolve"], false)
+    }
+
+    func testParsePlistVariants() throws {
+        // 1. Valid plist with existing binary
+        let validXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+            <key>Label</key><string>ai.outlookmanager.local</string>
+            <key>ProgramArguments</key><array><string>/usr/bin/python3</string><string>/app/server.py</string></array>
+            <key>KeepAlive</key><true/>
+            <key>RunAtLoad</key><true/>
+        </dict></plist>
+        """
+        let validParsed = LaunchdAuditor.parsePlistData(
+            Data(validXML.utf8),
+            path: "/Users/test/Library/LaunchAgents/ai.outlookmanager.local.plist",
+            scope: .userAgent,
+            fileExists: { $0 == "/usr/bin/python3" }
+        )
+        XCTAssertEqual(
+            validParsed,
+            .valid(
+                label: "ai.outlookmanager.local",
+                executablePath: "/usr/bin/python3",
+                executableExists: true,
+                keepAlive: true,
+                runAtLoad: true,
+                plistDisabled: false
+            )
+        )
+
+        // 2. Empty `{}` keystone placeholder plist
+        let emptyXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict/></plist>
+        """
+        let emptyParsed = LaunchdAuditor.parsePlistData(
+            Data(emptyXML.utf8),
+            path: "/Users/test/Library/LaunchAgents/com.google.keystone.agent.plist",
+            scope: .userAgent,
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(emptyParsed, .emptyPlaceholder(label: "com.google.keystone.agent"))
+
+        // 3. Truncated corrupt XML (like jetbrains.vmoptions.plist)
+        let brokenXML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key><string>jetbrains.vmoptions</string><key>ProgramArguments</key><array><string>sh</string><string>-c</string><string>\n"
+        let brokenParsed = LaunchdAuditor.parsePlistData(
+            Data(brokenXML.utf8),
+            path: "/Users/test/Library/LaunchAgents/jetbrains.vmoptions.plist",
+            scope: .userAgent,
+            fileExists: { _ in true }
+        )
+        if case .broken(let label, _) = brokenParsed {
+            XCTAssertEqual(label, "jetbrains.vmoptions")
+        } else {
+            XCTFail("Expected broken plist result, got \(brokenParsed)")
+        }
+
+        // 4. Valid plist with missing binary / wrapped script
+        let missingXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+            <key>Label</key><string>com.bernard.hymt2-translator</string>
+            <key>ProgramArguments</key><array><string>/opt/homebrew/bin/llama-server</string></array>
+            <key>KeepAlive</key><true/>
+        </dict></plist>
+        """
+        let missingParsed = LaunchdAuditor.parsePlistData(
+            Data(missingXML.utf8),
+            path: "/Users/test/Library/LaunchAgents/com.bernard.hymt2-translator.plist",
+            scope: .userAgent,
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(
+            missingParsed,
+            .valid(
+                label: "com.bernard.hymt2-translator",
+                executablePath: "/opt/homebrew/bin/llama-server",
+                executableExists: false,
+                keepAlive: true,
+                runAtLoad: false,
+                plistDisabled: false
+            )
+        )
+    }
+
+    func testParseLsofListening() {
+        let lsofSample = """
+        COMMAND     PID    USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+        ControlCe   634 bernard   10u  IPv4 0x46dd4c3c67e62393      0t0  TCP *:7000 (LISTEN)
+        Python      812 bernard    3u  IPv4  0x3cb45e3561f9bf0      0t0  TCP *:5001 (LISTEN)
+        Python      817 bernard    3u  IPv4 0xf71a46ab411b1b73      0t0  TCP 127.0.0.1:8000 (LISTEN)
+        My\\x20App   900 bernard    5u  IPv6 0x3f81007a6b500e6d      0t0  TCP [::1]:8080 (LISTEN)
+        Atoll       854 bernard   18u  IPv6 0x3f81007a6b500e6d      0t0  TCP *:9020 (LISTEN)
+        """
+
+        let ports = NetworkLogAuditor.parseLsofListening(lsofSample)
+        XCTAssertEqual(ports.count, 5)
+
+        let p5001 = ports.first { $0.port == 5001 }
+        XCTAssertEqual(p5001?.address, "*")
+        XCTAssertEqual(p5001?.isExposedToNetwork, true)
+        XCTAssertEqual(p5001?.isExpectedSystemService, false)
+
+        let p7000 = ports.first { $0.port == 7000 }
+        XCTAssertEqual(p7000?.isExposedToNetwork, true)
+        XCTAssertEqual(p7000?.isExpectedSystemService, true)
+
+        let p8000 = ports.first { $0.port == 8000 }
+        XCTAssertEqual(p8000?.address, "127.0.0.1")
+        XCTAssertEqual(p8000?.isExposedToNetwork, false)
+
+        let p8080 = ports.first { $0.port == 8080 }
+        XCTAssertEqual(p8080?.command, "My App")
+        XCTAssertEqual(p8080?.protocolVersion, "IPv6")
+        XCTAssertEqual(p8080?.isExposedToNetwork, false)
+
+        let p9020 = ports.first { $0.port == 9020 }
+        XCTAssertEqual(p9020?.protocolVersion, "IPv6")
+        XCTAssertEqual(p9020?.isExposedToNetwork, true)
+    }
+
+    func testParsePSOutput() {
+        let psSample = """
+          415     1     0  46.0 326400 26:29 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+         5659  5657   501  99.6  35552 14:10 /opt/homebrew/Cellar/node/23.11.0/bin/node
+        """
+
+        let entries = ProcessMonitor.parsePSOutput(psSample, currentUID: 501, sustainedByPID: [5659: 900])
+        XCTAssertEqual(entries.count, 2)
+
+        XCTAssertEqual(entries[0].pid, 415)
+        XCTAssertEqual(entries[0].isOwnedByCurrentUser, false)
+        XCTAssertEqual(entries[0].name, "WindowServer")
+        XCTAssertEqual(entries[0].rssBytes, 326400 * 1024)
+
+        XCTAssertEqual(entries[1].pid, 5659)
+        XCTAssertEqual(entries[1].isOwnedByCurrentUser, true)
+        XCTAssertEqual(entries[1].cpuPercent, 99.6, accuracy: 0.01)
+        XCTAssertEqual(entries[1].sustainedHighCPUSeconds, 900)
+    }
+}

@@ -1,0 +1,251 @@
+import Darwin
+import Foundation
+import SysPulseCore
+
+@_silgen_name("launch_activate_socket")
+private func launch_activate_socket(
+    _ name: UnsafePointer<CChar>,
+    _ fds: UnsafeMutablePointer<UnsafeMutablePointer<Int32>?>,
+    _ cnt: UnsafeMutablePointer<Int>
+) -> Int32
+
+private func printUsage() {
+    let usage = """
+    Usage:
+      syspulse-smc status [--json]
+      syspulse-smc auto [fanIndex|all]
+      syspulse-smc set <fanIndex|all> <rpm>
+      syspulse-smc daemon --allowed-uid <uid>
+    """
+    print(usage)
+}
+
+private func printError(_ message: String) {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+}
+
+private struct JSONFanPayload: Codable {
+    let index: Int
+    let name: String
+    let actualRPM: Double
+    let minRPM: Double
+    let maxRPM: Double
+    let targetRPM: Double
+    let mode: String
+    let rpmDataType: String
+}
+
+private func formatFans(_ fans: [FanInfo], json: Bool) -> String {
+    if json {
+        let payload = fans.map {
+            JSONFanPayload(
+                index: $0.index,
+                name: $0.name,
+                actualRPM: $0.actualRPM,
+                minRPM: $0.minRPM,
+                maxRPM: $0.maxRPM,
+                targetRPM: $0.targetRPM,
+                mode: $0.mode.label.lowercased(),
+                rpmDataType: $0.rpmDataType
+            )
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(payload), let text = String(data: data, encoding: .utf8) {
+            return text
+        }
+        return "[]"
+    }
+
+    if fans.isEmpty {
+        return "No controllable SMC fans detected."
+    }
+
+    return fans.map { fan in
+        String(
+            format: "Fan %d (%@): actual=%.0f RPM target=%.0f RPM range=%.0f..%.0f mode=%@ type=%@",
+            fan.index, fan.name, fan.actualRPM, fan.targetRPM, fan.minRPM, fan.maxRPM, fan.mode.label.lowercased(), fan.rpmDataType
+        )
+    }.joined(separator: "\n")
+}
+
+private func parseFanTarget(_ raw: String) -> Int?? {
+    if raw.lowercased() == "all" {
+        return .some(nil)
+    }
+    if let idx = Int(raw), idx >= 0 {
+        return .some(idx)
+    }
+    return nil
+}
+
+private func writeReply(_ fd: Int32, _ message: String) {
+    let bytes = Array((message + "\n").utf8)
+    _ = bytes.withUnsafeBytes { buf in
+        guard let base = buf.baseAddress else { return -1 }
+        return write(fd, base, buf.count)
+    }
+}
+
+private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
+    guard geteuid() == 0 else {
+        printError("Error: 'syspulse-smc daemon' must be run as root by launchd.")
+        return 1
+    }
+
+    var rawFDs: UnsafeMutablePointer<Int32>?
+    var fdCount: Int = 0
+    let err = launch_activate_socket("Listeners", &rawFDs, &fdCount)
+    guard err == 0, let fds = rawFDs, fdCount >= 1 else {
+        printError("Error: launch_activate_socket failed (err=\(err)).")
+        return 1
+    }
+    let listenFD = fds[0]
+    free(fds)
+
+    // Exit automatically after 10 seconds idle so memory & CPU return to 0.
+    let idleTimeoutMs: Int32 = 10_000
+
+    while true {
+        var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&pfd, 1, idleTimeoutMs)
+        if ready == 0 {
+            return 0
+        }
+        if ready < 0 {
+            if errno == EINTR { continue }
+            return 1
+        }
+
+        let clientFD = accept(listenFD, nil, nil)
+        if clientFD < 0 {
+            if errno == EINTR { continue }
+            continue
+        }
+
+        var peerUID: uid_t = 0
+        var peerGID: gid_t = 0
+        guard getpeereid(clientFD, &peerUID, &peerGID) == 0,
+              peerUID == allowedUID || peerUID == 0 else {
+            writeReply(clientFD, "ERR unauthorized")
+            close(clientFD)
+            continue
+        }
+
+        var readBuf = [UInt8](repeating: 0, count: 512)
+        var lineData = Data()
+        while lineData.count < 512 {
+            let n = read(clientFD, &readBuf, readBuf.count)
+            if n > 0 {
+                lineData.append(contentsOf: readBuf.prefix(n))
+                if readBuf.prefix(n).contains(0x0A) { break }
+            } else {
+                break
+            }
+        }
+
+        let line = String(decoding: lineData, as: UTF8.self)
+        guard let cmd = SMCHelperProtocol.parse(line) else {
+            writeReply(clientFD, "ERR invalid command")
+            close(clientFD)
+            continue
+        }
+
+        do {
+            switch cmd {
+            case .ping:
+                writeReply(clientFD, "OK PONG")
+            case .auto(let fanIndex):
+                try client.setFanAuto(fanIndex: fanIndex)
+                writeReply(clientFD, "OK")
+            case .set(let fanIndex, let rpm):
+                _ = try client.setFanTargetRPM(fanIndex: fanIndex, rpm: Double(rpm))
+                writeReply(clientFD, "OK")
+            case .batch(let targets):
+                for entry in targets {
+                    _ = try client.setFanTargetRPM(fanIndex: entry.fanIndex, rpm: Double(entry.rpm))
+                }
+                writeReply(clientFD, "OK")
+            }
+        } catch {
+            writeReply(clientFD, "ERR \(error.localizedDescription)")
+        }
+
+        close(clientFD)
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+guard let subcommand = args.first else {
+    printUsage()
+    exit(1)
+}
+
+let client = SMCClient()
+
+do {
+    switch subcommand {
+    case "status":
+        let json = args.contains("--json")
+        let fans = try client.readFans()
+        print(formatFans(fans, json: json))
+        exit(0)
+
+    case "auto":
+        guard geteuid() == 0 else {
+            printError("Error: 'syspulse-smc auto' requires root privileges (use sudo or administrator prompt).")
+            exit(1)
+        }
+        let targetArg = args.count >= 2 ? args[1] : "all"
+        guard let target = parseFanTarget(targetArg) else {
+            printError("Error: invalid fan target '\(targetArg)'. Expected integer index or 'all'.")
+            exit(1)
+        }
+        try client.setFanAuto(fanIndex: target)
+        let updated = try client.readFans()
+        print("Restored automatic thermal control.")
+        print(formatFans(updated, json: false))
+        exit(0)
+
+    case "set":
+        guard geteuid() == 0 else {
+            printError("Error: 'syspulse-smc set' requires root privileges (use sudo or administrator prompt).")
+            exit(1)
+        }
+        guard args.count == 3 else {
+            printUsage()
+            exit(1)
+        }
+        guard let target = parseFanTarget(args[1]) else {
+            printError("Error: invalid fan target '\(args[1])'. Expected integer index or 'all'.")
+            exit(1)
+        }
+        guard let rpm = Double(args[2]), rpm.isFinite else {
+            printError("Error: invalid RPM '\(args[2])'.")
+            exit(1)
+        }
+        let updated = try client.setFanTargetRPM(fanIndex: target, rpm: rpm)
+        print("Applied manual fan target.")
+        print(formatFans(updated, json: false))
+        exit(0)
+
+    case "daemon":
+        guard args.count == 3, args[1] == "--allowed-uid", let uidVal = UInt32(args[2]) else {
+            printError("Usage: syspulse-smc daemon --allowed-uid <uid>")
+            exit(1)
+        }
+        exit(runDaemon(allowedUID: uid_t(uidVal), client: client))
+
+    case "-h", "--help", "help":
+        printUsage()
+        exit(0)
+
+    default:
+        printError("Unknown subcommand: \(subcommand)")
+        printUsage()
+        exit(1)
+    }
+} catch {
+    printError("SMC error: \(error.localizedDescription)")
+    exit(1)
+}

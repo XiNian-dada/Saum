@@ -1,0 +1,674 @@
+import Darwin
+import Foundation
+
+/// Tracks consecutive high-CPU durations per `(pid, name)` pair to flag runaway processes.
+public struct RunawayCPUTracker: Sendable {
+    public struct SampleInput: Sendable {
+        public let pid: Int32
+        public let name: String
+        public let cpuPercent: Double
+
+        public init(pid: Int32, name: String, cpuPercent: Double) {
+            self.pid = pid
+            self.name = name
+            self.cpuPercent = cpuPercent
+        }
+    }
+
+    private struct ActiveState: Sendable {
+        let name: String
+        let startedAt: Date
+    }
+
+    public let cpuThresholdPercent: Double
+    private var active: [Int32: ActiveState] = [:]
+
+    public init(cpuThresholdPercent: Double = 85.0) {
+        self.cpuThresholdPercent = cpuThresholdPercent
+    }
+
+    @discardableResult
+    public mutating func update(samples: [SampleInput], at now: Date) -> [Int32: TimeInterval] {
+        var nextActive: [Int32: ActiveState] = [:]
+        var durations: [Int32: TimeInterval] = [:]
+
+        for sample in samples {
+            guard sample.cpuPercent >= cpuThresholdPercent else { continue }
+            if let existing = active[sample.pid], existing.name == sample.name {
+                nextActive[sample.pid] = existing
+                durations[sample.pid] = max(0, now.timeIntervalSince(existing.startedAt))
+            } else {
+                nextActive[sample.pid] = ActiveState(name: sample.name, startedAt: now)
+                durations[sample.pid] = 0
+            }
+        }
+
+        active = nextActive
+        return durations
+    }
+
+    public mutating func reset() {
+        active.removeAll()
+    }
+}
+
+/// Pure builder converting flat `ProcessEntry` rows into hierarchical `ProcessNode` trees and ancestor chains.
+public enum ProcessTreeBuilder {
+    public static func buildTree(
+        from entries: [ProcessEntry],
+        sortByCPU: Bool
+    ) -> (roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]) {
+        guard !entries.isEmpty else { return ([], [:]) }
+
+        var byPID: [Int32: ProcessEntry] = [:]
+        byPID.reserveCapacity(entries.count)
+        for entry in entries {
+            byPID[entry.pid] = entry
+        }
+
+        var childrenByPPID: [Int32: [ProcessEntry]] = [:]
+        for entry in entries {
+            childrenByPPID[entry.ppid, default: []].append(entry)
+        }
+
+        // Compute full ancestor chain (root -> ... -> self) for every PID.
+        var ancestorChainByPID: [Int32: [ProcessEntry]] = [:]
+        for entry in entries {
+            var chain: [ProcessEntry] = [entry]
+            var visited: Set<Int32> = [entry.pid]
+            var currentPPID = entry.ppid
+            var hops = 0
+            while hops < 32, let parent = byPID[currentPPID], !visited.contains(parent.pid) {
+                visited.insert(parent.pid)
+                chain.append(parent)
+                currentPPID = parent.ppid
+                hops += 1
+            }
+            ancestorChainByPID[entry.pid] = chain.reversed()
+        }
+
+        func makeNode(for entry: ProcessEntry, visited: inout Set<Int32>) -> ProcessNode {
+            visited.insert(entry.pid)
+            let rawChildren = childrenByPPID[entry.pid] ?? []
+            var childNodes: [ProcessNode] = []
+            childNodes.reserveCapacity(rawChildren.count)
+
+            for child in rawChildren where !visited.contains(child.pid) {
+                childNodes.append(makeNode(for: child, visited: &visited))
+            }
+            childNodes = sortNodes(childNodes, sortByCPU: sortByCPU)
+
+            return summarizeNode(entry: entry, children: childNodes, ancestorChainByPID: ancestorChainByPID)
+        }
+
+        // Identify top-level roots (`ppid <= 1` or parent missing from snapshot, excluding kernel/launchd pid 0/1 themselves if desired—keep pid != 1 unless pid == 1 is the only process).
+        let topEntries = entries.filter { entry in
+            if entry.pid == 1 { return false }
+            return entry.ppid <= 1 || byPID[entry.ppid] == nil
+        }
+
+        var visited = Set<Int32>([0, 1])
+        var rawRoots = topEntries.map { makeNode(for: $0, visited: &visited) }
+
+        // Catch any orphaned cyclic entries if any ever existed.
+        for entry in entries where entry.pid > 1 && !visited.contains(entry.pid) {
+            rawRoots.append(makeNode(for: entry, visited: &visited))
+        }
+
+        // Group reparented `.app` helpers (ppid == 1) under the matching main app root when present.
+        var groupedIndicesByApp: [String: [Int]] = [:]
+        for (idx, node) in rawRoots.enumerated() {
+            if let appName = node.entry.appGroupName {
+                groupedIndicesByApp[appName, default: []].append(idx)
+            }
+        }
+
+        var consumedIndices = Set<Int>()
+        var mergedRoots: [ProcessNode] = []
+
+        for (idx, root) in rawRoots.enumerated() {
+            if consumedIndices.contains(idx) { continue }
+
+            if let appName = root.entry.appGroupName,
+               let siblingIndices = groupedIndicesByApp[appName],
+               siblingIndices.count > 1 {
+                let primaryIdx = siblingIndices.min { aIdx, bIdx in
+                    primaryAppRank(rawRoots[aIdx].entry, appName: appName)
+                        < primaryAppRank(rawRoots[bIdx].entry, appName: appName)
+                } ?? idx
+
+                if idx != primaryIdx {
+                    // Wait for primaryIdx to absorb all siblings.
+                    continue
+                }
+
+                let primary = rawRoots[primaryIdx]
+                var combinedChildren = primary.children
+                for sIdx in siblingIndices where sIdx != primaryIdx {
+                    consumedIndices.insert(sIdx)
+                    combinedChildren.append(rawRoots[sIdx])
+                }
+                consumedIndices.insert(primaryIdx)
+                combinedChildren = sortNodes(combinedChildren, sortByCPU: sortByCPU)
+                mergedRoots.append(
+                    summarizeNode(
+                        entry: primary.entry,
+                        children: combinedChildren,
+                        ancestorChainByPID: ancestorChainByPID
+                    )
+                )
+            } else {
+                consumedIndices.insert(idx)
+                mergedRoots.append(root)
+            }
+        }
+
+        // Add any group whose primaryIdx appeared after idx (when skipped above, handled cleanly by second pass if needed).
+        for (idx, root) in rawRoots.enumerated() where !consumedIndices.contains(idx) {
+            mergedRoots.append(root)
+        }
+
+        let sortedRoots = sortNodes(mergedRoots, sortByCPU: sortByCPU)
+        return (sortedRoots, ancestorChainByPID)
+    }
+
+    private static func primaryAppRank(_ entry: ProcessEntry, appName: String) -> (Int, Int32) {
+        let exactBinary = entry.executablePath.hasSuffix("/\(appName).app/Contents/MacOS/\(appName)")
+            || entry.name == appName
+        return (exactBinary ? 0 : 1, entry.pid)
+    }
+
+    private static func summarizeNode(
+        entry: ProcessEntry,
+        children: [ProcessNode],
+        ancestorChainByPID: [Int32: [ProcessEntry]]
+    ) -> ProcessNode {
+        let totalCPU = entry.cpuPercent + children.reduce(0) { $0 + $1.totalCPUPercent }
+        let totalRSS = entry.rssBytes + children.reduce(0) { $0 + $1.totalRSSBytes }
+        let totalCount = 1 + children.reduce(0) { $0 + $1.totalProcessCount }
+        let chain = ancestorChainByPID[entry.pid] ?? [entry]
+        let ancestorNames = chain.dropLast().filter { $0.pid > 1 }.map(\.name)
+
+        return ProcessNode(
+            entry: entry,
+            children: children,
+            totalCPUPercent: totalCPU,
+            totalRSSBytes: totalRSS,
+            totalProcessCount: totalCount,
+            ancestorNames: ancestorNames
+        )
+    }
+
+    private static func sortNodes(_ nodes: [ProcessNode], sortByCPU: Bool) -> [ProcessNode] {
+        nodes.sorted { lhs, rhs in
+            if sortByCPU {
+                if lhs.totalCPUPercent != rhs.totalCPUPercent {
+                    return lhs.totalCPUPercent > rhs.totalCPUPercent
+                }
+                if lhs.totalRSSBytes != rhs.totalRSSBytes {
+                    return lhs.totalRSSBytes > rhs.totalRSSBytes
+                }
+            } else {
+                if lhs.totalRSSBytes != rhs.totalRSSBytes {
+                    return lhs.totalRSSBytes > rhs.totalRSSBytes
+                }
+                if lhs.totalCPUPercent != rhs.totalCPUPercent {
+                    return lhs.totalCPUPercent > rhs.totalCPUPercent
+                }
+            }
+            return lhs.entry.pid < rhs.entry.pid
+        }
+    }
+}
+
+/// Process sampler supporting lightweight native `libproc` polling and full `ps` snapshots with hierarchy.
+public actor ProcessMonitor {
+    private struct NativeSample {
+        let machTotalTicks: UInt64
+        let timestamp: Date
+    }
+
+    private var tracker: RunawayCPUTracker
+    private var previousNativeTicks: [Int32: NativeSample] = [:]
+    private let currentUID: UInt32
+    private let timebaseNumer: UInt64
+    private let timebaseDenom: UInt64
+
+    public init(cpuThresholdPercent: Double = 85.0) {
+        self.tracker = RunawayCPUTracker(cpuThresholdPercent: cpuThresholdPercent)
+        self.currentUID = getuid()
+        var tb = mach_timebase_info_data_t()
+        mach_timebase_info(&tb)
+        self.timebaseNumer = UInt64(tb.numer > 0 ? tb.numer : 1)
+        self.timebaseDenom = UInt64(tb.denom > 0 ? tb.denom : 1)
+    }
+
+    /// Lightweight zero-fork native sampler for background runaway-CPU detection (user-owned processes).
+    public func sampleLightweightUserProcesses(now: Date = Date()) -> [ProcessEntry] {
+        let pids = Self.listAllPIDs()
+        var nextTicks: [Int32: NativeSample] = [:]
+        var entries: [ProcessEntry] = []
+        var trackerInputs: [RunawayCPUTracker.SampleInput] = []
+
+        for pid in pids where pid > 0 {
+            var ti = proc_taskinfo()
+            let tiSize = Int32(MemoryLayout<proc_taskinfo>.stride)
+            let res = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, tiSize)
+            guard res == tiSize else { continue }
+
+            let totalTicks = ti.pti_total_user &+ ti.pti_total_system
+            nextTicks[pid] = NativeSample(machTotalTicks: totalTicks, timestamp: now)
+
+            let cpuPercent: Double
+            if let prev = previousNativeTicks[pid] {
+                let dt = now.timeIntervalSince(prev.timestamp)
+                if dt > 0.05 && totalTicks >= prev.machTotalTicks {
+                    let deltaTicks = totalTicks - prev.machTotalTicks
+                    let deltaNS = Double(deltaTicks) * Double(timebaseNumer) / Double(timebaseDenom)
+                    cpuPercent = max(0, (deltaNS / (dt * 1_000_000_000.0)) * 100.0)
+                } else {
+                    cpuPercent = 0
+                }
+            } else {
+                cpuPercent = 0
+            }
+
+            let path = Self.readProcessPath(pid: pid)
+            let identity = Self.extractIdentity(fromCommandLine: path, knownExecutablePath: path)
+
+            trackerInputs.append(RunawayCPUTracker.SampleInput(pid: pid, name: identity.name, cpuPercent: cpuPercent))
+            entries.append(
+                ProcessEntry(
+                    pid: pid,
+                    ppid: 0,
+                    uid: currentUID,
+                    cpuPercent: cpuPercent,
+                    rssBytes: ti.pti_resident_size,
+                    elapsedText: "",
+                    name: identity.name,
+                    executablePath: path,
+                    commandLine: path,
+                    appGroupName: identity.appGroupName,
+                    contextDetail: identity.contextDetail,
+                    isOwnedByCurrentUser: true,
+                    sustainedHighCPUSeconds: 0
+                )
+            )
+        }
+
+        previousNativeTicks = nextTicks
+        let sustainedMap = tracker.update(samples: trackerInputs, at: now)
+
+        return entries.map { entry in
+            ProcessEntry(
+                pid: entry.pid,
+                ppid: entry.ppid,
+                uid: entry.uid,
+                cpuPercent: entry.cpuPercent,
+                rssBytes: entry.rssBytes,
+                elapsedText: entry.elapsedText,
+                name: entry.name,
+                executablePath: entry.executablePath,
+                commandLine: entry.commandLine,
+                appGroupName: entry.appGroupName,
+                contextDetail: entry.contextDetail,
+                isOwnedByCurrentUser: entry.isOwnedByCurrentUser,
+                sustainedHighCPUSeconds: sustainedMap[entry.pid] ?? 0
+            )
+        }
+    }
+
+    /// Full process snapshot via `/bin/ps ... args=` returning all processes so trees preserve every parent PID.
+    public func sampleFullProcesses(now: Date = Date()) async -> [ProcessEntry] {
+        let result = await CommandRunner.run(
+            executable: "/bin/ps",
+            arguments: ["-axo", "pid=,ppid=,uid=,%cpu=,rss=,etime=,args="],
+            timeout: 4.0
+        )
+        guard result.exitCode == 0 && !result.timedOut else {
+            return sampleLightweightUserProcesses(now: now)
+        }
+
+        var knownPaths: [Int32: String] = [:]
+        for pid in Self.listAllPIDs() where pid > 0 {
+            let p = Self.readProcessPath(pid: pid)
+            if !p.isEmpty {
+                knownPaths[pid] = p
+            }
+        }
+
+        let prelim = Self.parsePSOutput(
+            result.stdout,
+            currentUID: currentUID,
+            sustainedByPID: [:],
+            knownPathsByPID: knownPaths
+        )
+        let inputs = prelim.map { RunawayCPUTracker.SampleInput(pid: $0.pid, name: $0.name, cpuPercent: $0.cpuPercent) }
+        let sustainedMap = tracker.update(samples: inputs, at: now)
+
+        return prelim.map { entry in
+            ProcessEntry(
+                pid: entry.pid,
+                ppid: entry.ppid,
+                uid: entry.uid,
+                cpuPercent: entry.cpuPercent,
+                rssBytes: entry.rssBytes,
+                elapsedText: entry.elapsedText,
+                name: entry.name,
+                executablePath: entry.executablePath,
+                commandLine: entry.commandLine,
+                appGroupName: entry.appGroupName,
+                contextDetail: entry.contextDetail,
+                isOwnedByCurrentUser: entry.isOwnedByCurrentUser,
+                sustainedHighCPUSeconds: sustainedMap[entry.pid] ?? 0
+            )
+        }
+    }
+
+    /// Pure parser for `/bin/ps -axo pid=,ppid=,uid=,%cpu=,rss=,etime=,args=`.
+    public static func parsePSOutput(
+        _ output: String,
+        currentUID: UInt32,
+        sustainedByPID: [Int32: TimeInterval],
+        knownPathsByPID: [Int32: String] = [:]
+    ) -> [ProcessEntry] {
+        var entries: [ProcessEntry] = []
+
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+
+            let tokens = splitFirstColumns(line, count: 6)
+            guard tokens.count == 7,
+                  let pid = Int32(tokens[0]),
+                  let ppid = Int32(tokens[1]),
+                  let uid = UInt32(tokens[2]),
+                  let cpu = Double(tokens[3]),
+                  let rssKB = UInt64(tokens[4]) else {
+                continue
+            }
+
+            let elapsed = tokens[5]
+            let fullArgs = tokens[6]
+            let identity = extractIdentity(
+                fromCommandLine: fullArgs,
+                knownExecutablePath: knownPathsByPID[pid]
+            )
+
+            entries.append(
+                ProcessEntry(
+                    pid: pid,
+                    ppid: ppid,
+                    uid: uid,
+                    cpuPercent: cpu,
+                    rssBytes: rssKB * 1024,
+                    elapsedText: elapsed,
+                    name: identity.name,
+                    executablePath: identity.executablePath,
+                    commandLine: fullArgs,
+                    appGroupName: identity.appGroupName,
+                    contextDetail: identity.contextDetail,
+                    isOwnedByCurrentUser: uid == currentUID,
+                    sustainedHighCPUSeconds: sustainedByPID[pid] ?? 0
+                )
+            )
+        }
+
+        return entries
+    }
+
+    /// Extracts display name, executable path, enclosing `.app` bundle group, and runtime/helper context from full `args=`.
+    public static func extractIdentity(
+        fromCommandLine commandLine: String,
+        knownExecutablePath: String? = nil
+    ) -> (name: String, executablePath: String, appGroupName: String?, contextDetail: String?) {
+        let trimmed = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ("unknown", "", nil, nil)
+        }
+
+        let (execPath, argsString) = splitExecutableAndArgs(commandLine: trimmed, knownExecutablePath: knownExecutablePath)
+        let name: String
+        if execPath.hasPrefix("/") {
+            let last = URL(fileURLWithPath: execPath).lastPathComponent
+            name = last.isEmpty ? execPath : last
+        } else {
+            name = execPath
+        }
+
+        let appGroupName = extractAppGroupName(from: execPath)
+        let contextDetail = extractContextDetail(
+            name: name,
+            execPath: execPath,
+            argsString: argsString
+        )
+
+        return (name, execPath, appGroupName, contextDetail)
+    }
+
+    private static func splitExecutableAndArgs(
+        commandLine: String,
+        knownExecutablePath: String?
+    ) -> (executablePath: String, argsString: String) {
+        if let known = knownExecutablePath, !known.isEmpty, commandLine.hasPrefix(known) {
+            let nextIdx = commandLine.index(commandLine.startIndex, offsetBy: known.count)
+            if nextIdx == commandLine.endIndex || commandLine[nextIdx].isWhitespace {
+                let rest = String(commandLine[nextIdx...]).trimmingCharacters(in: .whitespaces)
+                return (known, rest)
+            }
+        }
+
+        guard commandLine.hasPrefix("/") else {
+            if let wsIdx = commandLine.firstIndex(where: \.isWhitespace) {
+                let exec = String(commandLine[..<wsIdx])
+                let rest = String(commandLine[wsIdx...]).trimmingCharacters(in: .whitespaces)
+                return (exec, rest)
+            }
+            return (commandLine, "")
+        }
+
+        // Check for `.app/` or `.framework/` or `.appex/` paths that commonly contain spaces.
+        let bundleMarkers = [".app/Contents/MacOS/", ".app/Contents/Helpers/", ".app/Contents/SharedSupport/", ".app/Contents/PlugIns/", ".app/Contents/Resources/", ".appex/Contents/MacOS/", ".bundle/Contents/MacOS/"]
+        var anchorEnd: String.Index?
+        for marker in bundleMarkers {
+            if let range = commandLine.range(of: marker, options: .backwards) {
+                if anchorEnd == nil || range.upperBound > anchorEnd! {
+                    anchorEnd = range.upperBound
+                }
+            }
+        }
+
+        if let afterAnchor = anchorEnd {
+            let boundaryTokens = [" --", " -", " /", " Run "]
+            var splitIdx = commandLine.endIndex
+            for token in bundleMarkers.isEmpty ? [] : boundaryTokens {
+                if let range = commandLine.range(of: token, range: afterAnchor..<commandLine.endIndex),
+                   range.lowerBound < splitIdx {
+                    splitIdx = range.lowerBound
+                }
+            }
+            let exec = String(commandLine[..<splitIdx]).trimmingCharacters(in: .whitespaces)
+            let rest = splitIdx < commandLine.endIndex
+                ? String(commandLine[splitIdx...]).trimmingCharacters(in: .whitespaces)
+                : ""
+            return (exec, rest)
+        }
+
+        // Fallback: check `" -"` or `" /"` when path has `Application Support`, else split on first whitespace.
+        if commandLine.contains("Application Support/") {
+            var splitIdx = commandLine.endIndex
+            for token in [" --", " -", " /"] {
+                if let range = commandLine.range(of: token), range.lowerBound < splitIdx {
+                    splitIdx = range.lowerBound
+                }
+            }
+            let exec = String(commandLine[..<splitIdx]).trimmingCharacters(in: .whitespaces)
+            let rest = splitIdx < commandLine.endIndex
+                ? String(commandLine[splitIdx...]).trimmingCharacters(in: .whitespaces)
+                : ""
+            return (exec, rest)
+        }
+
+        if let wsIdx = commandLine.firstIndex(where: \.isWhitespace) {
+            let exec = String(commandLine[..<wsIdx])
+            let rest = String(commandLine[wsIdx...]).trimmingCharacters(in: .whitespaces)
+            return (exec, rest)
+        }
+        return (commandLine, "")
+    }
+
+    private static func extractAppGroupName(from path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        for component in path.split(separator: "/") where component.hasSuffix(".app") {
+            let raw = String(component.dropLast(4))
+            if !raw.isEmpty {
+                return raw
+            }
+        }
+        return nil
+    }
+
+    private static func extractContextDetail(
+        name: String,
+        execPath: String,
+        argsString: String
+    ) -> String? {
+        // 1. Electron / Chromium / CEF helper roles
+        if argsString.contains("--type=renderer") {
+            return argsString.contains("--extension-process") ? "Extension Renderer" : "Renderer"
+        }
+        if argsString.contains("--type=gpu-process") {
+            return "GPU Process"
+        }
+        if let range = argsString.range(of: "--utility-sub-type=") {
+            let tail = argsString[range.upperBound...].prefix(while: { !$0.isWhitespace })
+            let short = tail.split(separator: ".").last.map(String.init) ?? String(tail)
+            if !short.isEmpty {
+                return short
+            }
+        }
+        if argsString.contains("ptype=crashpad-handler") {
+            return "Crashpad"
+        }
+
+        // 2. App extension (.appex)
+        for component in execPath.split(separator: "/") where component.hasSuffix(".appex") {
+            return String(component.dropLast(6))
+        }
+
+        // 3. Generic interpreters & shells
+        let lowerName = name.lowercased()
+        let isInterpreter = lowerName == "node"
+            || lowerName.hasPrefix("python")
+            || lowerName == "ruby"
+            || lowerName == "perl"
+            || lowerName == "java"
+            || lowerName == "zsh"
+            || lowerName == "bash"
+            || lowerName == "sh"
+
+        if isInterpreter && !argsString.isEmpty {
+            let tokens = argsString.split(whereSeparator: \.isWhitespace).map(String.init)
+            var idx = 0
+            let flagsWithValues = Set(["--config", "--host", "--port", "--upstream", "-d", "-f", "--style", "--predicate", "--level", "-r", "--require", "--import"])
+            while idx < tokens.count {
+                let tok = tokens[idx]
+                if tok == "-c", idx + 1 < tokens.count {
+                    let snippet = tokens[(idx + 1)...].joined(separator: " ")
+                    return String(snippet.prefix(54))
+                }
+                if tok == "-m", idx + 1 < tokens.count {
+                    return "-m \(tokens[idx + 1])"
+                }
+                if flagsWithValues.contains(tok) {
+                    idx += 2
+                    continue
+                }
+                if tok.hasPrefix("-") {
+                    idx += 1
+                    continue
+                }
+                return compactTargetToken(tok)
+            }
+        }
+
+        // 4. Special known tools (gunicorn / uvicorn / llama-server)
+        if lowerName == "gunicorn" && !argsString.isEmpty {
+            if let lastToken = argsString.split(whereSeparator: \.isWhitespace).last {
+                return String(lastToken)
+            }
+        }
+
+        return nil
+    }
+
+    private static func compactTargetToken(_ token: String) -> String {
+        for marker in ["/Code/", "/scratch/"] {
+            if let range = token.range(of: marker) {
+                let rel = String(token[range.upperBound...])
+                if !rel.isEmpty {
+                    return rel
+                }
+            }
+        }
+        if token.contains("/") {
+            let parts = token.split(separator: "/").map(String.init)
+            if parts.count >= 2 {
+                return parts.suffix(2).joined(separator: "/")
+            }
+            return URL(fileURLWithPath: token).lastPathComponent
+        }
+        return token
+    }
+
+    private static func splitFirstColumns(_ line: String, count: Int) -> [String] {
+        var result: [String] = []
+        result.reserveCapacity(count + 1)
+
+        var idx = line.startIndex
+        let end = line.endIndex
+
+        for _ in 0..<count {
+            while idx < end && line[idx].isWhitespace {
+                idx = line.index(after: idx)
+            }
+            guard idx < end else { return result }
+            let start = idx
+            while idx < end && !line[idx].isWhitespace {
+                idx = line.index(after: idx)
+            }
+            result.append(String(line[start..<idx]))
+        }
+
+        while idx < end && line[idx].isWhitespace {
+            idx = line.index(after: idx)
+        }
+        if idx < end {
+            result.append(String(line[idx..<end]))
+        }
+        return result
+    }
+
+    private static func listAllPIDs() -> [pid_t] {
+        let initialBytes = proc_listallpids(nil, 0)
+        guard initialBytes > 0 else { return [] }
+        let capacity = Int(initialBytes) / MemoryLayout<pid_t>.stride + 64
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let bytesReturned = pids.withUnsafeMutableBufferPointer { buf in
+            proc_listallpids(buf.baseAddress, Int32(capacity * MemoryLayout<pid_t>.stride))
+        }
+        guard bytesReturned > 0 else { return [] }
+        let actualCount = min(capacity, Int(bytesReturned) / MemoryLayout<pid_t>.stride)
+        return Array(pids.prefix(actualCount))
+    }
+
+    private static func readProcessPath(pid: pid_t) -> String {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let len = buffer.withUnsafeMutableBufferPointer { buf in
+            proc_pidpath(pid, buf.baseAddress, UInt32(buf.count))
+        }
+        guard len > 0 else { return "" }
+        let bytes = buffer.prefix(Int(len)).map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}

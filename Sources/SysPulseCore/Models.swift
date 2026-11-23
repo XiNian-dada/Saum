@@ -1,0 +1,483 @@
+import Foundation
+
+/// Overall health level aggregated across system vitals and ops checks.
+public enum HealthLevel: Int, Comparable, Sendable, CaseIterable {
+    case healthy = 0
+    case warning = 1
+    case critical = 2
+
+    public static func < (lhs: HealthLevel, rhs: HealthLevel) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
+    public var label: String {
+        localizedLabel(language: .system)
+    }
+
+    public func localizedLabel(language: AppLanguage = .system) -> String {
+        switch self {
+        case .healthy: return L10n.string("health.label.healthy", language: language)
+        case .warning: return L10n.string("health.label.warning", language: language)
+        case .critical: return L10n.string("health.label.critical", language: language)
+        }
+    }
+}
+
+/// Kernel virtual memory pressure level from `kern.memorystatus_vm_pressure_level`.
+public enum MemoryPressureLevel: Int, Sendable, Equatable {
+    case unknown = 0
+    case normal = 1
+    case warning = 2
+    case critical = 4
+
+    public init(rawKernelValue: Int32) {
+        switch rawKernelValue {
+        case 1: self = .normal
+        case 2: self = .warning
+        case 4: self = .critical
+        default: self = .unknown
+        }
+    }
+
+    public var label: String {
+        localizedLabel(language: .system)
+    }
+
+    public func localizedLabel(language: AppLanguage = .system) -> String {
+        switch self {
+        case .normal: return L10n.string("pressure.normal", language: language)
+        case .warning: return L10n.string("pressure.warning", language: language)
+        case .critical: return L10n.string("pressure.critical", language: language)
+        case .unknown: return L10n.string("pressure.unknown", language: language)
+        }
+    }
+}
+
+/// Core hardware and OS resource vitals snapshot.
+public struct SystemVitals: Sendable, Equatable {
+    public let timestamp: Date
+    public let cpuTotalPercent: Double
+    public let cpuUserPercent: Double
+    public let cpuSystemPercent: Double
+    public let load1: Double
+    public let load5: Double
+    public let load15: Double
+    public let logicalCores: Int
+
+    public let memoryTotalBytes: UInt64
+    public let memoryUsedBytes: UInt64
+    public let memoryAppBytes: UInt64
+    public let memoryWiredBytes: UInt64
+    public let memoryCompressedBytes: UInt64
+    public let memoryCachedBytes: UInt64
+    public let swapUsedBytes: UInt64
+    public let swapTotalBytes: UInt64
+    public let memoryPressure: MemoryPressureLevel
+
+    public let diskTotalBytes: UInt64
+    public let diskFreeBytes: UInt64
+    public let diskImportantFreeBytes: UInt64
+    public let diskMountPath: String
+
+    public let netRxBytesPerSec: Double
+    public let netTxBytesPerSec: Double
+    public let uptimeSeconds: TimeInterval
+
+    public init(
+        timestamp: Date,
+        cpuTotalPercent: Double,
+        cpuUserPercent: Double,
+        cpuSystemPercent: Double,
+        load1: Double,
+        load5: Double,
+        load15: Double,
+        logicalCores: Int,
+        memoryTotalBytes: UInt64,
+        memoryUsedBytes: UInt64,
+        memoryAppBytes: UInt64,
+        memoryWiredBytes: UInt64,
+        memoryCompressedBytes: UInt64,
+        memoryCachedBytes: UInt64,
+        swapUsedBytes: UInt64,
+        swapTotalBytes: UInt64,
+        memoryPressure: MemoryPressureLevel,
+        diskTotalBytes: UInt64,
+        diskFreeBytes: UInt64,
+        diskImportantFreeBytes: UInt64,
+        diskMountPath: String,
+        netRxBytesPerSec: Double,
+        netTxBytesPerSec: Double,
+        uptimeSeconds: TimeInterval
+    ) {
+        self.timestamp = timestamp
+        self.cpuTotalPercent = cpuTotalPercent
+        self.cpuUserPercent = cpuUserPercent
+        self.cpuSystemPercent = cpuSystemPercent
+        self.load1 = load1
+        self.load5 = load5
+        self.load15 = load15
+        self.logicalCores = logicalCores
+        self.memoryTotalBytes = memoryTotalBytes
+        self.memoryUsedBytes = memoryUsedBytes
+        self.memoryAppBytes = memoryAppBytes
+        self.memoryWiredBytes = memoryWiredBytes
+        self.memoryCompressedBytes = memoryCompressedBytes
+        self.memoryCachedBytes = memoryCachedBytes
+        self.swapUsedBytes = swapUsedBytes
+        self.swapTotalBytes = swapTotalBytes
+        self.memoryPressure = memoryPressure
+        self.diskTotalBytes = diskTotalBytes
+        self.diskFreeBytes = diskFreeBytes
+        self.diskImportantFreeBytes = diskImportantFreeBytes
+        self.diskMountPath = diskMountPath
+        self.netRxBytesPerSec = netRxBytesPerSec
+        self.netTxBytesPerSec = netTxBytesPerSec
+        self.uptimeSeconds = uptimeSeconds
+    }
+
+    public var memoryUsedPercent: Double {
+        guard memoryTotalBytes > 0 else { return 0 }
+        return min(100, Double(memoryUsedBytes) / Double(memoryTotalBytes) * 100.0)
+    }
+
+    public var diskUsedBytes: UInt64 {
+        diskTotalBytes > diskFreeBytes ? diskTotalBytes - diskFreeBytes : 0
+    }
+
+    public var diskUsedPercent: Double {
+        guard diskTotalBytes > 0 else { return 0 }
+        return min(100, Double(diskUsedBytes) / Double(diskTotalBytes) * 100.0)
+    }
+}
+
+/// Process row with identity context and optional sustained runaway-CPU duration tracking.
+public struct ProcessEntry: Sendable, Identifiable, Equatable {
+    public var id: Int32 { pid }
+    public let pid: Int32
+    public let ppid: Int32
+    public let uid: UInt32
+    public let cpuPercent: Double
+    public let rssBytes: UInt64
+    public let elapsedText: String
+    public let name: String
+    public let executablePath: String
+    public let commandLine: String
+    public let appGroupName: String?
+    public let contextDetail: String?
+    public let isOwnedByCurrentUser: Bool
+    public let sustainedHighCPUSeconds: TimeInterval
+
+    public init(
+        pid: Int32,
+        ppid: Int32,
+        uid: UInt32,
+        cpuPercent: Double,
+        rssBytes: UInt64,
+        elapsedText: String,
+        name: String,
+        executablePath: String,
+        commandLine: String = "",
+        appGroupName: String? = nil,
+        contextDetail: String? = nil,
+        isOwnedByCurrentUser: Bool,
+        sustainedHighCPUSeconds: TimeInterval
+    ) {
+        self.pid = pid
+        self.ppid = ppid
+        self.uid = uid
+        self.cpuPercent = cpuPercent
+        self.rssBytes = rssBytes
+        self.elapsedText = elapsedText
+        self.name = name
+        self.executablePath = executablePath
+        self.commandLine = commandLine.isEmpty ? executablePath : commandLine
+        self.appGroupName = appGroupName
+        self.contextDetail = contextDetail
+        self.isOwnedByCurrentUser = isOwnedByCurrentUser
+        self.sustainedHighCPUSeconds = sustainedHighCPUSeconds
+    }
+}
+
+/// Tree node representing a process, its child hierarchy, and aggregated resource usage.
+public struct ProcessNode: Sendable, Identifiable, Equatable {
+    public var id: Int32 { entry.pid }
+    public let entry: ProcessEntry
+    public let children: [ProcessNode]
+    public let totalCPUPercent: Double
+    public let totalRSSBytes: UInt64
+    public let totalProcessCount: Int
+    public let ancestorNames: [String]
+
+    public init(
+        entry: ProcessEntry,
+        children: [ProcessNode],
+        totalCPUPercent: Double,
+        totalRSSBytes: UInt64,
+        totalProcessCount: Int,
+        ancestorNames: [String]
+    ) {
+        self.entry = entry
+        self.children = children
+        self.totalCPUPercent = totalCPUPercent
+        self.totalRSSBytes = totalRSSBytes
+        self.totalProcessCount = totalProcessCount
+        self.ancestorNames = ancestorNames
+    }
+}
+
+/// Launchd plist directory scope.
+public enum StartupScope: String, Sendable, Equatable {
+    case userAgent
+    case globalAgent
+    case globalDaemon
+
+    public var displayName: String {
+        localizedDisplayName(language: .system)
+    }
+
+    public func localizedDisplayName(language: AppLanguage = .system) -> String {
+        switch self {
+        case .userAgent: return L10n.string("startup.scope.user", language: language)
+        case .globalAgent: return L10n.string("startup.scope.global_agent", language: language)
+        case .globalDaemon: return L10n.string("startup.scope.daemon", language: language)
+        }
+    }
+}
+
+/// Diagnosed startup configuration or runtime issue.
+public enum StartupIssue: Sendable, Equatable {
+    case none
+    case crashLoop(runs: Int, exitCode: Int)
+    case brokenPlist(reason: String)
+    case missingExecutable(path: String)
+    case nonZeroExit(code: Int)
+
+    public var hasProblem: Bool {
+        switch self {
+        case .none: return false
+        case .crashLoop, .brokenPlist, .missingExecutable, .nonZeroExit: return true
+        }
+    }
+
+    public var severity: HealthLevel {
+        switch self {
+        case .none: return .healthy
+        case .crashLoop: return .critical
+        case .brokenPlist, .missingExecutable: return .warning
+        case .nonZeroExit: return .warning
+        }
+    }
+}
+
+/// Inspected LaunchAgent or LaunchDaemon item.
+public struct StartupItem: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let label: String
+    public let scope: StartupScope
+    public let plistPath: String
+    public let executablePath: String?
+    public let isLoaded: Bool
+    public let isRunning: Bool
+    public let pid: Int32?
+    public let isDisabled: Bool
+    public let lastExitCode: Int?
+    public let runs: Int?
+    public let keepAlive: Bool
+    public let runAtLoad: Bool
+    public let issue: StartupIssue
+    public let isThirdParty: Bool
+
+    public init(
+        id: String,
+        label: String,
+        scope: StartupScope,
+        plistPath: String,
+        executablePath: String?,
+        isLoaded: Bool,
+        isRunning: Bool,
+        pid: Int32?,
+        isDisabled: Bool,
+        lastExitCode: Int?,
+        runs: Int?,
+        keepAlive: Bool,
+        runAtLoad: Bool,
+        issue: StartupIssue,
+        isThirdParty: Bool
+    ) {
+        self.id = id
+        self.label = label
+        self.scope = scope
+        self.plistPath = plistPath
+        self.executablePath = executablePath
+        self.isLoaded = isLoaded
+        self.isRunning = isRunning
+        self.pid = pid
+        self.isDisabled = isDisabled
+        self.lastExitCode = lastExitCode
+        self.runs = runs
+        self.keepAlive = keepAlive
+        self.runAtLoad = runAtLoad
+        self.issue = issue
+        self.isThirdParty = isThirdParty
+    }
+
+    public var canToggleInUserDomain: Bool {
+        scope == .userAgent || scope == .globalAgent
+    }
+}
+
+/// Active TCP listening socket reported by `lsof`.
+public struct ListeningPort: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let command: String
+    public let pid: Int32
+    public let user: String
+    public let protocolVersion: String
+    public let address: String
+    public let port: Int
+    public let isExposedToNetwork: Bool
+    public let isExpectedSystemService: Bool
+
+    public init(
+        id: String,
+        command: String,
+        pid: Int32,
+        user: String,
+        protocolVersion: String,
+        address: String,
+        port: Int,
+        isExposedToNetwork: Bool,
+        isExpectedSystemService: Bool
+    ) {
+        self.id = id
+        self.command = command
+        self.pid = pid
+        self.user = user
+        self.protocolVersion = protocolVersion
+        self.address = address
+        self.port = port
+        self.isExposedToNetwork = isExposedToNetwork
+        self.isExpectedSystemService = isExpectedSystemService
+    }
+}
+
+/// Large log file discovered in `~/Library/Logs`.
+public struct LargeLogEntry: Sendable, Identifiable, Equatable {
+    public var id: String { path }
+    public let path: String
+    public let name: String
+    public let sizeBytes: UInt64
+    public let modifiedAt: Date?
+
+    public init(path: String, name: String, sizeBytes: UInt64, modifiedAt: Date?) {
+        self.path = path
+        self.name = name
+        self.sizeBytes = sizeBytes
+        self.modifiedAt = modifiedAt
+    }
+}
+
+/// SMC fan control mode (`F{i}Md`).
+public enum FanMode: Int, Sendable, Equatable {
+    case auto = 0
+    case manual = 1
+
+    public var label: String {
+        localizedLabel(language: .system)
+    }
+
+    public func localizedLabel(language: AppLanguage = .system) -> String {
+        switch self {
+        case .auto: return L10n.string("fans.mode.auto", language: language)
+        case .manual: return L10n.string("fans.mode.manual", language: language)
+        }
+    }
+}
+
+/// Hardware fan telemetry from AppleSMC.
+public struct FanInfo: Sendable, Identifiable, Equatable {
+    public var id: Int { index }
+    public let index: Int
+    public let name: String
+    public let actualRPM: Double
+    public let minRPM: Double
+    public let maxRPM: Double
+    public let targetRPM: Double
+    public let mode: FanMode
+    public let rpmDataType: String
+
+    public init(
+        index: Int,
+        name: String,
+        actualRPM: Double,
+        minRPM: Double,
+        maxRPM: Double,
+        targetRPM: Double,
+        mode: FanMode,
+        rpmDataType: String
+    ) {
+        self.index = index
+        self.name = name
+        self.actualRPM = actualRPM
+        self.minRPM = minRPM
+        self.maxRPM = maxRPM
+        self.targetRPM = targetRPM
+        self.mode = mode
+        self.rpmDataType = rpmDataType
+    }
+
+    public func localizedName(totalFans: Int, language: AppLanguage = .system) -> String {
+        if totalFans == 2 {
+            return index == 0
+                ? L10n.string("fans.name.left", language: language)
+                : L10n.string("fans.name.right", language: language)
+        }
+        return L10n.format("fans.name.numbered_fmt", language: language, index)
+    }
+
+    public var speedPercent: Double {
+        guard maxRPM > minRPM else { return 0 }
+        let clamped = min(max(actualRPM, minRPM), maxRPM)
+        return (clamped - minRPM) / (maxRPM - minRPM) * 100.0
+    }
+}
+
+/// Category used to route an anomaly click to the relevant UI tab.
+public enum AnomalyCategory: String, Sendable, Equatable {
+    case cpu
+    case memory
+    case disk
+    case startup
+    case network
+    case logs
+    case fans
+}
+
+/// Actionable diagnostic alert produced by `AnomalyEngine`.
+public struct Anomaly: Sendable, Identifiable, Equatable {
+    public let id: String
+    public let severity: HealthLevel
+    public let title: String
+    public let detail: String
+    public let category: AnomalyCategory
+
+    public init(
+        id: String,
+        severity: HealthLevel,
+        title: String,
+        detail: String,
+        category: AnomalyCategory
+    ) {
+        self.id = id
+        self.severity = severity
+        self.title = title
+        self.detail = detail
+        self.category = category
+    }
+}
+
+/// Fan control command requested from UI or CLI.
+public enum FanControlRequest: Sendable, Equatable {
+    case restoreAuto(fanIndex: Int?)
+    case setTargetRPM(fanIndex: Int?, rpm: Double)
+}
