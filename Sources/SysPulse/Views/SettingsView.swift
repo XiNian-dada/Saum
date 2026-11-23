@@ -8,37 +8,36 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(state.t("settings.title"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Button(state.t("settings.done")) {
-                    withAnimation(.easeInOut(duration: 0.15)) {
+                    withAnimation(SysPulseMotion.smooth) {
                         state.showSettings = false
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .sysPulseGlassButton(prominent: true)
                 .controlSize(.small)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-
-            Divider()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             ScrollView {
-                VStack(spacing: 10) {
+                VStack(spacing: 14) {
                     generalCard
                     menuBarCard
                     tabsCard
                     overviewCard
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
+            .softScrollEdges()
         }
     }
 
     private var generalCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 8) {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.general"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -70,7 +69,7 @@ struct SettingsView: View {
                     get: { state.prefs.notificationsEnabled },
                     set: { state.setNotificationsEnabled($0) }
                 )) {
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(state.t("settings.notifications"))
                             .font(.caption)
                         Text(state.t("settings.notifications.subtitle"))
@@ -111,39 +110,49 @@ struct SettingsView: View {
     }
 
     private var menuBarCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 6) {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.menubar"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
-                settingToggle(state.t("settings.menubar.dot_only"), isOn: $state.prefs.menuBarDotOnly)
+                settingToggle(
+                    state.t("settings.menubar.dot_only"),
+                    isOn: $state.prefs.menuBarDotOnly.animation(SysPulseMotion.smooth)
+                )
 
                 if !state.prefs.menuBarDotOnly {
-                    Divider()
-                    let cols = [GridItem(.flexible()), GridItem(.flexible())]
-                    LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
-                        settingToggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
-                        settingToggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
-                        settingToggle(state.t("settings.menubar.battery"), isOn: $state.prefs.showMenuBarBattery)
-                        settingToggle(state.t("settings.menubar.power"), isOn: $state.prefs.showMenuBarPowerWatts)
-                        settingToggle(state.t("settings.menubar.temp"), isOn: $state.prefs.showMenuBarTemp)
-                        settingToggle(state.t("settings.menubar.fan"), isOn: $state.prefs.showMenuBarFanRPM)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.06))
+                            .frame(height: 0.7)
+
+                        let cols = [GridItem(.flexible()), GridItem(.flexible())]
+                        LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
+                            settingToggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
+                            settingToggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
+                            settingToggle(state.t("settings.menubar.battery"), isOn: $state.prefs.showMenuBarBattery)
+                            settingToggle(state.t("settings.menubar.power"), isOn: $state.prefs.showMenuBarPowerWatts)
+                            settingToggle(state.t("settings.menubar.temp"), isOn: $state.prefs.showMenuBarTemp)
+                            settingToggle(state.t("settings.menubar.fan"), isOn: $state.prefs.showMenuBarFanRPM)
+                        }
                     }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
+        .animation(SysPulseMotion.smooth, value: state.prefs.menuBarDotOnly)
     }
 
     private var tabsCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 6) {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.tabs"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
                 let cols = [GridItem(.flexible()), GridItem(.flexible())]
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
                     settingToggle(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
                     settingToggle(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
                     settingToggle(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
@@ -155,14 +164,14 @@ struct SettingsView: View {
     }
 
     private var overviewCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 6) {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("settings.section.overview"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
                 let cols = [GridItem(.flexible()), GridItem(.flexible())]
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
                     settingToggle(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
                     settingToggle(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
                     settingToggle(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
@@ -171,7 +180,10 @@ struct SettingsView: View {
                     settingToggle(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)
                 }
 
-                Divider()
+                Rectangle()
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(height: 0.7)
+
                 settingToggle(state.t("settings.overview.sparklines"), isOn: $state.prefs.showOverviewSparklines)
                 settingToggle(state.t("settings.overview.caches"), isOn: $state.prefs.showCacheScannerInPorts)
             }

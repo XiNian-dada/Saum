@@ -350,3 +350,5 @@
 
 "report.thermal_power_fmt" = "- SoC Peak: %.1f°C · System Load: %.1f W";
 "report.battery_fmt" = "- Battery: %d%% (Health %.0f%%, %d cycles, %@)";
+"overview.view_all" = "View All";
+"battery.health.short_health" = "Health";

@@ -17,7 +17,7 @@ struct SysPulseApp: App {
     var body: some Scene {
         MenuBarExtra {
             PopoverRootView(state: appState)
-                .frame(width: 452, height: 575)
+                .frame(width: 468, height: 600)
                 .onAppear {
                     appState.setPopoverOpen(true)
                 }

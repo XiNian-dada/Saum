@@ -4,33 +4,45 @@ import SysPulseCore
 struct OverviewTabView: View {
     @Bindable var state: AppState
 
+    private enum PrimaryVitalKind: String, Identifiable {
+        case cpu, memory, disk, battery
+        var id: String { rawValue }
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             if !state.anomalies.isEmpty {
                 anomaliesCard
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            if hasAnyVitalsCard {
-                vitalsGrid
+            if !visiblePrimaryCards.isEmpty {
+                primaryVitalsGrid
+            }
+
+            if state.prefs.showOverviewNetFans {
+                netAndFansCard
             }
 
             if state.prefs.showOverviewTopGroups {
                 topGroupsCard
             }
         }
+        .animation(SysPulseMotion.smooth, value: state.anomalies.isEmpty)
     }
 
-    private var hasAnyVitalsCard: Bool {
-        state.prefs.showOverviewCPU
-            || state.prefs.showOverviewMemory
-            || state.prefs.showOverviewDisk
-            || (state.prefs.showOverviewBattery && state.battery != nil)
-            || state.prefs.showOverviewNetFans
+    private var visiblePrimaryCards: [PrimaryVitalKind] {
+        var list: [PrimaryVitalKind] = []
+        if state.prefs.showOverviewCPU { list.append(.cpu) }
+        if state.prefs.showOverviewMemory { list.append(.memory) }
+        if state.prefs.showOverviewDisk { list.append(.disk) }
+        if state.prefs.showOverviewBattery, state.battery != nil { list.append(.battery) }
+        return list
     }
 
     private var anomaliesCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 6) {
+        SurfaceCard(padding: 14, tint: state.healthLevel == .critical ? .red : .orange) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label(state.t("overview.alerts"), systemImage: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold))
@@ -41,63 +53,108 @@ struct OverviewTabView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                ForEach(state.anomalies) { anomaly in
-                    Button {
-                        state.routeToAnomaly(anomaly)
-                    } label: {
-                        HStack(alignment: .top, spacing: 6) {
-                            Circle()
-                                .fill(anomaly.severity == .critical ? Color.red : Color.orange)
-                                .frame(width: 6, height: 6)
-                                .padding(.top, 5)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(anomaly.title)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                Text(anomaly.detail)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                VStack(spacing: 4) {
+                    ForEach(state.anomalies) { anomaly in
+                        Button {
+                            withAnimation(SysPulseMotion.snappy) {
+                                state.routeToAnomaly(anomaly)
                             }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                        } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                Circle()
+                                    .fill(anomaly.severity == .critical ? Color.red : Color.orange)
+                                    .frame(width: 6, height: 6)
+                                    .padding(.top, 5)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(anomaly.title)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text(anomaly.detail)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 5)
+                            .padding(.horizontal, 6)
+                            .interactiveRow(cornerRadius: 10)
                         }
-                        .padding(.vertical, 2)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
-    private var vitalsGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-        return LazyVGrid(columns: columns, spacing: 8) {
-            if state.prefs.showOverviewCPU { cpuCard }
-            if state.prefs.showOverviewMemory { memoryCard }
-            if state.prefs.showOverviewDisk { diskCard }
-            if state.prefs.showOverviewBattery, let bat = state.battery { batteryCard(bat) }
-            if state.prefs.showOverviewNetFans { netAndFansCard }
+    @ViewBuilder
+    private var primaryVitalsGrid: some View {
+        let cards = visiblePrimaryCards
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+        if cards.count == 1 {
+            primaryCardView(for: cards[0])
+        } else if cards.count == 3 {
+            VStack(spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    primaryCardView(for: cards[0])
+                    primaryCardView(for: cards[1])
+                }
+                primaryCardView(for: cards[2])
+            }
+        } else {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(cards) { kind in
+                    primaryCardView(for: kind)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func primaryCardView(for kind: PrimaryVitalKind) -> some View {
+        switch kind {
+        case .cpu:
+            cpuCard
+        case .memory:
+            memoryCard
+        case .disk:
+            diskCard
+        case .battery:
+            if let bat = state.battery {
+                batteryCard(bat)
+            }
         }
     }
 
     private var cpuCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 5) {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("overview.cpu"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if let v = state.vitals {
-                        Text(String(format: "%.1f%%", v.cpuTotalPercent))
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    } else {
-                        Text("—")
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    if let temp = state.vitals?.socPeakTempC {
+                        Text(state.f("overview.soc_temp_fmt", temp))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(temp >= 85 ? .red : (temp >= 70 ? .orange : .secondary))
+                            .monospacedDigit()
+                            .numericRoll(value: Int(temp.rounded()))
                     }
+                }
+
+                if let v = state.vitals {
+                    Text(String(format: "%.1f%%", v.cpuTotalPercent))
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .numericRoll(value: v.cpuTotalPercent)
+                } else {
+                    Text("—")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
                 }
 
                 if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
@@ -107,21 +164,18 @@ struct OverviewTabView: View {
                         color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
                     )
                 } else {
-                    ProgressView(value: min(100, state.vitals?.cpuTotalPercent ?? 0), total: 100)
-                        .tint((state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor)
+                    AnimatedGaugeBar(
+                        progress: (state.vitals?.cpuTotalPercent ?? 0) / 100.0,
+                        tint: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                    )
                 }
 
                 if let v = state.vitals {
-                    HStack(spacing: 4) {
-                        Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
-                        if let temp = v.socPeakTempC {
-                            Text("· \(state.f("overview.soc_temp_fmt", temp))")
-                        }
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
+                    Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
                 } else {
                     Text("—")
                         .font(.caption2)
@@ -132,8 +186,8 @@ struct OverviewTabView: View {
     }
 
     private var memoryCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 5) {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("overview.memory"))
                         .font(.caption.weight(.semibold))
@@ -147,26 +201,42 @@ struct OverviewTabView: View {
                     }
                 }
 
+                if let v = state.vitals {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(SysPulseFormat.bytes(v.memoryUsedBytes))
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .numericRoll(value: v.memoryUsedBytes)
+                        Text("/ \(SysPulseFormat.bytes(v.memoryTotalBytes))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text("—")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                }
+
                 if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
                     SparklineView(
                         values: state.memoryHistory,
                         maxValue: 100,
                         color: pressureColor(state.vitals?.memoryPressure ?? .normal)
                     )
+                } else {
+                    AnimatedGaugeBar(
+                        progress: (state.vitals?.memoryUsedPercent ?? 0) / 100.0,
+                        tint: pressureColor(state.vitals?.memoryPressure ?? .normal)
+                    )
                 }
 
                 if let v = state.vitals {
-                    Text("\(SysPulseFormat.bytes(v.memoryUsedBytes)) / \(SysPulseFormat.bytes(v.memoryTotalBytes))")
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                        .lineLimit(1)
                     Text(state.f("overview.comp_swap_fmt", SysPulseFormat.bytes(v.memoryCompressedBytes), SysPulseFormat.bytes(v.swapUsedBytes)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
                 } else {
-                    Text("—")
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     Text("—")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -176,24 +246,37 @@ struct OverviewTabView: View {
     }
 
     private var diskCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 5) {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("overview.disk"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if let v = state.vitals {
-                        Text(state.f("overview.free_fmt", SysPulseFormat.bytes(v.diskFreeBytes)))
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    } else {
-                        Text("—")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        Text(state.f("overview.used_of_fmt", v.diskUsedPercent, SysPulseFormat.bytes(v.diskTotalBytes)))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
                     }
                 }
 
-                ProgressView(value: min(100, state.vitals?.diskUsedPercent ?? 0), total: 100)
-                    .tint((state.vitals?.diskUsedPercent ?? 0) > 90 ? .orange : .accentColor)
+                if let v = state.vitals {
+                    Text(state.f("overview.free_fmt", SysPulseFormat.bytes(v.diskFreeBytes)))
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .numericRoll(value: v.diskFreeBytes)
+                        .lineLimit(1)
+                } else {
+                    Text("—")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                }
+
+                AnimatedGaugeBar(
+                    progress: (state.vitals?.diskUsedPercent ?? 0) / 100.0,
+                    tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? .orange : .accentColor
+                )
 
                 if let v = state.vitals {
                     Text(state.f("overview.disk_io_fmt", SysPulseFormat.rate(v.diskReadBytesPerSec), SysPulseFormat.rate(v.diskWriteBytesPerSec)))
@@ -223,14 +306,19 @@ struct OverviewTabView: View {
             }
             return state.t("overview.battery_ac")
         }()
+        let tintColor: Color = (bat.isAdapterInhibitedSMC || state.isDischargeActive)
+            ? .orange
+            : (bat.isCharging ? .green : .accentColor)
 
         return Button {
             if state.prefs.showBatteryTab {
-                state.selectedTab = .battery
+                withAnimation(SysPulseMotion.snappy) {
+                    state.selectedTab = .battery
+                }
             }
         } label: {
-            SurfaceCard {
-                VStack(alignment: .leading, spacing: 5) {
+            SurfaceCard(padding: 14) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(state.t("overview.battery"))
                             .font(.caption.weight(.semibold))
@@ -244,68 +332,119 @@ struct OverviewTabView: View {
 
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(bat.chargePercent)%")
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .numericRoll(value: bat.chargePercent)
                         Spacer()
                         if let sysW = bat.systemPowerW {
                             Text(state.f("overview.power_fmt", sysW))
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .numericRoll(value: sysW)
                         }
                     }
+
+                    AnimatedGaugeBar(
+                        progress: Double(bat.chargePercent) / 100.0,
+                        tint: tintColor
+                    )
 
                     if state.prefs.chargeLimitEnabled {
                         Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     } else if let temp = bat.batteryTempC {
-                        Text(String(format: "%.1f°C · %d cycles", temp, bat.cycleCount))
+                        Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("\(bat.cycleCount)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
                 }
             }
+            .interactiveRow(cornerRadius: 16)
         }
         .buttonStyle(.plain)
     }
 
     private var netAndFansCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(state.t("overview.net_fans"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if !state.fans.isEmpty {
-                        StatusBadge(
-                            text: (state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language),
-                            color: state.hasManualFans ? .orange : .green
-                        )
+        SurfaceCard(padding: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(state.t("overview.net_fans"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let v = state.vitals {
+                        Text("↓ \(SysPulseFormat.rate(v.netRxBytesPerSec)) · ↑ \(SysPulseFormat.rate(v.netTxBytesPerSec))")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .numericRoll(value: Int64(v.netRxBytesPerSec + v.netTxBytesPerSec))
+                    } else {
+                        Text("↓ — · ↑ —")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let v = state.vitals {
-                    Text("↓ \(SysPulseFormat.rate(v.netRxBytesPerSec)) · ↑ \(SysPulseFormat.rate(v.netTxBytesPerSec))")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .lineLimit(1)
-                } else {
-                    Text("↓ — · ↑ —")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                }
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 1, height: 28)
 
                 Button {
                     if state.prefs.showFansTab {
-                        state.selectedTab = .fans
+                        withAnimation(SysPulseMotion.snappy) {
+                            state.selectedTab = .fans
+                        }
                     }
                 } label: {
-                    Text(fanSummaryText)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "fan")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(state.hasManualFans ? .orange : .secondary)
+                                if !state.fans.isEmpty {
+                                    StatusBadge(
+                                        text: (state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language),
+                                        color: state.hasManualFans ? .orange : .green
+                                    )
+                                }
+                            }
+                            Text(fanSummaryText)
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.primary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .numericRoll(value: state.fans.map { Int($0.actualRPM) })
+                        }
+
+                        if state.prefs.showFansTab {
+                            Spacer(minLength: 2)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .interactiveRow(cornerRadius: 10)
                 }
                 .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -321,9 +460,11 @@ struct OverviewTabView: View {
     }
 
     private var topGroupsCard: some View {
-        SurfaceCard {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
+        let topRoots = Array(state.processTreeRoots.prefix(4))
+
+        return SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
                     Text(state.t("overview.top_groups"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -333,17 +474,42 @@ struct OverviewTabView: View {
                         Text(state.t("processes.sort.ram")).tag(AppState.ProcessSortMode.ram)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 110)
+                    .frame(width: 104)
+
+                    if state.prefs.showProcessesTab {
+                        Button {
+                            withAnimation(SysPulseMotion.snappy) {
+                                state.selectedTab = .processes
+                            }
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text(state.t("overview.view_all"))
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
 
-                if state.processTreeRoots.isEmpty {
+                if topRoots.isEmpty {
                     Text(state.t("overview.collecting_processes"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
                 } else {
-                    ForEach(state.processTreeRoots.prefix(6)) { node in
-                        groupRow(node)
+                    VStack(spacing: 2) {
+                        ForEach(Array(topRoots.enumerated()), id: \.element.id) { index, node in
+                            groupRow(node)
+                            if index < topRoots.count - 1 {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.06))
+                                    .frame(height: 0.7)
+                                    .padding(.leading, 32)
+                            }
+                        }
                     }
                 }
             }
@@ -356,14 +522,16 @@ struct OverviewTabView: View {
         let subtitle = node.entry.contextDetail ?? hottestChildContext ?? "PID \(node.entry.pid)"
 
         return Button {
-            state.inspectProcessTree(pid: node.entry.pid)
+            withAnimation(SysPulseMotion.snappy) {
+                state.inspectProcessTree(pid: node.entry.pid)
+            }
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: node.entry.executablePath))
                     .resizable()
-                    .frame(width: 16, height: 16)
+                    .frame(width: 18, height: 18)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 5) {
                         Text(title)
                             .font(.caption.weight(.medium))
@@ -386,21 +554,26 @@ struct OverviewTabView: View {
                 Spacer()
 
                 Text(String(format: "%.1f%%", node.totalCPUPercent))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(node.totalCPUPercent >= 85 ? .orange : .primary)
-                    .frame(width: 50, alignment: .trailing)
+                    .frame(width: 48, alignment: .trailing)
+                    .numericRoll(value: node.totalCPUPercent)
 
                 Text(SysPulseFormat.bytes(node.totalRSSBytes))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 60, alignment: .trailing)
+                    .numericRoll(value: node.totalRSSBytes)
 
                 Image(systemName: "chevron.right")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
+            .padding(.vertical, 6)
+            .padding(.horizontal, 6)
+            .interactiveRow(cornerRadius: 10)
         }
         .buttonStyle(.plain)
     }

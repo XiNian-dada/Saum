@@ -350,3 +350,5 @@
 
 "report.thermal_power_fmt" = "- 芯片峰值温度：%.1f°C · 整机功耗：%.1f W";
 "report.battery_fmt" = "- 电池：%d%%（实际健康度 %.0f%%，循环 %d 次，%@）";
+"overview.view_all" = "查看全部";
+"battery.health.short_health" = "健康度";

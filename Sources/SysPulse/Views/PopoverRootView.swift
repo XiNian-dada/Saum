@@ -3,105 +3,166 @@ import SysPulseCore
 
 struct PopoverRootView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tabNamespace
+
     @State private var copiedRecently = false
+    @State private var refreshSpinCount = 0
+    @State private var tabTransitionForward = true
 
     var body: some View {
-        Group {
+        ZStack {
             if state.showSettings {
                 SettingsView(state: state)
+                    .transition(settingsTransition)
             } else {
                 mainBody
+                    .transition(.opacity)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .animation(SysPulseMotion.smooth, value: state.showSettings)
+        .popoverWindowBackdrop()
+    }
+
+    private var settingsTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        return .asymmetric(
+            insertion: .move(edge: .trailing).combined(with: .opacity),
+            removal: .move(edge: .trailing).combined(with: .opacity)
+        )
+    }
+
+    private var tabContentTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        return .asymmetric(
+            insertion: .move(edge: tabTransitionForward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: tabTransitionForward ? .leading : .trailing).combined(with: .opacity)
+        )
     }
 
     private var mainBody: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
 
             if let feedback = state.actionFeedback {
                 feedbackBanner(feedback, isError: state.actionFeedbackIsError)
-                Divider()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if state.showQuitFanGuard {
                 quitGuardBanner
-                Divider()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            tabPickerBar
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
+            liquidGlassTabBar
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
 
             ScrollView {
-                VStack(spacing: 10) {
-                    switch state.selectedTab {
-                    case .overview:
-                        OverviewTabView(state: state)
-                    case .processes:
-                        ProcessesTabView(state: state)
-                    case .battery:
-                        BatteryTabView(state: state)
-                    case .fans:
-                        FansTabView(state: state)
-                    case .startup:
-                        StartupTabView(state: state)
-                    case .ports:
-                        PortsLogsTabView(state: state)
-                    }
+                VStack(spacing: 14) {
+                    activeTabContent
+                        .id(state.selectedTab)
+                        .transition(tabContentTransition)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
+            .softScrollEdges()
+            .animation(SysPulseMotion.smooth, value: state.selectedTab)
 
-            Divider()
             footerBar
+        }
+        .animation(SysPulseMotion.smooth, value: state.actionFeedback != nil)
+        .animation(SysPulseMotion.smooth, value: state.showQuitFanGuard)
+        .onChange(of: state.selectedTab) { oldTab, newTab in
+            let tabs = state.visibleTabs
+            let oldIdx = tabs.firstIndex(of: oldTab) ?? 0
+            let newIdx = tabs.firstIndex(of: newTab) ?? 0
+            tabTransitionForward = newIdx >= oldIdx
+        }
+    }
+
+    @ViewBuilder
+    private var activeTabContent: some View {
+        switch state.selectedTab {
+        case .overview:
+            OverviewTabView(state: state)
+        case .processes:
+            ProcessesTabView(state: state)
+        case .battery:
+            BatteryTabView(state: state)
+        case .fans:
+            FansTabView(state: state)
+        case .startup:
+            StartupTabView(state: state)
+        case .ports:
+            PortsLogsTabView(state: state)
         }
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
+        HStack(spacing: 10) {
+            HStack(spacing: 7) {
                 Image(systemName: "waveform.path.ecg")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Text(state.t("app.title"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
             }
 
             HealthPill(level: state.healthLevel, anomalyCount: state.anomalies.count, state: state)
 
             Spacer()
 
-            Button {
-                state.refreshAllNow()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12))
-            }
-            .buttonStyle(.borderless)
-            .help(state.t("header.refresh.help"))
+            LiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) {
+                            refreshSpinCount += 1
+                        }
+                        state.refreshAllNow()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .medium))
+                            .rotationEffect(.degrees(Double(refreshSpinCount) * 360))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .liquidGlassSurface(in: Circle(), interactive: true)
+                    .help(state.t("header.refresh.help"))
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    state.showSettings = true
+                    Button {
+                        withAnimation(SysPulseMotion.smooth) {
+                            state.showSettings = true
+                        }
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .liquidGlassSurface(in: Circle(), interactive: true)
+                    .help(state.t("header.settings.help"))
                 }
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12))
             }
-            .buttonStyle(.borderless)
-            .help(state.t("header.settings.help"))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
     }
 
     private func feedbackBanner(_ text: String, isError: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                 .font(.caption)
                 .foregroundStyle(isError ? .red : .green)
@@ -110,17 +171,24 @@ struct PopoverRootView: View {
                 .lineLimit(2)
             Spacer()
             Button {
-                state.actionFeedback = nil
+                withAnimation(SysPulseMotion.snappy) {
+                    state.actionFeedback = nil
+                }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2)
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background((isError ? Color.red : Color.green).opacity(0.08))
+        .padding(.vertical, 8)
+        .liquidGlassSurface(
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+            tint: (isError ? Color.red : Color.green).opacity(0.18),
+            interactive: false
+        )
     }
 
     private var quitGuardBanner: some View {
@@ -140,44 +208,105 @@ struct PopoverRootView: View {
                 Text(state.t(titleKey))
                     .font(.caption.weight(.semibold))
             }
-            HStack(spacing: 8) {
-                Button(state.t("quit_guard.restore_safe")) {
-                    state.restoreSafeOverridesAndQuit()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(state.isApplyingFan || state.isApplyingBattery)
+            LiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button(state.t("quit_guard.restore_safe")) {
+                        state.restoreSafeOverridesAndQuit()
+                    }
+                    .sysPulseGlassButton(prominent: true)
+                    .controlSize(.small)
+                    .disabled(state.isApplyingFan || state.isApplyingBattery)
 
-                Button(state.t("quit_guard.keep_and_quit")) {
-                    state.quitKeepingOverrides()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                    Button(state.t("quit_guard.keep_and_quit")) {
+                        state.quitKeepingOverrides()
+                    }
+                    .sysPulseGlassButton()
+                    .controlSize(.small)
 
-                Spacer()
+                    Spacer()
 
-                Button(state.t("quit_guard.cancel")) {
-                    state.showQuitFanGuard = false
+                    Button(state.t("quit_guard.cancel")) {
+                        withAnimation(SysPulseMotion.snappy) {
+                            state.showQuitFanGuard = false
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
             }
         }
-        .padding(10)
-        .background(Color.orange.opacity(0.12))
+        .padding(12)
+        .liquidGlassSurface(
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+            tint: Color.orange.opacity(0.18),
+            interactive: false
+        )
     }
 
-    private var tabPickerBar: some View {
-        Picker("", selection: $state.selectedTab) {
-            ForEach(state.visibleTabs) { tab in
-                Text(tabLabel(for: tab)).tag(tab)
+    private var liquidGlassTabBar: some View {
+        let tabs = state.visibleTabs
+
+        return LiquidGlassGroup(spacing: 4) {
+            HStack(spacing: 2) {
+                ForEach(tabs) { tab in
+                    let isSelected = state.selectedTab == tab
+                    let indicatorColor = tabIndicatorColor(for: tab)
+
+                    Button {
+                        let oldIdx = tabs.firstIndex(of: state.selectedTab) ?? 0
+                        let newIdx = tabs.firstIndex(of: tab) ?? 0
+                        tabTransitionForward = newIdx >= oldIdx
+                        withAnimation(SysPulseMotion.snappy) {
+                            state.selectedTab = tab
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(tabTitle(for: tab))
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+
+                            if let indicatorColor {
+                                Circle()
+                                    .fill(indicatorColor)
+                                    .frame(width: 5, height: 5)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                        .contentShape(Capsule())
+                        .background {
+                            if isSelected {
+                                Color.clear
+                                    .liquidGlassSurface(
+                                        in: Capsule(),
+                                        tint: Color.accentColor.opacity(0.18),
+                                        interactive: true
+                                    )
+                                    .matchedGeometryEffect(id: "activeTabPill", in: tabNamespace)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .padding(3)
+            .background(
+                Capsule()
+                    .fill(Color.primary.opacity(0.055))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
+            )
+            .animation(SysPulseMotion.snappy, value: state.selectedTab)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
     }
 
-    private func tabLabel(for tab: AppState.Tab) -> String {
+    private func tabTitle(for tab: AppState.Tab) -> String {
         switch tab {
         case .overview:
             return state.t("tab.overview")
@@ -186,15 +315,26 @@ struct PopoverRootView: View {
         case .battery:
             return state.t("tab.battery")
         case .fans:
-            return state.hasManualFans ? state.t("tab.fans_manual") : state.t("tab.fans")
+            return state.t("tab.fans")
         case .startup:
-            return state.startupWarningCount > 0
-                ? state.f("tab.startup_count", state.startupWarningCount)
-                : state.t("tab.startup")
+            return state.t("tab.startup")
         case .ports:
-            return state.portsLogsWarningCount > 0
-                ? state.f("tab.ports_count", state.portsLogsWarningCount)
-                : state.t("tab.ports")
+            return state.t("tab.ports")
+        }
+    }
+
+    private func tabIndicatorColor(for tab: AppState.Tab) -> Color? {
+        switch tab {
+        case .overview, .processes:
+            return nil
+        case .battery:
+            return state.hasActiveBatteryOverride ? .orange : nil
+        case .fans:
+            return state.hasManualFans ? .orange : nil
+        case .startup:
+            return state.startupWarningCount > 0 ? .orange : nil
+        case .ports:
+            return state.portsLogsWarningCount > 0 ? .orange : nil
         }
     }
 
@@ -205,6 +345,7 @@ struct PopoverRootView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .numericRoll(value: updated)
             } else {
                 Text(state.t("footer.sampling"))
                     .font(.caption2)
@@ -213,102 +354,39 @@ struct PopoverRootView: View {
 
             Spacer()
 
-            Button {
-                state.copyDiagnosticReport()
-                copiedRecently = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    copiedRecently = false
+            LiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        state.copyDiagnosticReport()
+                        withAnimation(SysPulseMotion.snappy) {
+                            copiedRecently = true
+                        }
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            withAnimation(SysPulseMotion.snappy) {
+                                copiedRecently = false
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: copiedRecently ? "checkmark" : "doc.on.doc")
+                                .contentTransition(.symbolEffect(.replace))
+                            Text(copiedRecently ? state.t("footer.copied") : state.t("footer.copy_report"))
+                        }
+                        .font(.caption)
+                    }
+                    .sysPulseGlassButton()
+                    .controlSize(.small)
+
+                    Button(state.t("footer.quit")) {
+                        state.requestQuit()
+                    }
+                    .sysPulseGlassButton()
+                    .controlSize(.small)
                 }
-            } label: {
-                Label(
-                    copiedRecently ? state.t("footer.copied") : state.t("footer.copy_report"),
-                    systemImage: copiedRecently ? "checkmark" : "doc.on.doc"
-                )
-                .font(.caption)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-
-            Button(state.t("footer.quit")) {
-                state.requestQuit()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-}
-
-// MARK: - Shared UI Primitives
-
-struct SurfaceCard<Content: View>: View {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        content
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-    }
-}
-
-struct StatusBadge: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.14))
-            .clipShape(Capsule())
-    }
-}
-
-struct HealthPill: View {
-    let level: HealthLevel
-    let anomalyCount: Int
-    let state: AppState
-
-    var body: some View {
-        let color: Color = switch level {
-        case .healthy: .green
-        case .warning: .orange
-        case .critical: .red
-        }
-        let text: String
-        if anomalyCount == 0 {
-            text = state.t("health.healthy")
-        } else if level == .critical {
-            text = state.f("health.critical_count", anomalyCount)
-        } else {
-            text = state.f("health.warning_count", anomalyCount)
-        }
-
-        return HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(text)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(color)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        .background(color.opacity(0.13))
-        .clipShape(Capsule())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 }
