@@ -248,5 +248,35 @@ final class BatteryAndCurveTests: XCTestCase {
             )
         )
         XCTAssertEqual(dischargingW, -24.0, accuracy: 0.01)
+
+        // Lagging IORegistry (IsCharging = false, Amperage = 0) while uninhibited and Adapter - System = 31.6 W
+        let surplusChargingW = try XCTUnwrap(
+            BatteryMonitor.resolveBatteryPowerW(
+                amperageMa: 0,
+                voltageMv: 12420,
+                isExternalConnected: true,
+                isCharging: false,
+                isChargingInhibitedSMC: false,
+                adapterPowerW: 66.0,
+                systemPowerW: 34.4,
+                smcBatteryPowerW: 0.0
+            )
+        )
+        XCTAssertEqual(surplusChargingW, 31.6, accuracy: 0.05)
+
+        // Small USB-C peripheral draw (1.6 W surplus) must NOT trigger false charging split
+        let peripheralDrawW = try XCTUnwrap(
+            BatteryMonitor.resolveBatteryPowerW(
+                amperageMa: 0,
+                voltageMv: 12420,
+                isExternalConnected: true,
+                isCharging: false,
+                isChargingInhibitedSMC: false,
+                adapterPowerW: 36.0,
+                systemPowerW: 34.4,
+                smcBatteryPowerW: 0.0
+            )
+        )
+        XCTAssertEqual(peripheralDrawW, 0.0, accuracy: 0.01)
     }
 }

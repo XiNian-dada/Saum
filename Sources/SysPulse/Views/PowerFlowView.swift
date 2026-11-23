@@ -1,7 +1,7 @@
 import SwiftUI
 import SysPulseCore
 
-/// AlDente-inspired curved Sankey power flow diagram using GPU-composited wave translation.
+/// AlDente-inspired curved Sankey power flow diagram using 20 FPS capped wave translation.
 struct PowerFlowView: View {
     let telemetry: BatteryTelemetry
     let isDischargeActive: Bool
@@ -15,14 +15,21 @@ struct PowerFlowView: View {
     }
 
     private var batteryChargeWatts: Double {
-        if let batW = telemetry.batteryPowerW, batW > 0.1 {
+        if let batW = telemetry.batteryPowerW, batW > 0.2 {
             return batW
         }
         if telemetry.batteryAmperageMa > 0 && telemetry.batteryVoltageMv > 0 {
             return (Double(telemetry.batteryAmperageMa) * Double(telemetry.batteryVoltageMv)) / 1_000_000.0
         }
-        if telemetry.isCharging, let adpW = telemetry.adapterPowerW, let sysW = telemetry.systemPowerW {
-            return max(0, adpW - sysW)
+        if telemetry.isExternalConnected,
+           let adpW = telemetry.adapterPowerW,
+           let sysW = telemetry.systemPowerW {
+            let excess = adpW - sysW
+            if (telemetry.isCharging && excess > 0.3)
+                || (!telemetry.isChargingInhibitedSMC && excess >= 4.0)
+                || excess >= 8.0 {
+                return excess
+            }
         }
         return 0
     }
@@ -30,7 +37,7 @@ struct PowerFlowView: View {
     private var isDualChargingMode: Bool {
         telemetry.isExternalConnected
             && !isDischargingMode
-            && (telemetry.isCharging || batteryChargeWatts >= 0.5)
+            && (telemetry.isCharging || batteryChargeWatts >= 2.0)
     }
 
     var body: some View {
@@ -39,21 +46,25 @@ struct PowerFlowView: View {
                 dualChargingDiagram
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else if isDischargingMode {
+                let flowW = telemetry.systemPowerW ?? abs(telemetry.batteryPowerW ?? 0)
                 singleFlowDiagram(
                     sourceIcon: "battery.75",
                     sourceColor: .orange,
                     sourceText: "\(telemetry.chargePercent)%",
                     waveColor: .orange,
-                    flowWatts: telemetry.systemPowerW ?? abs(telemetry.batteryPowerW ?? 0)
+                    flowWatts: flowW,
+                    activeWatts: flowW
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
+                let flowW = telemetry.systemPowerW ?? telemetry.adapterPowerW
                 singleFlowDiagram(
                     sourceIcon: "powerplug.fill",
                     sourceColor: .primary,
                     sourceText: adapterLabel,
                     waveColor: Color(red: 0.45, green: 0.72, blue: 0.96),
-                    flowWatts: telemetry.systemPowerW ?? telemetry.adapterPowerW
+                    flowWatts: flowW,
+                    activeWatts: flowW ?? 0
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
@@ -94,14 +105,14 @@ struct PowerFlowView: View {
                     branch: .upper,
                     waveColor: chargeWaveColor,
                     labelText: String(format: "%.1f W", chargeWatts),
-                    animate: isPopoverOpen && !reduceMotion,
+                    animate: isPopoverOpen && !reduceMotion && chargeWatts >= 1.0,
                     duration: 2.0
                 )
                 EnergyFlowRibbon(
                     branch: .lower,
                     waveColor: systemWaveColor,
                     labelText: String(format: "%.1f W", systemWatts),
-                    animate: isPopoverOpen && !reduceMotion,
+                    animate: isPopoverOpen && !reduceMotion && systemWatts >= 1.0,
                     duration: 2.2
                 )
             }
@@ -120,7 +131,8 @@ struct PowerFlowView: View {
         sourceColor: Color,
         sourceText: String,
         waveColor: Color,
-        flowWatts: Double?
+        flowWatts: Double?,
+        activeWatts: Double
     ) -> some View {
         let labelText = flowWatts.map { String(format: "%.1f W", $0) } ?? "—"
 
@@ -137,7 +149,7 @@ struct PowerFlowView: View {
                 branch: .straight,
                 waveColor: waveColor,
                 labelText: labelText,
-                animate: isPopoverOpen && !reduceMotion,
+                animate: isPopoverOpen && !reduceMotion && activeWatts >= 1.0,
                 duration: 2.1
             )
             .frame(height: 70)
@@ -339,31 +351,31 @@ private struct FlowingWaveOverlay: View {
     let channelWidth: CGFloat
     let duration: Double
 
-    @State private var travel = false
-
     var body: some View {
         let bandWidth = max(120, channelWidth * 0.85)
+        let travelSpan = channelWidth + bandWidth * 1.1
 
-        LinearGradient(
-            colors: [
-                .clear,
-                color.opacity(0.14),
-                color.opacity(0.42),
-                color.opacity(0.82),
-                color.opacity(0.12),
-                .clear
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-        .frame(width: bandWidth)
-        .frame(maxHeight: .infinity)
-        .offset(x: travel ? channelWidth + bandWidth * 0.15 : -bandWidth * 0.95)
-        .onAppear {
-            travel = false
-            withAnimation(.linear(duration: duration).repeatForever(autoreverses: false)) {
-                travel = true
-            }
+        TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { context in
+            let elapsed = context.date.timeIntervalSinceReferenceDate
+            let rawProgress = elapsed.truncatingRemainder(dividingBy: duration) / duration
+            let progress = rawProgress < 0 ? rawProgress + 1 : rawProgress
+            let xOffset = -bandWidth * 0.95 + CGFloat(progress) * travelSpan
+
+            LinearGradient(
+                colors: [
+                    .clear,
+                    color.opacity(0.14),
+                    color.opacity(0.42),
+                    color.opacity(0.82),
+                    color.opacity(0.12),
+                    .clear
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: bandWidth)
+            .frame(maxHeight: .infinity)
+            .offset(x: xOffset)
         }
     }
 }

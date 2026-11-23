@@ -19,6 +19,7 @@ struct SysPulseApp: App {
             PopoverRootView(state: appState)
                 .frame(width: 480, height: 610)
                 .onAppear {
+                    NSApp.activate()
                     appState.setPopoverOpen(true)
                 }
                 .onDisappear {
@@ -35,47 +36,48 @@ private struct MenuBarLabel: View {
     let state: AppState
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbolName)
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(statusColor, .primary)
+        let items = metricItems
+        let showLeadingStatus = state.prefs.menuBarDotOnly
+            || items.isEmpty
+            || state.healthLevel != .healthy
+            || state.hasManualFans
+            || state.hasActiveBatteryOverride
 
-            if state.prefs.menuBarDotOnly {
-                if !state.anomalies.isEmpty {
-                    Text("\(state.anomalies.count)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(statusColor)
-                }
-            } else if !segments.isEmpty {
-                Text(segments.joined(separator: " · "))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-            }
-        }
+        let rendered = MenuBarRenderer.render(
+            statusSymbol: showLeadingStatus ? symbolName : nil,
+            tone: statusTone,
+            items: state.prefs.menuBarDotOnly ? [] : items,
+            badgeCount: (state.prefs.menuBarDotOnly && !state.anomalies.isEmpty) ? state.anomalies.count : nil
+        )
+        Image(nsImage: rendered)
     }
 
-    private var segments: [String] {
-        var parts: [String] = []
+    private var metricItems: [MenuBarRenderer.MetricItem] {
+        var items: [MenuBarRenderer.MetricItem] = []
         if let v = state.vitals {
             if state.prefs.showMenuBarCPU {
-                parts.append(String(format: "%.0f%%", v.cpuTotalPercent))
+                items.append(.init(symbolName: "cpu", text: String(format: "%.0f%%", v.cpuTotalPercent)))
             }
             if state.prefs.showMenuBarMemory {
-                parts.append(String(format: "%.0f%%", v.memoryUsedPercent))
+                items.append(.init(symbolName: "memorychip", text: String(format: "%.0f%%", v.memoryUsedPercent)))
             }
             if state.prefs.showMenuBarBattery, let bat = state.battery {
-                parts.append("\(bat.chargePercent)%")
+                items.append(.init(
+                    symbolName: bat.isCharging ? "battery.100.bolt" : "battery.75",
+                    text: "\(bat.chargePercent)%"
+                ))
             }
             if state.prefs.showMenuBarPowerWatts, let pwr = v.systemPowerW {
-                parts.append(String(format: "%.0fW", pwr))
+                items.append(.init(symbolName: "bolt.fill", text: String(format: "%.0fW", pwr)))
             }
             if state.prefs.showMenuBarTemp, let temp = v.socPeakTempC {
-                parts.append(String(format: "%.0f°", temp))
+                items.append(.init(symbolName: "thermometer.medium", text: String(format: "%.0f°", temp)))
             }
         }
         if state.prefs.showMenuBarFanRPM, let fan = state.fans.first {
-            parts.append(String(format: "%.0fr", fan.actualRPM))
+            items.append(.init(symbolName: "fan", text: String(format: "%.0f", fan.actualRPM)))
         }
-        return parts
+        return items
     }
 
     private var symbolName: String {
@@ -91,10 +93,10 @@ private struct MenuBarLabel: View {
         }
     }
 
-    private var statusColor: Color {
+    private var statusTone: MenuBarRenderer.StatusTone {
         switch state.healthLevel {
         case .healthy:
-            return (state.hasManualFans || state.hasActiveBatteryOverride) ? .orange : .green
+            return (state.hasManualFans || state.hasActiveBatteryOverride) ? .orange : .monochrome
         case .warning:
             return .orange
         case .critical:

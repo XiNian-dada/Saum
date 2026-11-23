@@ -4,13 +4,10 @@ import SysPulseCore
 struct PopoverRootView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var tabNamespace
 
     @State private var copiedRecently = false
     @State private var refreshSpinCount = 0
     @State private var tabTransitionForward = true
-    @State private var hoveredTab: AppState.Tab?
 
     var body: some View {
         ZStack {
@@ -64,7 +61,7 @@ struct PopoverRootView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            liquidGlassTabBar
+            nativeTabBar
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
 
@@ -130,13 +127,11 @@ struct PopoverRootView: View {
                         state.refreshAllNow()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 13.5, weight: .medium))
                             .rotationEffect(.degrees(Double(refreshSpinCount) * 360))
-                            .frame(width: 32, height: 32)
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
-                    .liquidGlassSurface(in: Circle(), tint: nil, interactive: true)
+                    .sysPulseGlassButton()
+                    .buttonBorderShape(.circle)
+                    .controlSize(.regular)
                     .help(state.t("header.refresh.help"))
 
                     Button {
@@ -145,12 +140,10 @@ struct PopoverRootView: View {
                         }
                     } label: {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .frame(width: 32, height: 32)
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
-                    .liquidGlassSurface(in: Circle(), tint: nil, interactive: true)
+                    .sysPulseGlassButton()
+                    .buttonBorderShape(.circle)
+                    .controlSize(.regular)
                     .help(state.t("header.settings.help"))
                 }
             }
@@ -255,136 +248,47 @@ struct PopoverRootView: View {
         )
     }
 
-    private var liquidGlassTabBar: some View {
+    private var nativeTabBar: some View {
         let tabs = state.visibleTabs
 
-        return HStack(spacing: 2) {
+        return Picker("", selection: Binding(
+            get: { state.selectedTab },
+            set: { newTab in
+                let oldIdx = tabs.firstIndex(of: state.selectedTab) ?? 0
+                let newIdx = tabs.firstIndex(of: newTab) ?? 0
+                tabTransitionForward = newIdx >= oldIdx
+                withAnimation(SysPulseMotion.smooth) {
+                    state.selectedTab = newTab
+                }
+            }
+        )) {
             ForEach(tabs) { tab in
-                tabBarButton(for: tab, in: tabs)
+                Text(tabLabel(for: tab)).tag(tab)
             }
         }
-        .padding(3.5)
-        .background(
-            Capsule()
-                .fill(Color.black.opacity(colorScheme == .dark ? 0.30 : 0.08))
-        )
-        .overlay(
-            Capsule()
-                .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55), lineWidth: 0.75)
-        )
-        .animation(.spring(response: 0.32, dampingFraction: 0.76), value: state.selectedTab)
+        .pickerStyle(.segmented)
+        .controlSize(.large)
+        .labelsHidden()
     }
 
-    private func tabBarButton(for tab: AppState.Tab, in tabs: [AppState.Tab]) -> some View {
-        let isSelected = state.selectedTab == tab
-        let isHovered = hoveredTab == tab
-        let indicatorColor = tabIndicatorColor(for: tab)
-
-        return Button {
-            let oldIdx = tabs.firstIndex(of: state.selectedTab) ?? 0
-            let newIdx = tabs.firstIndex(of: tab) ?? 0
-            tabTransitionForward = newIdx >= oldIdx
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.76)) {
-                state.selectedTab = tab
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(tabTitle(for: tab))
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-
-                if let indicatorColor {
-                    Circle()
-                        .fill(indicatorColor)
-                        .frame(width: 5, height: 5)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7.5)
-            .padding(.horizontal, 4)
-            .contentShape(Capsule())
-            .background {
-                if isSelected {
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: colorScheme == .dark
-                                    ? [Color.white.opacity(0.24), Color.white.opacity(0.11), Color.white.opacity(0.16)]
-                                    : [Color.white.opacity(0.96), Color.white.opacity(0.78)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    LinearGradient(
-                                        colors: [
-                                            Color.white.opacity(colorScheme == .dark ? 0.58 : 0.95),
-                                            Color.white.opacity(colorScheme == .dark ? 0.14 : 0.30),
-                                            Color.white.opacity(colorScheme == .dark ? 0.30 : 0.60)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 1.0
-                                )
-                        )
-                        .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.14),
-                            radius: 4,
-                            y: 1.5
-                        )
-                        .matchedGeometryEffect(id: "activeTabSlider", in: tabNamespace)
-                } else if isHovered {
-                    Capsule()
-                        .fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.30))
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(SysPulseMotion.gentle) {
-                if hovering {
-                    hoveredTab = tab
-                } else if hoveredTab == tab {
-                    hoveredTab = nil
-                }
-            }
-        }
-    }
-
-    private func tabTitle(for tab: AppState.Tab) -> String {
+    private func tabLabel(for tab: AppState.Tab) -> String {
         switch tab {
         case .overview:
             return state.t("tab.overview")
         case .processes:
             return state.t("tab.processes")
         case .battery:
-            return state.t("tab.battery")
+            let base = state.t("tab.battery")
+            return state.hasActiveBatteryOverride ? "\(base) •" : base
         case .fans:
-            return state.t("tab.fans")
+            let base = state.t("tab.fans")
+            return state.hasManualFans ? "\(base) •" : base
         case .startup:
-            return state.t("tab.startup")
+            let base = state.t("tab.startup")
+            return state.startupWarningCount > 0 ? "\(base) •" : base
         case .ports:
-            return state.t("tab.ports")
-        }
-    }
-
-    private func tabIndicatorColor(for tab: AppState.Tab) -> Color? {
-        switch tab {
-        case .overview, .processes:
-            return nil
-        case .battery:
-            return state.hasActiveBatteryOverride ? .orange : nil
-        case .fans:
-            return state.hasManualFans ? .orange : nil
-        case .startup:
-            return state.startupWarningCount > 0 ? .orange : nil
-        case .ports:
-            return state.portsLogsWarningCount > 0 ? .orange : nil
+            let base = state.t("tab.ports")
+            return state.portsLogsWarningCount > 0 ? "\(base) •" : base
         }
     }
 

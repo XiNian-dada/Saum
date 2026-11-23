@@ -298,18 +298,7 @@ extension View {
                 }
                 return glass
             }()
-            self
-                .glassEffect(baseGlass, in: shape)
-                .overlay(
-                    shape.stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.8
-                    )
-                )
+            self.glassEffect(baseGlass, in: shape)
         } else {
             self
                 .background {

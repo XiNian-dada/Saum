@@ -53,7 +53,9 @@ public enum BatteryMonitor {
         let resolvedBatteryPowerW = Self.resolveBatteryPowerW(
             amperageMa: amperageMa,
             voltageMv: voltageMv,
+            isExternalConnected: externalConnected,
             isCharging: isCharging,
+            isChargingInhibitedSMC: controlState.chargingInhibited,
             adapterPowerW: thermalPower.adapterPowerW,
             systemPowerW: thermalPower.systemPowerW,
             smcBatteryPowerW: thermalPower.batteryPowerW
@@ -95,7 +97,9 @@ public enum BatteryMonitor {
     public static func resolveBatteryPowerW(
         amperageMa: Int,
         voltageMv: Int,
+        isExternalConnected: Bool = true,
         isCharging: Bool,
+        isChargingInhibitedSMC: Bool = false,
         adapterPowerW: Double?,
         systemPowerW: Double?,
         smcBatteryPowerW: Double?
@@ -106,8 +110,17 @@ public enum BatteryMonitor {
                 return iv
             }
         }
-        if isCharging, let adpW = adapterPowerW, let sysW = systemPowerW, adpW - sysW > 0.3 {
-            return adpW - sysW
+        if isExternalConnected, let adpW = adapterPowerW, let sysW = systemPowerW {
+            let excess = adpW - sysW
+            if isCharging && excess > 0.3 {
+                return excess
+            }
+            if !isChargingInhibitedSMC && excess >= 4.0 {
+                return excess
+            }
+            if excess >= 8.0 {
+                return excess
+            }
         }
         return smcBatteryPowerW
     }
