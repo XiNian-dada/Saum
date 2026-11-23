@@ -6,14 +6,20 @@ struct PopoverRootView: View {
     @State private var copiedRecently = false
 
     var body: some View {
+        Group {
+            if state.showSettings {
+                SettingsView(state: state)
+            } else {
+                mainBody
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var mainBody: some View {
         VStack(spacing: 0) {
             headerBar
             Divider()
-
-            if state.showSettings {
-                settingsDrawer
-                Divider()
-            }
 
             if let feedback = state.actionFeedback {
                 feedbackBanner(feedback, isError: state.actionFeedbackIsError)
@@ -21,7 +27,7 @@ struct PopoverRootView: View {
             }
 
             if state.showQuitFanGuard {
-                quitFanGuardBanner
+                quitGuardBanner
                 Divider()
             }
 
@@ -37,12 +43,14 @@ struct PopoverRootView: View {
                         OverviewTabView(state: state)
                     case .processes:
                         ProcessesTabView(state: state)
+                    case .battery:
+                        BatteryTabView(state: state)
+                    case .fans:
+                        FansTabView(state: state)
                     case .startup:
                         StartupTabView(state: state)
                     case .ports:
                         PortsLogsTabView(state: state)
-                    case .fans:
-                        FansTabView(state: state)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -52,7 +60,6 @@ struct PopoverRootView: View {
             Divider()
             footerBar
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var headerBar: some View {
@@ -80,10 +87,10 @@ struct PopoverRootView: View {
 
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
-                    state.showSettings.toggle()
+                    state.showSettings = true
                 }
             } label: {
-                Image(systemName: state.showSettings ? "gearshape.fill" : "gearshape")
+                Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 12))
             }
             .buttonStyle(.borderless)
@@ -91,63 +98,6 @@ struct PopoverRootView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-    }
-
-    private var settingsDrawer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(state.t("settings.language"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Picker("", selection: $state.language) {
-                    Text(state.t("settings.language.system")).tag(AppLanguage.system)
-                    Text(state.t("settings.language.zhHans")).tag(AppLanguage.zhHans)
-                    Text(state.t("settings.language.en")).tag(AppLanguage.en)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 220)
-            }
-
-            HStack {
-                Text(state.t("settings.menubar"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Picker("", selection: $state.menuBarDisplayMode) {
-                    Text(state.t("settings.menubar.compact")).tag(AppState.MenuBarDisplayMode.compactVitals)
-                    Text(state.t("settings.menubar.dot")).tag(AppState.MenuBarDisplayMode.minimalDot)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 220)
-            }
-
-            HStack {
-                Text(state.t("settings.runaway_threshold"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Picker("", selection: $state.runawayThresholdSeconds) {
-                    Text("60s").tag(TimeInterval(60))
-                    Text("180s").tag(TimeInterval(180))
-                    Text("600s").tag(TimeInterval(600))
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 220)
-            }
-
-            Toggle(isOn: Binding(
-                get: { state.launchAtLogin },
-                set: { state.setLaunchAtLogin($0) }
-            )) {
-                Text(state.t("settings.launch_at_login"))
-                    .font(.caption)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-        }
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
     }
 
     private func feedbackBanner(_ text: String, isError: Bool) -> some View {
@@ -173,24 +123,33 @@ struct PopoverRootView: View {
         .background((isError ? Color.red : Color.green).opacity(0.08))
     }
 
-    private var quitFanGuardBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var quitGuardBanner: some View {
+        let titleKey: String
+        if state.hasManualFans && state.hasActiveBatteryOverride {
+            titleKey = "quit_guard.both_title"
+        } else if state.hasActiveBatteryOverride {
+            titleKey = "quit_guard.battery_title"
+        } else {
+            titleKey = "quit_guard.title"
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "fan.fill")
+                Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                Text(state.t("quit_guard.title"))
+                Text(state.t(titleKey))
                     .font(.caption.weight(.semibold))
             }
             HStack(spacing: 8) {
-                Button(state.t("quit_guard.restore_and_quit")) {
-                    state.restoreAutoAndQuit()
+                Button(state.t("quit_guard.restore_safe")) {
+                    state.restoreSafeOverridesAndQuit()
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .disabled(state.isApplyingFan)
+                .disabled(state.isApplyingFan || state.isApplyingBattery)
 
                 Button(state.t("quit_guard.keep_and_quit")) {
-                    state.quitKeepingFans()
+                    state.quitKeepingOverrides()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -210,7 +169,7 @@ struct PopoverRootView: View {
 
     private var tabPickerBar: some View {
         Picker("", selection: $state.selectedTab) {
-            ForEach(AppState.Tab.allCases) { tab in
+            ForEach(state.visibleTabs) { tab in
                 Text(tabLabel(for: tab)).tag(tab)
             }
         }
@@ -224,6 +183,10 @@ struct PopoverRootView: View {
             return state.t("tab.overview")
         case .processes:
             return state.t("tab.processes")
+        case .battery:
+            return state.t("tab.battery")
+        case .fans:
+            return state.hasManualFans ? state.t("tab.fans_manual") : state.t("tab.fans")
         case .startup:
             return state.startupWarningCount > 0
                 ? state.f("tab.startup_count", state.startupWarningCount)
@@ -232,8 +195,6 @@ struct PopoverRootView: View {
             return state.portsLogsWarningCount > 0
                 ? state.f("tab.ports_count", state.portsLogsWarningCount)
                 : state.t("tab.ports")
-        case .fans:
-            return state.hasManualFans ? state.t("tab.fans_manual") : state.t("tab.fans")
         }
     }
 

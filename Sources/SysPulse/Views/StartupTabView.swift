@@ -122,11 +122,27 @@ struct StartupTabView: View {
                     .controlSize(.mini)
 
                     if item.canToggleInUserDomain {
-                        Button(item.isDisabled ? state.t("startup.enable") : state.t("startup.disable")) {
-                            itemPendingToggle = item
+                        if item.isDisabled {
+                            Button {
+                                itemPendingToggle = item
+                            } label: {
+                                Text(state.t("startup.enable"))
+                                    .foregroundStyle(.green)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.green)
+                            .controlSize(.mini)
+                        } else {
+                            Button(role: .destructive) {
+                                itemPendingToggle = item
+                            } label: {
+                                Text(state.t("startup.disable"))
+                                    .foregroundStyle(.red)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.red)
+                            .controlSize(.mini)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
                     }
                 }
             }
@@ -146,7 +162,7 @@ struct StartupTabView: View {
             StatusBadge(text: state.f("startup.badge.exit_fmt", code), color: code == -9 ? .secondary : .orange)
         case .none:
             if item.isDisabled {
-                StatusBadge(text: state.t("startup.badge.disabled"), color: .secondary)
+                StatusBadge(text: state.t("startup.badge.disabled"), color: .red)
             } else if item.isRunning {
                 StatusBadge(text: state.t("startup.badge.running"), color: .green)
             } else if item.isLoaded {

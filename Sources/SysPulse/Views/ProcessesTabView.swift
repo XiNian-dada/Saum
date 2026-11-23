@@ -201,6 +201,10 @@ struct ProcessesTabView: View {
                     Color.clear.frame(width: 12, height: 14)
                 }
 
+                Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: entry.executablePath))
+                    .resizable()
+                    .frame(width: 16, height: 16)
+
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(displayTitle)
@@ -209,7 +213,7 @@ struct ProcessesTabView: View {
                         if childCount > 1 {
                             StatusBadge(text: state.f("processes.children_fmt", childCount - 1), color: .secondary)
                         }
-                        if entry.sustainedHighCPUSeconds >= state.runawayThresholdSeconds {
+                        if entry.sustainedHighCPUSeconds >= state.prefs.runawayThresholdSeconds {
                             StatusBadge(
                                 text: state.f("processes.hot_fmt", SysPulseFormat.duration(entry.sustainedHighCPUSeconds, language: state.language)),
                                 color: .orange
@@ -355,6 +359,10 @@ private struct ProcessTreeNodeView: View {
                 Color.clear.frame(width: 12, height: 14)
             }
 
+            Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: entry.executablePath))
+                .resizable()
+                .frame(width: 16, height: 16)
+
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(title)
@@ -366,7 +374,7 @@ private struct ProcessTreeNodeView: View {
                             color: .secondary
                         )
                     }
-                    if entry.sustainedHighCPUSeconds >= state.runawayThresholdSeconds {
+                    if entry.sustainedHighCPUSeconds >= state.prefs.runawayThresholdSeconds {
                         StatusBadge(
                             text: state.f("processes.hot_fmt", SysPulseFormat.duration(entry.sustainedHighCPUSeconds, language: state.language)),
                             color: .orange

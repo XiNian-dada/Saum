@@ -36,6 +36,7 @@ struct FansTabView: View {
                 }
 
                 controlCard
+                autoCurveCard
             }
         }
         .onAppear {
@@ -50,7 +51,7 @@ struct FansTabView: View {
         SurfaceCard {
             HStack(spacing: 8) {
                 Image(systemName: state.isSMCHelperInstalled ? "bolt.shield.fill" : "lock.shield")
-                    .foregroundStyle(state.isSMCHelperInstalled ? .green : .secondary)
+                    .foregroundStyle(state.isSMCHelperInstalled ? (state.helperNeedsUpgrade ? .orange : .green) : .secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(state.isSMCHelperInstalled ? state.t("fans.helper.installed_title") : state.t("fans.helper.missing_title"))
                         .font(.caption.weight(.semibold))
@@ -62,6 +63,12 @@ struct FansTabView: View {
                 if state.isManagingHelper {
                     ProgressView()
                         .controlSize(.small)
+                } else if state.helperNeedsUpgrade {
+                    Button(state.t("fans.helper.upgrade")) {
+                        state.installSMCHelper()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
                 } else if state.isSMCHelperInstalled {
                     Button(state.t("fans.helper.uninstall")) {
                         state.uninstallSMCHelper()
@@ -112,6 +119,12 @@ struct FansTabView: View {
                         text: fan.mode.localizedLabel(language: state.language),
                         color: fan.mode == .manual ? .orange : .green
                     )
+                    if let temp = state.vitals?.socPeakTempC, fan.index == 0 {
+                        StatusBadge(
+                            text: state.f("fans.soc_temp_fmt", temp),
+                            color: temp >= 85 ? .red : (temp >= 70 ? .orange : .secondary)
+                        )
+                    }
                     Spacer()
                     Text(String(format: "%.0f RPM", fan.actualRPM))
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
@@ -230,6 +243,62 @@ struct FansTabView: View {
                     Text(msg)
                         .font(.caption2)
                         .foregroundStyle(state.fanActionIsError ? .red : .green)
+                }
+            }
+        }
+    }
+
+    private var autoCurveCard: some View {
+        SurfaceCard {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(state.t("fans.curve.title"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Toggle(state.t("fans.curve.enable"), isOn: $state.prefs.fanAutoCurveEnabled)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.caption2)
+                        .disabled(!state.isSMCHelperInstalled)
+                }
+
+                if !state.isSMCHelperInstalled {
+                    Text(state.t("fans.curve.requires_helper"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(state.f("fans.curve.start_temp_fmt", state.prefs.fanCurveStartTempC))
+                                .font(.caption2)
+                                .monospacedDigit()
+                            Spacer()
+                            Text(state.f("fans.curve.high_temp_fmt", state.prefs.fanCurveHighTempC))
+                                .font(.caption2)
+                                .monospacedDigit()
+                        }
+                        HStack(spacing: 10) {
+                            Slider(value: $state.prefs.fanCurveStartTempC, in: 50...85, step: 1)
+                            Slider(
+                                value: Binding(
+                                    get: { max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC) },
+                                    set: { state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveStartTempC + 5, $0) }
+                                ),
+                                in: 60...100,
+                                step: 1
+                            )
+                        }
+                        HStack {
+                            Text(state.f("fans.curve.high_pct_fmt", state.prefs.fanCurveHighPercent))
+                                .font(.caption2)
+                                .monospacedDigit()
+                            Slider(value: $state.prefs.fanCurveHighPercent, in: 35...100, step: 5)
+                        }
+                        Text(state.t("fans.curve.hysteresis_note"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }

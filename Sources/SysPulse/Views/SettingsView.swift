@@ -1,0 +1,187 @@
+import SwiftUI
+import SysPulseCore
+
+struct SettingsView: View {
+    @Bindable var state: AppState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(state.t("settings.title"))
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button(state.t("settings.done")) {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        state.showSettings = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+
+            Divider()
+
+            ScrollView {
+                VStack(spacing: 10) {
+                    generalCard
+                    menuBarCard
+                    tabsCard
+                    overviewCard
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+
+    private var generalCard: some View {
+        SurfaceCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(state.t("settings.section.general"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    Text(state.t("settings.language"))
+                        .font(.caption)
+                    Spacer()
+                    Picker("", selection: $state.language) {
+                        Text(state.t("settings.language.system")).tag(AppLanguage.system)
+                        Text(state.t("settings.language.zhHans")).tag(AppLanguage.zhHans)
+                        Text(state.t("settings.language.en")).tag(AppLanguage.en)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 225)
+                }
+
+                Toggle(isOn: Binding(
+                    get: { state.launchAtLogin },
+                    set: { state.setLaunchAtLogin($0) }
+                )) {
+                    Text(state.t("settings.launch_at_login"))
+                        .font(.caption)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                Toggle(isOn: Binding(
+                    get: { state.prefs.notificationsEnabled },
+                    set: { state.setNotificationsEnabled($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(state.t("settings.notifications"))
+                            .font(.caption)
+                        Text(state.t("settings.notifications.subtitle"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                HStack {
+                    Text(state.t("settings.runaway_threshold"))
+                        .font(.caption)
+                    Spacer()
+                    Picker("", selection: $state.prefs.runawayThresholdSeconds) {
+                        Text("60s").tag(TimeInterval(60))
+                        Text("180s").tag(TimeInterval(180))
+                        Text("600s").tag(TimeInterval(600))
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 170)
+                }
+
+                HStack {
+                    Text(state.t("settings.disk_write_threshold"))
+                        .font(.caption)
+                    Spacer()
+                    Picker("", selection: $state.prefs.highDiskWriteAlertMBPerSec) {
+                        Text("80 MB/s").tag(80.0)
+                        Text("120 MB/s").tag(120.0)
+                        Text("250 MB/s").tag(250.0)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
+            }
+        }
+    }
+
+    private var menuBarCard: some View {
+        SurfaceCard {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(state.t("settings.section.menubar"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                settingToggle(state.t("settings.menubar.dot_only"), isOn: $state.prefs.menuBarDotOnly)
+
+                if !state.prefs.menuBarDotOnly {
+                    Divider()
+                    let cols = [GridItem(.flexible()), GridItem(.flexible())]
+                    LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
+                        settingToggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
+                        settingToggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
+                        settingToggle(state.t("settings.menubar.battery"), isOn: $state.prefs.showMenuBarBattery)
+                        settingToggle(state.t("settings.menubar.power"), isOn: $state.prefs.showMenuBarPowerWatts)
+                        settingToggle(state.t("settings.menubar.temp"), isOn: $state.prefs.showMenuBarTemp)
+                        settingToggle(state.t("settings.menubar.fan"), isOn: $state.prefs.showMenuBarFanRPM)
+                    }
+                }
+            }
+        }
+    }
+
+    private var tabsCard: some View {
+        SurfaceCard {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(state.t("settings.section.tabs"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                let cols = [GridItem(.flexible()), GridItem(.flexible())]
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
+                    settingToggle(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
+                    settingToggle(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
+                    settingToggle(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
+                    settingToggle(state.t("settings.tabs.startup"), isOn: $state.prefs.showStartupTab)
+                    settingToggle(state.t("settings.tabs.ports"), isOn: $state.prefs.showPortsTab)
+                }
+            }
+        }
+    }
+
+    private var overviewCard: some View {
+        SurfaceCard {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(state.t("settings.section.overview"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                let cols = [GridItem(.flexible()), GridItem(.flexible())]
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
+                    settingToggle(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
+                    settingToggle(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
+                    settingToggle(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
+                    settingToggle(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
+                    settingToggle(state.t("settings.overview.net_fans"), isOn: $state.prefs.showOverviewNetFans)
+                    settingToggle(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)
+                }
+
+                Divider()
+                settingToggle(state.t("settings.overview.sparklines"), isOn: $state.prefs.showOverviewSparklines)
+                settingToggle(state.t("settings.overview.caches"), isOn: $state.prefs.showCacheScannerInPorts)
+            }
+        }
+    }
+
+    private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.caption)
+    }
+}

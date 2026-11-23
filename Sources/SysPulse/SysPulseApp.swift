@@ -17,7 +17,7 @@ struct SysPulseApp: App {
     var body: some Scene {
         MenuBarExtra {
             PopoverRootView(state: appState)
-                .frame(width: 440, height: 560)
+                .frame(width: 452, height: 575)
                 .onAppear {
                     appState.setPopoverOpen(true)
                 }
@@ -40,21 +40,50 @@ private struct MenuBarLabel: View {
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(statusColor, .primary)
 
-            if state.menuBarDisplayMode == .compactVitals, let vitals = state.vitals {
-                Text(String(format: "%.0f%% · %.0f%%", vitals.cpuTotalPercent, vitals.memoryUsedPercent))
+            if state.prefs.menuBarDotOnly {
+                if !state.anomalies.isEmpty {
+                    Text("\(state.anomalies.count)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(statusColor)
+                }
+            } else if !segments.isEmpty {
+                Text(segments.joined(separator: " · "))
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-            } else if !state.anomalies.isEmpty {
-                Text("\(state.anomalies.count)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(statusColor)
             }
         }
+    }
+
+    private var segments: [String] {
+        var parts: [String] = []
+        if let v = state.vitals {
+            if state.prefs.showMenuBarCPU {
+                parts.append(String(format: "%.0f%%", v.cpuTotalPercent))
+            }
+            if state.prefs.showMenuBarMemory {
+                parts.append(String(format: "%.0f%%", v.memoryUsedPercent))
+            }
+            if state.prefs.showMenuBarBattery, let bat = state.battery {
+                parts.append("\(bat.chargePercent)%")
+            }
+            if state.prefs.showMenuBarPowerWatts, let pwr = v.systemPowerW {
+                parts.append(String(format: "%.0fW", pwr))
+            }
+            if state.prefs.showMenuBarTemp, let temp = v.socPeakTempC {
+                parts.append(String(format: "%.0f°", temp))
+            }
+        }
+        if state.prefs.showMenuBarFanRPM, let fan = state.fans.first {
+            parts.append(String(format: "%.0fr", fan.actualRPM))
+        }
+        return parts
     }
 
     private var symbolName: String {
         switch state.healthLevel {
         case .healthy:
-            return state.hasManualFans ? "fan.fill" : "gauge.with.dots.needle.50percent"
+            if state.hasManualFans { return "fan.fill" }
+            if state.hasActiveBatteryOverride { return "battery.75" }
+            return "gauge.with.dots.needle.50percent"
         case .warning:
             return "exclamationmark.triangle.fill"
         case .critical:
@@ -65,7 +94,7 @@ private struct MenuBarLabel: View {
     private var statusColor: Color {
         switch state.healthLevel {
         case .healthy:
-            return state.hasManualFans ? .orange : .green
+            return (state.hasManualFans || state.hasActiveBatteryOverride) ? .orange : .green
         case .warning:
             return .orange
         case .critical:

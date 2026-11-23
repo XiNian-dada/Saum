@@ -10,9 +10,22 @@ struct OverviewTabView: View {
                 anomaliesCard
             }
 
-            vitalsGrid
-            topGroupsCard
+            if hasAnyVitalsCard {
+                vitalsGrid
+            }
+
+            if state.prefs.showOverviewTopGroups {
+                topGroupsCard
+            }
         }
+    }
+
+    private var hasAnyVitalsCard: Bool {
+        state.prefs.showOverviewCPU
+            || state.prefs.showOverviewMemory
+            || state.prefs.showOverviewDisk
+            || (state.prefs.showOverviewBattery && state.battery != nil)
+            || state.prefs.showOverviewNetFans
     }
 
     private var anomaliesCard: some View {
@@ -62,10 +75,11 @@ struct OverviewTabView: View {
     private var vitalsGrid: some View {
         let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
         return LazyVGrid(columns: columns, spacing: 8) {
-            cpuCard
-            memoryCard
-            diskCard
-            netAndFansCard
+            if state.prefs.showOverviewCPU { cpuCard }
+            if state.prefs.showOverviewMemory { memoryCard }
+            if state.prefs.showOverviewDisk { diskCard }
+            if state.prefs.showOverviewBattery, let bat = state.battery { batteryCard(bat) }
+            if state.prefs.showOverviewNetFans { netAndFansCard }
         }
     }
 
@@ -86,15 +100,28 @@ struct OverviewTabView: View {
                     }
                 }
 
-                ProgressView(value: min(100, state.vitals?.cpuTotalPercent ?? 0), total: 100)
-                    .tint((state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor)
+                if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
+                    SparklineView(
+                        values: state.cpuHistory,
+                        maxValue: 100,
+                        color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                    )
+                } else {
+                    ProgressView(value: min(100, state.vitals?.cpuTotalPercent ?? 0), total: 100)
+                        .tint((state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor)
+                }
 
                 if let v = state.vitals {
-                    Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
+                        if let temp = v.socPeakTempC {
+                            Text("· \(state.f("overview.soc_temp_fmt", temp))")
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
                 } else {
                     Text("—")
                         .font(.caption2)
@@ -118,6 +145,14 @@ struct OverviewTabView: View {
                             color: pressureColor(v.memoryPressure)
                         )
                     }
+                }
+
+                if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
+                    SparklineView(
+                        values: state.memoryHistory,
+                        maxValue: 100,
+                        color: pressureColor(state.vitals?.memoryPressure ?? .normal)
+                    )
                 }
 
                 if let v = state.vitals {
@@ -161,10 +196,11 @@ struct OverviewTabView: View {
                     .tint((state.vitals?.diskUsedPercent ?? 0) > 90 ? .orange : .accentColor)
 
                 if let v = state.vitals {
-                    Text(state.f("overview.used_of_fmt", v.diskUsedPercent, SysPulseFormat.bytes(v.diskTotalBytes)))
+                    Text(state.f("overview.disk_io_fmt", SysPulseFormat.rate(v.diskReadBytesPerSec), SysPulseFormat.rate(v.diskWriteBytesPerSec)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .lineLimit(1)
                 } else {
                     Text("—")
                         .font(.caption2)
@@ -172,6 +208,65 @@ struct OverviewTabView: View {
                 }
             }
         }
+    }
+
+    private func batteryCard(_ bat: BatteryTelemetry) -> some View {
+        let statusText: String = {
+            if bat.isAdapterInhibitedSMC || state.isDischargeActive {
+                return state.t("overview.battery_discharging")
+            }
+            if bat.isCharging {
+                return state.t("overview.battery_charging")
+            }
+            if bat.isChargingInhibitedSMC {
+                return state.t("overview.battery_paused")
+            }
+            return state.t("overview.battery_ac")
+        }()
+
+        return Button {
+            if state.prefs.showBatteryTab {
+                state.selectedTab = .battery
+            }
+        } label: {
+            SurfaceCard {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(state.t("overview.battery"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        StatusBadge(
+                            text: statusText,
+                            color: (bat.isAdapterInhibitedSMC || state.isDischargeActive) ? .orange : (bat.isCharging ? .green : .secondary)
+                        )
+                    }
+
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(bat.chargePercent)%")
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                        Spacer()
+                        if let sysW = bat.systemPowerW {
+                            Text(state.f("overview.power_fmt", sysW))
+                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if state.prefs.chargeLimitEnabled {
+                        Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if let temp = bat.batteryTempC {
+                        Text(String(format: "%.1f°C · %d cycles", temp, bat.cycleCount))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private var netAndFansCard: some View {
@@ -200,7 +295,9 @@ struct OverviewTabView: View {
                 }
 
                 Button {
-                    state.selectedTab = .fans
+                    if state.prefs.showFansTab {
+                        state.selectedTab = .fans
+                    }
                 } label: {
                     Text(fanSummaryText)
                         .font(.caption2)
@@ -261,7 +358,11 @@ struct OverviewTabView: View {
         return Button {
             state.inspectProcessTree(pid: node.entry.pid)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
+                Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: node.entry.executablePath))
+                    .resizable()
+                    .frame(width: 16, height: 16)
+
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                         Text(title)

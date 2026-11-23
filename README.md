@@ -4,16 +4,17 @@ A lightweight native macOS menu bar system monitor and light ops triage app buil
 
 ## Features
 
-- **Bilingual (`简体中文` / `English`)**: Follows macOS system language automatically (`Locale.preferredLanguages`) with instant in-app switching.
-- **Low-overhead vitals**: Samples CPU usage, load averages, Mach VM memory pressure/compressed/swap, APFS free disk space, and network throughput directly via Darwin/Mach APIs without spawning child processes every second.
-- **Process hierarchy & context (`Processes` tab + `Overview` app trees)**:
-  - Groups processes by parent-child tree and `.app` bundle (so Chromium/Electron renderers, language servers, and nested scripts aggregate under their parent app).
-  - Extracts meaningful context (e.g. `tests/scene.test.mjs`, `OutlookManager/server.py`, `Renderer`, `GPU Process`) and shows the full parent lineage chain, command line, Finder reveal, and safe user-owned `SIGTERM`.
-- **Runaway & ops anomaly detection**:
-  - Sustained high-CPU processes, `launchd` third-party audit (crash loops, broken `.plist`, missing binaries, user-domain enable/disable), TCP listening ports (`0.0.0.0` / `*` / `[::]` exposure), and bloated logs (`~/Library/Logs` >= 50 MB).
-- **Root-free fan telemetry & optional passwordless control**:
-  - Reads AppleSMC fan sensors directly via IOKit without root privileges.
-  - Supports either one-time administrator prompts or installing an **on-demand socket-activated helper** (`com.bernard.syspulse.smc-helper`) with 1-time authorization so subsequent fan speed changes need no password and consume 0 KB RAM / 0% CPU when idle (auto-exits after 10s idle).
+- **Minimal & Highly Customizable (`Settings`)**: Choose exactly which metrics appear in the menu bar (`CPU`, `Memory`, `Battery`, `Power W`, `SoC Temp`, `Fan RPM`, or icon-only), toggle visible tabs, toggle individual Overview cards & 60s Canvas sparklines, and switch between `简体中文` / `English` live.
+- **Low-overhead vitals & Disk I/O**: Samples CPU, load averages, Mach VM memory pressure/compressed/swap, APFS free disk space, IOKit block read/write speeds, network throughput, and SoC peak temperature without spawning child processes every second.
+- **Process hierarchy & app icons (`Processes` tab + `Overview` app trees)**:
+  - Displays native macOS `.app` icons, groups processes by parent-child tree and `.app` bundle, extracts helper/script context (`Renderer`, `tests/scene.test.mjs`, `OutlookManager/server.py`), and shows full parent lineage, command line, Finder reveal, and safe user `SIGTERM`.
+- **Battery charge control & power telemetry (`Battery` tab)**:
+  - Root-free telemetry from `AppleSmartBattery` and `AppleSMC` (`PSTR`/`PDTR`/`PPBR` live watts, health %, cycles, adapter details).
+  - AlDente-style charge limit (`CHTE`/`CH0B`), Top Up to 100%, and forced Discharge mode (`CHIE`/`CH0I`) with safety guards (OFF by default to prevent conflicts; runs passwordlessly when the socket helper is installed).
+- **Root-free fan telemetry, manual control & simple auto curve (`Fans` tab)**:
+  - Reads AppleSMC fan RPMs without root privileges; supports manual overrides and a minimal temperature-to-fan curve (`SoC Peak Temp` with 5°C cool-down hysteresis) via the optional on-demand socket-activated helper (`com.bernard.syspulse.smc-helper`, 0 KB RAM / 0% CPU when idle).
+- **Ops triage (`Startup` & `Ports` tabs + opt-in notifications)**:
+  - `launchd` third-party audit, TCP listening port inspection with direct jump to process tree or `SIGTERM`, `~/Library/Logs` bloat detection, and on-demand developer cache size scanner.
 
 ## Build & Run
 
