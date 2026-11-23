@@ -7,22 +7,24 @@ struct StartupTabView: View {
     @State private var expandedItemIDs: Set<String> = []
 
     var body: some View {
+        let items = state.filteredStartupItems
+
         VStack(spacing: 14) {
             SurfaceCard(padding: 12) {
                 HStack {
-                    Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues.animation(SysPulseMotion.snappy))
+                    Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12.5))
                     Spacer()
-                    Text(state.f("startup.count_summary_fmt", state.filteredStartupItems.count, state.startupWarningCount))
+                    Text(state.f("startup.count_summary_fmt", items.count, state.startupWarningCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                 }
             }
 
-            if state.filteredStartupItems.isEmpty {
+            if items.isEmpty {
                 SurfaceCard(padding: 16) {
                     VStack(spacing: 8) {
                         Image(systemName: "checkmark.seal.fill")
@@ -36,7 +38,6 @@ struct StartupTabView: View {
                     .padding(.vertical, 14)
                 }
             } else {
-                let items = state.filteredStartupItems
                 SurfaceCard(padding: 10) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -52,7 +53,6 @@ struct StartupTabView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.snappy, value: state.showOnlyStartupIssues)
         .confirmationDialog(
             itemPendingToggle?.isDisabled == true ? state.t("startup.confirm.enable_title") : state.t("startup.confirm.disable_title"),
             isPresented: Binding(
@@ -187,7 +187,6 @@ struct StartupTabView: View {
         .padding(.vertical, 7)
         .padding(.horizontal, 6)
         .interactiveRow(cornerRadius: 10)
-        .animation(SysPulseMotion.snappy, value: isExpanded)
     }
 
     @ViewBuilder

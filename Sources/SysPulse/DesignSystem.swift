@@ -27,41 +27,35 @@ struct SurfaceCard<Content: View>: View {
     }
 
     var body: some View {
+        let fillColor: Color = {
+            if let tint {
+                return tint.opacity(colorScheme == .dark ? 0.11 : 0.08)
+            }
+            return colorScheme == .dark
+                ? Color.white.opacity(0.065)
+                : Color.white.opacity(0.62)
+        }()
+
+        let strokeColor: Color = {
+            if let tint {
+                return tint.opacity(0.42)
+            }
+            return colorScheme == .dark
+                ? Color.white.opacity(0.13)
+                : Color.black.opacity(0.08)
+        }()
+
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.36 : 0.68))
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.white.opacity(colorScheme == .dark ? 0.045 : 0.25))
-                    if let tint {
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(fillColor)
+                    .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(tint.opacity(0.05))
-                    }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay {
-                if let tint {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(tint.opacity(0.45), lineWidth: 0.9)
-                } else {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.22 : 0.80),
-                                    Color.white.opacity(colorScheme == .dark ? 0.06 : 0.20)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
-                        )
-                }
-            }
+                            .strokeBorder(strokeColor, lineWidth: 0.8)
+                    )
+            )
     }
 }
 
@@ -115,7 +109,14 @@ struct HealthPill: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4.5)
-        .liquidGlassCapsule(tint: nil, interactive: false)
+        .background(
+            Capsule()
+                .fill(color.opacity(0.14))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(color.opacity(0.28), lineWidth: 0.7)
+                )
+        )
     }
 }
 
@@ -200,8 +201,6 @@ private struct CompactPillButtonBody: View {
             .contentShape(Capsule())
             .opacity(isEnabled ? 1.0 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(SysPulseMotion.gentle, value: configuration.isPressed)
-            .animation(SysPulseMotion.gentle, value: isHovered)
             .onHover { hovered in
                 isHovered = hovered
             }
@@ -272,14 +271,12 @@ private struct InteractiveRowModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(
-                Color.primary.opacity(isHovered ? 0.06 : 0),
+                Color.primary.opacity(isHovered ? 0.065 : 0),
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .onHover { hovered in
-                withAnimation(SysPulseMotion.gentle) {
-                    isHovered = hovered
-                }
+                isHovered = hovered
             }
     }
 }
@@ -338,27 +335,6 @@ extension View {
 
     func compactPillButton(_ tone: CompactPillTone = .neutral, fullWidth: Bool = false) -> some View {
         buttonStyle(CompactPillButtonStyle(tone: tone, fullWidth: fullWidth))
-    }
-
-    @ViewBuilder
-    func softScrollEdges() -> some View {
-        if #available(macOS 26.0, *) {
-            self.scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func floatingSafeAreaBar<Content: View>(
-        edge: VerticalEdge,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        if #available(macOS 26.0, *) {
-            self.safeAreaBar(edge: edge, spacing: 0, content: content)
-        } else {
-            self.safeAreaInset(edge: edge, spacing: 0, content: content)
-        }
     }
 
     @ViewBuilder

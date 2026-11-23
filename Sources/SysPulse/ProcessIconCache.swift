@@ -1,48 +1,55 @@
 import AppKit
 import Foundation
 
-/// Main-actor cache mapping process executable paths (or enclosing `.app` bundles) to native macOS icons.
+/// Main-actor cache mapping `.app` bundle executables to native macOS icons,
+/// using a single shared generic executable icon for plain Unix binaries to avoid LaunchServices IPC bursts.
 @MainActor
 final class ProcessIconCache {
     static let shared = ProcessIconCache()
 
     private var cache: [String: NSImage] = [:]
+    private lazy var genericExecutableIcon: NSImage = {
+        let img = NSWorkspace.shared.icon(forFile: "/bin/zsh")
+        img.size = NSSize(width: 16, height: 16)
+        return img
+    }()
 
     private init() {}
 
     func icon(forExecutablePath path: String) -> NSImage {
-        let resolvedPath = resolveBundleOrBinaryPath(path)
-        let cacheKey = resolvedPath.isEmpty ? "__generic__" : resolvedPath
+        guard let bundlePath = resolveAppBundlePath(path) else {
+            return genericExecutableIcon
+        }
 
-        if let existing = cache[cacheKey] {
+        if let existing = cache[bundlePath] {
             return existing
         }
 
         let image: NSImage
-        if !resolvedPath.isEmpty && FileManager.default.fileExists(atPath: resolvedPath) {
-            image = NSWorkspace.shared.icon(forFile: resolvedPath)
+        if FileManager.default.fileExists(atPath: bundlePath) {
+            image = NSWorkspace.shared.icon(forFile: bundlePath)
+            image.size = NSSize(width: 16, height: 16)
         } else {
-            image = NSWorkspace.shared.icon(forFile: "/bin/zsh")
+            image = genericExecutableIcon
         }
-        image.size = NSSize(width: 16, height: 16)
 
-        if cache.count >= 200 {
+        if cache.count >= 300 {
             cache.removeAll(keepingCapacity: true)
         }
-        cache[cacheKey] = image
+        cache[bundlePath] = image
         return image
     }
 
-    private func resolveBundleOrBinaryPath(_ path: String) -> String {
-        guard path.hasPrefix("/") else { return "" }
-        let parts = path.split(separator: "/").map(String.init)
-        var built = ""
-        for part in parts {
-            built += "/\(part)"
-            if part.hasSuffix(".app") {
-                return built
-            }
+    private func resolveAppBundlePath(_ path: String) -> String? {
+        guard path.hasPrefix("/"),
+              let appRange = path.range(of: ".app") else {
+            return nil
         }
-        return path
+
+        let endIdx = appRange.upperBound
+        if endIdx == path.endIndex || path[endIdx] == "/" {
+            return String(path[..<endIdx])
+        }
+        return nil
     }
 }

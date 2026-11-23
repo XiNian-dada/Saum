@@ -9,18 +9,17 @@ struct ProcessesTabView: View {
     @State private var processPendingTermination: ProcessEntry?
 
     var body: some View {
+        let filteredRoots = state.filteredProcessTreeRoots
+
         VStack(spacing: 12) {
-            controlsCard
+            controlsCard(filteredRootCount: filteredRoots.count)
 
             if state.processViewMode == .tree {
-                treeList
-                    .transition(.opacity)
+                treeList(filteredRoots: filteredRoots)
             } else {
                 flatList
-                    .transition(.opacity)
             }
         }
-        .animation(SysPulseMotion.snappy, value: state.processViewMode)
         .onAppear {
             expandFocusedIfNeeded()
         }
@@ -47,7 +46,7 @@ struct ProcessesTabView: View {
         }
     }
 
-    private var controlsCard: some View {
+    private func controlsCard(filteredRootCount: Int) -> some View {
         SurfaceCard(padding: 12) {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
@@ -59,9 +58,7 @@ struct ProcessesTabView: View {
                         .font(.system(size: 13))
                     if !state.processSearchQuery.isEmpty {
                         Button {
-                            withAnimation(SysPulseMotion.snappy) {
-                                state.processSearchQuery = ""
-                            }
+                            state.processSearchQuery = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 13))
@@ -70,7 +67,6 @@ struct ProcessesTabView: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .transition(.scale.combined(with: .opacity))
                     }
                 }
                 .padding(.horizontal, 12)
@@ -83,7 +79,6 @@ struct ProcessesTabView: View {
                     Capsule()
                         .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.60), lineWidth: 0.75)
                 )
-                .animation(SysPulseMotion.snappy, value: state.processSearchQuery.isEmpty)
 
                 HStack(spacing: 8) {
                     Picker("", selection: $state.processViewMode) {
@@ -102,7 +97,7 @@ struct ProcessesTabView: View {
 
                     Spacer()
 
-                    Text(state.f("processes.count_summary_fmt", state.filteredProcessTreeRoots.count, state.topProcesses.count))
+                    Text(state.f("processes.count_summary_fmt", filteredRootCount, state.topProcesses.count))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
@@ -112,8 +107,8 @@ struct ProcessesTabView: View {
     }
 
     @ViewBuilder
-    private var treeList: some View {
-        let roots = Array(state.filteredProcessTreeRoots.prefix(50))
+    private func treeList(filteredRoots: [ProcessNode]) -> some View {
+        let roots = Array(filteredRoots.prefix(50))
         if roots.isEmpty {
             emptyStateCard
         } else {
@@ -276,7 +271,7 @@ struct ProcessesTabView: View {
                         .font(.system(size: 14))
                         .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.readableSecondary)
                         .frame(width: 26, height: 26)
-                        .interactiveRow(cornerRadius: 7)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(state.t("processes.inspect_tree"))
@@ -356,11 +351,8 @@ private struct ProcessTreeNodeView: View {
                         )
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(SysPulseMotion.snappy, value: isExpanded)
-        .animation(SysPulseMotion.snappy, value: inspectedPID == node.entry.pid)
     }
 
     private var rowView: some View {
@@ -458,7 +450,7 @@ private struct ProcessTreeNodeView: View {
                     .font(.system(size: 14))
                     .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.readableSecondary)
                     .frame(width: 26, height: 26)
-                    .interactiveRow(cornerRadius: 7)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(state.t("processes.inspect_tree"))

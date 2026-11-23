@@ -99,15 +99,13 @@ struct PortsLogsTabView: View {
                                 }
 
                                 Button {
-                                    withAnimation(SysPulseMotion.snappy) {
-                                        state.inspectProcessTree(pid: port.pid)
-                                    }
+                                    state.inspectProcessTree(pid: port.pid)
                                 } label: {
                                     Image(systemName: "point.3.connected.trianglepath.dotted")
                                         .font(.system(size: 13))
                                         .foregroundStyle(Color.readableSecondary)
                                         .frame(width: 26, height: 26)
-                                        .interactiveRow(cornerRadius: 7)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .help(state.t("ports.inspect_process"))
@@ -122,7 +120,7 @@ struct PortsLogsTabView: View {
                                         .font(.system(size: 13))
                                         .foregroundStyle(Color.readableSecondary)
                                         .frame(width: 26, height: 26)
-                                        .interactiveRow(cornerRadius: 7)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .help(state.t("ports.copy_tooltip"))
@@ -135,7 +133,7 @@ struct PortsLogsTabView: View {
                                             .font(.system(size: 13))
                                             .foregroundStyle(.red)
                                             .frame(width: 26, height: 26)
-                                            .interactiveRow(cornerRadius: 7)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     .help(state.t("ports.terminate_process"))

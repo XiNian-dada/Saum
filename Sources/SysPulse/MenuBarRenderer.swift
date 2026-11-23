@@ -1,18 +1,33 @@
 import AppKit
 
-/// Renders crisp Retina-ready menu bar status icons + per-metric SF Symbol pairs.
+/// Renders and caches crisp Retina-ready menu bar status icons + per-metric SF Symbol pairs.
 @MainActor
 enum MenuBarRenderer {
-    enum StatusTone: Sendable {
+    enum StatusTone: Equatable, Sendable {
         case monochrome
         case orange
         case red
     }
 
-    struct MetricItem: Sendable {
+    struct MetricItem: Equatable, Sendable {
         let symbolName: String
         let text: String
     }
+
+    private struct RenderKey: Equatable {
+        let statusSymbol: String?
+        let tone: StatusTone
+        let items: [MetricItem]
+        let badgeCount: Int?
+    }
+
+    private static let textFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+    private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+    private static let symbolConfig = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
+    private static let statusConfig = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+
+    private static var lastKey: RenderKey?
+    private static var lastImage: NSImage?
 
     static func render(
         statusSymbol: String?,
@@ -20,16 +35,21 @@ enum MenuBarRenderer {
         items: [MetricItem],
         badgeCount: Int?
     ) -> NSImage {
+        let key = RenderKey(
+            statusSymbol: statusSymbol,
+            tone: tone,
+            items: items,
+            badgeCount: badgeCount
+        )
+        if key == lastKey, let cached = lastImage {
+            return cached
+        }
+
         let canvasHeight: CGFloat = 18
         let horizontalMargin: CGFloat = 2
         let symbolToTextGap: CGFloat = 2.5
         let itemGap: CGFloat = 7.5
         let statusToItemsGap: CGFloat = 6
-
-        let textFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
-        let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
-        let statusConfig = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
 
         var totalWidth: CGFloat = horizontalMargin
 
@@ -92,6 +112,8 @@ enum MenuBarRenderer {
         }
 
         totalWidth = max(18, ceil(totalWidth + horizontalMargin))
+        let fontForText = textFont
+        let fontForBadge = badgeFont
 
         let image = NSImage(size: NSSize(width: totalWidth, height: canvasHeight), flipped: false) { _ in
             let primaryColor: NSColor = (tone == .monochrome) ? .black : .labelColor
@@ -122,7 +144,7 @@ enum MenuBarRenderer {
                     x += 3
                 }
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: badgeFont,
+                    .font: fontForBadge,
                     .foregroundColor: accentColor
                 ]
                 let nsBadge = "\(badgeCount)" as NSString
@@ -136,7 +158,7 @@ enum MenuBarRenderer {
             }
 
             let textAttrs: [NSAttributedString.Key: Any] = [
-                .font: textFont,
+                .font: fontForText,
                 .foregroundColor: primaryColor
             ]
 
@@ -162,6 +184,8 @@ enum MenuBarRenderer {
         }
 
         image.isTemplate = (tone == .monochrome)
+        lastKey = key
+        lastImage = image
         return image
     }
 }

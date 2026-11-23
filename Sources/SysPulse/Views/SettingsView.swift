@@ -5,24 +5,13 @@ struct SettingsView: View {
     @Bindable var state: AppState
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                generalCard
-                menuBarCard
-                tabsCard
-                overviewCard
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-        .softScrollEdges()
-        .floatingSafeAreaBar(edge: .top) {
+        VStack(spacing: 0) {
             HStack {
                 Text(state.t("settings.title"))
                     .font(.system(size: 14.5, weight: .semibold))
                 Spacer()
                 Button(state.t("settings.done")) {
-                    withAnimation(SysPulseMotion.smooth) {
+                    withAnimation(.easeOut(duration: 0.16)) {
                         state.showSettings = false
                     }
                 }
@@ -31,6 +20,21 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 0.5)
+
+            ScrollView {
+                VStack(spacing: 14) {
+                    generalCard
+                    menuBarCard
+                    tabsCard
+                    overviewCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
         }
     }
 

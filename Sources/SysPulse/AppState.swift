@@ -84,6 +84,7 @@ public final class AppState {
 
     public var isSMCHelperInstalled = false
     public var helperVersion: String?
+    public var hasCheckedHelperVersion = false
     public var isManagingHelper = false
     public var fanActionMessage: String?
     public var fanActionIsError = false
@@ -124,7 +125,7 @@ public final class AppState {
         self.launchAtLogin = Self.readLaunchAtLoginStatus()
         self.isSMCHelperInstalled = SystemActions.isSMCHelperInstalled()
         if self.isSMCHelperInstalled {
-            self.helperVersion = SystemActions.checkHelperVersion()
+            refreshHelperStatusAsync()
         }
         startLoops()
     }
@@ -168,7 +169,7 @@ public final class AppState {
     }
 
     public var helperNeedsUpgrade: Bool {
-        isSMCHelperInstalled && helperVersion != "PONG v2"
+        hasCheckedHelperVersion && isSMCHelperInstalled && helperVersion != "PONG v2"
     }
 
     public var startupWarningCount: Int {
@@ -215,13 +216,16 @@ public final class AppState {
         guard isPopoverOpen != open else { return }
         isPopoverOpen = open
         if open {
-            refreshHelperStatus()
+            refreshHelperStatusAsync()
             Task {
-                await refreshVitalsOnce()
-                await refreshProcessesOnce(forceFull: true)
+                async let vitalsWork: Void = refreshVitalsOnce()
+                async let processesWork: Void = refreshProcessesOnce(forceFull: true)
                 let stale = lastAuditAt.map { Date().timeIntervalSince($0) > 15 } ?? true
                 if stale {
-                    await refreshAuditsOnce()
+                    async let auditsWork: Void = refreshAuditsOnce()
+                    _ = await (vitalsWork, processesWork, auditsWork)
+                } else {
+                    _ = await (vitalsWork, processesWork)
                 }
             }
         } else {
@@ -231,11 +235,12 @@ public final class AppState {
     }
 
     public func refreshAllNow() {
-        refreshHelperStatus()
+        refreshHelperStatusAsync()
         Task {
-            await refreshVitalsOnce()
-            await refreshProcessesOnce(forceFull: true)
-            await refreshAuditsOnce()
+            async let vitalsWork: Void = refreshVitalsOnce()
+            async let processesWork: Void = refreshProcessesOnce(forceFull: true)
+            async let auditsWork: Void = refreshAuditsOnce()
+            _ = await (vitalsWork, processesWork, auditsWork)
         }
     }
 
@@ -759,14 +764,28 @@ public final class AppState {
         }
     }
 
-    private func refreshHelperStatus() {
-        let installed = SystemActions.isSMCHelperInstalled()
-        self.isSMCHelperInstalled = installed
-        if installed {
-            self.helperVersion = SystemActions.checkHelperVersion()
-        } else {
-            self.helperVersion = nil
+    private func refreshHelperStatusAsync() {
+        Task { [weak self] in
+            let status = await Task.detached(priority: .utility) {
+                let installed = SystemActions.isSMCHelperInstalled()
+                let version = installed ? SystemActions.checkHelperVersion() : nil
+                return (installed, version)
+            }.value
+            guard let self else { return }
+            if self.isSMCHelperInstalled != status.0 {
+                self.isSMCHelperInstalled = status.0
+            }
+            if self.helperVersion != status.1 {
+                self.helperVersion = status.1
+            }
+            if !self.hasCheckedHelperVersion {
+                self.hasCheckedHelperVersion = true
+            }
         }
+    }
+
+    private func refreshHelperStatus() {
+        refreshHelperStatusAsync()
     }
 
     private func refreshProcessesOnce(forceFull: Bool) async {
@@ -807,9 +826,18 @@ public final class AppState {
             NetworkLogAuditor.scanUserLargeLogs(minSizeBytes: 50 * 1024 * 1024)
         }.value
 
-        self.startupItems = await startupTask
-        self.listeningPorts = await portsTask
-        self.largeLogs = await logsTask
+        let newStartup = await startupTask
+        let newPorts = await portsTask
+        let newLogs = await logsTask
+        if self.startupItems != newStartup {
+            self.startupItems = newStartup
+        }
+        if self.listeningPorts != newPorts {
+            self.listeningPorts = newPorts
+        }
+        if self.largeLogs != newLogs {
+            self.largeLogs = newLogs
+        }
         self.lastAuditAt = Date()
         recomputeAnomalies()
     }

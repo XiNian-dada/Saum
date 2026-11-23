@@ -56,9 +56,7 @@ struct OverviewTabView: View {
                 VStack(spacing: 4) {
                     ForEach(state.anomalies) { anomaly in
                         Button {
-                            withAnimation(SysPulseMotion.snappy) {
-                                state.routeToAnomaly(anomaly)
-                            }
+                            state.routeToAnomaly(anomaly)
                         } label: {
                             HStack(alignment: .top, spacing: 8) {
                                 Circle()
@@ -308,9 +306,7 @@ struct OverviewTabView: View {
 
         return Button {
             if state.prefs.showBatteryTab {
-                withAnimation(SysPulseMotion.snappy) {
-                    state.selectedTab = .battery
-                }
+                state.selectedTab = .battery
             }
         } label: {
             SurfaceCard(padding: 14) {
@@ -399,9 +395,7 @@ struct OverviewTabView: View {
 
                 Button {
                     if state.prefs.showFansTab {
-                        withAnimation(SysPulseMotion.snappy) {
-                            state.selectedTab = .fans
-                        }
+                        state.selectedTab = .fans
                     }
                 } label: {
                     HStack(spacing: 8) {
@@ -470,9 +464,7 @@ struct OverviewTabView: View {
 
                     if state.prefs.showProcessesTab {
                         Button {
-                            withAnimation(SysPulseMotion.snappy) {
-                                state.selectedTab = .processes
-                            }
+                            state.selectedTab = .processes
                         } label: {
                             HStack(spacing: 3) {
                                 Text(state.t("overview.view_all"))
@@ -517,9 +509,7 @@ struct OverviewTabView: View {
         let subtitle = node.entry.contextDetail ?? hottestChildContext ?? "PID \(node.entry.pid)"
 
         return Button {
-            withAnimation(SysPulseMotion.snappy) {
-                state.inspectProcessTree(pid: node.entry.pid)
-            }
+            state.inspectProcessTree(pid: node.entry.pid)
         } label: {
             HStack(spacing: 8) {
                 Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: node.entry.executablePath))

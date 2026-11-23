@@ -272,9 +272,7 @@ struct BatteryTabView: View {
                 if let topNode = state.processTreeRoots.first {
                     let appName = topNode.entry.appGroupName ?? topNode.entry.name
                     Button {
-                        withAnimation(SysPulseMotion.snappy) {
-                            state.inspectProcessTree(pid: topNode.entry.pid)
-                        }
+                        state.inspectProcessTree(pid: topNode.entry.pid)
                     } label: {
                         HStack(spacing: 7) {
                             Text(state.t("battery.power.top_app"))

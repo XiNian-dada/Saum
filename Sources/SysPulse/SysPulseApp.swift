@@ -18,6 +18,14 @@ struct SysPulseApp: App {
         MenuBarExtra {
             PopoverRootView(state: appState)
                 .frame(width: 480, height: 610)
+                .background(
+                    PopoverWindowVisibilityObserver { isVisible in
+                        if isVisible {
+                            NSApp.activate()
+                        }
+                        appState.setPopoverOpen(isVisible)
+                    }
+                )
                 .onAppear {
                     NSApp.activate()
                     appState.setPopoverOpen(true)
@@ -29,6 +37,77 @@ struct SysPulseApp: App {
             MenuBarLabel(state: appState)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// Bridges AppKit `NSWindow` occlusion/close events so `MenuBarExtra(.window)` immediately
+/// stops high-frequency polling and animations when the popover hides even if `.onDisappear` lags.
+private struct PopoverWindowVisibilityObserver: NSViewRepresentable {
+    let onVisibilityChange: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> ObserverNSView {
+        let view = ObserverNSView()
+        view.onVisibilityChange = onVisibilityChange
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverNSView, context: Context) {
+        nsView.onVisibilityChange = onVisibilityChange
+    }
+
+    @MainActor
+    final class ObserverNSView: NSView {
+        var onVisibilityChange: (@MainActor (Bool) -> Void)?
+        private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+        private var lastReportedVisible: Bool?
+
+        deinit {
+            for token in observers {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let nc = NotificationCenter.default
+            for token in observers {
+                nc.removeObserver(token)
+            }
+            observers.removeAll()
+
+            guard let win = window else {
+                report(false)
+                return
+            }
+
+            let occlusionToken = nc.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification,
+                object: win,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let w = self.window else { return }
+                    self.report(w.isVisible && w.occlusionState.contains(.visible))
+                }
+            }
+            let closeToken = nc.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: win,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.report(false)
+                }
+            }
+            observers = [occlusionToken, closeToken]
+            report(win.isVisible && win.occlusionState.contains(.visible))
+        }
+
+        private func report(_ visible: Bool) {
+            guard lastReportedVisible != visible else { return }
+            lastReportedVisible = visible
+            onVisibilityChange?(visible)
+        }
     }
 }
 
