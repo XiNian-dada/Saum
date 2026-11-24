@@ -208,6 +208,13 @@ public struct SMCClient: Sendable {
         return [UInt8((scaled >> 8) & 0xff), UInt8(scaled & 0xff)]
     }
 
+    /// Decodes Intel 2-byte big-endian `sp78` signed fixed-point values (8.8 format, commonly used for temps).
+    public static func decodeSP78(_ bytes: [UInt8]) -> Float? {
+        guard bytes.count >= 2 else { return nil }
+        let raw = Int16(bitPattern: (UInt16(bytes[0]) << 8) | UInt16(bytes[1]))
+        return Float(raw) / 256.0
+    }
+
     /// Strictly clamps fan target RPM within hardware limits (never allows 0 RPM).
     public static func clampRPM(_ requested: Double, min minRPM: Double, max maxRPM: Double) -> Double {
         let lower = Swift.max(1.0, minRPM)
@@ -248,21 +255,45 @@ public struct SMCClient: Sendable {
 
     /// Sets manual fan mode (`F{i}Md = 1`) and writes hardware-clamped target RPM (`F{i}Tg`). Requires `geteuid() == 0`.
     @discardableResult
-    public func setFanTargetRPM(fanIndex: Int?, rpm: Double) throws -> [FanInfo] {
+    public func setFanTargetRPM(fanIndex: Int?, rpm: Double, readBack: Bool = true) throws -> [FanInfo] {
         guard geteuid() == 0 else { throw SMCError.notPrivileged }
         let conn = try openConnection()
         defer { IOServiceClose(conn) }
 
         let fans = try readFans(on: conn)
         let indices = try resolveIndices(fanIndex: fanIndex, fanCount: fans.count)
+        let targets = indices.map { (fanIndex: $0, rpm: rpm) }
+        try writeFanTargets(targets, fans: fans, on: conn)
+        return readBack ? (try readFans(on: conn)) : []
+    }
 
+    /// Sets manual target RPMs for multiple fans over a single AppleSMC connection and single metadata read. Requires `geteuid() == 0`.
+    @discardableResult
+    public func setFanTargetsBatch(_ targets: [(fanIndex: Int, rpm: Double)], readBack: Bool = true) throws -> [FanInfo] {
+        guard geteuid() == 0 else { throw SMCError.notPrivileged }
+        guard !targets.isEmpty else { return [] }
+        let conn = try openConnection()
+        defer { IOServiceClose(conn) }
+
+        let fans = try readFans(on: conn)
+        for target in targets {
+            guard target.fanIndex >= 0 && target.fanIndex < fans.count else {
+                throw SMCError.invalidFanIndex(target.fanIndex)
+            }
+        }
+        try writeFanTargets(targets, fans: fans, on: conn)
+        return readBack ? (try readFans(on: conn)) : []
+    }
+
+    private func writeFanTargets(_ targets: [(fanIndex: Int, rpm: Double)], fans: [FanInfo], on conn: io_connect_t) throws {
         if keyExists("Ftst", on: conn) {
             try? writeKey("Ftst", bytes: [1], on: conn)
         }
 
-        for idx in indices {
+        for target in targets {
+            let idx = target.fanIndex
             let fan = fans[idx]
-            let clamped = Self.clampRPM(rpm, min: fan.minRPM, max: fan.maxRPM)
+            let clamped = Self.clampRPM(target.rpm, min: fan.minRPM, max: fan.maxRPM)
             let encoded: [UInt8]
             switch fan.rpmDataType {
             case "flt ":
@@ -275,8 +306,6 @@ public struct SMCClient: Sendable {
             try writeKey("F\(idx)Md", bytes: [1], on: conn)
             try writeKey("F\(idx)Tg", bytes: encoded, on: conn)
         }
-
-        return try readFans(on: conn)
     }
 
     /// Reads thermal/power, battery control state, and fans over a single AppleSMC IOKit connection.
@@ -554,26 +583,57 @@ public struct SMCClient: Sendable {
     }
 
     private func readNumericKey(_ key: String, on conn: io_connect_t) throws -> (value: Float, dataType: String) {
-        let raw = try readKey(key, on: conn)
-        switch raw.dataType {
-        case "flt ":
-            guard let v = Self.decodeFloat(raw.bytes) else {
-                throw SMCError.unsupportedType("invalid flt bytes for \(key)")
-            }
-            return (v, raw.dataType)
-        case "fpe2":
-            guard let v = Self.decodeFPE2(raw.bytes) else {
-                throw SMCError.unsupportedType("invalid fpe2 bytes for \(key)")
-            }
-            return (v, raw.dataType)
-        case "ui8 ":
-            guard let first = raw.bytes.first else {
-                throw SMCError.unsupportedType("empty ui8 bytes for \(key)")
-            }
-            return (Float(first), raw.dataType)
-        default:
-            throw SMCError.unsupportedType(raw.dataType)
+        let info = try getKeyInfo(key, on: conn)
+        var input = SMCKeyData_t()
+        var output = SMCKeyData_t()
+        input.key = Self.fourCC(key)
+        input.keyInfo.dataSize = info.dataSize
+        input.data8 = Self.cmdReadKey
+
+        var outputSize = MemoryLayout<SMCKeyData_t>.stride
+        let kr = IOConnectCallStructMethod(
+            conn,
+            Self.selectorCallMethod,
+            &input,
+            MemoryLayout<SMCKeyData_t>.stride,
+            &output,
+            &outputSize
+        )
+        guard kr == kIOReturnSuccess && output.result == 0 else {
+            throw SMCError.smcFailure(key: key, kernReturn: kr, result: output.result)
         }
+
+        let count = Int(min(info.dataSize, 32))
+        let decoded: Float? = withUnsafeBytes(of: output.bytes) { raw in
+            switch info.dataType {
+            case "flt ":
+                guard count >= 4 else { return nil }
+                let bits = UInt32(raw[0])
+                    | (UInt32(raw[1]) << 8)
+                    | (UInt32(raw[2]) << 16)
+                    | (UInt32(raw[3]) << 24)
+                let v = Float(bitPattern: bits)
+                return v.isFinite ? v : nil
+            case "fpe2":
+                guard count >= 2 else { return nil }
+                let rawVal = (UInt16(raw[0]) << 8) | UInt16(raw[1])
+                return Float(rawVal) / 4.0
+            case "sp78":
+                guard count >= 2 else { return nil }
+                let rawVal = Int16(bitPattern: (UInt16(raw[0]) << 8) | UInt16(raw[1]))
+                return Float(rawVal) / 256.0
+            case "ui8 ":
+                guard count >= 1 else { return nil }
+                return Float(raw[0])
+            default:
+                return nil
+            }
+        }
+
+        guard let value = decoded else {
+            throw SMCError.unsupportedType("\(info.dataType) for \(key)")
+        }
+        return (value, info.dataType)
     }
 
     private func writeKey(_ key: String, bytes: [UInt8], on conn: io_connect_t) throws {

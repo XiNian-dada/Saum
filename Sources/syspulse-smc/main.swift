@@ -125,6 +125,14 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
             continue
         }
 
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        var ioTimeout = timeval(tv_sec: 1, tv_usec: 500_000)
+        withUnsafePointer(to: &ioTimeout) { ptr in
+            _ = setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+            _ = setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
         var peerUID: uid_t = 0
         var peerGID: gid_t = 0
         guard getpeereid(clientFD, &peerUID, &peerGID) == 0,
@@ -134,16 +142,15 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
             continue
         }
 
-        var readBuf = [UInt8](repeating: 0, count: 512)
-        var lineData = Data()
-        while lineData.count < 512 {
-            let n = read(clientFD, &readBuf, readBuf.count)
-            if n > 0 {
-                lineData.append(contentsOf: readBuf.prefix(n))
-                if readBuf.prefix(n).contains(0x0A) { break }
-            } else {
-                break
-            }
+        let (lineData, readTimedOut) = SMCHelperClient.readLineWithDeadline(
+            fd: clientFD,
+            maxBytes: 512,
+            timeoutSeconds: 1.5
+        )
+        if readTimedOut {
+            writeReply(clientFD, "ERR timeout")
+            close(clientFD)
+            continue
         }
 
         let line = String(decoding: lineData, as: UTF8.self)
@@ -161,12 +168,11 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
                 try client.setFanAuto(fanIndex: fanIndex)
                 writeReply(clientFD, "OK")
             case .set(let fanIndex, let rpm):
-                _ = try client.setFanTargetRPM(fanIndex: fanIndex, rpm: Double(rpm))
+                _ = try client.setFanTargetRPM(fanIndex: fanIndex, rpm: Double(rpm), readBack: false)
                 writeReply(clientFD, "OK")
             case .batch(let targets):
-                for entry in targets {
-                    _ = try client.setFanTargetRPM(fanIndex: entry.fanIndex, rpm: Double(entry.rpm))
-                }
+                let batchTargets = targets.map { (fanIndex: $0.fanIndex, rpm: Double($0.rpm)) }
+                _ = try client.setFanTargetsBatch(batchTargets, readBack: false)
                 writeReply(clientFD, "OK")
             case .charge(let allowed):
                 try client.setChargingAllowed(allowed)

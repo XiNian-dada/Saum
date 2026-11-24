@@ -73,7 +73,8 @@ public enum SystemActions {
             let enableRes = await CommandRunner.run(
                 executable: "/bin/launchctl",
                 arguments: ["enable", serviceTarget],
-                timeout: 4.0
+                timeout: 4.0,
+                qos: .userInitiated
             )
             if enableRes.exitCode != 0 {
                 let msg = enableRes.stderr.isEmpty
@@ -84,14 +85,16 @@ public enum SystemActions {
             _ = await CommandRunner.run(
                 executable: "/bin/launchctl",
                 arguments: ["bootstrap", "gui/\(uid)", item.plistPath],
-                timeout: 4.0
+                timeout: 4.0,
+                qos: .userInitiated
             )
             return .success(())
         } else {
             let disableRes = await CommandRunner.run(
                 executable: "/bin/launchctl",
                 arguments: ["disable", serviceTarget],
-                timeout: 4.0
+                timeout: 4.0,
+                qos: .userInitiated
             )
             if disableRes.exitCode != 0 {
                 let msg = disableRes.stderr.isEmpty
@@ -102,7 +105,8 @@ public enum SystemActions {
             _ = await CommandRunner.run(
                 executable: "/bin/launchctl",
                 arguments: ["bootout", serviceTarget],
-                timeout: 4.0
+                timeout: 4.0,
+                qos: .userInitiated
             )
             return .success(())
         }
@@ -175,12 +179,12 @@ public enum SystemActions {
         }
 
         // Verify socket activation works immediately.
-        switch SMCHelperClient.send(.ping, timeoutSeconds: 3.0) {
+        switch await SMCHelperClient.sendAsync(.ping, timeoutSeconds: 3.0) {
         case .success:
             return .success(())
         case .failure:
             try? await Task.sleep(for: .milliseconds(250))
-            switch SMCHelperClient.send(.ping, timeoutSeconds: 3.0) {
+            switch await SMCHelperClient.sendAsync(.ping, timeoutSeconds: 3.0) {
             case .success:
                 return .success(())
             case .failure(let err):
@@ -217,7 +221,7 @@ public enum SystemActions {
             case .setTargetRPM(let fanIndex, let rpm):
                 cmd = .set(fanIndex: fanIndex, rpm: max(1, Int(rpm.rounded())))
             }
-            return SMCHelperClient.send(cmd, timeoutSeconds: 4.0)
+            return await SMCHelperClient.sendAsync(cmd, timeoutSeconds: 4.0)
         }
 
         switch request {
@@ -245,7 +249,7 @@ public enum SystemActions {
         }
 
         if isSMCHelperInstalled() {
-            return SMCHelperClient.send(.batch(validPairs), timeoutSeconds: 4.0)
+            return await SMCHelperClient.sendAsync(.batch(validPairs), timeoutSeconds: 4.0)
         }
 
         let commands = validPairs.map { ["set", String($0.fanIndex), String($0.rpm)] }
@@ -259,7 +263,7 @@ public enum SystemActions {
         language: AppLanguage = .system
     ) async -> Result<String, ActionError> {
         if isSMCHelperInstalled() {
-            return SMCHelperClient.send(.charge(allowed: allowed), timeoutSeconds: 4.0)
+            return await SMCHelperClient.sendAsync(.charge(allowed: allowed), timeoutSeconds: 4.0)
         }
         guard allowInteractiveFallback else {
             return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
@@ -274,7 +278,7 @@ public enum SystemActions {
         language: AppLanguage = .system
     ) async -> Result<String, ActionError> {
         if isSMCHelperInstalled() {
-            return SMCHelperClient.send(.discharge(enabled: enabled), timeoutSeconds: 4.0)
+            return await SMCHelperClient.sendAsync(.discharge(enabled: enabled), timeoutSeconds: 4.0)
         }
         guard allowInteractiveFallback else {
             return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
@@ -310,7 +314,8 @@ public enum SystemActions {
         let res = await CommandRunner.run(
             executable: "/usr/bin/osascript",
             arguments: ["-e", script],
-            timeout: 45.0
+            timeout: 45.0,
+            qos: .userInitiated
         )
 
         if res.timedOut {

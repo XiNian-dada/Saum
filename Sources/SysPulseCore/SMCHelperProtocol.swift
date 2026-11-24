@@ -156,16 +156,78 @@ public enum SMCHelperProtocol {
 
 /// POSIX Unix domain socket client speaking `SMCHelperProtocol`.
 public enum SMCHelperClient {
+    private static let ipcQueue = DispatchQueue(label: "com.bernard.syspulse.smc-ipc", qos: .userInitiated)
+
+    /// Reads up to `maxBytes` or the first newline (`\n`) from a socket within a strict end-to-end monotonic deadline.
+    public static func readLineWithDeadline(
+        fd: Int32,
+        maxBytes: Int = 1024,
+        timeoutSeconds: Double
+    ) -> (data: Data, timedOut: Bool) {
+        let deadline = CFAbsoluteTimeGetCurrent() + max(0.05, timeoutSeconds)
+        var readBuf = [UInt8](repeating: 0, count: min(512, max(64, maxBytes)))
+        var accumulated = Data()
+        accumulated.reserveCapacity(min(256, maxBytes))
+
+        while accumulated.count < maxBytes {
+            let remaining = deadline - CFAbsoluteTimeGetCurrent()
+            if remaining <= 0 {
+                return (accumulated, true)
+            }
+            let waitMs = max(1, Int32(min(remaining * 1000.0, Double(Int32.max))))
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pfd, 1, waitMs)
+            if ready == 0 {
+                return (accumulated, true)
+            }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+
+            let want = min(readBuf.count, maxBytes - accumulated.count)
+            let n = read(fd, &readBuf, want)
+            if n > 0 {
+                accumulated.append(contentsOf: readBuf.prefix(n))
+                if readBuf.prefix(n).contains(0x0A) { break }
+            } else if n == 0 {
+                break
+            } else {
+                if errno == EINTR { continue }
+                if errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                break
+            }
+        }
+        return (accumulated, false)
+    }
+
+    public static func sendAsync(
+        _ command: SMCHelperProtocol.Command,
+        socketPath: String = SMCHelperProtocol.helperSocketPath,
+        timeoutSeconds: Double = 3.0
+    ) async -> Result<String, ActionError> {
+        await withCheckedContinuation { continuation in
+            ipcQueue.async {
+                let res = send(command, socketPath: socketPath, timeoutSeconds: timeoutSeconds)
+                continuation.resume(returning: res)
+            }
+        }
+    }
+
     public static func send(
         _ command: SMCHelperProtocol.Command,
         socketPath: String = SMCHelperProtocol.helperSocketPath,
         timeoutSeconds: Double = 3.0
     ) -> Result<String, ActionError> {
+        let deadline = CFAbsoluteTimeGetCurrent() + max(0.1, timeoutSeconds)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", String(cString: strerror(errno)))))
         }
         defer { close(fd) }
+
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
         let secs = Int(timeoutSeconds)
         let usecs = Int32((timeoutSeconds - Double(secs)) * 1_000_000)
@@ -208,16 +270,10 @@ public enum SMCHelperClient {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", String(cString: strerror(errno)))))
         }
 
-        var readBuf = [UInt8](repeating: 0, count: 1024)
-        var accumulated = Data()
-        while accumulated.count < 1024 {
-            let n = read(fd, &readBuf, readBuf.count)
-            if n > 0 {
-                accumulated.append(contentsOf: readBuf.prefix(n))
-                if readBuf.prefix(n).contains(0x0A) { break }
-            } else {
-                break
-            }
+        let remaining = max(0.05, deadline - CFAbsoluteTimeGetCurrent())
+        let (accumulated, timedOut) = readLineWithDeadline(fd: fd, maxBytes: 1024, timeoutSeconds: remaining)
+        if timedOut {
+            return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
         }
 
         let reply = String(decoding: accumulated, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
