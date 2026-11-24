@@ -130,28 +130,24 @@ struct AnimatedGaugeBar: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let fillWidth = min(width, max(height, width * clampedProgress))
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.10))
-                if clampedProgress > 0.001 {
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [tint.opacity(0.84), tint],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(Color.primary.opacity(0.10))
+            if clampedProgress > 0.001 {
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.84), tint],
+                            startPoint: .leading,
+                            endPoint: .trailing
                         )
-                        .frame(width: fillWidth)
-                }
+                    )
+                    .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
+                    .clipShape(Capsule())
             }
         }
         .frame(height: height)
-        .animation(SysPulseMotion.metric, value: clampedProgress)
+        .clipShape(Capsule())
     }
 }
 

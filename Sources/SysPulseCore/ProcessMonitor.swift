@@ -71,20 +71,26 @@ public enum ProcessTreeBuilder {
             childrenByPPID[entry.ppid, default: []].append(entry)
         }
 
-        // Compute full ancestor chain (root -> ... -> self) for every PID.
+        // Compute full ancestor chain (root -> ... -> self) with O(1) fast path for top-level roots (~85% of processes).
         var ancestorChainByPID: [Int32: [ProcessEntry]] = [:]
+        ancestorChainByPID.reserveCapacity(entries.count)
         for entry in entries {
-            var chain: [ProcessEntry] = [entry]
-            var visited: Set<Int32> = [entry.pid]
-            var currentPPID = entry.ppid
-            var hops = 0
+            guard entry.ppid > 1, let firstParent = byPID[entry.ppid] else {
+                ancestorChainByPID[entry.pid] = [entry]
+                continue
+            }
+            var chain: [ProcessEntry] = [entry, firstParent]
+            var visited: Set<Int32> = [entry.pid, firstParent.pid]
+            var currentPPID = firstParent.ppid
+            var hops = 1
             while hops < 32, let parent = byPID[currentPPID], !visited.contains(parent.pid) {
                 visited.insert(parent.pid)
                 chain.append(parent)
                 currentPPID = parent.ppid
                 hops += 1
             }
-            ancestorChainByPID[entry.pid] = chain.reversed()
+            chain.reverse()
+            ancestorChainByPID[entry.pid] = chain
         }
 
         func makeNode(for entry: ProcessEntry, visited: inout Set<Int32>) -> ProcessNode {
@@ -459,7 +465,8 @@ public actor ProcessMonitor {
         let result = await CommandRunner.run(
             executable: "/bin/ps",
             arguments: ["-axo", "pid=,ppid=,uid=,%cpu=,rss=,etime=,args="],
-            timeout: 4.0
+            timeout: 4.0,
+            captureStderr: false
         )
         guard result.exitCode == 0 && !result.timedOut else {
             return sampleLightweightUserProcesses(now: now)
@@ -604,61 +611,131 @@ public actor ProcessMonitor {
         updatedIdentityCache: inout [Int32: CachedIdentity]
     ) -> [ProcessEntry] {
         var entries: [ProcessEntry] = []
+        entries.reserveCapacity(512)
 
-        for rawLine in output.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty else { continue }
+        let utf8 = output.utf8
+        var lineStart = utf8.startIndex
+        let end = utf8.endIndex
 
-            let tokens = splitFirstColumns(line, count: 6)
-            guard tokens.count == 7,
-                  let pid = Int32(tokens[0]),
-                  let ppid = Int32(tokens[1]),
-                  let uid = UInt32(tokens[2]),
-                  let cpu = Double(tokens[3]),
-                  let rssKB = UInt64(tokens[4]) else {
-                continue
+        while lineStart < end {
+            var lineEnd = lineStart
+            while lineEnd < end && utf8[lineEnd] != 10 && utf8[lineEnd] != 13 {
+                lineEnd = utf8.index(after: lineEnd)
             }
 
-            let elapsed = tokens[5]
-            let fullArgs = tokens[6]
-            let resolved: CachedIdentity
-            if let hit = cachedIdentityByPID[pid], hit.commandLine == fullArgs {
-                resolved = hit
-            } else {
-                let parsed = extractIdentity(
-                    fromCommandLine: fullArgs,
-                    knownExecutablePath: knownPathsByPID[pid]
-                )
-                resolved = CachedIdentity(
-                    commandLine: fullArgs,
-                    name: parsed.name,
-                    executablePath: parsed.executablePath,
-                    appGroupName: parsed.appGroupName,
-                    contextDetail: parsed.contextDetail
-                )
+            if let entry = parsePSUTF8Line(
+                utf8,
+                start: lineStart,
+                end: lineEnd,
+                currentUID: currentUID,
+                sustainedByPID: sustainedByPID,
+                knownPathsByPID: knownPathsByPID,
+                cachedIdentityByPID: cachedIdentityByPID,
+                updatedIdentityCache: &updatedIdentityCache
+            ) {
+                entries.append(entry)
             }
-            updatedIdentityCache[pid] = resolved
 
-            entries.append(
-                ProcessEntry(
-                    pid: pid,
-                    ppid: ppid,
-                    uid: uid,
-                    cpuPercent: cpu,
-                    rssBytes: rssKB * 1024,
-                    elapsedText: elapsed,
-                    name: resolved.name,
-                    executablePath: resolved.executablePath,
-                    commandLine: fullArgs,
-                    appGroupName: resolved.appGroupName,
-                    contextDetail: resolved.contextDetail,
-                    isOwnedByCurrentUser: uid == currentUID,
-                    sustainedHighCPUSeconds: sustainedByPID[pid] ?? 0
-                )
-            )
+            lineStart = lineEnd
+            while lineStart < end && (utf8[lineStart] == 10 || utf8[lineStart] == 13) {
+                lineStart = utf8.index(after: lineStart)
+            }
         }
 
         return entries
+    }
+
+    @inline(__always)
+    private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == 32 || byte == 9
+    }
+
+    private static func parsePSUTF8Line(
+        _ utf8: String.UTF8View,
+        start: String.UTF8View.Index,
+        end: String.UTF8View.Index,
+        currentUID: UInt32,
+        sustainedByPID: [Int32: TimeInterval],
+        knownPathsByPID: [Int32: String],
+        cachedIdentityByPID: [Int32: CachedIdentity],
+        updatedIdentityCache: inout [Int32: CachedIdentity]
+    ) -> ProcessEntry? {
+        var idx = start
+        var trimEnd = end
+        while trimEnd > idx && isASCIIWhitespace(utf8[utf8.index(before: trimEnd)]) {
+            trimEnd = utf8.index(before: trimEnd)
+        }
+
+        func nextToken() -> Substring.UTF8View? {
+            while idx < trimEnd && isASCIIWhitespace(utf8[idx]) {
+                idx = utf8.index(after: idx)
+            }
+            guard idx < trimEnd else { return nil }
+            let tokStart = idx
+            while idx < trimEnd && !isASCIIWhitespace(utf8[idx]) {
+                idx = utf8.index(after: idx)
+            }
+            return utf8[tokStart..<idx]
+        }
+
+        guard let pidSlice = nextToken(),
+              let ppidSlice = nextToken(),
+              let uidSlice = nextToken(),
+              let cpuSlice = nextToken(),
+              let rssSlice = nextToken(),
+              let etimeSlice = nextToken() else {
+            return nil
+        }
+
+        while idx < trimEnd && isASCIIWhitespace(utf8[idx]) {
+            idx = utf8.index(after: idx)
+        }
+        guard idx < trimEnd else { return nil }
+
+        guard let pid = Int32(Substring(pidSlice)),
+              let ppid = Int32(Substring(ppidSlice)),
+              let uid = UInt32(Substring(uidSlice)),
+              let cpu = Double(Substring(cpuSlice)),
+              let rssKB = UInt64(Substring(rssSlice)) else {
+            return nil
+        }
+
+        let elapsed = String(Substring(etimeSlice))
+        let fullArgs = String(Substring(utf8[idx..<trimEnd]))
+
+        let resolved: CachedIdentity
+        if let hit = cachedIdentityByPID[pid], hit.commandLine == fullArgs {
+            resolved = hit
+        } else {
+            let parsed = extractIdentity(
+                fromCommandLine: fullArgs,
+                knownExecutablePath: knownPathsByPID[pid]
+            )
+            resolved = CachedIdentity(
+                commandLine: fullArgs,
+                name: parsed.name,
+                executablePath: parsed.executablePath,
+                appGroupName: parsed.appGroupName,
+                contextDetail: parsed.contextDetail
+            )
+        }
+        updatedIdentityCache[pid] = resolved
+
+        return ProcessEntry(
+            pid: pid,
+            ppid: ppid,
+            uid: uid,
+            cpuPercent: cpu,
+            rssBytes: rssKB * 1024,
+            elapsedText: elapsed,
+            name: resolved.name,
+            executablePath: resolved.executablePath,
+            commandLine: fullArgs,
+            appGroupName: resolved.appGroupName,
+            contextDetail: resolved.contextDetail,
+            isOwnedByCurrentUser: uid == currentUID,
+            sustainedHighCPUSeconds: sustainedByPID[pid] ?? 0
+        )
     }
 
     /// Extracts display name, executable path, enclosing `.app` bundle group, and runtime/helper context from full `args=`.
@@ -868,34 +945,6 @@ public actor ProcessMonitor {
             return URL(fileURLWithPath: token).lastPathComponent
         }
         return token
-    }
-
-    private static func splitFirstColumns(_ line: String, count: Int) -> [String] {
-        var result: [String] = []
-        result.reserveCapacity(count + 1)
-
-        var idx = line.startIndex
-        let end = line.endIndex
-
-        for _ in 0..<count {
-            while idx < end && line[idx].isWhitespace {
-                idx = line.index(after: idx)
-            }
-            guard idx < end else { return result }
-            let start = idx
-            while idx < end && !line[idx].isWhitespace {
-                idx = line.index(after: idx)
-            }
-            result.append(String(line[start..<idx]))
-        }
-
-        while idx < end && line[idx].isWhitespace {
-            idx = line.index(after: idx)
-        }
-        if idx < end {
-            result.append(String(line[idx..<end]))
-        }
-        return result
     }
 
     private static func listAllPIDs() -> [pid_t] {

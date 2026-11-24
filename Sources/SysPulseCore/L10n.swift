@@ -27,36 +27,47 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Thread-safe localization loader backed by `.lproj/Localizable.strings` inside `Bundle.module` / `Bundle.main`.
+/// High-performance, thread-safe localization loader backed by immutable in-memory `.strings` tables
+/// (zero per-call filesystem `fcntl`/`stat`, `CFBundle`, or `Locale` allocations).
 public enum L10n {
+    public static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    private static let cachedSystemCode: String = AppLanguage.resolveCode(for: .system)
+    private static let cachedTables: [String: [String: String]] = [
+        "en": loadTable(forCode: "en"),
+        "zh-Hans": loadTable(forCode: "zh-Hans")
+    ]
+
     public static func string(_ key: String, language: AppLanguage = .system) -> String {
-        let code = AppLanguage.resolveCode(for: language)
-        if let bundle = localizedBundle(forCode: code) {
-            let localized = bundle.localizedString(forKey: key, value: nil, table: "Localizable")
-            if localized != key {
-                return localized
-            }
+        let code: String
+        switch language {
+        case .zhHans:
+            code = "zh-Hans"
+        case .en:
+            code = "en"
+        case .system:
+            code = cachedSystemCode
         }
-        if code != "en", let enBundle = localizedBundle(forCode: "en") {
-            let fallback = enBundle.localizedString(forKey: key, value: nil, table: "Localizable")
-            if fallback != key {
-                return fallback
-            }
+
+        if let localized = cachedTables[code]?[key] {
+            return localized
+        }
+        if code != "en", let fallback = cachedTables["en"]?[key] {
+            return fallback
         }
         return key
     }
 
     public static func format(_ key: String, language: AppLanguage = .system, _ args: CVarArg...) -> String {
         let template = string(key, language: language)
-        return String(format: template, locale: Locale(identifier: "en_US_POSIX"), arguments: args)
+        return String(format: template, locale: posixLocale, arguments: args)
     }
 
     public static func allKeys(for languageCode: String) -> Set<String> {
-        guard let path = stringsFilePath(forCode: languageCode),
-              let dict = NSDictionary(contentsOfFile: path) as? [String: String] else {
-            return []
+        if let cached = cachedTables[languageCode], !cached.isEmpty {
+            return Set(cached.keys)
         }
-        return Set(dict.keys)
+        return Set(loadTable(forCode: languageCode).keys)
     }
 
     private static func candidateCodes(for code: String) -> [String] {
@@ -68,18 +79,12 @@ public enum L10n {
         return list
     }
 
-    private static func localizedBundle(forCode code: String) -> Bundle? {
-        for candidate in candidateCodes(for: code) {
-            if let path = Bundle.module.path(forResource: candidate, ofType: "lproj"),
-               let bundle = Bundle(path: path) {
-                return bundle
-            }
-            if let path = Bundle.main.path(forResource: candidate, ofType: "lproj"),
-               let bundle = Bundle(path: path) {
-                return bundle
-            }
+    private static func loadTable(forCode code: String) -> [String: String] {
+        guard let path = stringsFilePath(forCode: code),
+              let dict = NSDictionary(contentsOfFile: path) as? [String: String] else {
+            return [:]
         }
-        return nil
+        return dict
     }
 
     private static func stringsFilePath(forCode code: String) -> String? {

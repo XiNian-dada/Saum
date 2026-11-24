@@ -59,11 +59,17 @@ public enum CommandRunner {
     public static func run(
         executable: String,
         arguments: [String] = [],
-        timeout: TimeInterval = 5.0
+        timeout: TimeInterval = 5.0,
+        captureStderr: Bool = true
     ) async -> CommandResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = runSynchronously(executable: executable, arguments: arguments, timeout: timeout)
+                let result = runSynchronously(
+                    executable: executable,
+                    arguments: arguments,
+                    timeout: timeout,
+                    captureStderr: captureStderr
+                )
                 continuation.resume(returning: result)
             }
         }
@@ -72,16 +78,17 @@ public enum CommandRunner {
     private static func runSynchronously(
         executable: String,
         arguments: [String],
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        captureStderr: Bool
     ) -> CommandResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
 
         let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
+        let stderrPipe: Pipe? = captureStderr ? Pipe() : nil
         process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+        process.standardError = stderrPipe ?? FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
 
         do {
@@ -101,7 +108,6 @@ public enum CommandRunner {
         let ioGroup = DispatchGroup()
 
         let outHandle = UncheckedSendableBox(value: stdoutPipe.fileHandleForReading)
-        let errHandle = UncheckedSendableBox(value: stderrPipe.fileHandleForReading)
         let processBox = UncheckedSendableBox(value: process)
 
         ioGroup.enter()
@@ -111,11 +117,14 @@ public enum CommandRunner {
             ioGroup.leave()
         }
 
-        ioGroup.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let data = (try? errHandle.value.readToEnd()) ?? Data()
-            stderrBox.set(data)
-            ioGroup.leave()
+        if let stderrPipe {
+            let errHandle = UncheckedSendableBox(value: stderrPipe.fileHandleForReading)
+            ioGroup.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = (try? errHandle.value.readToEnd()) ?? Data()
+                stderrBox.set(data)
+                ioGroup.leave()
+            }
         }
 
         let timeoutWork = DispatchWorkItem {

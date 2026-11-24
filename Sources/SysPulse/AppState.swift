@@ -105,6 +105,7 @@ public final class AppState {
 
     public var isTopUpActive = false
     public var isDischargeActive = false
+    public var isAlDenteRunning = false
     public var batteryActionMessage: String?
     public var batteryActionIsError = false
     public var isApplyingBattery = false
@@ -127,6 +128,7 @@ public final class AppState {
     @ObservationIgnored private var internalCPUHistory: [Double] = []
     @ObservationIgnored private var internalMemoryHistory: [Double] = []
     @ObservationIgnored private var lastVitalsSampleAt: Date?
+    @ObservationIgnored private var lastHardwareSMCSampleAt: Date?
     @ObservationIgnored private var lastFullProcessSampleAt: Date?
     @ObservationIgnored private var lastHelperCheckAt: Date?
     @ObservationIgnored private var isSamplingVitals = false
@@ -161,7 +163,7 @@ public final class AppState {
 
     public func f(_ key: String, _ args: CVarArg...) -> String {
         let template = L10n.string(key, language: language)
-        return String(format: template, locale: Locale(identifier: "en_US_POSIX"), arguments: args)
+        return String(format: template, locale: L10n.posixLocale, arguments: args)
     }
 
     // MARK: - Computed Properties
@@ -182,13 +184,6 @@ public final class AppState {
 
     public var hasActiveBatteryOverride: Bool {
         isDischargeActive || (battery?.isAdapterInhibitedSMC == true)
-    }
-
-    public var isAlDenteRunning: Bool {
-        topProcesses.contains { proc in
-            proc.appGroupName?.localizedCaseInsensitiveContains("aldente") == true
-                || proc.name.localizedCaseInsensitiveContains("aldente")
-        }
     }
 
     public var helperNeedsUpgrade: Bool {
@@ -265,7 +260,8 @@ public final class AppState {
                 refreshHelperStatusAsync()
             }
 
-            let vitalsStale = lastVitalsSampleAt.map { now.timeIntervalSince($0) > 1.5 } ?? true
+            let vitalsStale = (lastVitalsSampleAt.map { now.timeIntervalSince($0) > 1.5 } ?? true)
+                || (lastHardwareSMCSampleAt.map { now.timeIntervalSince($0) > 2.5 } ?? true)
             let auditStale = lastAuditAt.map { now.timeIntervalSince($0) > 45 } ?? true
             if vitalsStale || auditStale {
                 Task {
@@ -662,6 +658,8 @@ public final class AppState {
         rescheduleProcessLoop()
 
         auditTask = Task { [weak self] in
+            // Stagger initial audit 1.5s after launch so startup never stacks vitals + processes + audits simultaneously.
+            try? await Task.sleep(for: .milliseconds(1500))
             guard let self else { return }
             while !Task.isCancelled {
                 await self.refreshAuditsOnce()
@@ -675,20 +673,23 @@ public final class AppState {
         processTask = Task { [weak self] in
             guard let self else { return }
             if self.isPopoverOpen {
-                // Respect freshness cooldown on rapid open/close so reopening within 3s never storms `/bin/ps`.
+                // Respect freshness cooldown on rapid open/close so reopening within 3.5s never storms `/bin/ps`.
                 if let last = self.lastFullProcessSampleAt {
                     let age = Date().timeIntervalSince(last)
-                    if age < 3.0 {
-                        let waitMs = max(100, Int((3.0 - age) * 1000))
+                    if age < 3.5 {
+                        let waitMs = max(250, Int((3.5 - age) * 1000))
                         try? await Task.sleep(for: .milliseconds(waitMs))
                     }
+                } else {
+                    // Slight stagger off vitalsTask so initial open doesn't stack SMC + /bin/ps in the same 50ms window.
+                    try? await Task.sleep(for: .milliseconds(120))
                 }
                 while !Task.isCancelled && self.isPopoverOpen {
                     let tabNeedsProcesses = (self.selectedTab == .processes || self.selectedTab == .overview || self.selectedTab == .battery)
                     if tabNeedsProcesses {
                         await self.refreshProcessesOnce(forceFull: true)
                     }
-                    let interval: Duration = (self.selectedTab == .processes) ? .seconds(3) : .seconds(5)
+                    let interval: Duration = (self.selectedTab == .processes) ? .seconds(4) : .seconds(6)
                     try? await Task.sleep(for: interval)
                 }
             } else {
@@ -722,28 +723,50 @@ public final class AppState {
         isSamplingVitals = true
         defer { isSamplingVitals = false }
 
-        let smc = self.smcClient
-        let hw = await Task.detached(priority: .userInitiated) {
-            let unified = smc.readUnifiedSnapshot()
-            let bat = BatteryMonitor.readTelemetry(
-                smcClient: smc,
-                preloadedThermalPower: unified.thermalPower,
-                preloadedControlState: unified.batteryControl
-            )
-            return (unified, bat)
-        }.value
+        let needsHardwareSMC = isPopoverOpen
+            || prefs.showMenuBarBattery
+            || prefs.showMenuBarPowerWatts
+            || prefs.showMenuBarTemp
+            || prefs.showMenuBarFanRPM
+            || prefs.chargeLimitEnabled
+            || isTopUpActive
+            || isDischargeActive
+            || prefs.fanAutoCurveEnabled
+            || hasManualFans
+            || battery == nil
 
-        let sampled = await vitalsSampler.sample(preloadedThermalPower: hw.0.thermalPower)
+        let sampled: SystemVitals
         let now = Date()
-        lastVitalsSampleAt = now
 
+        if needsHardwareSMC {
+            let smc = self.smcClient
+            let hw = await Task.detached(priority: .userInitiated) {
+                let unified = smc.readUnifiedSnapshot()
+                let bat = BatteryMonitor.readTelemetry(
+                    smcClient: smc,
+                    preloadedThermalPower: unified.thermalPower,
+                    preloadedControlState: unified.batteryControl
+                )
+                return (unified, bat)
+            }.value
+
+            sampled = await vitalsSampler.sample(preloadedThermalPower: hw.0.thermalPower, includeThermalPower: true)
+            lastHardwareSMCSampleAt = now
+
+            if self.battery != hw.1 {
+                self.battery = hw.1
+            }
+            if let readFans = hw.0.fans, self.fans != readFans {
+                self.fans = readFans
+            }
+        } else {
+            // Closed popover with CPU/RAM-only menu bar and no active battery/fan automation:
+            // pure Mach CPU/RAM sampling (< 0.2 ms), zero AppleSMC / AppleSmartBattery IOKit calls.
+            sampled = await vitalsSampler.sample(preloadedThermalPower: nil, includeThermalPower: false)
+        }
+
+        lastVitalsSampleAt = now
         self.vitals = sampled
-        if self.battery != hw.1 {
-            self.battery = hw.1
-        }
-        if let readFans = hw.0.fans, self.fans != readFans {
-            self.fans = readFans
-        }
 
         internalCPUHistory.append(sampled.cpuTotalPercent)
         if internalCPUHistory.count > 30 { internalCPUHistory.removeFirst(internalCPUHistory.count - 30) }
@@ -758,8 +781,10 @@ public final class AppState {
             self.memoryHistory = internalMemoryHistory
         }
 
-        await enforceBatteryPolicyIfNeeded(force: false)
-        await enforceFanCurveIfNeeded()
+        if needsHardwareSMC {
+            await enforceBatteryPolicyIfNeeded(force: false)
+            await enforceFanCurveIfNeeded()
+        }
         recomputeAnomalies()
     }
 
@@ -944,11 +969,18 @@ public final class AppState {
         var regularPIDs = Set<Int32>()
         var regularBundleNames = Set<String>()
         var localizedByPID: [Int32: String] = [:]
+        var foundAlDente = false
 
         for app in running {
             let pid = app.processIdentifier
+            if let bid = app.bundleIdentifier, bid.localizedCaseInsensitiveContains("aldente") {
+                foundAlDente = true
+            }
             if let name = app.localizedName, !name.isEmpty {
                 localizedByPID[pid] = name
+                if !foundAlDente && name.localizedCaseInsensitiveContains("aldente") {
+                    foundAlDente = true
+                }
             }
             if app.activationPolicy == .regular {
                 regularPIDs.insert(pid)
@@ -959,6 +991,9 @@ public final class AppState {
                     regularBundleNames.insert(name)
                 }
             }
+        }
+        if self.isAlDenteRunning != foundAlDente {
+            self.isAlDenteRunning = foundAlDente
         }
 
         let evaluated = HighEnergyAppEvaluator.evaluate(

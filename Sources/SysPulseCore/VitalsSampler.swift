@@ -45,7 +45,10 @@ public actor VitalsSampler {
     }
 
     /// Samples current system vitals using zero-fork Darwin/Mach/IOKit APIs.
-    public func sample(preloadedThermalPower: SMCThermalPowerSnapshot? = nil) -> SystemVitals {
+    public func sample(
+        preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
+        includeThermalPower: Bool = true
+    ) -> SystemVitals {
         let now = Date()
 
         let cpu = sampleCPU()
@@ -57,7 +60,14 @@ public actor VitalsSampler {
         let diskIO = sampleDiskIO(now: now)
         let net = sampleNetwork(now: now)
         let uptime = Self.readUptime(now: now)
-        let thermalPower = preloadedThermalPower ?? smcClient.readThermalAndPower()
+        let thermalPower: SMCThermalPowerSnapshot
+        if let preloadedThermalPower {
+            thermalPower = preloadedThermalPower
+        } else if includeThermalPower {
+            thermalPower = smcClient.readThermalAndPower()
+        } else {
+            thermalPower = SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil)
+        }
 
         return SystemVitals(
             timestamp: now,
@@ -263,7 +273,7 @@ public actor VitalsSampler {
     }
 
     private func sampleDiskUsage(now: Date) -> (total: UInt64, free: UInt64, importantFree: UInt64, mountPath: String) {
-        if let cached = cachedDiskUsage, now.timeIntervalSince(cached.timestamp) < 30.0 {
+        if let cached = cachedDiskUsage, now.timeIntervalSince(cached.timestamp) < 60.0 {
             return (cached.total, cached.free, cached.importantFree, cached.mountPath)
         }
         let fresh = Self.readDiskUsage()
