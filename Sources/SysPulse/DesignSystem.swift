@@ -298,10 +298,13 @@ private struct HoverHighlightRepresentable: NSViewRepresentable {
 
 @MainActor
 final class HoverBackdropNSView: NSView {
+    private static let clearCGColor = NSColor.clear.cgColor
+
     private var cornerRadius: CGFloat = 10
     private var isCapsule = false
     private var hoverColor: NSColor = .labelColor
     private var hoverAlpha: CGFloat = 0.065
+    private var cachedHoverCGColor: CGColor = NSColor.clear.cgColor
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
@@ -309,7 +312,7 @@ final class HoverBackdropNSView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.backgroundColor = Self.clearCGColor
     }
 
     @available(*, unavailable)
@@ -323,14 +326,34 @@ final class HoverBackdropNSView: NSView {
     }
 
     func configure(cornerRadius: CGFloat, isCapsule: Bool, hoverColor: NSColor, hoverAlpha: CGFloat) {
+        let colorChanged = (self.hoverColor != hoverColor) || (self.hoverAlpha != hoverAlpha) || (self.cachedHoverCGColor === Self.clearCGColor)
         self.cornerRadius = cornerRadius
         self.isCapsule = isCapsule
         self.hoverColor = hoverColor
         self.hoverAlpha = hoverAlpha
+        if colorChanged {
+            refreshResolvedHoverColor()
+        }
         updateCornerRadius()
+        if isHovered && colorChanged {
+            applyHoverColor(animated: false)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshResolvedHoverColor()
         if isHovered {
             applyHoverColor(animated: false)
         }
+    }
+
+    private func refreshResolvedHoverColor() {
+        var resolved = Self.clearCGColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = hoverColor.withAlphaComponent(hoverAlpha).cgColor
+        }
+        cachedHoverCGColor = resolved
     }
 
     override func layout() {
@@ -384,18 +407,11 @@ final class HoverBackdropNSView: NSView {
     }
 
     private func applyHoverColor(animated: Bool) {
-        let targetCGColor: CGColor = {
-            guard isHovered else { return NSColor.clear.cgColor }
-            var resolved = NSColor.clear.cgColor
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                resolved = hoverColor.withAlphaComponent(hoverAlpha).cgColor
-            }
-            return resolved
-        }()
+        let targetCGColor = isHovered ? cachedHoverCGColor : Self.clearCGColor
 
         CATransaction.begin()
         if animated {
-            CATransaction.setAnimationDuration(0.12)
+            CATransaction.setAnimationDuration(isHovered ? 0.04 : 0.08)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         } else {
             CATransaction.setDisableActions(true)

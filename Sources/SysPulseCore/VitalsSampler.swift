@@ -35,8 +35,15 @@ public actor VitalsSampler {
     private var previousNet: NetTotals?
     private var previousDiskIO: DiskIOTotals?
     private var cachedDiskUsage: DiskUsageCache?
+    private var closedTickCounter: UInt64 = 0
+    private var lastClosedDiskIO: (readPerSec: Double, writePerSec: Double) = (0, 0)
     private let cachedTotalMemoryBytes: UInt64
     private let cachedLogicalCores: Int
+    private static let cachedPageBytes: UInt64 = {
+        var pageSize: vm_size_t = 0
+        host_page_size(mach_host_self(), &pageSize)
+        return UInt64(pageSize > 0 ? pageSize : 16384)
+    }()
     private let smcClient = SMCClient()
 
     public init() {
@@ -47,19 +54,41 @@ public actor VitalsSampler {
     /// Samples current system vitals using zero-fork Darwin/Mach/IOKit APIs.
     public func sample(
         preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
-        includeThermalPower: Bool = true
+        includeThermalPower: Bool = true,
+        lightweightClosedMode: Bool = false
     ) -> SystemVitals {
         let now = Date()
 
         let cpu = sampleCPU()
-        let loads = Self.readLoadAverages()
         let mem = Self.readMemoryStats(totalBytes: cachedTotalMemoryBytes)
-        let swap = Self.readSwapUsage()
         let pressure = Self.readMemoryPressure()
         let disk = sampleDiskUsage(now: now)
-        let diskIO = sampleDiskIO(now: now)
-        let net = sampleNetwork(now: now)
-        let uptime = Self.readUptime(now: now)
+        let uptime = ProcessInfo.processInfo.systemUptime
+
+        let loads: (Double, Double, Double)
+        let swap: (used: UInt64, total: UInt64)
+        let diskIO: (readPerSec: Double, writePerSec: Double)
+        let net: (rxPerSec: Double, txPerSec: Double)
+
+        if lightweightClosedMode {
+            closedTickCounter &+= 1
+            loads = (0, 0, 0)
+            // Check swap & disk I/O only every 3rd closed tick (~12s) for anomaly alerts; skip getifaddrs entirely.
+            if closedTickCounter % 3 == 1 {
+                swap = Self.readSwapUsage()
+                diskIO = sampleDiskIO(now: now)
+                lastClosedDiskIO = diskIO
+            } else {
+                swap = (0, 0)
+                diskIO = lastClosedDiskIO
+            }
+            net = (0, 0)
+        } else {
+            loads = Self.readLoadAverages()
+            swap = Self.readSwapUsage()
+            diskIO = sampleDiskIO(now: now)
+            net = sampleNetwork(now: now)
+        }
         let thermalPower: SMCThermalPowerSnapshot
         if let preloadedThermalPower {
             thermalPower = preloadedThermalPower
@@ -214,9 +243,7 @@ public actor VitalsSampler {
     private static func readMemoryStats(
         totalBytes: UInt64
     ) -> (usedBytes: UInt64, appBytes: UInt64, wiredBytes: UInt64, compressedBytes: UInt64, cachedBytes: UInt64) {
-        var pageSize: vm_size_t = 0
-        host_page_size(mach_host_self(), &pageSize)
-        let pageBytes = UInt64(pageSize > 0 ? pageSize : 16384)
+        let pageBytes = cachedPageBytes
 
         var count = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride
@@ -330,9 +357,10 @@ public actor VitalsSampler {
                 let isUp = (flags & IFF_UP) != 0
                 let isRunning = (flags & IFF_RUNNING) != 0
                 let isLoopback = (flags & IFF_LOOPBACK) != 0
-                let name = String(cString: cName)
+                // Zero-allocation C byte check for `en*` physical/Wi-Fi interfaces.
+                let isEnPrefix = (cName[0] == 0x65 && cName[1] == 0x6E)
 
-                if isUp && isRunning && !isLoopback && name.hasPrefix("en") {
+                if isUp && isRunning && !isLoopback && isEnPrefix {
                     let data = rawData.assumingMemoryBound(to: if_data.self).pointee
                     rxTotal &+= UInt64(data.ifi_ibytes)
                     txTotal &+= UInt64(data.ifi_obytes)

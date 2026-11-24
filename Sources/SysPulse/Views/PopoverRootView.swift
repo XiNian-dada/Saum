@@ -390,12 +390,7 @@ private final class TabSlidingPillNSView: NSView {
     }
 }
 
-extension Notification.Name {
-    static let sysPulseEvictSecondaryTabs = Notification.Name("SysPulseEvictSecondaryTabs")
-    static let sysPulsePrewarmOverview = Notification.Name("SysPulsePrewarmOverview")
-}
-
-/// AppKit-level tab deck caching an independent `NSHostingView` per visited tab, attaching ONLY the active
+/// AppKit-level 2-tab LRU deck caching at most 2 `NSHostingView`s (current + previous tab) so bouncing between
 /// tab's `NSHostingView` to the window (`window == nil` for inactive/closed tabs -> 0 background SwiftUI ticks,
 /// 0 `FocusBridge` bloat, <2ms warm tab switches, and GPU `CATransition(.fade)` crossfading).
 private struct AppKitTabDeckView: NSViewRepresentable {
@@ -415,27 +410,17 @@ private struct AppKitTabDeckView: NSViewRepresentable {
 
 @MainActor
 final class AppKitTabDeckNSView: NSView {
+    private static let maxCachedTabs = 2
+
     private let state: AppState
     private var hosts: [AppState.Tab: NSHostingView<AnyView>] = [:]
+    private var lruOrder: [AppState.Tab] = []
     private var mountedTab: AppState.Tab?
 
     init(state: AppState) {
         self.state = state
         super.init(frame: .zero)
         wantsLayer = true
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleEvictNotification),
-            name: .sysPulseEvictSecondaryTabs,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handlePrewarmNotification),
-            name: .sysPulsePrewarmOverview,
-            object: nil
-        )
     }
 
     @available(*, unavailable)
@@ -443,44 +428,10 @@ final class AppKitTabDeckNSView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    @objc private func handleEvictNotification() {
-        evictSecondaryTabs()
-    }
-
-    @objc private func handlePrewarmNotification() {
-        prewarmOverviewIfNeeded()
-    }
-
     override func layout() {
         super.layout()
         for host in hosts.values where host.frame != bounds {
             host.frame = bounds
-        }
-    }
-
-    func prewarmOverviewIfNeeded() {
-        let targetBounds = bounds.width > 1 ? bounds : NSRect(x: 0, y: 0, width: 480, height: 470)
-        for tab in [AppState.Tab.overview, AppState.Tab.processes] where hosts[tab] == nil {
-            let host = buildHost(for: tab)
-            host.frame = targetBounds
-            host.autoresizingMask = [.width, .height]
-            host.isHidden = (tab != state.selectedTab)
-            addSubview(host)
-            host.layoutSubtreeIfNeeded()
-            hosts[tab] = host
-        }
-        mountedTab = state.selectedTab
-    }
-
-    func evictSecondaryTabs() {
-        guard !state.isPopoverOpen else { return }
-        for (tab, host) in hosts where tab != .overview && tab != .processes {
-            host.removeFromSuperview()
-            hosts.removeValue(forKey: tab)
-        }
-        if let active = mountedTab, hosts[active] == nil {
-            mountedTab = .overview
-            hosts[.overview]?.isHidden = false
         }
     }
 
@@ -498,7 +449,6 @@ final class AppKitTabDeckNSView: NSView {
             prevHost.isHidden = true
         }
 
-        let nextHost: NSHostingView<AnyView>
         if let cached = hosts[selectedTab] {
             if cached.superview !== self {
                 cached.frame = bounds
@@ -508,7 +458,6 @@ final class AppKitTabDeckNSView: NSView {
                 cached.frame = bounds
             }
             cached.isHidden = false
-            nextHost = cached
         } else {
             let created = buildHost(for: selectedTab)
             created.frame = bounds
@@ -516,15 +465,23 @@ final class AppKitTabDeckNSView: NSView {
             created.isHidden = false
             addSubview(created)
             hosts[selectedTab] = created
-            nextHost = created
         }
-        _ = nextHost
+
+        lruOrder.removeAll { $0 == selectedTab }
+        lruOrder.append(selectedTab)
+        while lruOrder.count > Self.maxCachedTabs {
+            let evicted = lruOrder.removeFirst()
+            if evicted != selectedTab, let oldHost = hosts.removeValue(forKey: evicted) {
+                oldHost.removeFromSuperview()
+            }
+        }
+
         mountedTab = selectedTab
 
         if hadPreviousMounted && !reduceMotion, let targetLayer = self.layer {
             let transition = CATransition()
             transition.type = .fade
-            transition.duration = 0.13
+            transition.duration = 0.12
             transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
             targetLayer.add(transition, forKey: "sysPulseTabFade")
         }

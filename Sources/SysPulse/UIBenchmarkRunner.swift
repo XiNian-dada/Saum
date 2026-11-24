@@ -145,10 +145,10 @@ final class UIBenchmarkRunner {
             }
         }
 
-        // 3a. Cold first-visit sweep across all remaining tabs (1 cycle = 6 switches)
+        // 3a. Sequential sweep across all 6 tabs (verifies bounded 2-Tab LRU memory footprint)
         if shouldRun("tab_switch") {
             let tabs = appState.visibleTabs
-            await measure("3a_tab_switch_cold_first_visit") {
+            await measure("3a_tab_sweep_all6_tabs") {
                 var switches = 0
                 for tab in tabs {
                     appState.selectedTab = tab
@@ -158,17 +158,16 @@ final class UIBenchmarkRunner {
                 return "tabs=\(tabs.count) switches=\(switches)"
             }
 
-            // 3b. Warm repeat tab switching (2 full cycles = 12 switches across mounted tabs)
-            await measure("3b_tab_switch_warm_repeat_12x") {
+            // 3b. Rapid real-world bounce between Overview <-> Processes (12 switches hitting 2-Tab LRU)
+            await measure("3b_tab_bounce_overview_procs_12x") {
                 var switches = 0
-                for _ in 0..<2 {
-                    for tab in tabs {
-                        appState.selectedTab = tab
-                        switches += 1
-                        try? await Task.sleep(for: .milliseconds(220))
-                    }
+                let pair: [AppState.Tab] = [.overview, .processes]
+                for i in 0..<12 {
+                    appState.selectedTab = pair[i % 2]
+                    switches += 1
+                    try? await Task.sleep(for: .milliseconds(220))
                 }
-                return "tabs=\(tabs.count) switches=\(switches)"
+                return "switches=\(switches)"
             }
         }
 

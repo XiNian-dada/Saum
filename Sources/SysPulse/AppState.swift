@@ -139,6 +139,7 @@ public final class AppState {
     @ObservationIgnored private var backgroundUserProcesses: [ProcessEntry] = []
     @ObservationIgnored private var internalCPUHistory: [Double] = []
     @ObservationIgnored private var internalMemoryHistory: [Double] = []
+    @ObservationIgnored private var latestSampledVitals: SystemVitals?
     @ObservationIgnored private var lastVitalsSampleAt: Date?
     @ObservationIgnored private var lastHardwareSMCSampleAt: Date?
     @ObservationIgnored private var lastFullProcessSampleAt: Date?
@@ -150,6 +151,16 @@ public final class AppState {
     @ObservationIgnored private var lastBatteryEnforceAt: Date?
     @ObservationIgnored private var lastFanCurveCheckAt: Date?
     @ObservationIgnored private var lastCurveAppliedPercent: Double?
+
+    private struct RunningAppsSnapshot {
+        let regularPIDs: Set<Int32>
+        let regularBundleNames: Set<String>
+        let localizedByPID: [Int32: String]
+        let isAlDenteRunning: Bool
+    }
+    @ObservationIgnored private var cachedRunningApps: RunningAppsSnapshot?
+    @ObservationIgnored private var workspaceLaunchObserver: NSObjectProtocol?
+    @ObservationIgnored private var workspaceTermObserver: NSObjectProtocol?
 
     public init() {
         if let saved = UserDefaults.standard.string(forKey: Self.languageDefaultsKey),
@@ -163,6 +174,13 @@ public final class AppState {
         self.isSMCHelperInstalled = SystemActions.isSMCHelperInstalled()
         if self.isSMCHelperInstalled {
             refreshHelperStatusAsync()
+        }
+        let wsNC = NSWorkspace.shared.notificationCenter
+        workspaceLaunchObserver = wsNC.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cachedRunningApps = nil }
+        }
+        workspaceTermObserver = wsNC.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cachedRunningApps = nil }
         }
         startLoops()
     }
@@ -247,7 +265,10 @@ public final class AppState {
         isPopoverOpen = open
 
         if open {
-            // Flush buffered history accumulated while popover was closed.
+            // Flush latest buffered vitals & sparklines accumulated while popover was closed.
+            if let latestSampledVitals {
+                self.vitals = latestSampledVitals
+            }
             if self.cpuHistory != internalCPUHistory {
                 self.cpuHistory = internalCPUHistory
             }
@@ -645,7 +666,7 @@ public final class AppState {
 
             while !Task.isCancelled {
                 await self.refreshVitalsOnce()
-                let interval: Duration = self.isPopoverOpen ? .seconds(2) : .seconds(3)
+                let interval: Duration = self.isPopoverOpen ? .milliseconds(2500) : .seconds(4)
                 try? await Task.sleep(for: interval)
             }
         }
@@ -686,10 +707,10 @@ public final class AppState {
                     try? await Task.sleep(for: interval)
                 }
             } else {
-                // Background closed state: lightweight zero-fork `proc_pid_rusage` check (~0.5ms = 0.008% CPU)
-                // every 6s so runaway CPU tracking and Activity-Monitor-style rusage baselines stay fresh on open.
+                // Background closed state: lightweight zero-fork `proc_pid_rusage` check (~0.3ms = 0.004% CPU)
+                // every 8s so runaway CPU tracking and Mach-timebase rusage baselines stay fresh on open.
                 while !Task.isCancelled && !self.isPopoverOpen {
-                    try? await Task.sleep(for: .seconds(6))
+                    try? await Task.sleep(for: .seconds(8))
                     guard !Task.isCancelled && !self.isPopoverOpen else { break }
                     await self.refreshProcessesOnce(forceFull: false)
                 }
@@ -732,6 +753,8 @@ public final class AppState {
         let sampled: SystemVitals
         let now = Date()
 
+        let closedLightweight = !isPopoverOpen
+
         if needsHardwareSMC {
             let smc = self.smcClient
             let hw = await Task.detached(priority: .userInitiated) {
@@ -744,7 +767,11 @@ public final class AppState {
                 return (unified, bat)
             }.value
 
-            sampled = await vitalsSampler.sample(preloadedThermalPower: hw.0.thermalPower, includeThermalPower: true)
+            sampled = await vitalsSampler.sample(
+                preloadedThermalPower: hw.0.thermalPower,
+                includeThermalPower: true,
+                lightweightClosedMode: closedLightweight
+            )
             lastHardwareSMCSampleAt = now
 
             if self.battery != hw.1 {
@@ -755,12 +782,19 @@ public final class AppState {
             }
         } else {
             // Closed popover with CPU/RAM-only menu bar and no active battery/fan automation:
-            // pure Mach CPU/RAM sampling (< 0.2 ms), zero AppleSMC / AppleSmartBattery IOKit calls.
-            sampled = await vitalsSampler.sample(preloadedThermalPower: nil, includeThermalPower: false)
+            // pure Mach CPU/RAM sampling (< 0.15 ms), zero AppleSMC / AppleSmartBattery / getifaddrs calls.
+            sampled = await vitalsSampler.sample(
+                preloadedThermalPower: nil,
+                includeThermalPower: false,
+                lightweightClosedMode: true
+            )
         }
 
         lastVitalsSampleAt = now
-        self.vitals = sampled
+        latestSampledVitals = sampled
+        if isPopoverOpen || shouldPublishClosedVitals(from: self.vitals, to: sampled) {
+            self.vitals = sampled
+        }
 
         internalCPUHistory.append(sampled.cpuTotalPercent)
         if internalCPUHistory.count > 30 { internalCPUHistory.removeFirst(internalCPUHistory.count - 30) }
@@ -958,43 +992,79 @@ public final class AppState {
         }
     }
 
-    private func recomputeHighEnergyApps() {
-        let running = NSWorkspace.shared.runningApplications
-        var regularPIDs = Set<Int32>()
-        var regularBundleNames = Set<String>()
-        var localizedByPID: [Int32: String] = [:]
-        var foundAlDente = false
+    private func shouldPublishClosedVitals(from prev: SystemVitals?, to next: SystemVitals) -> Bool {
+        guard let prev else { return true }
+        if prefs.menuBarDotOnly { return false }
+        if prefs.showMenuBarCPU && Int(prev.cpuTotalPercent.rounded()) != Int(next.cpuTotalPercent.rounded()) {
+            return true
+        }
+        if prefs.showMenuBarMemory && Int(prev.memoryUsedPercent.rounded()) != Int(next.memoryUsedPercent.rounded()) {
+            return true
+        }
+        if prefs.showMenuBarPowerWatts {
+            let p0 = prev.systemPowerW.map { Int($0.rounded()) }
+            let p1 = next.systemPowerW.map { Int($0.rounded()) }
+            if p0 != p1 { return true }
+        }
+        if prefs.showMenuBarTemp {
+            let t0 = prev.socPeakTempC.map { Int($0.rounded()) }
+            let t1 = next.socPeakTempC.map { Int($0.rounded()) }
+            if t0 != t1 { return true }
+        }
+        return false
+    }
 
-        for app in running {
-            let pid = app.processIdentifier
-            if let bid = app.bundleIdentifier, bid.localizedCaseInsensitiveContains("aldente") {
-                foundAlDente = true
-            }
-            if let name = app.localizedName, !name.isEmpty {
-                localizedByPID[pid] = name
-                if !foundAlDente && name.localizedCaseInsensitiveContains("aldente") {
+    private func recomputeHighEnergyApps() {
+        let snap: RunningAppsSnapshot
+        if let cached = cachedRunningApps {
+            snap = cached
+        } else {
+            let running = NSWorkspace.shared.runningApplications
+            var regularPIDs = Set<Int32>()
+            var regularBundleNames = Set<String>()
+            var localizedByPID: [Int32: String] = [:]
+            var foundAlDente = false
+
+            for app in running {
+                let pid = app.processIdentifier
+                if let bid = app.bundleIdentifier, bid.localizedCaseInsensitiveContains("aldente") {
                     foundAlDente = true
                 }
-            }
-            if app.activationPolicy == .regular {
-                regularPIDs.insert(pid)
-                if let bundleFile = app.bundleURL?.deletingPathExtension().lastPathComponent, !bundleFile.isEmpty {
-                    regularBundleNames.insert(bundleFile)
-                }
                 if let name = app.localizedName, !name.isEmpty {
-                    regularBundleNames.insert(name)
+                    localizedByPID[pid] = name
+                    if !foundAlDente && name.localizedCaseInsensitiveContains("aldente") {
+                        foundAlDente = true
+                    }
+                }
+                if app.activationPolicy == .regular {
+                    regularPIDs.insert(pid)
+                    if let bundleFile = app.bundleURL?.deletingPathExtension().lastPathComponent, !bundleFile.isEmpty {
+                        regularBundleNames.insert(bundleFile)
+                    }
+                    if let name = app.localizedName, !name.isEmpty {
+                        regularBundleNames.insert(name)
+                    }
                 }
             }
+            let built = RunningAppsSnapshot(
+                regularPIDs: regularPIDs,
+                regularBundleNames: regularBundleNames,
+                localizedByPID: localizedByPID,
+                isAlDenteRunning: foundAlDente
+            )
+            cachedRunningApps = built
+            snap = built
         }
-        if self.isAlDenteRunning != foundAlDente {
-            self.isAlDenteRunning = foundAlDente
+
+        if self.isAlDenteRunning != snap.isAlDenteRunning {
+            self.isAlDenteRunning = snap.isAlDenteRunning
         }
 
         let evaluated = HighEnergyAppEvaluator.evaluate(
             roots: processTreeRoots,
-            regularAppPIDs: regularPIDs,
-            regularAppBundleNames: regularBundleNames,
-            localizedNameByPID: localizedByPID,
+            regularAppPIDs: snap.regularPIDs,
+            regularAppBundleNames: snap.regularBundleNames,
+            localizedNameByPID: snap.localizedByPID,
             threshold: prefs.highEnergyThreshold.impactThreshold,
             includeSystemServices: prefs.includeSystemInHighEnergy,
             limit: 5
@@ -1034,7 +1104,7 @@ public final class AppState {
     private func recomputeAnomalies() {
         let procsForEval = isPopoverOpen ? topProcesses : backgroundUserProcesses
         let evaluation = AnomalyEngine.evaluate(
-            vitals: vitals,
+            vitals: latestSampledVitals ?? vitals,
             processes: procsForEval,
             startupItems: startupItems,
             listeningPorts: listeningPorts,
