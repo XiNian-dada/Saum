@@ -38,12 +38,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.action = #selector(togglePopover(_:))
             button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
         }
         self.statusItem = item
 
-        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                self?.refreshStatusBarImageNow()
+        if let button = item.button {
+            appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshStatusBarImageNow()
+                }
+            }
+        } else {
+            appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshStatusBarImageNow()
+                }
             }
         }
 
@@ -239,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 if state.prefs.showMenuBarMemory {
                     let memPct = v.memoryUsedPercent
-                    let memSymbol = (memPct >= 75 || v.memoryPressure != .normal) ? "memorychip.fill" : "memorychip"
+                    let memSymbol = (memPct >= 70 || v.memoryPressure != .normal) ? "memorychip.fill" : "memorychip"
                     let memOverlay: String?
                     let memTone: MenuBarRenderer.StatusTone
                     switch v.memoryPressure {
@@ -250,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         memOverlay = "exclamationmark.circle.fill"
                         memTone = .orange
                     case .normal, .unknown:
-                        if memPct >= 88 {
+                        if memPct >= 82 {
                             memOverlay = "exclamationmark.circle.fill"
                             memTone = .orange
                         } else {
@@ -274,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     if bat.isAdapterInhibitedSMC || state.isDischargeActive {
                         // Forced discharge while plugged in
                         batSym = levelSym
-                        batOverlay = "bolt.slash.fill"
+                        batOverlay = "bolt.slash.circle.fill"
                         batTone = .orange
                     } else if bat.isCharging {
                         // Actively charging
@@ -372,7 +381,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusSymbol: showLeadingStatus ? symbolName : nil,
             tone: tone,
             items: items,
-            badgeCount: (state.prefs.menuBarDotOnly && !state.anomalies.isEmpty) ? state.anomalies.count : nil
+            badgeCount: (state.prefs.menuBarDotOnly && !state.anomalies.isEmpty) ? state.anomalies.count : nil,
+            appearance: button.effectiveAppearance
         )
 
         if rendered !== lastRenderedImage {
