@@ -38,16 +38,19 @@ public enum L10n {
         "zh-Hans": loadTable(forCode: "zh-Hans")
     ]
 
-    public static func string(_ key: String, language: AppLanguage = .system) -> String {
-        let code: String
+    public static func resolvedLanguageCode(for language: AppLanguage) -> String {
         switch language {
         case .zhHans:
-            code = "zh-Hans"
+            return "zh-Hans"
         case .en:
-            code = "en"
+            return "en"
         case .system:
-            code = cachedSystemCode
+            return cachedSystemCode
         }
+    }
+
+    public static func string(_ key: String, language: AppLanguage = .system) -> String {
+        let code = resolvedLanguageCode(for: language)
 
         if let localized = cachedTables[code]?[key] {
             return localized

@@ -50,6 +50,7 @@ struct PortsLogsTabView: View {
 
     private var portsSection: some View {
         let ports = state.filteredListeningPorts
+        let currentUser = NSUserName()
 
         return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
@@ -125,7 +126,7 @@ struct PortsLogsTabView: View {
                                 .buttonStyle(.plain)
                                 .help(state.t("ports.copy_tooltip"))
 
-                                if !port.isExpectedSystemService && port.user == NSUserName() {
+                                if !port.isExpectedSystemService && port.user == currentUser {
                                     Button {
                                         portPendingTermination = port
                                     } label: {
@@ -232,11 +233,25 @@ struct PortsLogsTabView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Button(state.isScanningCaches ? state.t("caches.scanning") : state.t("caches.scan")) {
-                        state.scanDevCachesNow()
+                    HStack(spacing: 6) {
+                        if state.isScanningCaches {
+                            if let progress = state.cacheScanProgress {
+                                Text(progress)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .monospacedDigit()
+                            }
+                            Button(state.t("common.cancel")) {
+                                state.cancelDevCacheScan()
+                            }
+                            .compactPillButton(.neutral)
+                        } else {
+                            Button(state.t("caches.scan")) {
+                                state.scanDevCachesNow()
+                            }
+                            .compactPillButton(.neutral)
+                        }
                     }
-                    .compactPillButton(.neutral)
-                    .disabled(state.isScanningCaches)
                 }
 
                 if !state.hasScannedCaches {

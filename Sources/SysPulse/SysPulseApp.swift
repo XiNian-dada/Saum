@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        appState?.flushPendingPreferencesSave()
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
         appearanceObservation?.invalidate()

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 import ServiceManagement
 import SysPulseCore
 
@@ -36,17 +37,36 @@ public final class AppState {
 
     public var language: AppLanguage {
         didSet {
+            guard language != oldValue else { return }
             UserDefaults.standard.set(language.rawValue, forKey: Self.languageDefaultsKey)
-            recomputeAnomalies()
+            recomputeAuditAnomalies()
+            recomputeTelemetryAnomalies()
         }
     }
 
     public var prefs: UserPreferences {
         didSet {
-            prefs.save()
-            ensureSelectedTabVisible()
-            recomputeHighEnergyApps()
-            recomputeAnomalies()
+            guard prefs != oldValue else { return }
+            schedulePreferencesSave()
+
+            let tabsChanged = prefs.showProcessesTab != oldValue.showProcessesTab
+                || prefs.showBatteryTab != oldValue.showBatteryTab
+                || prefs.showFansTab != oldValue.showFansTab
+                || prefs.showStartupTab != oldValue.showStartupTab
+                || prefs.showPortsTab != oldValue.showPortsTab
+            if tabsChanged {
+                ensureSelectedTabVisible()
+            }
+
+            if prefs.highEnergyThreshold != oldValue.highEnergyThreshold
+                || prefs.includeSystemInHighEnergy != oldValue.includeSystemInHighEnergy {
+                recomputeHighEnergyApps()
+            }
+
+            if prefs.runawayThresholdSeconds != oldValue.runawayThresholdSeconds
+                || prefs.highDiskWriteAlertMBPerSec != oldValue.highDiskWriteAlertMBPerSec {
+                recomputeTelemetryAnomalies()
+            }
         }
     }
 
@@ -65,9 +85,12 @@ public final class AppState {
     public var devCaches: [CacheEntry] = []
     public var isScanningCaches = false
     public var hasScannedCaches = false
+    public var cacheScanProgress: String?
     public var fans: [FanInfo] = []
     public var anomalies: [Anomaly] = []
     public var healthLevel: HealthLevel = .healthy
+    public private(set) var startupWarningCount = 0
+    public private(set) var portsLogsWarningCount = 0
 
     public var isPopoverOpen = false
     public var lastUpdated: Date?
@@ -76,26 +99,17 @@ public final class AppState {
         didSet {
             guard isPopoverOpen, selectedTab != oldValue else { return }
             let target = selectedTab
-            if target == .processes || target == .battery || target == .overview {
-                let stale = lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 6.0 } ?? true
-                if stale {
-                    Task { [weak self] in
-                        // Let the 0.14s tab transition complete before spawning /bin/ps.
-                        try? await Task.sleep(for: .milliseconds(260))
-                        guard let self, self.isPopoverOpen else { return }
-                        let stillStale = self.lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 5.5 } ?? true
-                        if stillStale {
-                            await self.refreshProcessesOnce(forceFull: true)
-                        }
-                    }
-                }
-            } else if target == .fans || target == .battery {
+            if hasActiveFullProcessConsumer {
+                scheduleFullProcessRefreshIfStale(delayMs: 260)
+            }
+            if target == .fans || target == .battery || target == .overview {
                 Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(160))
-                    guard let self, self.isPopoverOpen, self.selectedTab == target else { return }
+                    guard let self, self.isPopoverOpen, !self.showSettings, self.selectedTab == target else { return }
                     await self.refreshVitalsOnce()
                 }
-            } else if (target == .startup || target == .ports) && lastAuditAt == nil {
+            }
+            if (target == .startup && lastStartupAuditAt == nil) || (target == .ports && (lastPortsAuditAt == nil || lastLogsAuditAt == nil)) {
                 Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(220))
                     await self?.refreshAuditsOnce()
@@ -104,7 +118,10 @@ public final class AppState {
         }
     }
     public var processSortMode: ProcessSortMode = .cpu {
-        didSet { rebuildProcessTree() }
+        didSet {
+            guard processSortMode != oldValue else { return }
+            rebuildProcessTree()
+        }
     }
     public var processViewMode: ProcessViewMode = .tree
     public var processSearchQuery = ""
@@ -112,7 +129,14 @@ public final class AppState {
 
     public var showOnlyStartupIssues = false
     public var hideExpectedSystemPorts = true
-    public var showSettings = false
+    public var showSettings = false {
+        didSet {
+            guard isPopoverOpen, showSettings != oldValue, !showSettings else { return }
+            if hasActiveFullProcessConsumer {
+                scheduleFullProcessRefreshIfStale(delayMs: 180)
+            }
+        }
+    }
 
     public var isSMCHelperInstalled = false
     public var helperVersion: String?
@@ -146,7 +170,17 @@ public final class AppState {
     @ObservationIgnored private var vitalsTask: Task<Void, Never>?
     @ObservationIgnored private var processTask: Task<Void, Never>?
     @ObservationIgnored private var auditTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightFullProcessTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightFullProcessRequestID: UInt64 = 0
+    @ObservationIgnored private var inFlightTreeRebuildTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingTabRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var cacheScanTask: Task<Void, Never>?
+    @ObservationIgnored private var cacheScanCancelFlag: OSAllocatedUnfairLock<Bool>?
+    @ObservationIgnored private var commitGuard = ProcessSnapshotCommitGuard()
     @ObservationIgnored private var backgroundUserProcesses: [ProcessEntry] = []
+    @ObservationIgnored private var cachedAuditAnomalies: [Anomaly] = []
+    @ObservationIgnored private var cachedTelemetryAnomalies: [Anomaly] = []
     @ObservationIgnored private var internalCPUHistory: [Double] = []
     @ObservationIgnored private var internalMemoryHistory: [Double] = []
     @ObservationIgnored private var latestSampledVitals: SystemVitals?
@@ -156,6 +190,9 @@ public final class AppState {
     @ObservationIgnored private var lastVitalsSampleAt: Date?
     @ObservationIgnored private var lastHardwareSMCSampleAt: Date?
     @ObservationIgnored private var lastFullProcessSampleAt: Date?
+    @ObservationIgnored private var lastStartupAuditAt: Date?
+    @ObservationIgnored private var lastPortsAuditAt: Date?
+    @ObservationIgnored private var lastLogsAuditAt: Date?
     @ObservationIgnored private var lastHelperCheckAt: Date?
     @ObservationIgnored private var isSamplingVitals = false
     @ObservationIgnored private var isSamplingProcesses = false
@@ -225,14 +262,16 @@ public final class AppState {
         hasCheckedHelperVersion && isSMCHelperInstalled && helperVersion != "PONG v2"
     }
 
-    public var startupWarningCount: Int {
-        startupItems.filter { $0.issue.hasProblem }.count
-    }
-
-    public var portsLogsWarningCount: Int {
-        let exposed = listeningPorts.filter { $0.isExposedToNetwork && !$0.isExpectedSystemService }.count
-        let bloated = largeLogs.filter { $0.sizeBytes >= 100 * 1024 * 1024 }.count
-        return exposed + bloated
+    private var hasActiveFullProcessConsumer: Bool {
+        guard isPopoverOpen && !showSettings else { return false }
+        switch selectedTab {
+        case .processes, .battery:
+            return true
+        case .overview:
+            return prefs.showOverviewTopGroups
+        case .fans, .startup, .ports:
+            return false
+        }
     }
 
     public var filteredStartupItems: [StartupItem] {
@@ -309,6 +348,10 @@ public final class AppState {
                 }
             }
         } else {
+            pendingTabRefreshTask?.cancel()
+            pendingTabRefreshTask = nil
+            inFlightFullProcessTask?.cancel()
+            inFlightFullProcessTask = nil
             rescheduleProcessLoop()
             showSettings = false
             showQuitFanGuard = false
@@ -319,22 +362,48 @@ public final class AppState {
         refreshHelperStatusAsync()
         Task {
             async let vitalsWork: Void = refreshVitalsOnce()
-            async let processesWork: Void = refreshProcessesOnce(forceFull: true)
+            async let processesWork: Void = requestFullProcessRefresh(force: true)
             async let auditsWork: Void = refreshAuditsOnce()
             _ = await (vitalsWork, processesWork, auditsWork)
         }
     }
 
     func refreshAllNowForBench() async {
-        await refreshProcessesOnce(forceFull: true)
+        await requestFullProcessRefresh(force: true, bypassPopoverGuard: true)
     }
 
     func releaseClosedUICaches() {
         guard !isPopoverOpen else { return }
+        pendingTabRefreshTask?.cancel()
+        pendingTabRefreshTask = nil
+        inFlightFullProcessTask?.cancel()
+        inFlightFullProcessTask = nil
+        inFlightTreeRebuildTask?.cancel()
+        inFlightTreeRebuildTask = nil
+        commitGuard.invalidateOnReclaim()
         topProcesses.removeAll(keepingCapacity: false)
         processTreeRoots.removeAll(keepingCapacity: false)
         ancestorChainByPID.removeAll(keepingCapacity: false)
         ProcessIconCache.shared.clearCache()
+    }
+
+    public func flushPendingPreferencesSave() {
+        if pendingPrefsSaveTask != nil {
+            pendingPrefsSaveTask?.cancel()
+            pendingPrefsSaveTask = nil
+            prefs.save()
+        }
+    }
+
+    private func schedulePreferencesSave() {
+        pendingPrefsSaveTask?.cancel()
+        let snapshot = prefs
+        pendingPrefsSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            snapshot.save()
+            self?.pendingPrefsSaveTask = nil
+        }
     }
 
     public func routeToAnomaly(_ anomaly: Anomaly) {
@@ -382,7 +451,7 @@ public final class AppState {
             setActionFeedback(f("feedback.sigterm_fmt", process.name, process.pid), isError: false)
             Task {
                 try? await Task.sleep(for: .milliseconds(350))
-                await refreshProcessesOnce(forceFull: true)
+                await requestFullProcessRefresh(force: true)
             }
         case .failure(let error):
             setActionFeedback(error.localizedDescription, isError: true)
@@ -585,14 +654,46 @@ public final class AppState {
     public func scanDevCachesNow() {
         guard !isScanningCaches else { return }
         isScanningCaches = true
-        Task {
-            let entries = await Task.detached(priority: .utility) {
-                NetworkLogAuditor.scanDevCaches(minSizeBytes: 50 * 1024 * 1024)
-            }.value
-            self.devCaches = entries
-            self.hasScannedCaches = true
-            self.isScanningCaches = false
+        cacheScanProgress = nil
+        let cancelFlag = OSAllocatedUnfairLock(initialState: false)
+        cacheScanCancelFlag = cancelFlag
+
+        let onProgress: @Sendable (Int, Int, String) -> Void = { [weak self] current, total, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isScanningCaches else { return }
+                self.cacheScanProgress = "\(current)/\(total)"
+            }
         }
+
+        cacheScanTask = Task { [weak self] in
+            let entries = await Task.detached(priority: .utility) {
+                NetworkLogAuditor.scanDevCaches(
+                    minSizeBytes: 50 * 1024 * 1024,
+                    isCancelled: { cancelFlag.withLock { $0 } || Task.isCancelled },
+                    onProgress: onProgress
+                )
+            }.value
+
+            guard let self else { return }
+            let wasCancelled = cancelFlag.withLock { $0 } || Task.isCancelled
+            self.cacheScanTask = nil
+            self.cacheScanCancelFlag = nil
+            self.cacheScanProgress = nil
+            self.isScanningCaches = false
+            if !wasCancelled {
+                self.devCaches = entries
+                self.hasScannedCaches = true
+            }
+        }
+    }
+
+    public func cancelDevCacheScan() {
+        cacheScanCancelFlag?.withLock { $0 = true }
+        cacheScanTask?.cancel()
+        cacheScanTask = nil
+        cacheScanCancelFlag = nil
+        cacheScanProgress = nil
+        isScanningCaches = false
     }
 
     public func setNotificationsEnabled(_ enabled: Bool) {
@@ -719,20 +820,19 @@ public final class AppState {
                     try? await Task.sleep(for: .milliseconds(220))
                 }
                 while !Task.isCancelled && self.isPopoverOpen {
-                    let tabNeedsProcesses = (self.selectedTab == .processes || self.selectedTab == .overview || self.selectedTab == .battery)
-                    if tabNeedsProcesses {
-                        await self.refreshProcessesOnce(forceFull: true)
+                    if self.hasActiveFullProcessConsumer {
+                        await self.requestFullProcessRefresh(force: false)
                     }
                     let interval: Duration = (self.selectedTab == .processes) ? .seconds(4) : .seconds(6)
                     try? await Task.sleep(for: interval)
                 }
             } else {
-                // Background closed state: lightweight zero-fork `proc_pid_rusage` check (~0.3ms = 0.004% CPU)
+                // Background closed state: lightweight zero-fork `proc_pid_rusage` check
                 // every 8s so runaway CPU tracking and Mach-timebase rusage baselines stay fresh on open.
                 while !Task.isCancelled && !self.isPopoverOpen {
                     try? await Task.sleep(for: .seconds(8))
                     guard !Task.isCancelled && !self.isPopoverOpen else { break }
-                    await self.refreshProcessesOnce(forceFull: false)
+                    await self.refreshLightweightProcessesOnce()
                 }
             }
         }
@@ -862,7 +962,7 @@ public final class AppState {
         if plan.smcOptions.contains(.socTemp) && plan.smcOptions.contains(.fans) {
             await enforceFanCurveIfNeeded(sampledTempC: sampled.socPeakTempC, currentFans: latestSampledFans, at: now)
         }
-        recomputeAnomalies()
+        recomputeTelemetryAnomalies()
     }
 
     private func applySampledBattery(_ sampled: BatteryTelemetry?, forcePublish: Bool) {
@@ -1062,44 +1162,127 @@ public final class AppState {
         refreshHelperStatusAsync()
     }
 
-    private func refreshProcessesOnce(forceFull: Bool) async {
-        guard !isSamplingProcesses else { return }
-        isSamplingProcesses = true
-        defer { isSamplingProcesses = false }
+    private func scheduleFullProcessRefreshIfStale(delayMs: Int) {
+        let stale = processTreeRoots.isEmpty
+            || (lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 5.5 } ?? true)
+        guard stale else { return }
 
-        if forceFull {
-            let outcome = await processMonitor.sampleFullProcessesOutcome()
+        pendingTabRefreshTask?.cancel()
+        pendingTabRefreshTask = Task { [weak self] in
+            if delayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+            guard !Task.isCancelled, let self, self.hasActiveFullProcessConsumer else { return }
+            let stillStale = self.processTreeRoots.isEmpty
+                || (self.lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 5.0 } ?? true)
+            if stillStale {
+                await self.requestFullProcessRefresh(force: false)
+            }
+        }
+    }
+
+    private func requestFullProcessRefresh(force: Bool, bypassPopoverGuard: Bool = false) async {
+        if !bypassPopoverGuard && !isPopoverOpen {
+            return
+        }
+        if !force, let inFlight = inFlightFullProcessTask {
+            await inFlight.value
+            return
+        }
+        if force {
+            inFlightFullProcessTask?.cancel()
+        }
+
+        let token = commitGuard.beginFullSample()
+        inFlightFullProcessRequestID = token.requestID
+        let task = Task { [weak self] in
+            guard let self else { return }
+            self.isSamplingProcesses = true
+            defer {
+                if self.inFlightFullProcessRequestID == token.requestID {
+                    self.isSamplingProcesses = false
+                    self.inFlightFullProcessTask = nil
+                }
+            }
+
+            let outcome = await self.processMonitor.sampleFullProcessesOutcome()
+            guard !Task.isCancelled else { return }
+
             switch outcome {
             case .complete(let full):
-                let sortByCPU = (processSortMode == .cpu)
-                let treeResult = await Task.detached(priority: .userInitiated) {
-                    ProcessTreeBuilder.buildTree(from: full, sortByCPU: sortByCPU)
+                let initialSortByCPU = (self.processSortMode == .cpu)
+                var treeResult = await Task.detached(priority: .userInitiated) {
+                    ProcessTreeBuilder.buildTree(from: full, sortByCPU: initialSortByCPU)
                 }.value
+                guard !Task.isCancelled else { return }
+
+                // If sort mode flipped while building the tree, rebuild once against the latest sort mode before committing.
+                if (self.processSortMode == .cpu) != initialSortByCPU {
+                    let updatedSortByCPU = (self.processSortMode == .cpu)
+                    treeResult = await Task.detached(priority: .userInitiated) {
+                        ProcessTreeBuilder.buildTree(from: full, sortByCPU: updatedSortByCPU)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                }
+
+                guard self.commitGuard.commitFullSample(
+                    token: token,
+                    isPopoverOpen: bypassPopoverGuard || self.isPopoverOpen
+                ) else {
+                    return
+                }
+
+                // Cancel any older sort-only rebuild targeting a superseded snapshot.
+                self.inFlightTreeRebuildTask?.cancel()
+                self.inFlightTreeRebuildTask = nil
+
                 self.topProcesses = full
                 self.backgroundUserProcesses = full
                 self.processTreeRoots = treeResult.roots
                 self.ancestorChainByPID = treeResult.ancestorChainByPID
                 self.lastFullProcessSampleAt = Date()
-                recomputeHighEnergyApps()
+                self.recomputeHighEnergyApps()
+                self.recomputeTelemetryAnomalies()
+
             case .degradedLightweight(let light):
                 // Preserve the previous full process tree & timestamp when `/bin/ps` fails or times out.
                 self.backgroundUserProcesses = light
+                self.recomputeTelemetryAnomalies()
             }
-        } else {
-            let light = await processMonitor.sampleLightweightUserProcesses()
-            self.backgroundUserProcesses = light
         }
-        recomputeAnomalies()
+        inFlightFullProcessTask = task
+        await task.value
+    }
+
+    private func refreshLightweightProcessesOnce() async {
+        guard !isSamplingProcesses else { return }
+        isSamplingProcesses = true
+        defer { isSamplingProcesses = false }
+
+        let light = await processMonitor.sampleLightweightUserProcesses()
+        self.backgroundUserProcesses = light
+        recomputeTelemetryAnomalies()
     }
 
     private func rebuildProcessTree() {
+        inFlightTreeRebuildTask?.cancel()
         let entries = topProcesses
+        guard !entries.isEmpty else {
+            _ = commitGuard.beginSortRebuild()
+            return
+        }
         let sortByCPU = (processSortMode == .cpu)
-        Task { [weak self] in
+        let token = commitGuard.beginSortRebuild()
+        inFlightTreeRebuildTask = Task { [weak self] in
             let treeResult = await Task.detached(priority: .userInitiated) {
                 ProcessTreeBuilder.buildTree(from: entries, sortByCPU: sortByCPU)
             }.value
-            guard let self, (self.processSortMode == .cpu) == sortByCPU else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.commitGuard.canCommitSortRebuild(token: token) else {
+                return
+            }
+            self.inFlightTreeRebuildTask = nil
             self.processTreeRoots = treeResult.roots
             self.ancestorChainByPID = treeResult.ancestorChainByPID
             self.recomputeHighEnergyApps()
@@ -1198,39 +1381,89 @@ public final class AppState {
         isSamplingAudits = true
         defer { isSamplingAudits = false }
 
-        async let startupTask = LaunchdAuditor.audit()
-        async let portsTask = NetworkLogAuditor.auditListeningPorts()
-        async let logsTask = Task.detached(priority: .utility) {
-            NetworkLogAuditor.scanUserLargeLogs(minSizeBytes: 50 * 1024 * 1024)
-        }.value
+        // Publish each audit branch independently as soon as it finishes so slow `launchctl print` calls
+        // never delay listening ports or large-log updates.
+        let startupTask = Task { [weak self] in
+            let newStartup = await LaunchdAuditor.audit(printBudgetSeconds: 3.5)
+            guard !Task.isCancelled, let self else { return }
+            if self.startupItems != newStartup {
+                self.startupItems = newStartup
+                self.startupWarningCount = newStartup.filter { $0.issue.hasProblem }.count
+                self.recomputeAuditAnomalies()
+            }
+            let now = Date()
+            self.lastStartupAuditAt = now
+            self.lastAuditAt = now
+        }
 
-        let newStartup = await startupTask
-        let newPorts = await portsTask
-        let newLogs = await logsTask
-        if self.startupItems != newStartup {
-            self.startupItems = newStartup
+        let portsTask = Task { [weak self] in
+            let newPorts = await NetworkLogAuditor.auditListeningPorts()
+            guard !Task.isCancelled, let self else { return }
+            if self.listeningPorts != newPorts {
+                self.listeningPorts = newPorts
+                self.refreshPortsLogsWarningCount()
+                self.recomputeAuditAnomalies()
+            }
+            let now = Date()
+            self.lastPortsAuditAt = now
+            self.lastAuditAt = now
         }
-        if self.listeningPorts != newPorts {
-            self.listeningPorts = newPorts
+
+        let logsTask = Task { [weak self] in
+            let newLogs = await Task.detached(priority: .utility) {
+                NetworkLogAuditor.scanUserLargeLogs(minSizeBytes: 50 * 1024 * 1024)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            if self.largeLogs != newLogs {
+                self.largeLogs = newLogs
+                self.refreshPortsLogsWarningCount()
+                self.recomputeAuditAnomalies()
+            }
+            let now = Date()
+            self.lastLogsAuditAt = now
+            self.lastAuditAt = now
         }
-        if self.largeLogs != newLogs {
-            self.largeLogs = newLogs
-        }
-        self.lastAuditAt = Date()
-        recomputeAnomalies()
+
+        await startupTask.value
+        await portsTask.value
+        await logsTask.value
     }
 
-    private func recomputeAnomalies() {
-        let procsForEval = backgroundUserProcesses.isEmpty ? topProcesses : backgroundUserProcesses
-        let evaluation = AnomalyEngine.evaluate(
-            vitals: latestSampledVitals ?? vitals,
-            processes: procsForEval,
+    private func refreshPortsLogsWarningCount() {
+        let exposed = listeningPorts.filter { $0.isExposedToNetwork && !$0.isExpectedSystemService }.count
+        let bloated = largeLogs.filter { $0.sizeBytes >= 100 * 1024 * 1024 }.count
+        let next = exposed + bloated
+        if portsLogsWarningCount != next {
+            portsLogsWarningCount = next
+        }
+    }
+
+    private func recomputeAuditAnomalies() {
+        cachedAuditAnomalies = AnomalyEngine.evaluateAuditAnomalies(
             startupItems: startupItems,
             listeningPorts: listeningPorts,
             largeLogs: largeLogs,
+            language: language
+        )
+        publishMergedAnomalies()
+    }
+
+    private func recomputeTelemetryAnomalies() {
+        let procsForEval = backgroundUserProcesses.isEmpty ? topProcesses : backgroundUserProcesses
+        cachedTelemetryAnomalies = AnomalyEngine.evaluateTelemetryAnomalies(
+            vitals: latestSampledVitals ?? vitals,
+            processes: procsForEval,
             runawayThresholdSeconds: prefs.runawayThresholdSeconds,
             highDiskWriteAlertMBPerSec: prefs.highDiskWriteAlertMBPerSec,
             language: language
+        )
+        publishMergedAnomalies()
+    }
+
+    private func publishMergedAnomalies() {
+        let evaluation = AnomalyEngine.merge(
+            telemetry: cachedTelemetryAnomalies,
+            audit: cachedAuditAnomalies
         )
         if self.healthLevel != evaluation.level {
             self.healthLevel = evaluation.level
@@ -1257,6 +1490,7 @@ public final class AppState {
                 entry: node.entry,
                 children: filteredChildren,
                 totalCPUPercent: node.totalCPUPercent,
+                totalEnergyImpact: node.totalEnergyImpact,
                 totalRSSBytes: node.totalRSSBytes,
                 totalProcessCount: node.totalProcessCount,
                 ancestorNames: node.ancestorNames

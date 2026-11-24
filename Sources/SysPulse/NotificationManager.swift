@@ -22,9 +22,9 @@ final class NotificationManager {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func notifyIfNeeded(anomalies: [Anomaly], cooldownSeconds: TimeInterval = 600) {
+    func notifyIfNeeded(anomalies: [Anomaly], cooldownSeconds: TimeInterval = 600, now: Date = Date()) {
+        pruneExpiredCooldowns(now: now, cooldownSeconds: cooldownSeconds)
         guard isBundledApp, !anomalies.isEmpty else { return }
-        let now = Date()
 
         for anomaly in anomalies where anomaly.severity >= .warning {
             if let previous = lastNotifiedAt[anomaly.id], now.timeIntervalSince(previous) < cooldownSeconds {
@@ -45,6 +45,14 @@ final class NotificationManager {
                 trigger: nil
             )
             UNUserNotificationCenter.current().add(req)
+        }
+    }
+
+    private func pruneExpiredCooldowns(now: Date, cooldownSeconds: TimeInterval) {
+        guard !lastNotifiedAt.isEmpty else { return }
+        let expiry = max(cooldownSeconds, 60)
+        lastNotifiedAt = lastNotifiedAt.filter { _, sentAt in
+            now.timeIntervalSince(sentAt) < expiry
         }
     }
 }

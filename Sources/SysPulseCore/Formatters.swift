@@ -37,17 +37,19 @@ public enum SysPulseFormat {
         let mins = (total % 3600) / 60
         let secs = total % 60
 
+        let isEnglish = (L10n.resolvedLanguageCode(for: language) == "en")
+        let sep = isEnglish ? " " : ""
         if days > 0 {
             return L10n.format("duration.day", language: language, days)
-                + (AppLanguage.resolveCode(for: language) == "en" ? " " : "")
+                + sep
                 + L10n.format("duration.hour", language: language, hours)
         } else if hours > 0 {
             return L10n.format("duration.hour", language: language, hours)
-                + (AppLanguage.resolveCode(for: language) == "en" ? " " : "")
+                + sep
                 + L10n.format("duration.minute", language: language, mins)
         } else if mins > 0 {
             return L10n.format("duration.minute", language: language, mins)
-                + (AppLanguage.resolveCode(for: language) == "en" ? " " : "")
+                + sep
                 + L10n.format("duration.second", language: language, secs)
         }
         return L10n.format("duration.second", language: language, secs)

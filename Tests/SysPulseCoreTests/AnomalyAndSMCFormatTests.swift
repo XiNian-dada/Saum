@@ -154,5 +154,89 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
             largeLogs: [warnLog]
         )
         XCTAssertEqual(critEval.level, .critical)
+
+        // Split telemetry + audit evaluation must match unified evaluation exactly.
+        let telemetryOnly = AnomalyEngine.evaluateTelemetryAnomalies(
+            vitals: healthyVitals,
+            processes: [warnProc]
+        )
+        let auditOnly = AnomalyEngine.evaluateAuditAnomalies(
+            startupItems: [critStartup],
+            listeningPorts: [warnPort],
+            largeLogs: [warnLog]
+        )
+        let merged = AnomalyEngine.merge(telemetry: telemetryOnly, audit: auditOnly)
+        XCTAssertEqual(merged.level, critEval.level)
+        XCTAssertEqual(merged.anomalies, critEval.anomalies)
+    }
+
+    func testProcessSnapshotCommitGuardBlocksRaceConditions() {
+        var guardState = ProcessSnapshotCommitGuard()
+
+        // 1. Open -> immediately close before full sample finishes: reject commit.
+        let closedToken = guardState.beginFullSample()
+        XCTAssertFalse(guardState.commitFullSample(token: closedToken, isPopoverOpen: false))
+
+        // 2. Rapidly superseded full sample: older request cannot overwrite newer request.
+        let oldReq = guardState.beginFullSample()
+        let newReq = guardState.beginFullSample()
+        XCTAssertFalse(guardState.commitFullSample(token: oldReq, isPopoverOpen: true))
+        XCTAssertTrue(guardState.commitFullSample(token: newReq, isPopoverOpen: true))
+
+        // 3. Rapid sort flip: stale sort rebuild cannot commit after newer sort starts.
+        let sortA = guardState.beginSortRebuild()
+        let sortB = guardState.beginSortRebuild()
+        XCTAssertFalse(guardState.canCommitSortRebuild(token: sortA))
+        XCTAssertTrue(guardState.canCommitSortRebuild(token: sortB))
+
+        // 4. Sort rebuild against snapshot N cannot commit after snapshot N+1 arrives.
+        let sortOldSnap = guardState.beginSortRebuild()
+        let nextSnap = guardState.beginFullSample()
+        XCTAssertTrue(guardState.commitFullSample(token: nextSnap, isPopoverOpen: true))
+        XCTAssertFalse(guardState.canCommitSortRebuild(token: sortOldSnap))
+
+        // 5. Reclaim invalidates any late-arriving sample or sort task from previous lifecycle epoch.
+        let lateSample = guardState.beginFullSample()
+        let lateSort = guardState.beginSortRebuild()
+        guardState.invalidateOnReclaim()
+        XCTAssertFalse(guardState.commitFullSample(token: lateSample, isPopoverOpen: true))
+        XCTAssertFalse(guardState.canCommitSortRebuild(token: lateSort))
+    }
+
+    func testScanCacheCandidatesSupportsCancellationAndHardlinkDeduplication() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("syspulse-cache-test-\(UUID().uuidString)")
+        let dirA = root.appendingPathComponent("DirA")
+        let dirB = root.appendingPathComponent("DirB")
+        try fm.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dirB, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let file1 = dirA.appendingPathComponent("blob.bin")
+        let link1 = dirA.appendingPathComponent("blob-hardlink.bin")
+        let payload = Data(repeating: 0x5A, count: 64 * 1024)
+        try payload.write(to: file1)
+        try fm.linkItem(at: file1, to: link1)
+
+        let file2 = dirB.appendingPathComponent("other.bin")
+        try payload.write(to: file2)
+
+        // Hardlink should only be counted once (not 2x).
+        let uncancelled = NetworkLogAuditor.scanCacheCandidates(
+            [("DirA", dirA), ("DirB", dirB)],
+            minSizeBytes: 1024
+        )
+        XCTAssertEqual(uncancelled.count, 2)
+        let sizeA = try XCTUnwrap(uncancelled.first(where: { $0.name == "DirA" })?.sizeBytes)
+        let sizeB = try XCTUnwrap(uncancelled.first(where: { $0.name == "DirB" })?.sizeBytes)
+        XCTAssertEqual(sizeA, sizeB, "Hardlink in DirA should be deduplicated to match single file allocation in DirB")
+
+        // Cancellation stops scanning immediately.
+        let cancelled = NetworkLogAuditor.scanCacheCandidates(
+            [("DirA", dirA), ("DirB", dirB)],
+            minSizeBytes: 1024,
+            isCancelled: { true }
+        )
+        XCTAssertTrue(cancelled.isEmpty)
     }
 }

@@ -339,6 +339,74 @@ public enum HighEnergyAppEvaluator {
     }
 }
 
+/// Generation/epoch guard preventing stale full-process snapshots or out-of-order sort rebuilds
+/// from overwriting newer snapshots or re-populating reclaimed idle caches.
+public struct ProcessSnapshotCommitGuard: Sendable, Equatable {
+    public struct FullSampleToken: Sendable, Equatable {
+        public let lifecycleEpoch: UInt64
+        public let requestID: UInt64
+        public let sortRevision: UInt64
+    }
+
+    public struct SortRebuildToken: Sendable, Equatable {
+        public let lifecycleEpoch: UInt64
+        public let snapshotGeneration: UInt64
+        public let sortRevision: UInt64
+    }
+
+    public private(set) var lifecycleEpoch: UInt64 = 0
+    public private(set) var snapshotGeneration: UInt64 = 0
+    public private(set) var sortRevision: UInt64 = 0
+    private var nextRequestID: UInt64 = 0
+    private var latestRequestID: UInt64 = 0
+
+    public init() {}
+
+    public mutating func beginFullSample() -> FullSampleToken {
+        nextRequestID &+= 1
+        latestRequestID = nextRequestID
+        return FullSampleToken(
+            lifecycleEpoch: lifecycleEpoch,
+            requestID: latestRequestID,
+            sortRevision: sortRevision
+        )
+    }
+
+    public mutating func commitFullSample(token: FullSampleToken, isPopoverOpen: Bool) -> Bool {
+        guard isPopoverOpen,
+              token.lifecycleEpoch == lifecycleEpoch,
+              token.requestID == latestRequestID else {
+            return false
+        }
+        snapshotGeneration &+= 1
+        return true
+    }
+
+    public func isSortCurrent(for token: FullSampleToken) -> Bool {
+        token.sortRevision == sortRevision
+    }
+
+    public mutating func beginSortRebuild() -> SortRebuildToken {
+        sortRevision &+= 1
+        return SortRebuildToken(
+            lifecycleEpoch: lifecycleEpoch,
+            snapshotGeneration: snapshotGeneration,
+            sortRevision: sortRevision
+        )
+    }
+
+    public func canCommitSortRebuild(token: SortRebuildToken) -> Bool {
+        token.lifecycleEpoch == lifecycleEpoch
+            && token.snapshotGeneration == snapshotGeneration
+            && token.sortRevision == sortRevision
+    }
+
+    public mutating func invalidateOnReclaim() {
+        lifecycleEpoch &+= 1
+        snapshotGeneration &+= 1
+    }
+}
+
 /// Outcome of a full process snapshot so callers can preserve the last valid full tree on `/bin/ps` failure or timeout.
 public enum FullProcessSampleOutcome: Sendable, Equatable {
     case complete([ProcessEntry])

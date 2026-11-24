@@ -43,7 +43,7 @@ public enum ParsedPlist: Sendable, Equatable {
 
 /// Audits LaunchAgents and LaunchDaemons across user and system directories.
 public enum LaunchdAuditor {
-    public static func audit() async -> [StartupItem] {
+    public static func audit(printBudgetSeconds: TimeInterval = 3.5) async -> [StartupItem] {
         let uid = getuid()
         let home = FileManager.default.homeDirectoryForCurrentUser.path
 
@@ -169,9 +169,15 @@ public enum LaunchdAuditor {
             }
         }
 
-        // Fetch `launchctl print` only for loaded, non-running user/global agents showing failures or unexpected KeepAlive gaps.
+        // Fetch `launchctl print` only for loaded, non-running user/global agents showing failures or unexpected KeepAlive gaps,
+        // bounded by a shared round budget so multiple broken services cannot stall the audit indefinitely.
         var printSummaries: [String: LaunchctlPrintSummary] = [:]
+        let printDeadline = CFAbsoluteTimeGetCurrent() + max(0.25, printBudgetSeconds)
         for item in prelims {
+            if Task.isCancelled { break }
+            let remaining = printDeadline - CFAbsoluteTimeGetCurrent()
+            if remaining <= 0.15 { break }
+
             let shouldInspect = !item.label.hasPrefix("com.apple.")
                 && item.isLoaded
                 && !item.isRunning
@@ -182,9 +188,9 @@ public enum LaunchdAuditor {
             let res = await CommandRunner.run(
                 executable: "/bin/launchctl",
                 arguments: ["print", "gui/\(uid)/\(item.label)"],
-                timeout: 2.5
+                timeout: min(2.0, remaining)
             )
-            if res.exitCode == 0 {
+            if res.exitCode == 0 && !res.timedOut && !res.cancelled {
                 printSummaries[item.label] = parseLaunchctlPrintSummary(res.stdout)
             }
         }

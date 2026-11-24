@@ -82,8 +82,13 @@ public enum NetworkLogAuditor {
         return results.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
-    /// On-demand scan of common macOS developer cache directories (`>= minSizeBytes`).
-    public static func scanDevCaches(minSizeBytes: UInt64 = 50 * 1024 * 1024) -> [CacheEntry] {
+    /// On-demand scan of common macOS developer cache directories (`>= minSizeBytes`) with cancellation, progress reporting,
+    /// batched autorelease draining, and hardlink inode deduplication.
+    public static func scanDevCaches(
+        minSizeBytes: UInt64 = 50 * 1024 * 1024,
+        isCancelled: @Sendable () -> Bool = { false },
+        onProgress: (@Sendable (Int, Int, String) -> Void)? = nil
+    ) -> [CacheEntry] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates: [(name: String, url: URL)] = [
             ("Microsoft Edge Cache", home.appendingPathComponent("Library/Caches/Microsoft Edge")),
@@ -98,12 +103,30 @@ public enum NetworkLogAuditor {
             ("Xcode DerivedData", home.appendingPathComponent("Library/Developer/Xcode/DerivedData")),
             ("User ~/.cache", home.appendingPathComponent(".cache"))
         ]
+        return scanCacheCandidates(
+            candidates,
+            minSizeBytes: minSizeBytes,
+            isCancelled: isCancelled,
+            onProgress: onProgress
+        )
+    }
 
+    public static func scanCacheCandidates(
+        _ candidates: [(name: String, url: URL)],
+        minSizeBytes: UInt64 = 50 * 1024 * 1024,
+        isCancelled: @Sendable () -> Bool = { false },
+        onProgress: (@Sendable (Int, Int, String) -> Void)? = nil
+    ) -> [CacheEntry] {
         var entries: [CacheEntry] = []
         let fm = FileManager.default
-        for item in candidates {
+        let total = candidates.count
+        for (idx, item) in candidates.enumerated() {
+            if isCancelled() { break }
+            onProgress?(idx + 1, total, item.name)
             guard fm.fileExists(atPath: item.url.path) else { continue }
-            let size = directorySize(at: item.url)
+            guard let size = directorySize(at: item.url, isCancelled: isCancelled) else {
+                break
+            }
             if size >= minSizeBytes {
                 entries.append(CacheEntry(name: item.name, path: item.url.path, sizeBytes: size))
             }
@@ -111,9 +134,16 @@ public enum NetworkLogAuditor {
         return entries.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
-    private static func directorySize(at url: URL) -> UInt64 {
+    private static func directorySize(at url: URL, isCancelled: @Sendable () -> Bool) -> UInt64? {
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey,
+            .isSymbolicLinkKey,
+            .totalFileAllocatedSizeKey,
+            .fileSizeKey,
+            .fileResourceIdentifierKey
+        ]
+        let keySet = Set(keys)
         guard let enumerator = fm.enumerator(
             at: url,
             includingPropertiesForKeys: keys,
@@ -123,16 +153,40 @@ public enum NetworkLogAuditor {
         }
 
         var total: UInt64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let vals = try? fileURL.resourceValues(forKeys: Set(keys)),
-                  vals.isSymbolicLink != true,
-                  vals.isRegularFile == true else {
-                continue
+        var seenInodes: Set<AnyHashable> = []
+        var finished = false
+        var aborted = false
+
+        // Drain ObjC NSDirectoryEnumerator & NSURL temporaries in 256-item autorelease batches
+        // to prevent multi-tens-of-MB dirty memory spikes on pnpm / DerivedData / go-build trees.
+        while !finished && !aborted {
+            autoreleasepool {
+                for _ in 0..<256 {
+                    if isCancelled() {
+                        aborted = true
+                        return
+                    }
+                    guard let obj = enumerator.nextObject() else {
+                        finished = true
+                        return
+                    }
+                    guard let fileURL = obj as? URL,
+                          let vals = try? fileURL.resourceValues(forKeys: keySet),
+                          vals.isSymbolicLink != true,
+                          vals.isRegularFile == true else {
+                        continue
+                    }
+                    if let resourceID = vals.fileResourceIdentifier as? AnyHashable {
+                        if !seenInodes.insert(resourceID).inserted {
+                            continue
+                        }
+                    }
+                    let bytes = vals.totalFileAllocatedSize ?? vals.fileSize ?? 0
+                    total &+= UInt64(max(0, bytes))
+                }
             }
-            let bytes = vals.totalFileAllocatedSize ?? vals.fileSize ?? 0
-            total &+= UInt64(max(0, bytes))
         }
-        return total
+        return aborted ? nil : total
     }
 
     /// Pure parser for `/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN` output.
