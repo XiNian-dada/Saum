@@ -1,32 +1,151 @@
+<div align="center">
+
 # SysPulse
 
-A lightweight native macOS menu bar system monitor and light ops triage app built with Swift 6 and SwiftUI, designed to sit cleanly between Activity Monitor and heavy hardware telemetry suites.
+**面向 macOS 的低开销原生菜单栏硬件遥测、电池充电策略与轻量运维排障工具。**  
+*Native Swift 6 menu bar system monitor, SMC battery/fan controller, and ops triage utility for macOS.*
 
-## Features
+![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
+![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.5.4-0f766e?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-29_passing-15803d?style=flat-square)
 
-- **Minimal & Highly Customizable (`Settings`)**: Choose exactly which metrics appear in the menu bar (`CPU`, `Memory`, `Battery`, `Power W`, `SoC Temp`, `Fan RPM`, or icon-only), toggle visible tabs, toggle individual Overview cards & 60s Canvas sparklines, and switch between `简体中文` / `English` live.
-- **Low-overhead vitals & Disk I/O**: Samples CPU, load averages, Mach VM memory pressure/compressed/swap, APFS free disk space, IOKit block read/write speeds, network throughput, and SoC peak temperature without spawning child processes every second.
-- **Process hierarchy & app icons (`Processes` tab + `Overview` app trees)**:
-  - Displays native macOS `.app` icons, groups processes by parent-child tree and `.app` bundle, extracts helper/script context (`Renderer`, `tests/scene.test.mjs`, `OutlookManager/server.py`), and shows full parent lineage, command line, Finder reveal, and safe user `SIGTERM`.
-- **Battery charge control & power telemetry (`Battery` tab)**:
-  - Root-free telemetry from `AppleSmartBattery` and `AppleSMC` (`PSTR`/`PDTR`/`PPBR` live watts, health %, cycles, adapter details).
-  - AlDente-style charge limit (`CHTE`/`CH0B`), Top Up to 100%, and forced Discharge mode (`CHIE`/`CH0I`) with safety guards (OFF by default to prevent conflicts; runs passwordlessly when the socket helper is installed).
-- **Root-free fan telemetry, manual control & simple auto curve (`Fans` tab)**:
-  - Reads AppleSMC fan RPMs without root privileges; supports manual overrides and a minimal temperature-to-fan curve (`SoC Peak Temp` with 5°C cool-down hysteresis) via the optional on-demand socket-activated helper (`com.bernard.syspulse.smc-helper`, 0 KB RAM / 0% CPU when idle).
-- **Ops triage (`Startup` & `Ports` tabs + opt-in notifications)**:
-  - `launchd` third-party audit, TCP listening port inspection with direct jump to process tree or `SIGTERM`, `~/Library/Logs` bloat detection, and on-demand developer cache size scanner.
+[核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [设计取舍与边界](#设计取舍与边界) · [目录结构](#目录结构)
 
-## Build & Run
+</div>
+
+---
+
+**SysPulse** 定位在系统自带「活动监视器」与重型全功能监控套件之间：平时以 **`0.0%` CPU / `16 MB` 初始物理内存** 静默常驻菜单栏，点开即可完成硬件状态巡检、父子进程树溯源、AppleSMC 电池限充/放电控制、风扇曲线调节，以及异常自启项与暴露监听端口排障。
+
+针对 macOS 26（Tahoe）SDK 原生适配 **Liquid Glass** 材质，并将高频悬停、滑块切换与功率流向动画全部下沉至 AppKit `CALayer` / CoreAnimation GPU 合成层，避免 SwiftUI 视图图谱在 120Hz ProMotion 屏幕下产生主线程突发负载。
+
+## 核心能力
+
+- **低扰动菜单栏与实时概览 (`Overview`)**
+  - 按需组合菜单栏指标（`CPU`、`内存`、`电池`、`整机功耗 W`、`SoC 峰值温度`、`风扇转速` 或纯状态圆点），支持中英双语实时切换。
+  - 基于 Mach `host_statistics64`、`sysctl`、IOKit `IOBlockStorageDriver` 与 `getifaddrs` 零子进程采样 CPU、内存压力/压缩内存/Swap、APFS 可用空间、磁盘读写速率与网卡吞吐；关窗期间若四舍五入显示值未变化，自动抑制主线程 UI 广播。
+- **应用归组进程树与精确能耗评估 (`Processes`)**
+  - 自动将离散进程聚合至所属 `.app` 包与父子进程树，提取渲染器/脚本上下文（如 `Renderer`、Node/Python 入口参数），提供完整祖先链路、Finder 定位与当前用户进程安全 `SIGTERM`。
+  - 用户态进程统一采用内核 `proc_pid_rusage(RUSAGE_INFO_V6)` 的 **`ri_phys_footprint`**（与 macOS「活动监视器」内存列口径一致，剔除共享 `dyld` 系统库虚高）及 Mach timebase 真实时钟周期增量计算 `%CPU`。
+- **免 Root 功耗流向与安全充电控制 (`Battery`)**
+  - 直连 `AppleSmartBattery` 与 `AppleSMC` 读取适配器输入、电池充放电与整机负载实时瓦数（`PDTR` / `PPBR` / `PSTR`），由原创双轨电路 GPU 脉冲动效可视化能量流向。
+  - 支持充电上限（`50%–100%` + 回差防抖）、一键充满 100%（Top Up）与强制放电模式（Discharge），内置高耗能应用多阈值筛选（默认排除系统守护进程，可按需开启）。
+- **风扇状态监控与温控曲线 (`Fans`)**
+  - 免特权读取双风扇实时转速与硬件上下限；支持手动定速、全风扇同步与带 `5°C` 降温迟滞的自动温控曲线，退出应用时若处于手动接管或强制放电状态自动触发安全恢复提醒。
+- **轻量本地运维排障 (`Startup` & `Ports`)**
+  - 审计第三方 `LaunchAgents` / `LaunchDaemons`（识别损坏 `plist`、缺失可执行文件、非零退出码与崩溃重启循环），支持用户域服务一键启用/禁用。
+  - 审计活跃 TCP 监听端口（区分本地回环与局域网暴露端口，支持一键跳回对应进程树）、扫描 `~/Library/Logs` 超大日志与常见开发缓存目录。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    subgraph UI["SysPulse App (User Space · LSUIElement)"]
+        MB["NSStatusItem<br/>8-bit CGContext + CoreText"]
+        POP["NSPopover + Liquid Glass<br/>2-Tab LRU AppKitTabDeck"]
+        CA["CoreAnimation GPU Layer<br/>Hover / Pill / PowerConduit"]
+        STATE["AppState (@Observable)"]
+    end
+
+    subgraph CORE["SysPulseCore (Zero-Fork Samplers & Auditors)"]
+        VS["VitalsSampler<br/>Mach VM · sysctl · IOKit"]
+        PM["ProcessMonitor<br/>proc_pid_rusage + Delta ps"]
+        SMC["SMCClient & BatteryMonitor<br/>Single-Conn KeyInfo Cache"]
+        AUD["Launchd & NetworkLog Auditor"]
+    end
+
+    subgraph PRIV["Privileged On-Demand Helper (Optional)"]
+        SOCK["/var/run/syspulse-smc.sock<br/>launchd Socket Activation"]
+        HLP["syspulse-smc daemon<br/>0% CPU / 0 KB RAM when idle"]
+    end
+
+    MB --> STATE
+    POP --> STATE
+    POP --> CA
+    STATE --> VS
+    STATE --> PM
+    STATE --> SMC
+    STATE --> AUD
+    STATE -- "Write Fan / Charge Keys Only" --> SOCK --> HLP
+```
+
+## 快速开始
+
+### 环境要求 (Requirements)
+
+- **操作系统**：macOS 14.0 Sonoma 及以上（在 macOS 26 Tahoe SDK 下编译可启用原生 Liquid Glass 外观）
+- **工具链**：Xcode 16+ / Swift 6.0+（Apple Silicon 原生支持）
+- **特权说明**：所有硬件温度、功耗、风扇转速、进程与端口读取均**无需管理员权限**；仅写入 AppleSMC（限制充电、强制放电、手动调风扇）时需在界面内按需安装按需唤醒的本地 Socket Helper。
+
+### 编译、测试与运行 (Installation & Usage)
 
 ```bash
-# Build and run unit/smoke tests
-swift build
+# 1. 克隆仓库（Forgejo）
+git clone ssh://git@akyuu.leeinx.com:15602/XiNian-dada/SysPulse.git
+cd SysPulse
+
+# 2. 校验多语言资源并运行全部 29 项单元测试与硬件冒烟测试
+plutil -lint Sources/SysPulseCore/Resources/en.lproj/Localizable.strings \
+             Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings
 swift test
 
-# Inspect SMC fan status without root
-.build/debug/syspulse-smc status
-
-# Build release .app bundle at dist/SysPulse.app
+# 3. 构建 Release 应用包并签名输出至 dist/SysPulse.app
 ./scripts/build-app.sh
 open dist/SysPulse.app
 ```
+
+也可直接调用内置的命令行工具免 Root 查看当前机器的 AppleSMC 风扇与温度快照：
+
+```bash
+swift run -c release syspulse-smc status
+```
+
+## 性能基准 (Benchmark)
+
+仓库内置了基于真实系统负载（非 Mock 数据）的自动化 Release 交互压测入口 `UIBenchmarkRunner`，可在任意机器上直接复现：
+
+```bash
+./scripts/build-app.sh
+./dist/SysPulse.app/Contents/MacOS/SysPulse --ui-bench
+```
+
+以下为 **Apple M1 Pro（120Hz ProMotion）· macOS 26.5.2 · 实时约 975 个活跃进程** 下的 Release 实测结果（`v0.5.4`）：
+
+| 测试场景 | 实测 CPU | 物理内存 (`phys_footprint`) | 说明 |
+|:---|---:|---:|:---|
+| **启动后关窗常驻后台** | **`0.0%`** | **`16 MB`** | 4s 轻量采样 + 显示值未变时零主线程广播 |
+| **开窗静置（概览页实时刷新）** | **`2.0%`** | **`~52 MB`** | 含 2.5s 硬件 SMC 采样与实时火花线更新 |
+| **概览页 120Hz 全页鼠标扫行** | **`3.3%–4.1%`** | **`~49–53 MB`** | `NSTrackingArea` + `CALayer` 纯 GPU 悬停，零 `ViewGraph` 失效 |
+| **顶部 Liquid Glass 导航栏 120Hz 滑动** | **`2.5%`** | **`~48 MB`** | 原生 `.glassEffect(.interactive())` + `CASpringAnimation` 滑块 |
+| **电池页 60fps 功率流动画 + 120Hz 悬停** | **`2.7%–3.5%`** | **`~61 MB`** | `CAShapeLayer` `lineDashPhase` 交由 WindowServer 合成 |
+| **「概览 ↔ 进程」连续高频往返切页 (12×)** | **`12.0%`**（`~24 ms`/次） | **`~60 MB`** | 2-Tab LRU AppKit `NSHostingView` 显隐切换 + GPU `CATransition` |
+| **单次千级进程树增量刷新 (`refreshProcs`)** | **`4.6–7.5 ms`** | — | 无 `args=` 增量 `/bin/ps` + 陌生 PID 差量补查 |
+| **浏览全部页面后关窗满 12 秒** | **`0.0%`** | **`~32–38 MB`** | 自动销毁 `_NSPopoverWindow` 释放 `IOSurface` 并执行 `malloc_zone_pressure_relief` |
+
+## 设计取舍与边界 (Trade-offs & Limitations)
+
+1. **第三方充电工具冲突保护**：所有 SMC 充电控制开关默认关闭；当检测到 `AlDente` 正在运行时，电池页会主动提示并避免双端同时争抢 `CH0B` / `CHTE` / `CH0I` 键值。
+2. **特权最小化边界**：主应用全程以普通用户态运行；`syspulse-smc` 守护进程通过 `launchd` Unix Domain Socket（`/var/run/syspulse-smc.sock`）按需拉起，仅校验严格白名单协议后写入指定 SMC 键，平时不驻留后台进程。
+3. **非 Root 跨用户进程可见性**：macOS 内核限制普通用户对 `root` / `_windowserver` 进程调用 `proc_pid_rusage`，因此当前用户进程使用精确 `ri_phys_footprint` 与 Mach 时钟增量，系统根进程自动回退至 `/bin/ps` 的 `%cpu` 与 `RSS`。
+4. **图形框架物理内存底线**：首次打开弹窗初始化 macOS 26 的 SwiftUI、Liquid Glass 与 `AGXMetal` 渲染管线后，系统框架自身会保留约 `16–18 MB` 进程级着色器与符号缓存，关窗回收后的常驻下限约为 `32–38 MB`。
+
+## 目录结构
+
+```text
+SysPulse/
+├── Package.swift                 # SwiftPM 包定义（macOS 14+ / Swift 6 严格并发）
+├── scripts/
+│   └── build-app.sh              # Release 编译、资源打包与 ad-hoc 签名校验脚本
+├── Sources/
+│   ├── SysPulse/                 # 菜单栏主应用（AppDelegate、AppState、Liquid Glass 视图与 UI 压测器）
+│   ├── SysPulseCore/             # 核心采样与审计库（SMC、电池、Vitals、进程树、launchd/端口审计、双语本地化）
+│   └── syspulse-smc/             # 按需唤醒的特权 SMC 辅助工具与 CLI 状态查看器
+└── Tests/
+    └── SysPulseCoreTests/        # 29 项单元测试与本机硬件实时采样冒烟测试
+```
+
+## 仓库与许可说明 (License)
+
+- 主仓库托管于私有 Forgejo：[https://akyuu.leeinx.com/XiNian-dada/SysPulse](https://akyuu.leeinx.com/XiNian-dada/SysPulse)
+- License: Private / All Rights Reserved（未经作者明确书面许可，保留所有权利）。
