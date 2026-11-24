@@ -112,19 +112,33 @@ struct ProcessesTabView: View {
         if roots.isEmpty {
             emptyStateCard
         } else {
+            let forceExpand = !state.processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let visibleRows = flattenVisibleTree(roots: roots, forceExpand: forceExpand)
+            let inspectTooltip = state.t("processes.inspect_tree")
+
             SurfaceCard(padding: 10) {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(roots.enumerated()), id: \.element.id) { index, node in
-                        ProcessTreeNodeView(
-                            node: node,
-                            depth: 0,
-                            state: state,
-                            expandedPIDs: $expandedPIDs,
-                            inspectedPID: $inspectedPID,
-                            processPendingTermination: $processPendingTermination,
-                            forceExpandMatches: !state.processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ForEach(visibleRows) { row in
+                        ProcessRowCell(
+                            row: row,
+                            inspectTooltip: inspectTooltip,
+                            onToggleExpand: { toggleExpand(pid: row.id) },
+                            onToggleInspect: { toggleInspect(pid: row.id) }
                         )
-                        if index < roots.count - 1 {
+                        .equatable()
+
+                        if row.isInspected {
+                            ProcessInspectorDrawer(
+                                entry: row.entry,
+                                chain: state.ancestorChainByPID[row.entry.pid] ?? [row.entry],
+                                state: state,
+                                processPendingTermination: $processPendingTermination
+                            )
+                            .padding(.leading, CGFloat(min(row.depth, 5) * 14 + 26))
+                            .padding(.vertical, 2)
+                        }
+
+                        if row.showDividerAfter {
                             Rectangle()
                                 .fill(Color.primary.opacity(0.06))
                                 .frame(height: 0.7)
@@ -142,23 +156,57 @@ struct ProcessesTabView: View {
         if rows.isEmpty {
             emptyStateCard
         } else {
+            let inspectTooltip = state.t("processes.inspect_tree")
+            let rootSysLabel = state.t("processes.root_sys")
+            let runawayThreshold = state.prefs.runawayThresholdSeconds
+            let lang = state.language
+
+            let visibleRows: [VisibleProcessRow] = rows.enumerated().map { index, proc in
+                let chain = state.ancestorChainByPID[proc.pid] ?? [proc]
+                let parentLineage = chain.dropLast().filter { $0.pid > 1 }.map(\.name).joined(separator: " › ")
+                let hotBadge: String? = (proc.sustainedHighCPUSeconds >= runawayThreshold)
+                    ? state.f("processes.hot_fmt", SysPulseFormat.duration(proc.sustainedHighCPUSeconds, language: lang))
+                    : nil
+
+                return VisibleProcessRow(
+                    id: proc.pid,
+                    entry: proc,
+                    depth: 0,
+                    title: proc.name,
+                    subtitle: buildSubtitle(context: proc.contextDetail, lineage: parentLineage, pid: proc.pid, isUser: proc.isOwnedByCurrentUser, rootSysLabel: rootSysLabel),
+                    displayCPU: proc.cpuPercent,
+                    displayRSS: proc.rssBytes,
+                    hasChildren: false,
+                    childBadge: nil,
+                    hotBadge: hotBadge,
+                    isExpanded: false,
+                    isInspected: inspectedPID == proc.pid,
+                    showDividerAfter: index < rows.count - 1
+                )
+            }
+
             SurfaceCard(padding: 10) {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, proc in
-                        let chain = state.ancestorChainByPID[proc.pid] ?? [proc]
-                        let parentLineage = chain.dropLast().filter { $0.pid > 1 }.map(\.name).joined(separator: " › ")
-                        processLineItem(
-                            entry: proc,
-                            displayTitle: proc.name,
-                            subtitle: buildSubtitle(context: proc.contextDetail, lineage: parentLineage, pid: proc.pid, isUser: proc.isOwnedByCurrentUser),
-                            cpuPercent: proc.cpuPercent,
-                            rssBytes: proc.rssBytes,
-                            childCount: 1,
-                            hasChildren: false,
-                            isExpanded: false,
-                            onToggleExpand: {}
+                    ForEach(visibleRows) { row in
+                        ProcessRowCell(
+                            row: row,
+                            inspectTooltip: inspectTooltip,
+                            onToggleExpand: {},
+                            onToggleInspect: { toggleInspect(pid: row.id) }
                         )
-                        if index < rows.count - 1 {
+                        .equatable()
+
+                        if row.isInspected {
+                            ProcessInspectorDrawer(
+                                entry: row.entry,
+                                chain: state.ancestorChainByPID[row.entry.pid] ?? [row.entry],
+                                state: state,
+                                processPendingTermination: $processPendingTermination
+                            )
+                            .padding(.vertical, 2)
+                        }
+
+                        if row.showDividerAfter {
                             Rectangle()
                                 .fill(Color.primary.opacity(0.06))
                                 .frame(height: 0.7)
@@ -180,7 +228,96 @@ struct ProcessesTabView: View {
         }
     }
 
-    private func buildSubtitle(context: String?, lineage: String, pid: Int32, isUser: Bool) -> String {
+    private func toggleExpand(pid: Int32) {
+        if expandedPIDs.contains(pid) {
+            expandedPIDs.remove(pid)
+        } else {
+            expandedPIDs.insert(pid)
+        }
+    }
+
+    private func toggleInspect(pid: Int32) {
+        inspectedPID = (inspectedPID == pid) ? nil : pid
+    }
+
+    private func flattenVisibleTree(roots: [ProcessNode], forceExpand: Bool) -> [VisibleProcessRow] {
+        var result: [VisibleProcessRow] = []
+        result.reserveCapacity(roots.count + 24)
+
+        let rootSysLabel = state.t("processes.root_sys")
+        let runawayThreshold = state.prefs.runawayThresholdSeconds
+        let lang = state.language
+
+        func appendNode(_ node: ProcessNode, depth: Int, isLastRootGroup: Bool) {
+            let entry = node.entry
+            let isExpanded = forceExpand || expandedPIDs.contains(entry.pid)
+            let hasChildren = !node.children.isEmpty
+            let title = (depth == 0 ? (entry.appGroupName ?? entry.name) : entry.name)
+            let displayCPU = isExpanded ? entry.cpuPercent : node.totalCPUPercent
+            let displayRSS = isExpanded ? entry.rssBytes : node.totalRSSBytes
+
+            var parts: [String] = []
+            if let ctx = entry.contextDetail, !ctx.isEmpty {
+                parts.append(ctx)
+            } else if depth == 0, let childCtx = node.children.first?.entry.contextDetail {
+                parts.append(childCtx)
+            }
+            parts.append("PID \(entry.pid)")
+            if !entry.isOwnedByCurrentUser {
+                parts.append(rootSysLabel)
+            }
+
+            let childBadge: String? = (node.totalProcessCount > 1 && !isExpanded)
+                ? state.f("processes.children_fmt", node.totalProcessCount - 1)
+                : nil
+            let hotBadge: String? = (entry.sustainedHighCPUSeconds >= runawayThreshold)
+                ? state.f("processes.hot_fmt", SysPulseFormat.duration(entry.sustainedHighCPUSeconds, language: lang))
+                : nil
+
+            let showDividerOnSelf = (depth == 0 && !isLastRootGroup && !(isExpanded && hasChildren))
+            result.append(
+                VisibleProcessRow(
+                    id: entry.pid,
+                    entry: entry,
+                    depth: depth,
+                    title: title,
+                    subtitle: parts.joined(separator: " · "),
+                    displayCPU: displayCPU,
+                    displayRSS: displayRSS,
+                    hasChildren: hasChildren,
+                    childBadge: childBadge,
+                    hotBadge: hotBadge,
+                    isExpanded: isExpanded,
+                    isInspected: inspectedPID == entry.pid,
+                    showDividerAfter: showDividerOnSelf
+                )
+            )
+
+            if isExpanded && hasChildren {
+                for (childIdx, child) in node.children.enumerated() {
+                    appendNode(child, depth: depth + 1, isLastRootGroup: true)
+                    if depth == 0 && !isLastRootGroup && childIdx == node.children.count - 1 {
+                        if let lastIdx = result.indices.last {
+                            result[lastIdx].showDividerAfter = true
+                        }
+                    }
+                }
+            }
+        }
+
+        for (index, root) in roots.enumerated() {
+            appendNode(root, depth: 0, isLastRootGroup: index == roots.count - 1)
+        }
+        return result
+    }
+
+    private func buildSubtitle(
+        context: String?,
+        lineage: String,
+        pid: Int32,
+        isUser: Bool,
+        rootSysLabel: String
+    ) -> String {
         var parts: [String] = []
         if !lineage.isEmpty {
             parts.append(lineage)
@@ -190,206 +327,58 @@ struct ProcessesTabView: View {
         }
         parts.append("PID \(pid)")
         if !isUser {
-            parts.append(state.t("processes.root_sys"))
+            parts.append(rootSysLabel)
         }
         return parts.joined(separator: " · ")
     }
 
-    private func processLineItem(
-        entry: ProcessEntry,
-        displayTitle: String,
-        subtitle: String,
-        cpuPercent: Double,
-        rssBytes: UInt64,
-        childCount: Int,
-        hasChildren: Bool,
-        isExpanded: Bool,
-        onToggleExpand: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                if hasChildren {
-                    Button(action: onToggleExpand) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.readableSecondary)
-                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .frame(width: 22, height: 22)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Color.clear.frame(width: 22, height: 22)
-                }
-
-                Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: entry.executablePath))
-                    .resizable()
-                    .frame(width: 18, height: 18)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(displayTitle)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .lineLimit(1)
-                        if childCount > 1 {
-                            StatusBadge(text: state.f("processes.children_fmt", childCount - 1), color: .secondary)
-                        }
-                        if entry.sustainedHighCPUSeconds >= state.prefs.runawayThresholdSeconds {
-                            StatusBadge(
-                                text: state.f("processes.hot_fmt", SysPulseFormat.duration(entry.sustainedHighCPUSeconds, language: state.language)),
-                                color: .orange
-                            )
-                        }
-                    }
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-                Spacer()
-
-                Text(String(format: "%.1f%%", cpuPercent))
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(cpuPercent >= 85 ? .orange : .primary)
-                    .frame(width: 48, alignment: .trailing)
-
-                Text(SysPulseFormat.bytes(rssBytes))
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.readableSecondary)
-                    .frame(width: 58, alignment: .trailing)
-
-                Button {
-                    withAnimation(SysPulseMotion.snappy) {
-                        inspectedPID = (inspectedPID == entry.pid) ? nil : entry.pid
-                    }
-                } label: {
-                    Image(systemName: inspectedPID == entry.pid ? "info.circle.fill" : "info.circle")
-                        .font(.system(size: 14))
-                        .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.readableSecondary)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(state.t("processes.inspect_tree"))
-            }
-            .padding(.vertical, 5)
-            .padding(.horizontal, 6)
-            .interactiveRow(cornerRadius: 10)
-
-            if inspectedPID == entry.pid {
-                ProcessInspectorDrawer(
-                    entry: entry,
-                    chain: state.ancestorChainByPID[entry.pid] ?? [entry],
-                    state: state,
-                    processPendingTermination: $processPendingTermination
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-
     private func expandFocusedIfNeeded() {
         guard let focused = state.focusedProcessPID else { return }
-        withAnimation(SysPulseMotion.snappy) {
-            if let chain = state.ancestorChainByPID[focused] {
-                for ancestor in chain {
-                    expandedPIDs.insert(ancestor.pid)
-                }
+        if let chain = state.ancestorChainByPID[focused] {
+            for ancestor in chain {
+                expandedPIDs.insert(ancestor.pid)
             }
-            expandedPIDs.insert(focused)
-            inspectedPID = focused
         }
+        expandedPIDs.insert(focused)
+        inspectedPID = focused
         state.focusedProcessPID = nil
     }
 }
 
-private struct ProcessTreeNodeView: View {
-    let node: ProcessNode
+private struct VisibleProcessRow: Identifiable, Equatable {
+    let id: Int32
+    let entry: ProcessEntry
     let depth: Int
-    @Bindable var state: AppState
-    @Binding var expandedPIDs: Set<Int32>
-    @Binding var inspectedPID: Int32?
-    @Binding var processPendingTermination: ProcessEntry?
-    let forceExpandMatches: Bool
+    let title: String
+    let subtitle: String
+    let displayCPU: Double
+    let displayRSS: UInt64
+    let hasChildren: Bool
+    let childBadge: String?
+    let hotBadge: String?
+    let isExpanded: Bool
+    let isInspected: Bool
+    var showDividerAfter: Bool
+}
 
-    private var isExpanded: Bool {
-        forceExpandMatches || expandedPIDs.contains(node.entry.pid)
+private struct ProcessRowCell: View, Equatable {
+    let row: VisibleProcessRow
+    let inspectTooltip: String
+    let onToggleExpand: () -> Void
+    let onToggleInspect: () -> Void
+
+    nonisolated static func == (lhs: ProcessRowCell, rhs: ProcessRowCell) -> Bool {
+        lhs.row == rhs.row && lhs.inspectTooltip == rhs.inspectTooltip
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            rowView
-                .padding(.leading, CGFloat(min(depth, 5) * 14))
-
-            if inspectedPID == node.entry.pid {
-                ProcessInspectorDrawer(
-                    entry: node.entry,
-                    chain: state.ancestorChainByPID[node.entry.pid] ?? [node.entry],
-                    state: state,
-                    processPendingTermination: $processPendingTermination
-                )
-                .padding(.leading, CGFloat(min(depth, 5) * 14 + 26))
-                .padding(.vertical, 2)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            if isExpanded && !node.children.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(node.children) { child in
-                        ProcessTreeNodeView(
-                            node: child,
-                            depth: depth + 1,
-                            state: state,
-                            expandedPIDs: $expandedPIDs,
-                            inspectedPID: $inspectedPID,
-                            processPendingTermination: $processPendingTermination,
-                            forceExpandMatches: forceExpandMatches
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private var rowView: some View {
-        let entry = node.entry
-        let title = (depth == 0 ? (entry.appGroupName ?? entry.name) : entry.name)
-        let displayCPU = isExpanded ? entry.cpuPercent : node.totalCPUPercent
-        let displayRSS = isExpanded ? entry.rssBytes : node.totalRSSBytes
-
-        let subtitle: String = {
-            var parts: [String] = []
-            if let ctx = entry.contextDetail, !ctx.isEmpty {
-                parts.append(ctx)
-            } else if depth == 0, let childCtx = node.children.first?.entry.contextDetail {
-                parts.append(childCtx)
-            }
-            parts.append("PID \(entry.pid)")
-            if !entry.isOwnedByCurrentUser {
-                parts.append(state.t("processes.root_sys"))
-            }
-            return parts.joined(separator: " · ")
-        }()
-
-        return HStack(spacing: 6) {
-            if !node.children.isEmpty {
-                Button {
-                    withAnimation(SysPulseMotion.snappy) {
-                        if expandedPIDs.contains(entry.pid) {
-                            expandedPIDs.remove(entry.pid)
-                        } else {
-                            expandedPIDs.insert(entry.pid)
-                        }
-                    }
-                } label: {
+        HStack(spacing: 6) {
+            if row.hasChildren {
+                Button(action: onToggleExpand) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -398,29 +387,23 @@ private struct ProcessTreeNodeView: View {
                 Color.clear.frame(width: 22, height: 22)
             }
 
-            Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: entry.executablePath))
+            Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: row.entry.executablePath))
                 .resizable()
                 .frame(width: 18, height: 18)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(title)
-                        .font(.system(size: 12.5, weight: depth == 0 ? .semibold : .regular))
+                    Text(row.title)
+                        .font(.system(size: 12.5, weight: row.depth == 0 ? .semibold : .regular))
                         .lineLimit(1)
-                    if node.totalProcessCount > 1 && !isExpanded {
-                        StatusBadge(
-                            text: state.f("processes.children_fmt", node.totalProcessCount - 1),
-                            color: .secondary
-                        )
+                    if let childBadge = row.childBadge {
+                        StatusBadge(text: childBadge, color: .secondary)
                     }
-                    if entry.sustainedHighCPUSeconds >= state.prefs.runawayThresholdSeconds {
-                        StatusBadge(
-                            text: state.f("processes.hot_fmt", SysPulseFormat.duration(entry.sustainedHighCPUSeconds, language: state.language)),
-                            color: .orange
-                        )
+                    if let hotBadge = row.hotBadge {
+                        StatusBadge(text: hotBadge, color: .orange)
                     }
                 }
-                Text(subtitle)
+                Text(row.subtitle)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
@@ -429,34 +412,31 @@ private struct ProcessTreeNodeView: View {
 
             Spacer()
 
-            Text(String(format: "%.1f%%", displayCPU))
+            Text(String(format: "%.1f%%", row.displayCPU))
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(displayCPU >= 85 ? .orange : .primary)
+                .foregroundStyle(row.displayCPU >= 85 ? .orange : .primary)
                 .frame(width: 48, alignment: .trailing)
 
-            Text(SysPulseFormat.bytes(displayRSS))
+            Text(SysPulseFormat.bytes(row.displayRSS))
                 .font(.system(size: 12, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Color.readableSecondary)
                 .frame(width: 58, alignment: .trailing)
 
-            Button {
-                withAnimation(SysPulseMotion.snappy) {
-                    inspectedPID = (inspectedPID == entry.pid) ? nil : entry.pid
-                }
-            } label: {
-                Image(systemName: inspectedPID == entry.pid ? "info.circle.fill" : "info.circle")
+            Button(action: onToggleInspect) {
+                Image(systemName: row.isInspected ? "info.circle.fill" : "info.circle")
                     .font(.system(size: 14))
-                    .foregroundStyle(inspectedPID == entry.pid ? Color.accentColor : Color.readableSecondary)
+                    .foregroundStyle(row.isInspected ? Color.accentColor : Color.readableSecondary)
                     .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(state.t("processes.inspect_tree"))
+            .help(inspectTooltip)
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 6)
+        .padding(.leading, CGFloat(min(row.depth, 5) * 14))
         .interactiveRow(cornerRadius: 10)
     }
 }

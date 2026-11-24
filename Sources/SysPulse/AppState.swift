@@ -70,6 +70,7 @@ public final class AppState {
     public var healthLevel: HealthLevel = .healthy
 
     public var isPopoverOpen = false
+    public var isPopoverViewMounted = false
     public var lastUpdated: Date?
     public var lastAuditAt: Date?
     public var selectedTab: Tab = .overview {
@@ -118,14 +119,23 @@ public final class AppState {
     private let processMonitor = ProcessMonitor(cpuThresholdPercent: 85.0)
     private let smcClient = SMCClient()
 
-    private var vitalsTask: Task<Void, Never>?
-    private var processTask: Task<Void, Never>?
-    private var auditTask: Task<Void, Never>?
-    private var backgroundUserProcesses: [ProcessEntry] = []
-    private var lastFullProcessSampleAt: Date?
-    private var lastBatteryEnforceAt: Date?
-    private var lastFanCurveCheckAt: Date?
-    private var lastCurveAppliedPercent: Double?
+    @ObservationIgnored private var vitalsTask: Task<Void, Never>?
+    @ObservationIgnored private var processTask: Task<Void, Never>?
+    @ObservationIgnored private var auditTask: Task<Void, Never>?
+    @ObservationIgnored private var unmountPopoverTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundUserProcesses: [ProcessEntry] = []
+    @ObservationIgnored private var internalCPUHistory: [Double] = []
+    @ObservationIgnored private var internalMemoryHistory: [Double] = []
+    @ObservationIgnored private var lastVitalsSampleAt: Date?
+    @ObservationIgnored private var lastFullProcessSampleAt: Date?
+    @ObservationIgnored private var lastHelperCheckAt: Date?
+    @ObservationIgnored private var isSamplingVitals = false
+    @ObservationIgnored private var isSamplingProcesses = false
+    @ObservationIgnored private var isSamplingAudits = false
+    @ObservationIgnored private var isCheckingHelper = false
+    @ObservationIgnored private var lastBatteryEnforceAt: Date?
+    @ObservationIgnored private var lastFanCurveCheckAt: Date?
+    @ObservationIgnored private var lastCurveAppliedPercent: Double?
 
     public init() {
         if let saved = UserDefaults.standard.string(forKey: Self.languageDefaultsKey),
@@ -228,22 +238,61 @@ public final class AppState {
     public func setPopoverOpen(_ open: Bool) {
         guard isPopoverOpen != open else { return }
         isPopoverOpen = open
-        rescheduleProcessLoop()
+
         if open {
-            refreshHelperStatusAsync()
-            Task {
-                async let vitalsWork: Void = refreshVitalsOnce()
-                let staleAudit = lastAuditAt.map { Date().timeIntervalSince($0) > 45 } ?? true
-                if staleAudit {
-                    async let auditsWork: Void = refreshAuditsOnce()
-                    _ = await (vitalsWork, auditsWork)
-                } else {
-                    _ = await vitalsWork
+            unmountPopoverTask?.cancel()
+            unmountPopoverTask = nil
+            if !isPopoverViewMounted {
+                isPopoverViewMounted = true
+            }
+
+            // Flush buffered history accumulated while popover was closed.
+            if self.cpuHistory != internalCPUHistory {
+                self.cpuHistory = internalCPUHistory
+            }
+            if self.memoryHistory != internalMemoryHistory {
+                self.memoryHistory = internalMemoryHistory
+            }
+            if let lastVitalsSampleAt, self.lastUpdated != lastVitalsSampleAt {
+                self.lastUpdated = lastVitalsSampleAt
+            }
+
+            rescheduleProcessLoop()
+
+            let now = Date()
+            let helperStale = lastHelperCheckAt.map { now.timeIntervalSince($0) > 60 } ?? true
+            if helperStale {
+                refreshHelperStatusAsync()
+            }
+
+            let vitalsStale = lastVitalsSampleAt.map { now.timeIntervalSince($0) > 1.5 } ?? true
+            let auditStale = lastAuditAt.map { now.timeIntervalSince($0) > 45 } ?? true
+            if vitalsStale || auditStale {
+                Task {
+                    if vitalsStale && auditStale {
+                        async let v: Void = refreshVitalsOnce()
+                        async let a: Void = refreshAuditsOnce()
+                        _ = await (v, a)
+                    } else if vitalsStale {
+                        await refreshVitalsOnce()
+                    } else {
+                        await refreshAuditsOnce()
+                    }
                 }
             }
         } else {
+            rescheduleProcessLoop()
             showSettings = false
             showQuitFanGuard = false
+
+            // Keep the popover view graph warm for 20s so rapid open/close never rebuilds Liquid Glass layers,
+            // then unmount cleanly when genuinely idle to reclaim CoreAnimation/Metal memory.
+            unmountPopoverTask?.cancel()
+            unmountPopoverTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(20))
+                guard !Task.isCancelled, let self, !self.isPopoverOpen else { return }
+                self.isPopoverViewMounted = false
+            }
         }
     }
 
@@ -626,6 +675,14 @@ public final class AppState {
         processTask = Task { [weak self] in
             guard let self else { return }
             if self.isPopoverOpen {
+                // Respect freshness cooldown on rapid open/close so reopening within 3s never storms `/bin/ps`.
+                if let last = self.lastFullProcessSampleAt {
+                    let age = Date().timeIntervalSince(last)
+                    if age < 3.0 {
+                        let waitMs = max(100, Int((3.0 - age) * 1000))
+                        try? await Task.sleep(for: .milliseconds(waitMs))
+                    }
+                }
                 while !Task.isCancelled && self.isPopoverOpen {
                     let tabNeedsProcesses = (self.selectedTab == .processes || self.selectedTab == .overview || self.selectedTab == .battery)
                     if tabNeedsProcesses {
@@ -635,10 +692,11 @@ public final class AppState {
                     try? await Task.sleep(for: interval)
                 }
             } else {
-                // Background closed state: zero-fork lightweight user-process check every 30s (no /bin/ps spawns).
+                // Background closed state: wait before zero-fork lightweight user-process check every 30s (no /bin/ps spawns).
                 while !Task.isCancelled && !self.isPopoverOpen {
-                    await self.refreshProcessesOnce(forceFull: false)
                     try? await Task.sleep(for: .seconds(30))
+                    guard !Task.isCancelled && !self.isPopoverOpen else { break }
+                    await self.refreshProcessesOnce(forceFull: false)
                 }
             }
         }
@@ -660,6 +718,10 @@ public final class AppState {
     }
 
     private func refreshVitalsOnce() async {
+        guard !isSamplingVitals else { return }
+        isSamplingVitals = true
+        defer { isSamplingVitals = false }
+
         let smc = self.smcClient
         let hw = await Task.detached(priority: .userInitiated) {
             let unified = smc.readUnifiedSnapshot()
@@ -672,6 +734,8 @@ public final class AppState {
         }.value
 
         let sampled = await vitalsSampler.sample(preloadedThermalPower: hw.0.thermalPower)
+        let now = Date()
+        lastVitalsSampleAt = now
 
         self.vitals = sampled
         if self.battery != hw.1 {
@@ -680,12 +744,19 @@ public final class AppState {
         if let readFans = hw.0.fans, self.fans != readFans {
             self.fans = readFans
         }
-        self.lastUpdated = Date()
 
-        cpuHistory.append(sampled.cpuTotalPercent)
-        if cpuHistory.count > 30 { cpuHistory.removeFirst(cpuHistory.count - 30) }
-        memoryHistory.append(sampled.memoryUsedPercent)
-        if memoryHistory.count > 30 { memoryHistory.removeFirst(memoryHistory.count - 30) }
+        internalCPUHistory.append(sampled.cpuTotalPercent)
+        if internalCPUHistory.count > 30 { internalCPUHistory.removeFirst(internalCPUHistory.count - 30) }
+        internalMemoryHistory.append(sampled.memoryUsedPercent)
+        if internalMemoryHistory.count > 30 { internalMemoryHistory.removeFirst(internalMemoryHistory.count - 30) }
+
+        // Only push UI-only observed fields (`lastUpdated`, sparklines) while popover is visible
+        // so the 20s warm-mounted popover never runs hidden layout passes when closed.
+        if isPopoverOpen {
+            self.lastUpdated = now
+            self.cpuHistory = internalCPUHistory
+            self.memoryHistory = internalMemoryHistory
+        }
 
         await enforceBatteryPolicyIfNeeded(force: false)
         await enforceFanCurveIfNeeded()
@@ -803,6 +874,9 @@ public final class AppState {
     }
 
     private func refreshHelperStatusAsync() {
+        guard !isCheckingHelper else { return }
+        isCheckingHelper = true
+        lastHelperCheckAt = Date()
         Task { [weak self] in
             let status = await Task.detached(priority: .utility) {
                 let installed = SystemActions.isSMCHelperInstalled()
@@ -810,6 +884,7 @@ public final class AppState {
                 return (installed, version)
             }.value
             guard let self else { return }
+            self.isCheckingHelper = false
             if self.isSMCHelperInstalled != status.0 {
                 self.isSMCHelperInstalled = status.0
             }
@@ -827,6 +902,10 @@ public final class AppState {
     }
 
     private func refreshProcessesOnce(forceFull: Bool) async {
+        guard !isSamplingProcesses else { return }
+        isSamplingProcesses = true
+        defer { isSamplingProcesses = false }
+
         if forceFull {
             let full = await processMonitor.sampleFullProcesses()
             let sortByCPU = (processSortMode == .cpu)
@@ -897,6 +976,10 @@ public final class AppState {
     }
 
     private func refreshAuditsOnce() async {
+        guard !isSamplingAudits else { return }
+        isSamplingAudits = true
+        defer { isSamplingAudits = false }
+
         async let startupTask = LaunchdAuditor.audit()
         async let portsTask = NetworkLogAuditor.auditListeningPorts()
         async let logsTask = Task.detached(priority: .utility) {

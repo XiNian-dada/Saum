@@ -17,7 +17,7 @@ struct SysPulseApp: App {
     var body: some Scene {
         MenuBarExtra {
             Group {
-                if appState.isPopoverOpen {
+                if appState.isPopoverViewMounted {
                     PopoverRootView(state: appState)
                 } else {
                     Color.clear

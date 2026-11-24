@@ -341,9 +341,18 @@ public actor ProcessMonitor {
         let timestamp: Date
     }
 
+    private struct CachedIdentity {
+        let commandLine: String
+        let name: String
+        let executablePath: String
+        let appGroupName: String?
+        let contextDetail: String?
+    }
+
     private var tracker: RunawayCPUTracker
     private var previousRusage: [Int32: RusageSample] = [:]
     private var cachedPathsByPID: [Int32: String] = [:]
+    private var cachedIdentityByPID: [Int32: CachedIdentity] = [:]
     private let currentUID: UInt32
     private let timebaseNumer: UInt64
     private let timebaseDenom: UInt64
@@ -492,12 +501,18 @@ public actor ProcessMonitor {
         cachedPathsByPID = nextPaths
         previousRusage = nextRusage
 
+        var nextIdentityCache: [Int32: CachedIdentity] = [:]
+        nextIdentityCache.reserveCapacity(livePIDs.count)
+
         let prelim = Self.parsePSOutput(
             result.stdout,
             currentUID: currentUID,
             sustainedByPID: [:],
-            knownPathsByPID: nextPaths
+            knownPathsByPID: nextPaths,
+            cachedIdentityByPID: cachedIdentityByPID,
+            updatedIdentityCache: &nextIdentityCache
         )
+        cachedIdentityByPID = nextIdentityCache
         let inputs = prelim.map { RunawayCPUTracker.SampleInput(pid: $0.pid, name: $0.name, cpuPercent: $0.cpuPercent) }
         let sustainedMap = tracker.update(samples: inputs, at: now)
 
@@ -569,6 +584,25 @@ public actor ProcessMonitor {
         sustainedByPID: [Int32: TimeInterval],
         knownPathsByPID: [Int32: String] = [:]
     ) -> [ProcessEntry] {
+        var unusedCache: [Int32: CachedIdentity] = [:]
+        return parsePSOutput(
+            output,
+            currentUID: currentUID,
+            sustainedByPID: sustainedByPID,
+            knownPathsByPID: knownPathsByPID,
+            cachedIdentityByPID: [:],
+            updatedIdentityCache: &unusedCache
+        )
+    }
+
+    private static func parsePSOutput(
+        _ output: String,
+        currentUID: UInt32,
+        sustainedByPID: [Int32: TimeInterval],
+        knownPathsByPID: [Int32: String],
+        cachedIdentityByPID: [Int32: CachedIdentity],
+        updatedIdentityCache: inout [Int32: CachedIdentity]
+    ) -> [ProcessEntry] {
         var entries: [ProcessEntry] = []
 
         for rawLine in output.split(whereSeparator: \.isNewline) {
@@ -587,10 +621,23 @@ public actor ProcessMonitor {
 
             let elapsed = tokens[5]
             let fullArgs = tokens[6]
-            let identity = extractIdentity(
-                fromCommandLine: fullArgs,
-                knownExecutablePath: knownPathsByPID[pid]
-            )
+            let resolved: CachedIdentity
+            if let hit = cachedIdentityByPID[pid], hit.commandLine == fullArgs {
+                resolved = hit
+            } else {
+                let parsed = extractIdentity(
+                    fromCommandLine: fullArgs,
+                    knownExecutablePath: knownPathsByPID[pid]
+                )
+                resolved = CachedIdentity(
+                    commandLine: fullArgs,
+                    name: parsed.name,
+                    executablePath: parsed.executablePath,
+                    appGroupName: parsed.appGroupName,
+                    contextDetail: parsed.contextDetail
+                )
+            }
+            updatedIdentityCache[pid] = resolved
 
             entries.append(
                 ProcessEntry(
@@ -600,11 +647,11 @@ public actor ProcessMonitor {
                     cpuPercent: cpu,
                     rssBytes: rssKB * 1024,
                     elapsedText: elapsed,
-                    name: identity.name,
-                    executablePath: identity.executablePath,
+                    name: resolved.name,
+                    executablePath: resolved.executablePath,
                     commandLine: fullArgs,
-                    appGroupName: identity.appGroupName,
-                    contextDetail: identity.contextDetail,
+                    appGroupName: resolved.appGroupName,
+                    contextDetail: resolved.contextDetail,
                     isOwnedByCurrentUser: uid == currentUID,
                     sustainedHighCPUSeconds: sustainedByPID[pid] ?? 0
                 )
@@ -627,8 +674,13 @@ public actor ProcessMonitor {
         let (execPath, argsString) = splitExecutableAndArgs(commandLine: trimmed, knownExecutablePath: knownExecutablePath)
         let name: String
         if execPath.hasPrefix("/") {
-            let last = URL(fileURLWithPath: execPath).lastPathComponent
-            name = last.isEmpty ? execPath : last
+            let trimmedSlashes = execPath.drop { _ in false }
+            if let slashIdx = trimmedSlashes.lastIndex(of: "/") {
+                let after = trimmedSlashes[trimmedSlashes.index(after: slashIdx)...]
+                name = after.isEmpty ? execPath : String(after)
+            } else {
+                name = execPath
+            }
         } else {
             name = execPath
         }
