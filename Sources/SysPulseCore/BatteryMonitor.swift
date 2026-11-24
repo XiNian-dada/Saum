@@ -8,6 +8,70 @@ public enum BatteryPresence: Sendable, Equatable {
     case absent
 }
 
+/// Typed outcome of an AppleSmartBattery IORegistry read distinguishing definitive absence from transient IOKit failure.
+public enum BatteryReadResult: Sendable, Equatable {
+    case present(BatteryTelemetry)
+    case absent
+    case transientError
+}
+
+/// Stateful battery presence tracker preventing single transient IOKit errors from permanently disabling sampling.
+public struct BatteryPresenceTracker: Sendable, Equatable {
+    public private(set) var presence: BatteryPresence
+    public private(set) var consecutiveAbsentReads: Int = 0
+    public let unknownAbsentThreshold: Int
+    public let presentAbsentThreshold: Int
+
+    public init(
+        initialPresence: BatteryPresence = .unknown,
+        unknownAbsentThreshold: Int = 2,
+        presentAbsentThreshold: Int = 3
+    ) {
+        self.presence = initialPresence
+        self.unknownAbsentThreshold = max(1, unknownAbsentThreshold)
+        self.presentAbsentThreshold = max(1, presentAbsentThreshold)
+    }
+
+    public mutating func record(
+        _ result: BatteryReadResult,
+        previousTelemetry: BatteryTelemetry?
+    ) -> (telemetry: BatteryTelemetry?, shouldPublish: Bool, isFreshPresent: Bool) {
+        switch result {
+        case .present(let telemetry):
+            presence = .present
+            consecutiveAbsentReads = 0
+            return (telemetry, true, true)
+
+        case .transientError:
+            // Preserve current presence & last valid telemetry so future ticks retry automatically.
+            consecutiveAbsentReads = 0
+            return (previousTelemetry, false, false)
+
+        case .absent:
+            consecutiveAbsentReads += 1
+            if presence == .present {
+                if consecutiveAbsentReads >= presentAbsentThreshold {
+                    presence = .absent
+                    return (nil, true, false)
+                }
+                return (previousTelemetry, false, false)
+            } else {
+                if consecutiveAbsentReads >= unknownAbsentThreshold {
+                    presence = .absent
+                }
+                return (nil, true, false)
+            }
+        }
+    }
+
+    public mutating func resetForManualRefresh() {
+        if presence == .absent {
+            presence = .unknown
+        }
+        consecutiveAbsentReads = 0
+    }
+}
+
 /// Active UI tab identifier mirrored for core hardware probe planning.
 public enum HardwareConsumerTab: Sendable, Equatable {
     case overview
@@ -22,10 +86,17 @@ public enum HardwareConsumerTab: Sendable, Equatable {
 public struct HardwareProbePlan: Sendable, Equatable {
     public let smcOptions: SMCSampleOptions
     public let readSmartBattery: Bool
+    /// True only when the popover is closed and non-critical vitals (load averages, swap/disk cadence, network) may run in lightweight mode.
+    public let useLightweightClosedVitals: Bool
 
-    public init(smcOptions: SMCSampleOptions, readSmartBattery: Bool) {
+    public init(
+        smcOptions: SMCSampleOptions,
+        readSmartBattery: Bool,
+        useLightweightClosedVitals: Bool = false
+    ) {
         self.smcOptions = smcOptions
         self.readSmartBattery = readSmartBattery
+        self.useLightweightClosedVitals = useLightweightClosedVitals
     }
 
     public var requiresAnyHardwareProbe: Bool {
@@ -110,7 +181,11 @@ public enum HardwareProbePlanner {
             options.insert(.fans)
         }
 
-        return HardwareProbePlan(smcOptions: options, readSmartBattery: readBattery)
+        return HardwareProbePlan(
+            smcOptions: options,
+            readSmartBattery: readBattery,
+            useLightweightClosedVitals: !isPopoverOpen
+        )
     }
 }
 
@@ -121,18 +196,56 @@ public enum BatteryMonitor {
         preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
         preloadedControlState: SMCBatteryControlState? = nil
     ) -> BatteryTelemetry? {
+        switch readTelemetryResult(
+            smcClient: smcClient,
+            preloadedThermalPower: preloadedThermalPower,
+            preloadedControlState: preloadedControlState
+        ) {
+        case .present(let telemetry):
+            return telemetry
+        case .absent, .transientError:
+            return nil
+        }
+    }
+
+    public static func readTelemetryResult(
+        smcClient: SMCClient = SMCClient(),
+        preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
+        preloadedControlState: SMCBatteryControlState? = nil
+    ) -> BatteryReadResult {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-        guard service != 0 else { return nil }
+        guard service != 0 else { return .absent }
         defer { IOObjectRelease(service) }
 
         var propsRef: Unmanaged<CFMutableDictionary>?
         guard IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0) == kIOReturnSuccess,
               let dict = propsRef?.takeRetainedValue() as? [String: Any] else {
-            return nil
+            return .transientError
         }
 
-        let installed = (dict["BatteryInstalled"] as? Bool) ?? ((dict["BatteryInstalled"] as? Int ?? 0) != 0)
-        guard installed else { return nil }
+        return parseTelemetryResult(
+            from: dict,
+            smcClient: smcClient,
+            preloadedThermalPower: preloadedThermalPower,
+            preloadedControlState: preloadedControlState
+        )
+    }
+
+    public static func parseTelemetryResult(
+        from dict: [String: Any],
+        smcClient: SMCClient = SMCClient(),
+        preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
+        preloadedControlState: SMCBatteryControlState? = nil
+    ) -> BatteryReadResult {
+        let installed: Bool
+        if let boolVal = dict["BatteryInstalled"] as? Bool {
+            installed = boolVal
+        } else if let intVal = dict["BatteryInstalled"] as? Int {
+            installed = intVal != 0
+        } else {
+            return .transientError
+        }
+        guard installed else { return .absent }
 
         let chargePercent = dict["CurrentCapacity"] as? Int ?? 0
         let externalConnected = (dict["ExternalConnected"] as? Bool) ?? ((dict["ExternalConnected"] as? Int ?? 0) != 0)
@@ -178,7 +291,7 @@ public enum BatteryMonitor {
             smcBatteryPowerW: thermalPower.batteryPowerW
         )
 
-        return BatteryTelemetry(
+        return .present(BatteryTelemetry(
             isPresent: true,
             chargePercent: chargePercent,
             isExternalConnected: externalConnected,
@@ -208,7 +321,7 @@ public enum BatteryMonitor {
             isAdapterInhibitedSMC: controlState.dischargeActive,
             supportsChargeControl: controlState.supportsChargeControl,
             supportsDischargeControl: controlState.supportsDischargeControl
-        )
+        ))
     }
 
     public static func resolveBatteryPowerW(

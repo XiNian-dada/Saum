@@ -198,9 +198,47 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         // 5. Reclaim invalidates any late-arriving sample or sort task from previous lifecycle epoch.
         let lateSample = guardState.beginFullSample()
         let lateSort = guardState.beginSortRebuild()
+        let lateDerive = guardState.beginDisplayDerivation()
         guardState.invalidateOnReclaim()
         XCTAssertFalse(guardState.commitFullSample(token: lateSample, isPopoverOpen: true))
         XCTAssertFalse(guardState.canCommitSortRebuild(token: lateSort))
+        XCTAssertFalse(guardState.commitDisplayDerivation(token: lateDerive))
+    }
+
+    func testProcessSnapshotCommitGuardBlocksSortAndSearchInterleaving() {
+        var guardState = ProcessSnapshotCommitGuard()
+        let snap1 = guardState.beginFullSample()
+        XCTAssertTrue(guardState.commitFullSample(token: snap1, isPopoverOpen: true, builtSortRevision: guardState.sortRevision))
+
+        // 1. Search started before sort flip cannot commit once sort rebuild starts.
+        let searchBeforeSort = guardState.beginDisplayDerivation()
+        let sortToken = guardState.beginSortRebuild()
+        XCTAssertFalse(guardState.commitDisplayDerivation(token: searchBeforeSort))
+
+        // 2. User changes search query while sort rebuild is in flight:
+        //    sort rebuild may commit its sorted tree, but its bundled display (built for older displayInputRevision) must NOT overwrite.
+        let searchRev = guardState.noteDisplayInputChanged()
+        XCTAssertTrue(guardState.commitSortRebuild(token: sortToken))
+        XCTAssertFalse(guardState.canCommitBundledDisplay(displayInputRevision: sortToken.displayInputRevision))
+        XCTAssertTrue(guardState.canCommitBundledDisplay(displayInputRevision: searchRev))
+
+        // 3. Fresh derivation on the newly committed sort succeeds and advances committedDisplayInputRevision.
+        let freshDerive = guardState.beginDisplayDerivation()
+        XCTAssertTrue(guardState.commitDisplayDerivation(token: freshDerive))
+        XCTAssertEqual(guardState.committedDisplayInputRevision, searchRev)
+
+        // 4. Derivation started on snapshot N cannot commit after snapshot N+1 arrives.
+        let deriveOnSnap1 = guardState.beginDisplayDerivation()
+        let snap2 = guardState.beginFullSample()
+        XCTAssertTrue(guardState.commitFullSample(token: snap2, isPopoverOpen: true, builtSortRevision: guardState.sortRevision))
+        XCTAssertFalse(guardState.commitDisplayDerivation(token: deriveOnSnap1))
+
+        // 5. Derivation started before a newer query/toggle cannot commit after bundled display commits.
+        let slowDerive = guardState.beginDisplayDerivation()
+        let nextRev = guardState.noteDisplayInputChanged()
+        guardState.markBundledDisplayCommitted(displayInputRevision: nextRev)
+        XCTAssertFalse(guardState.commitDisplayDerivation(token: slowDerive))
+        XCTAssertEqual(guardState.committedDisplayInputRevision, nextRev)
     }
 
     func testScanCacheCandidatesSupportsCancellationAndHardlinkDeduplication() throws {

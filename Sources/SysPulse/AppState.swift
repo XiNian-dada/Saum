@@ -41,6 +41,7 @@ public final class AppState {
             UserDefaults.standard.set(language.rawValue, forKey: Self.languageDefaultsKey)
             recomputeAuditAnomalies()
             recomputeTelemetryAnomalies()
+            commitGuard.noteDisplayInputChanged()
             scheduleProcessDisplayDerivation(debounceMs: 0)
         }
     }
@@ -69,6 +70,7 @@ public final class AppState {
                 recomputeTelemetryAnomalies()
             }
             if prefs.runawayThresholdSeconds != oldValue.runawayThresholdSeconds {
+                commitGuard.noteDisplayInputChanged()
                 scheduleProcessDisplayDerivation(debounceMs: 0)
             }
         }
@@ -133,12 +135,14 @@ public final class AppState {
     public var processViewMode: ProcessViewMode = .tree {
         didSet {
             guard processViewMode != oldValue else { return }
+            commitGuard.noteDisplayInputChanged()
             scheduleProcessDisplayDerivation(debounceMs: 0)
         }
     }
     public var processSearchQuery = "" {
         didSet {
             guard processSearchQuery != oldValue else { return }
+            commitGuard.noteDisplayInputChanged()
             let isCleared = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             scheduleProcessDisplayDerivation(debounceMs: isCleared ? 0 : 60)
         }
@@ -194,7 +198,6 @@ public final class AppState {
     @ObservationIgnored private var inFlightFullProcessRequestID: UInt64 = 0
     @ObservationIgnored private var inFlightTreeRebuildTask: Task<Void, Never>?
     @ObservationIgnored private var inFlightProcessDeriveTask: Task<Void, Never>?
-    @ObservationIgnored private var processDeriveGeneration: UInt64 = 0
     @ObservationIgnored private var pendingTabRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
     @ObservationIgnored private var cacheScanTask: Task<Void, Never>?
@@ -208,7 +211,8 @@ public final class AppState {
     @ObservationIgnored private var latestSampledVitals: SystemVitals?
     @ObservationIgnored private var latestSampledBattery: BatteryTelemetry?
     @ObservationIgnored private var latestSampledFans: [FanInfo] = []
-    @ObservationIgnored private var batteryPresence: BatteryPresence = .unknown
+    @ObservationIgnored private var batteryPresenceTracker = BatteryPresenceTracker()
+    private var batteryPresence: BatteryPresence { batteryPresenceTracker.presence }
     @ObservationIgnored private var lastVitalsSampleAt: Date?
     @ObservationIgnored private var lastHardwareSMCSampleAt: Date?
     @ObservationIgnored private var lastBatteryHardwareSampleAt: Date?
@@ -383,6 +387,7 @@ public final class AppState {
     }
 
     public func refreshAllNow() {
+        batteryPresenceTracker.resetForManualRefresh()
         refreshHelperStatusAsync()
         Task {
             async let vitalsWork: Void = refreshVitalsOnce()
@@ -396,6 +401,14 @@ public final class AppState {
         await requestFullProcessRefresh(force: true, bypassPopoverGuard: true)
     }
 
+    var currentDisplayInputRevision: UInt64 {
+        commitGuard.displayInputRevision
+    }
+
+    var committedDisplayInputRevision: UInt64 {
+        commitGuard.committedDisplayInputRevision
+    }
+
     func releaseClosedUICaches() {
         guard !isPopoverOpen else { return }
         pendingTabRefreshTask?.cancel()
@@ -406,7 +419,6 @@ public final class AppState {
         inFlightTreeRebuildTask = nil
         inFlightProcessDeriveTask?.cancel()
         inFlightProcessDeriveTask = nil
-        processDeriveGeneration &+= 1
         commitGuard.invalidateOnReclaim()
         topProcesses.removeAll(keepingCapacity: false)
         processTreeRoots.removeAll(keepingCapacity: false)
@@ -423,11 +435,13 @@ public final class AppState {
         } else {
             expandedProcessPIDs.insert(pid)
         }
+        commitGuard.noteDisplayInputChanged()
         deriveProcessDisplaySynchronouslyIfFast()
     }
 
     public func toggleProcessInspected(pid: Int32) {
         inspectedProcessPID = (inspectedProcessPID == pid) ? nil : pid
+        commitGuard.noteDisplayInputChanged()
         deriveProcessDisplaySynchronouslyIfFast()
     }
 
@@ -441,6 +455,7 @@ public final class AppState {
         expandedProcessPIDs.insert(focused)
         inspectedProcessPID = focused
         focusedProcessPID = nil
+        commitGuard.noteDisplayInputChanged()
         deriveProcessDisplaySynchronouslyIfFast()
     }
 
@@ -900,13 +915,13 @@ public final class AppState {
         let smc = self.smcClient
         let readBat = await Task.detached(priority: .userInitiated) {
             let selective = smc.readSelectiveSnapshot(options: [.batteryTempAndPower, .batteryControl])
-            return BatteryMonitor.readTelemetry(
+            return BatteryMonitor.readTelemetryResult(
                 smcClient: smc,
                 preloadedThermalPower: selective.thermalPower,
                 preloadedControlState: selective.batteryControl
             )
         }.value
-        applySampledBattery(readBat, forcePublish: isPopoverOpen)
+        _ = applySampledBattery(readBat, forcePublish: isPopoverOpen)
     }
 
     private var hardwareConsumerTab: HardwareConsumerTab {
@@ -939,7 +954,8 @@ public final class AppState {
 
         let sampled: SystemVitals
         let now = Date()
-        let closedLightweight = !isPopoverOpen
+        let closedLightweight = plan.useLightweightClosedVitals
+        var batteryFreshlySampled = false
 
         if plan.requiresAnyHardwareProbe {
             let smc = self.smcClient
@@ -947,9 +963,9 @@ public final class AppState {
             let shouldReadBattery = plan.readSmartBattery
             let hw = await Task.detached(priority: closedLightweight ? .utility : .userInitiated) {
                 let selective = smc.readSelectiveSnapshot(options: smcOptions)
-                let bat: BatteryTelemetry?
+                let bat: BatteryReadResult?
                 if shouldReadBattery {
-                    bat = BatteryMonitor.readTelemetry(
+                    bat = BatteryMonitor.readTelemetryResult(
                         smcClient: smc,
                         preloadedThermalPower: selective.thermalPower,
                         preloadedControlState: selective.batteryControl
@@ -978,21 +994,29 @@ public final class AppState {
             )
             lastHardwareSMCSampleAt = now
 
-            if shouldReadBattery {
+            if let batResult = hw.1 {
                 lastBatteryHardwareSampleAt = now
-                applySampledBattery(hw.1, forcePublish: isPopoverOpen)
+                batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
             }
             if let readFans = hw.0.fans {
                 lastFansHardwareSampleAt = now
                 applySampledFans(readFans, forcePublish: isPopoverOpen)
             }
         } else {
-            // Closed popover with CPU/RAM-only menu bar and no active battery/fan automation:
-            // pure Mach CPU/RAM sampling (< 0.15 ms), zero AppleSMC / AppleSmartBattery / getifaddrs calls.
+            // No SMC or SmartBattery probe needed on this tick.
+            // Only use closed-lightweight vitals when the popover is actually closed; when open on non-hardware tabs
+            // (or desktop Overview without SMC cards), keep full load/swap/disk/network vitals and preserve last known thermal metrics.
+            let preservedThermal: SMCThermalPowerSnapshot? = closedLightweight ? nil : SMCThermalPowerSnapshot(
+                socPeakTempC: latestSampledVitals?.socPeakTempC,
+                batteryTempC: latestSampledBattery?.batteryTempC,
+                systemPowerW: latestSampledVitals?.systemPowerW,
+                adapterPowerW: latestSampledBattery?.adapterPowerW,
+                batteryPowerW: latestSampledBattery?.batteryPowerW
+            )
             sampled = await vitalsSampler.sample(
-                preloadedThermalPower: nil,
+                preloadedThermalPower: preservedThermal,
                 includeThermalPower: false,
-                lightweightClosedMode: true
+                lightweightClosedMode: closedLightweight
             )
         }
 
@@ -1015,7 +1039,7 @@ public final class AppState {
             self.memoryHistory = internalMemoryHistory
         }
 
-        if plan.readSmartBattery {
+        if batteryFreshlySampled {
             await enforceBatteryPolicyIfNeeded(force: false, telemetry: latestSampledBattery)
         }
         if plan.smcOptions.contains(.socTemp) && plan.smcOptions.contains(.fans) {
@@ -1024,20 +1048,18 @@ public final class AppState {
         recomputeTelemetryAnomalies()
     }
 
-    private func applySampledBattery(_ sampled: BatteryTelemetry?, forcePublish: Bool) {
-        if let sampled {
-            batteryPresence = .present
-            latestSampledBattery = sampled
-        } else {
-            batteryPresence = .absent
-            latestSampledBattery = nil
-        }
+    @discardableResult
+    private func applySampledBattery(_ result: BatteryReadResult, forcePublish: Bool) -> Bool {
+        let resolution = batteryPresenceTracker.record(result, previousTelemetry: latestSampledBattery)
+        latestSampledBattery = resolution.telemetry
         updateActiveBatteryOverrideFlag()
-        if forcePublish || shouldPublishClosedBattery(from: self.battery, to: sampled) {
-            if self.battery != sampled {
-                self.battery = sampled
+        if resolution.shouldPublish,
+           forcePublish || shouldPublishClosedBattery(from: self.battery, to: resolution.telemetry) {
+            if self.battery != resolution.telemetry {
+                self.battery = resolution.telemetry
             }
         }
+        return resolution.isFreshPresent
     }
 
     private func applySampledFans(_ sampled: [FanInfo], forcePublish: Bool) {
@@ -1269,63 +1291,55 @@ public final class AppState {
 
             switch outcome {
             case .complete(let full):
-                let initialSortByCPU = (self.processSortMode == .cpu)
-                let initialIsTree = (self.processViewMode == .tree)
-                let initialQuery = self.processSearchQuery
-                let initialExpanded = self.expandedProcessPIDs
-                let initialInspected = self.inspectedProcessPID
-                let initialRunaway = self.prefs.runawayThresholdSeconds
-                let initialLang = self.language
+                var computed: ((roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]), DerivedProcessDisplay)?
+                var builtSortRevision: UInt64 = 0
+                var builtDisplayInputRevision: UInt64 = 0
 
-                var computed = await Task.detached(priority: .userInitiated) {
-                    let tree = ProcessTreeBuilder.buildTree(from: full, sortByCPU: initialSortByCPU)
-                    let derived = ProcessDisplayDeriver.derive(
-                        isTreeMode: initialIsTree,
-                        sortByCPU: initialSortByCPU,
-                        query: initialQuery,
-                        roots: tree.roots,
-                        flatEntries: full,
-                        ancestorChainByPID: tree.ancestorChainByPID,
-                        expandedPIDs: initialExpanded,
-                        inspectedPID: initialInspected,
-                        runawayThresholdSeconds: initialRunaway,
-                        language: initialLang
-                    )
-                    return (tree, derived)
-                }.value
-                guard !Task.isCancelled else { return }
+                // Build tree + display off-main-thread; if sort mode flips mid-build, retry against the newest sort revision.
+                for _ in 0..<3 {
+                    let sortRev = self.commitGuard.sortRevision
+                    let displayRev = self.commitGuard.displayInputRevision
+                    let sortByCPU = (self.processSortMode == .cpu)
+                    let isTree = (self.processViewMode == .tree)
+                    let query = self.processSearchQuery
+                    let expanded = self.expandedProcessPIDs
+                    let inspected = self.inspectedProcessPID
+                    let runaway = self.prefs.runawayThresholdSeconds
+                    let lang = self.language
 
-                // If sort mode flipped while building the tree, rebuild once against the latest sort mode before committing.
-                if (self.processSortMode == .cpu) != initialSortByCPU {
-                    let updatedSortByCPU = (self.processSortMode == .cpu)
-                    let updatedIsTree = (self.processViewMode == .tree)
-                    let updatedQuery = self.processSearchQuery
-                    let updatedExpanded = self.expandedProcessPIDs
-                    let updatedInspected = self.inspectedProcessPID
-                    let updatedRunaway = self.prefs.runawayThresholdSeconds
-                    let updatedLang = self.language
-                    computed = await Task.detached(priority: .userInitiated) {
-                        let tree = ProcessTreeBuilder.buildTree(from: full, sortByCPU: updatedSortByCPU)
+                    let built = await Task.detached(priority: .userInitiated) {
+                        let tree = ProcessTreeBuilder.buildTree(from: full, sortByCPU: sortByCPU)
                         let derived = ProcessDisplayDeriver.derive(
-                            isTreeMode: updatedIsTree,
-                            sortByCPU: updatedSortByCPU,
-                            query: updatedQuery,
+                            isTreeMode: isTree,
+                            sortByCPU: sortByCPU,
+                            query: query,
                             roots: tree.roots,
                             flatEntries: full,
                             ancestorChainByPID: tree.ancestorChainByPID,
-                            expandedPIDs: updatedExpanded,
-                            inspectedPID: updatedInspected,
-                            runawayThresholdSeconds: updatedRunaway,
-                            language: updatedLang
+                            expandedPIDs: expanded,
+                            inspectedPID: inspected,
+                            runawayThresholdSeconds: runaway,
+                            language: lang
                         )
                         return (tree, derived)
                     }.value
                     guard !Task.isCancelled else { return }
+
+                    computed = built
+                    builtSortRevision = sortRev
+                    builtDisplayInputRevision = displayRev
+                    if self.commitGuard.sortRevision == sortRev {
+                        break
+                    }
                 }
+
+                guard let finalComputed = computed else { return }
+                let sortStillCurrent = (self.commitGuard.sortRevision == builtSortRevision)
 
                 guard self.commitGuard.commitFullSample(
                     token: token,
-                    isPopoverOpen: bypassPopoverGuard || self.isPopoverOpen
+                    isPopoverOpen: bypassPopoverGuard || self.isPopoverOpen,
+                    builtSortRevision: builtSortRevision
                 ) else {
                     return
                 }
@@ -1336,23 +1350,19 @@ public final class AppState {
 
                 self.topProcesses = full
                 self.backgroundUserProcesses = full
-                self.processTreeRoots = computed.0.roots
-                self.ancestorChainByPID = computed.0.ancestorChainByPID
+                self.processTreeRoots = finalComputed.0.roots
+                self.ancestorChainByPID = finalComputed.0.ancestorChainByPID
                 self.lastFullProcessSampleAt = Date()
 
-                // If UI search/expand/view-mode changed while sampling, re-derive off main thread; otherwise commit directly.
-                let displayInputsUnchanged = ((self.processViewMode == .tree) == initialIsTree)
-                    && (self.processSearchQuery == initialQuery)
-                    && (self.expandedProcessPIDs == initialExpanded)
-                    && (self.inspectedProcessPID == initialInspected)
-                    && (self.language == initialLang)
-                    && (self.prefs.runawayThresholdSeconds == initialRunaway)
-                if displayInputsUnchanged {
+                if !sortStillCurrent {
+                    // Sort mode kept flipping during retries: schedule a clean rebuild against the committed snapshot.
+                    self.rebuildProcessTree()
+                } else if self.commitGuard.canCommitBundledDisplay(displayInputRevision: builtDisplayInputRevision) {
                     self.inFlightProcessDeriveTask?.cancel()
                     self.inFlightProcessDeriveTask = nil
-                    self.processDeriveGeneration &+= 1
-                    if self.derivedProcessDisplay != computed.1 {
-                        self.derivedProcessDisplay = computed.1
+                    self.commitGuard.markBundledDisplayCommitted(displayInputRevision: builtDisplayInputRevision)
+                    if self.derivedProcessDisplay != finalComputed.1 {
+                        self.derivedProcessDisplay = finalComputed.1
                     }
                 } else {
                     self.scheduleProcessDisplayDerivation(debounceMs: 0)
@@ -1385,7 +1395,9 @@ public final class AppState {
         inFlightTreeRebuildTask?.cancel()
         let entries = topProcesses
         guard !entries.isEmpty else {
-            _ = commitGuard.beginSortRebuild()
+            let token = commitGuard.beginSortRebuild()
+            _ = commitGuard.commitSortRebuild(token: token)
+            commitGuard.markBundledDisplayCommitted(displayInputRevision: token.displayInputRevision)
             derivedProcessDisplay = .empty
             return
         }
@@ -1417,14 +1429,23 @@ public final class AppState {
             }.value
             guard !Task.isCancelled,
                   let self,
-                  self.commitGuard.canCommitSortRebuild(token: token) else {
+                  self.commitGuard.commitSortRebuild(token: token) else {
                 return
             }
             self.inFlightTreeRebuildTask = nil
             self.processTreeRoots = computed.0.roots
             self.ancestorChainByPID = computed.0.ancestorChainByPID
-            if self.derivedProcessDisplay != computed.1 {
-                self.derivedProcessDisplay = computed.1
+            if self.commitGuard.canCommitBundledDisplay(displayInputRevision: token.displayInputRevision) {
+                self.inFlightProcessDeriveTask?.cancel()
+                self.inFlightProcessDeriveTask = nil
+                self.commitGuard.markBundledDisplayCommitted(displayInputRevision: token.displayInputRevision)
+                if self.derivedProcessDisplay != computed.1 {
+                    self.derivedProcessDisplay = computed.1
+                }
+            } else {
+                // Search query, view mode, expand/inspect, language, or runaway threshold changed mid-sort:
+                // re-derive against the freshly sorted tree instead of committing stale pre-change rows.
+                self.scheduleProcessDisplayDerivation(debounceMs: 0)
             }
             self.recomputeHighEnergyApps()
         }
@@ -1432,7 +1453,12 @@ public final class AppState {
 
     private func deriveProcessDisplaySynchronouslyIfFast() {
         guard !topProcesses.isEmpty || !processTreeRoots.isEmpty else {
+            commitGuard.markBundledDisplayCommitted(displayInputRevision: commitGuard.displayInputRevision)
             derivedProcessDisplay = .empty
+            return
+        }
+        // If a sort rebuild is in flight, defer to it so we never derive rows against an about-to-be-replaced sort order.
+        guard inFlightTreeRebuildTask == nil else {
             return
         }
         let isTree = (processViewMode == .tree)
@@ -1441,7 +1467,7 @@ public final class AppState {
             // Fast path: flattening top 50 tree roots with no search takes <0.1ms and avoids flicker on chevron click.
             inFlightProcessDeriveTask?.cancel()
             inFlightProcessDeriveTask = nil
-            processDeriveGeneration &+= 1
+            let currentRev = commitGuard.displayInputRevision
             let next = ProcessDisplayDeriver.derive(
                 isTreeMode: true,
                 sortByCPU: processSortMode == .cpu,
@@ -1454,6 +1480,7 @@ public final class AppState {
                 runawayThresholdSeconds: prefs.runawayThresholdSeconds,
                 language: language
             )
+            commitGuard.markBundledDisplayCommitted(displayInputRevision: currentRev)
             if derivedProcessDisplay != next {
                 derivedProcessDisplay = next
             }
@@ -1464,10 +1491,19 @@ public final class AppState {
 
     private func scheduleProcessDisplayDerivation(debounceMs: Int) {
         inFlightProcessDeriveTask?.cancel()
-        processDeriveGeneration &+= 1
-        let gen = processDeriveGeneration
-        let epoch = commitGuard.lifecycleEpoch
+        guard !processTreeRoots.isEmpty || !topProcesses.isEmpty else {
+            commitGuard.markBundledDisplayCommitted(displayInputRevision: commitGuard.displayInputRevision)
+            derivedProcessDisplay = .empty
+            return
+        }
+        // If a sort rebuild is currently running, it will detect the bumped displayInputRevision upon commit
+        // and immediately re-derive against the newly sorted roots.
+        guard inFlightTreeRebuildTask == nil else {
+            inFlightProcessDeriveTask = nil
+            return
+        }
 
+        let token = commitGuard.beginDisplayDerivation()
         let isTree = (processViewMode == .tree)
         let sortByCPU = (processSortMode == .cpu)
         let query = processSearchQuery
@@ -1478,11 +1514,6 @@ public final class AppState {
         let inspected = inspectedProcessPID
         let runaway = prefs.runawayThresholdSeconds
         let lang = language
-
-        guard !roots.isEmpty || !flat.isEmpty else {
-            derivedProcessDisplay = .empty
-            return
-        }
 
         inFlightProcessDeriveTask = Task { [weak self] in
             if debounceMs > 0 {
@@ -1505,8 +1536,7 @@ public final class AppState {
             }.value
             guard !Task.isCancelled,
                   let self,
-                  self.processDeriveGeneration == gen,
-                  self.commitGuard.lifecycleEpoch == epoch else {
+                  self.commitGuard.commitDisplayDerivation(token: token) else {
                 return
             }
             self.inFlightProcessDeriveTask = nil

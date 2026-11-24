@@ -512,6 +512,115 @@ final class BatteryAndCurveTests: XCTestCase {
             hasActiveBatteryOverride: false
         )
         XCTAssertFalse(openSettings.requiresAnyHardwareProbe)
+        XCTAssertFalse(openSettings.useLightweightClosedVitals)
+        XCTAssertTrue(closedDefault.useLightweightClosedVitals)
+
+        // 7. Open non-hardware tab (Processes) must NOT enable lightweightClosedMode even though no SMC/battery probes run.
+        let openProcesses = HardwareProbePlanner.plan(
+            isPopoverOpen: true,
+            showSettings: false,
+            selectedTab: .processes,
+            prefs: basePrefs,
+            batteryPresence: .present,
+            isTopUpActive: false,
+            isDischargeActive: false,
+            hasManualFans: false,
+            hasActiveBatteryOverride: false
+        )
+        XCTAssertFalse(openProcesses.requiresAnyHardwareProbe)
+        XCTAssertFalse(openProcesses.useLightweightClosedVitals)
+    }
+
+    func testBatteryPresenceTrackerRecoversFromTransientFailures() {
+        let sample = makeTelemetry(chargePercent: 82)
+
+        // 1. Transient error on initial unknown state must NOT latch absent; next valid read succeeds.
+        var tracker = BatteryPresenceTracker()
+        let firstErr = tracker.record(.transientError, previousTelemetry: nil)
+        XCTAssertEqual(tracker.presence, .unknown)
+        XCTAssertNil(firstErr.telemetry)
+        XCTAssertFalse(firstErr.shouldPublish)
+        XCTAssertFalse(firstErr.isFreshPresent)
+
+        let recovered = tracker.record(.present(sample), previousTelemetry: firstErr.telemetry)
+        XCTAssertEqual(tracker.presence, .present)
+        XCTAssertEqual(recovered.telemetry, sample)
+        XCTAssertTrue(recovered.shouldPublish)
+        XCTAssertTrue(recovered.isFreshPresent)
+
+        // 2. Transient error while already present preserves presence and cached telemetry.
+        let midErr = tracker.record(.transientError, previousTelemetry: sample)
+        XCTAssertEqual(tracker.presence, .present)
+        XCTAssertEqual(midErr.telemetry, sample)
+        XCTAssertFalse(midErr.shouldPublish)
+        XCTAssertFalse(midErr.isFreshPresent)
+
+        // 3. Single or double absent glitches on a known battery preserve state; 3 consecutive absent reads transition to absent.
+        let glitch1 = tracker.record(.absent, previousTelemetry: sample)
+        XCTAssertEqual(tracker.presence, .present)
+        XCTAssertEqual(glitch1.telemetry, sample)
+        let glitch2 = tracker.record(.absent, previousTelemetry: sample)
+        XCTAssertEqual(tracker.presence, .present)
+        XCTAssertEqual(glitch2.telemetry, sample)
+        let confirmedAbsent = tracker.record(.absent, previousTelemetry: sample)
+        XCTAssertEqual(tracker.presence, .absent)
+        XCTAssertNil(confirmedAbsent.telemetry)
+        XCTAssertTrue(confirmedAbsent.shouldPublish)
+
+        // 4. Manual refresh resets latched absent back to unknown for re-probing.
+        tracker.resetForManualRefresh()
+        XCTAssertEqual(tracker.presence, .unknown)
+
+        // 5. Desktop Mac from unknown latches absent after consecutive confirmation threshold.
+        var desktop = BatteryPresenceTracker()
+        let d1 = desktop.record(.absent, previousTelemetry: nil)
+        XCTAssertEqual(desktop.presence, .unknown)
+        XCTAssertNil(d1.telemetry)
+        let d2 = desktop.record(.absent, previousTelemetry: nil)
+        XCTAssertEqual(desktop.presence, .absent)
+        XCTAssertNil(d2.telemetry)
+    }
+
+    func testBatteryMonitorParseTelemetryResultDistinguishesAbsentVsTransient() {
+        let zeroThermal = SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil)
+        let zeroControl = SMCBatteryControlState(chargingInhibited: false, dischargeActive: false, supportsChargeControl: false, supportsDischargeControl: false)
+
+        // Missing BatteryInstalled key is treated as incomplete/transient, not permanent absence.
+        let incomplete = BatteryMonitor.parseTelemetryResult(
+            from: [:],
+            preloadedThermalPower: zeroThermal,
+            preloadedControlState: zeroControl
+        )
+        XCTAssertEqual(incomplete, .transientError)
+
+        // Explicit BatteryInstalled = false means definitively absent.
+        let explicitAbsent = BatteryMonitor.parseTelemetryResult(
+            from: ["BatteryInstalled": false],
+            preloadedThermalPower: zeroThermal,
+            preloadedControlState: zeroControl
+        )
+        XCTAssertEqual(explicitAbsent, .absent)
+
+        // Valid dictionary produces .present with parsed fields.
+        let valid = BatteryMonitor.parseTelemetryResult(
+            from: [
+                "BatteryInstalled": true,
+                "CurrentCapacity": 77,
+                "ExternalConnected": true,
+                "IsCharging": false,
+                "FullyCharged": false,
+                "CycleCount": 42,
+            ],
+            preloadedThermalPower: zeroThermal,
+            preloadedControlState: zeroControl
+        )
+        if case .present(let telemetry) = valid {
+            XCTAssertEqual(telemetry.chargePercent, 77)
+            XCTAssertEqual(telemetry.cycleCount, 42)
+            XCTAssertTrue(telemetry.isExternalConnected)
+        } else {
+            XCTFail("Expected .present battery telemetry, got \(valid)")
+        }
     }
 
     func testSelectiveSMCSnapshotRespectsEmptyAndFanOnlyOptions() {
