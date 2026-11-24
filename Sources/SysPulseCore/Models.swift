@@ -162,13 +162,14 @@ public struct SystemVitals: Sendable, Equatable {
     }
 }
 
-/// Process row with identity context and optional sustained runaway-CPU duration tracking.
+/// Process row with identity context, Energy Impact, and optional sustained runaway-CPU duration tracking.
 public struct ProcessEntry: Sendable, Identifiable, Equatable {
     public var id: Int32 { pid }
     public let pid: Int32
     public let ppid: Int32
     public let uid: UInt32
     public let cpuPercent: Double
+    public let energyImpact: Double
     public let rssBytes: UInt64
     public let elapsedText: String
     public let name: String
@@ -184,6 +185,7 @@ public struct ProcessEntry: Sendable, Identifiable, Equatable {
         ppid: Int32,
         uid: UInt32,
         cpuPercent: Double,
+        energyImpact: Double? = nil,
         rssBytes: UInt64,
         elapsedText: String,
         name: String,
@@ -198,6 +200,7 @@ public struct ProcessEntry: Sendable, Identifiable, Equatable {
         self.ppid = ppid
         self.uid = uid
         self.cpuPercent = cpuPercent
+        self.energyImpact = energyImpact ?? cpuPercent
         self.rssBytes = rssBytes
         self.elapsedText = elapsedText
         self.name = name
@@ -216,6 +219,7 @@ public struct ProcessNode: Sendable, Identifiable, Equatable {
     public let entry: ProcessEntry
     public let children: [ProcessNode]
     public let totalCPUPercent: Double
+    public let totalEnergyImpact: Double
     public let totalRSSBytes: UInt64
     public let totalProcessCount: Int
     public let ancestorNames: [String]
@@ -224,6 +228,7 @@ public struct ProcessNode: Sendable, Identifiable, Equatable {
         entry: ProcessEntry,
         children: [ProcessNode],
         totalCPUPercent: Double,
+        totalEnergyImpact: Double? = nil,
         totalRSSBytes: UInt64,
         totalProcessCount: Int,
         ancestorNames: [String]
@@ -231,9 +236,40 @@ public struct ProcessNode: Sendable, Identifiable, Equatable {
         self.entry = entry
         self.children = children
         self.totalCPUPercent = totalCPUPercent
+        self.totalEnergyImpact = totalEnergyImpact ?? totalCPUPercent
         self.totalRSSBytes = totalRSSBytes
         self.totalProcessCount = totalProcessCount
         self.ancestorNames = ancestorNames
+    }
+}
+
+/// App or process group that currently exceeds the significant energy impact threshold.
+public struct HighEnergyAppItem: Sendable, Identifiable, Equatable {
+    public var id: Int32 { pid }
+    public let pid: Int32
+    public let displayName: String
+    public let executablePath: String
+    public let energyImpact: Double
+    public let cpuPercent: Double
+    public let processCount: Int
+    public let isSystemService: Bool
+
+    public init(
+        pid: Int32,
+        displayName: String,
+        executablePath: String,
+        energyImpact: Double,
+        cpuPercent: Double,
+        processCount: Int,
+        isSystemService: Bool
+    ) {
+        self.pid = pid
+        self.displayName = displayName
+        self.executablePath = executablePath
+        self.energyImpact = energyImpact
+        self.cpuPercent = cpuPercent
+        self.processCount = processCount
+        self.isSystemService = isSystemService
     }
 }
 

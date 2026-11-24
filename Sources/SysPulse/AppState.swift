@@ -45,6 +45,7 @@ public final class AppState {
         didSet {
             prefs.save()
             ensureSelectedTabVisible()
+            recomputeHighEnergyApps()
             recomputeAnomalies()
         }
     }
@@ -56,6 +57,7 @@ public final class AppState {
 
     public var topProcesses: [ProcessEntry] = []
     public var processTreeRoots: [ProcessNode] = []
+    public var highEnergyApps: [HighEnergyAppItem] = []
     public var ancestorChainByPID: [Int32: [ProcessEntry]] = [:]
     public var startupItems: [StartupItem] = []
     public var listeningPorts: [ListeningPort] = []
@@ -70,7 +72,17 @@ public final class AppState {
     public var isPopoverOpen = false
     public var lastUpdated: Date?
     public var lastAuditAt: Date?
-    public var selectedTab: Tab = .overview
+    public var selectedTab: Tab = .overview {
+        didSet {
+            guard isPopoverOpen, selectedTab != oldValue else { return }
+            if selectedTab == .processes || selectedTab == .battery || selectedTab == .overview {
+                let stale = lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 4.0 } ?? true
+                if stale {
+                    Task { await refreshProcessesOnce(forceFull: true) }
+                }
+            }
+        }
+    }
     public var processSortMode: ProcessSortMode = .cpu {
         didSet { rebuildProcessTree() }
     }
@@ -110,6 +122,7 @@ public final class AppState {
     private var processTask: Task<Void, Never>?
     private var auditTask: Task<Void, Never>?
     private var backgroundUserProcesses: [ProcessEntry] = []
+    private var lastFullProcessSampleAt: Date?
     private var lastBatteryEnforceAt: Date?
     private var lastFanCurveCheckAt: Date?
     private var lastCurveAppliedPercent: Double?
@@ -215,17 +228,17 @@ public final class AppState {
     public func setPopoverOpen(_ open: Bool) {
         guard isPopoverOpen != open else { return }
         isPopoverOpen = open
+        rescheduleProcessLoop()
         if open {
             refreshHelperStatusAsync()
             Task {
                 async let vitalsWork: Void = refreshVitalsOnce()
-                async let processesWork: Void = refreshProcessesOnce(forceFull: true)
-                let stale = lastAuditAt.map { Date().timeIntervalSince($0) > 15 } ?? true
-                if stale {
+                let staleAudit = lastAuditAt.map { Date().timeIntervalSince($0) > 45 } ?? true
+                if staleAudit {
                     async let auditsWork: Void = refreshAuditsOnce()
-                    _ = await (vitalsWork, processesWork, auditsWork)
+                    _ = await (vitalsWork, auditsWork)
                 } else {
-                    _ = await (vitalsWork, processesWork)
+                    _ = await vitalsWork
                 }
             }
         } else {
@@ -597,20 +610,36 @@ public final class AppState {
             }
         }
 
-        processTask = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                await self.refreshProcessesOnce(forceFull: self.isPopoverOpen)
-                let interval: Duration = self.isPopoverOpen ? .seconds(3) : .seconds(15)
-                try? await Task.sleep(for: interval)
-            }
-        }
+        rescheduleProcessLoop()
 
         auditTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
                 await self.refreshAuditsOnce()
-                try? await Task.sleep(for: .seconds(60))
+                try? await Task.sleep(for: .seconds(180))
+            }
+        }
+    }
+
+    private func rescheduleProcessLoop() {
+        processTask?.cancel()
+        processTask = Task { [weak self] in
+            guard let self else { return }
+            if self.isPopoverOpen {
+                while !Task.isCancelled && self.isPopoverOpen {
+                    let tabNeedsProcesses = (self.selectedTab == .processes || self.selectedTab == .overview || self.selectedTab == .battery)
+                    if tabNeedsProcesses {
+                        await self.refreshProcessesOnce(forceFull: true)
+                    }
+                    let interval: Duration = (self.selectedTab == .processes) ? .seconds(3) : .seconds(5)
+                    try? await Task.sleep(for: interval)
+                }
+            } else {
+                // Background closed state: zero-fork lightweight user-process check every 30s (no /bin/ps spawns).
+                while !Task.isCancelled && !self.isPopoverOpen {
+                    await self.refreshProcessesOnce(forceFull: false)
+                    try? await Task.sleep(for: .seconds(30))
+                }
             }
         }
     }
@@ -618,7 +647,12 @@ public final class AppState {
     private func refreshBatteryOnlyAsync() async {
         let smc = self.smcClient
         let readBat = await Task.detached(priority: .userInitiated) {
-            BatteryMonitor.readTelemetry(smcClient: smc)
+            let unified = smc.readUnifiedSnapshot()
+            return BatteryMonitor.readTelemetry(
+                smcClient: smc,
+                preloadedThermalPower: unified.thermalPower,
+                preloadedControlState: unified.batteryControl
+            )
         }.value
         if self.battery != readBat {
             self.battery = readBat
@@ -627,19 +661,23 @@ public final class AppState {
 
     private func refreshVitalsOnce() async {
         let smc = self.smcClient
-        async let sampledTask = vitalsSampler.sample()
-        async let hwTask = Task.detached(priority: .userInitiated) {
-            (BatteryMonitor.readTelemetry(smcClient: smc), try? smc.readFans())
+        let hw = await Task.detached(priority: .userInitiated) {
+            let unified = smc.readUnifiedSnapshot()
+            let bat = BatteryMonitor.readTelemetry(
+                smcClient: smc,
+                preloadedThermalPower: unified.thermalPower,
+                preloadedControlState: unified.batteryControl
+            )
+            return (unified, bat)
         }.value
 
-        let sampled = await sampledTask
-        let (readBat, readFans) = await hwTask
+        let sampled = await vitalsSampler.sample(preloadedThermalPower: hw.0.thermalPower)
 
         self.vitals = sampled
-        if self.battery != readBat {
-            self.battery = readBat
+        if self.battery != hw.1 {
+            self.battery = hw.1
         }
-        if let readFans, self.fans != readFans {
+        if let readFans = hw.0.fans, self.fans != readFans {
             self.fans = readFans
         }
         self.lastUpdated = Date()
@@ -789,7 +827,7 @@ public final class AppState {
     }
 
     private func refreshProcessesOnce(forceFull: Bool) async {
-        if forceFull || isPopoverOpen {
+        if forceFull {
             let full = await processMonitor.sampleFullProcesses()
             let sortByCPU = (processSortMode == .cpu)
             let treeResult = await Task.detached(priority: .userInitiated) {
@@ -799,6 +837,8 @@ public final class AppState {
             self.backgroundUserProcesses = full
             self.processTreeRoots = treeResult.roots
             self.ancestorChainByPID = treeResult.ancestorChainByPID
+            self.lastFullProcessSampleAt = Date()
+            recomputeHighEnergyApps()
         } else {
             let light = await processMonitor.sampleLightweightUserProcesses()
             self.backgroundUserProcesses = light
@@ -816,6 +856,43 @@ public final class AppState {
             guard let self, (self.processSortMode == .cpu) == sortByCPU else { return }
             self.processTreeRoots = treeResult.roots
             self.ancestorChainByPID = treeResult.ancestorChainByPID
+            self.recomputeHighEnergyApps()
+        }
+    }
+
+    private func recomputeHighEnergyApps() {
+        let running = NSWorkspace.shared.runningApplications
+        var regularPIDs = Set<Int32>()
+        var regularBundleNames = Set<String>()
+        var localizedByPID: [Int32: String] = [:]
+
+        for app in running {
+            let pid = app.processIdentifier
+            if let name = app.localizedName, !name.isEmpty {
+                localizedByPID[pid] = name
+            }
+            if app.activationPolicy == .regular {
+                regularPIDs.insert(pid)
+                if let bundleFile = app.bundleURL?.deletingPathExtension().lastPathComponent, !bundleFile.isEmpty {
+                    regularBundleNames.insert(bundleFile)
+                }
+                if let name = app.localizedName, !name.isEmpty {
+                    regularBundleNames.insert(name)
+                }
+            }
+        }
+
+        let evaluated = HighEnergyAppEvaluator.evaluate(
+            roots: processTreeRoots,
+            regularAppPIDs: regularPIDs,
+            regularAppBundleNames: regularBundleNames,
+            localizedNameByPID: localizedByPID,
+            threshold: prefs.highEnergyThreshold.impactThreshold,
+            includeSystemServices: prefs.includeSystemInHighEnergy,
+            limit: 5
+        )
+        if self.highEnergyApps != evaluated {
+            self.highEnergyApps = evaluated
         }
     }
 

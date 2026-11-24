@@ -269,38 +269,123 @@ struct BatteryTabView: View {
                     systemTitle: state.t("battery.power.system")
                 )
 
-                if let topNode = state.processTreeRoots.first {
-                    let appName = topNode.entry.appGroupName ?? topNode.entry.name
-                    Button {
-                        state.inspectProcessTree(pid: topNode.entry.pid)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Text(state.t("battery.power.top_app"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.readableSecondary)
-                            Spacer()
-                            Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: topNode.entry.executablePath))
-                                .resizable()
-                                .frame(width: 16, height: 16)
-                            Text(appName)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(String(format: "%.1f%%", topNode.totalCPUPercent))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(Color.readableSecondary)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(height: 0.7)
+
+                highEnergyAppsSection
+            }
+        }
+    }
+
+    private var highEnergyAppsSection: some View {
+        let items = state.highEnergyApps
+        let thresholdValue = state.prefs.highEnergyThreshold.impactThreshold
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(state.t("battery.energy.title"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
+
+                if !items.isEmpty {
+                    StatusBadge(text: "\(items.count)", color: .orange)
+                }
+
+                Spacer()
+
+                Menu {
+                    Section(state.t("battery.energy.threshold_section")) {
+                        Picker("", selection: $state.prefs.highEnergyThreshold) {
+                            Text(state.t("battery.energy.threshold.low")).tag(HighEnergyThreshold.low)
+                            Text(state.t("battery.energy.threshold.medium")).tag(HighEnergyThreshold.medium)
+                            Text(state.t("battery.energy.threshold.high")).tag(HighEnergyThreshold.high)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .interactiveRow(cornerRadius: 10)
                     }
-                    .buttonStyle(.plain)
+
+                    Divider()
+
+                    Toggle(state.t("battery.energy.include_system"), isOn: $state.prefs.includeSystemInHighEnergy)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 11.5))
+                        Text(thresholdShortLabel(state.prefs.highEnergyThreshold))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(Color.readableSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+
+            if items.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.green)
+                    Text(state.f("battery.energy.empty_fmt", thresholdValue))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.readableSecondary)
+                }
+                .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 2) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        Button {
+                            state.inspectProcessTree(pid: item.pid)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: item.executablePath))
+                                    .resizable()
+                                    .frame(width: 17, height: 17)
+
+                                Text(item.displayName)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                if item.isSystemService {
+                                    StatusBadge(text: state.t("battery.energy.system_badge"), color: .secondary)
+                                }
+
+                                Spacer()
+
+                                Text(state.f("battery.energy.impact_fmt", item.energyImpact))
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(item.energyImpact >= 80 ? .red : (item.energyImpact >= 40 ? .orange : .primary))
+
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.readableSecondary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .interactiveRow(cornerRadius: 10)
+                        }
+                        .buttonStyle(.plain)
+
+                        if index < items.count - 1 {
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.06))
+                                .frame(height: 0.7)
+                                .padding(.leading, 32)
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    private func thresholdShortLabel(_ threshold: HighEnergyThreshold) -> String {
+        switch threshold {
+        case .low: return state.t("battery.energy.threshold.short.low")
+        case .medium: return state.t("battery.energy.threshold.short.medium")
+        case .high: return state.t("battery.energy.threshold.short.high")
         }
     }
 

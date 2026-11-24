@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IOKit
+import os
 
 private struct SMCKeyData_vers_t {
     var major: UInt8 = 0
@@ -116,6 +117,22 @@ public struct SMCBatteryControlState: Sendable, Equatable {
     }
 }
 
+public struct SMCUnifiedSnapshot: Sendable, Equatable {
+    public let thermalPower: SMCThermalPowerSnapshot
+    public let batteryControl: SMCBatteryControlState
+    public let fans: [FanInfo]?
+
+    public init(
+        thermalPower: SMCThermalPowerSnapshot,
+        batteryControl: SMCBatteryControlState,
+        fans: [FanInfo]?
+    ) {
+        self.thermalPower = thermalPower
+        self.batteryControl = batteryControl
+        self.fans = fans
+    }
+}
+
 /// Root-free AppleSMC reader and privileged AppleSMC fan controller using the 80-byte Apple Silicon/Intel struct ABI.
 public struct SMCClient: Sendable {
     public static let structSize = MemoryLayout<SMCKeyData_t>.size
@@ -125,6 +142,13 @@ public struct SMCClient: Sendable {
     private static let cmdReadKey: UInt8 = 5
     private static let cmdWriteKey: UInt8 = 6
     private static let cmdGetKeyInfo: UInt8 = 9
+
+    private enum CachedKeyInfo: Sendable {
+        case found(dataType: String, dataSize: UInt32)
+        case missing(kernReturn: kern_return_t, result: UInt8)
+    }
+
+    private static let keyInfoCache = OSAllocatedUnfairLock(initialState: [UInt32: CachedKeyInfo]())
 
     public init() {}
 
@@ -255,13 +279,33 @@ public struct SMCClient: Sendable {
         return try readFans(on: conn)
     }
 
+    /// Reads thermal/power, battery control state, and fans over a single AppleSMC IOKit connection.
+    public func readUnifiedSnapshot() -> SMCUnifiedSnapshot {
+        guard let conn = try? openConnection() else {
+            return SMCUnifiedSnapshot(
+                thermalPower: SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil),
+                batteryControl: SMCBatteryControlState(chargingInhibited: false, dischargeActive: false, supportsChargeControl: false, supportsDischargeControl: false),
+                fans: nil
+            )
+        }
+        defer { IOServiceClose(conn) }
+
+        let thermal = readThermalAndPower(on: conn)
+        let control = readBatteryControlState(on: conn)
+        let fans = try? readFans(on: conn)
+        return SMCUnifiedSnapshot(thermalPower: thermal, batteryControl: control, fans: fans)
+    }
+
     /// Reads SoC peak temperature and system/adapter/battery power without root privileges.
     public func readThermalAndPower() -> SMCThermalPowerSnapshot {
         guard let conn = try? openConnection() else {
             return SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil)
         }
         defer { IOServiceClose(conn) }
+        return readThermalAndPower(on: conn)
+    }
 
+    private func readThermalAndPower(on conn: io_connect_t) -> SMCThermalPowerSnapshot {
         let cpuTempKeys = ["Tp01", "Tp05", "Tp09", "Tp0D", "Tp0T", "Tp0b", "Tc0a", "TC0P"]
         var maxCPUTemp: Double?
         for key in cpuTempKeys {
@@ -298,7 +342,10 @@ public struct SMCClient: Sendable {
             return SMCBatteryControlState(chargingInhibited: false, dischargeActive: false, supportsChargeControl: false, supportsDischargeControl: false)
         }
         defer { IOServiceClose(conn) }
+        return readBatteryControlState(on: conn)
+    }
 
+    private func readBatteryControlState(on conn: io_connect_t) -> SMCBatteryControlState {
         let (supportsCharge, chargingInhibited): (Bool, Bool) = {
             if keyExists("CHTE", on: conn), let raw = try? readKey("CHTE", on: conn) {
                 return (true, raw.bytes.contains(where: { $0 != 0 }))
@@ -442,9 +489,19 @@ public struct SMCClient: Sendable {
     }
 
     private func getKeyInfo(_ key: String, on conn: io_connect_t) throws -> (dataType: String, dataSize: UInt32) {
+        let code = Self.fourCC(key)
+        if let cached = Self.keyInfoCache.withLock({ $0[code] }) {
+            switch cached {
+            case .found(let dataType, let dataSize):
+                return (dataType, dataSize)
+            case .missing(let kr, let result):
+                throw SMCError.smcFailure(key: key, kernReturn: kr, result: result)
+            }
+        }
+
         var input = SMCKeyData_t()
         var output = SMCKeyData_t()
-        input.key = Self.fourCC(key)
+        input.key = code
         input.data8 = Self.cmdGetKeyInfo
 
         var outputSize = MemoryLayout<SMCKeyData_t>.stride
@@ -457,9 +514,16 @@ public struct SMCClient: Sendable {
             &outputSize
         )
         guard kr == kIOReturnSuccess && output.result == 0 else {
-            throw SMCError.smcFailure(key: key, kernReturn: kr, result: output.result)
+            let smcResult = output.result
+            // Cache static "key not found" (SMC result 0x84) so absent Intel/Silicon keys never hit the kernel again.
+            if kr == kIOReturnSuccess && smcResult == 0x84 {
+                Self.keyInfoCache.withLock { $0[code] = .missing(kernReturn: kr, result: smcResult) }
+            }
+            throw SMCError.smcFailure(key: key, kernReturn: kr, result: smcResult)
         }
-        return (Self.fromFourCC(output.keyInfo.dataType), output.keyInfo.dataSize)
+        let info = (Self.fromFourCC(output.keyInfo.dataType), output.keyInfo.dataSize)
+        Self.keyInfoCache.withLock { $0[code] = .found(dataType: info.0, dataSize: info.1) }
+        return info
     }
 
     private func readKey(_ key: String, on conn: io_connect_t) throws -> (dataType: String, bytes: [UInt8]) {

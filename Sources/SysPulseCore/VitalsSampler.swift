@@ -23,9 +23,18 @@ public actor VitalsSampler {
         let timestamp: Date
     }
 
+    private struct DiskUsageCache {
+        let total: UInt64
+        let free: UInt64
+        let importantFree: UInt64
+        let mountPath: String
+        let timestamp: Date
+    }
+
     private var previousCPU: CPUTicks?
     private var previousNet: NetTotals?
     private var previousDiskIO: DiskIOTotals?
+    private var cachedDiskUsage: DiskUsageCache?
     private let cachedTotalMemoryBytes: UInt64
     private let cachedLogicalCores: Int
     private let smcClient = SMCClient()
@@ -36,7 +45,7 @@ public actor VitalsSampler {
     }
 
     /// Samples current system vitals using zero-fork Darwin/Mach/IOKit APIs.
-    public func sample() -> SystemVitals {
+    public func sample(preloadedThermalPower: SMCThermalPowerSnapshot? = nil) -> SystemVitals {
         let now = Date()
 
         let cpu = sampleCPU()
@@ -44,11 +53,11 @@ public actor VitalsSampler {
         let mem = Self.readMemoryStats(totalBytes: cachedTotalMemoryBytes)
         let swap = Self.readSwapUsage()
         let pressure = Self.readMemoryPressure()
-        let disk = Self.readDiskUsage()
+        let disk = sampleDiskUsage(now: now)
         let diskIO = sampleDiskIO(now: now)
         let net = sampleNetwork(now: now)
         let uptime = Self.readUptime(now: now)
-        let thermalPower = smcClient.readThermalAndPower()
+        let thermalPower = preloadedThermalPower ?? smcClient.readThermalAndPower()
 
         return SystemVitals(
             timestamp: now,
@@ -251,6 +260,21 @@ public actor VitalsSampler {
             return (loads[0], loads[1], loads[2])
         }
         return (0, 0, 0)
+    }
+
+    private func sampleDiskUsage(now: Date) -> (total: UInt64, free: UInt64, importantFree: UInt64, mountPath: String) {
+        if let cached = cachedDiskUsage, now.timeIntervalSince(cached.timestamp) < 30.0 {
+            return (cached.total, cached.free, cached.importantFree, cached.mountPath)
+        }
+        let fresh = Self.readDiskUsage()
+        cachedDiskUsage = DiskUsageCache(
+            total: fresh.total,
+            free: fresh.free,
+            importantFree: fresh.importantFree,
+            mountPath: fresh.mountPath,
+            timestamp: now
+        )
+        return fresh
     }
 
     private static func readDiskUsage() -> (total: UInt64, free: UInt64, importantFree: UInt64, mountPath: String) {

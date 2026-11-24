@@ -184,6 +184,7 @@ public enum ProcessTreeBuilder {
         ancestorChainByPID: [Int32: [ProcessEntry]]
     ) -> ProcessNode {
         let totalCPU = entry.cpuPercent + children.reduce(0) { $0 + $1.totalCPUPercent }
+        let totalEnergy = entry.energyImpact + children.reduce(0) { $0 + $1.totalEnergyImpact }
         let totalRSS = entry.rssBytes + children.reduce(0) { $0 + $1.totalRSSBytes }
         let totalCount = 1 + children.reduce(0) { $0 + $1.totalProcessCount }
         let chain = ancestorChainByPID[entry.pid] ?? [entry]
@@ -193,6 +194,7 @@ public enum ProcessTreeBuilder {
             entry: entry,
             children: children,
             totalCPUPercent: totalCPU,
+            totalEnergyImpact: totalEnergy,
             totalRSSBytes: totalRSS,
             totalProcessCount: totalCount,
             ancestorNames: ancestorNames
@@ -221,15 +223,127 @@ public enum ProcessTreeBuilder {
     }
 }
 
-/// Process sampler supporting lightweight native `libproc` polling and full `ps` snapshots with hierarchy.
+/// Evaluates which app coalitions or processes currently exceed the significant-energy threshold,
+/// matching macOS Battery Menu & AlDente Pro behavior (user-facing apps by default, optional system services).
+public enum HighEnergyAppEvaluator {
+    public static func evaluate(
+        roots: [ProcessNode],
+        regularAppPIDs: Set<Int32>,
+        regularAppBundleNames: Set<String> = [],
+        localizedNameByPID: [Int32: String] = [:],
+        threshold: Double = HighEnergyThreshold.medium.impactThreshold,
+        includeSystemServices: Bool = false,
+        limit: Int = 5
+    ) -> [HighEnergyAppItem] {
+        let loweredRegularNames = Set(regularAppBundleNames.map { $0.lowercased() })
+        var results: [HighEnergyAppItem] = []
+
+        for node in roots {
+            let impact = node.totalEnergyImpact
+            guard impact >= threshold else { continue }
+
+            let isUserApp = isUserFacingApplication(
+                node: node,
+                regularAppPIDs: regularAppPIDs,
+                loweredRegularNames: loweredRegularNames
+            )
+            let isSystemService = !isUserApp
+            if isSystemService && !includeSystemServices {
+                continue
+            }
+
+            let resolvedName = resolveDisplayName(node: node, localizedNameByPID: localizedNameByPID)
+            results.append(
+                HighEnergyAppItem(
+                    pid: node.entry.pid,
+                    displayName: resolvedName,
+                    executablePath: node.entry.executablePath,
+                    energyImpact: impact,
+                    cpuPercent: node.totalCPUPercent,
+                    processCount: node.totalProcessCount,
+                    isSystemService: isSystemService
+                )
+            )
+        }
+
+        results.sort { lhs, rhs in
+            if lhs.energyImpact != rhs.energyImpact {
+                return lhs.energyImpact > rhs.energyImpact
+            }
+            if lhs.cpuPercent != rhs.cpuPercent {
+                return lhs.cpuPercent > rhs.cpuPercent
+            }
+            return lhs.pid < rhs.pid
+        }
+
+        if limit > 0 && results.count > limit {
+            return Array(results.prefix(limit))
+        }
+        return results
+    }
+
+    private static func isUserFacingApplication(
+        node: ProcessNode,
+        regularAppPIDs: Set<Int32>,
+        loweredRegularNames: Set<String>
+    ) -> Bool {
+        if containsAnyPID(node: node, pids: regularAppPIDs) {
+            return true
+        }
+        if let group = node.entry.appGroupName,
+           loweredRegularNames.contains(group.lowercased()) {
+            return true
+        }
+        // User-installed `.app` bundles (e.g. menu bar apps in /Applications or ~/Applications),
+        // excluding Apple CoreServices/system daemons.
+        if node.entry.isOwnedByCurrentUser,
+           node.entry.appGroupName != nil,
+           !node.entry.executablePath.hasPrefix("/System/Library/"),
+           (node.entry.executablePath.hasPrefix("/Applications/") || node.entry.executablePath.contains("/Applications/")) {
+            return true
+        }
+        return false
+    }
+
+    private static func containsAnyPID(node: ProcessNode, pids: Set<Int32>) -> Bool {
+        if pids.contains(node.entry.pid) {
+            return true
+        }
+        for child in node.children {
+            if containsAnyPID(node: child, pids: pids) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func resolveDisplayName(
+        node: ProcessNode,
+        localizedNameByPID: [Int32: String]
+    ) -> String {
+        if let localized = localizedNameByPID[node.entry.pid], !localized.isEmpty {
+            return localized
+        }
+        for child in node.children {
+            if let localized = localizedNameByPID[child.entry.pid], !localized.isEmpty {
+                return localized
+            }
+        }
+        return node.entry.appGroupName ?? node.entry.name
+    }
+}
+
+/// Process sampler supporting lightweight native `libproc` polling and full `ps` snapshots with hierarchy & Energy Impact.
 public actor ProcessMonitor {
-    private struct NativeSample {
-        let machTotalTicks: UInt64
+    private struct RusageSample {
+        let cpuTicks: UInt64
+        let idleWakeups: UInt64
         let timestamp: Date
     }
 
     private var tracker: RunawayCPUTracker
-    private var previousNativeTicks: [Int32: NativeSample] = [:]
+    private var previousRusage: [Int32: RusageSample] = [:]
+    private var cachedPathsByPID: [Int32: String] = [:]
     private let currentUID: UInt32
     private let timebaseNumer: UInt64
     private let timebaseDenom: UInt64
@@ -243,38 +357,48 @@ public actor ProcessMonitor {
         self.timebaseDenom = UInt64(tb.denom > 0 ? tb.denom : 1)
     }
 
-    /// Lightweight zero-fork native sampler for background runaway-CPU detection (user-owned processes).
+    /// Lightweight zero-fork native sampler for background runaway-CPU & Energy Impact tracking (user-owned processes).
     public func sampleLightweightUserProcesses(now: Date = Date()) -> [ProcessEntry] {
         let pids = Self.listAllPIDs()
-        var nextTicks: [Int32: NativeSample] = [:]
+        var nextRusage: [Int32: RusageSample] = [:]
+        var nextPaths: [Int32: String] = [:]
         var entries: [ProcessEntry] = []
         var trackerInputs: [RunawayCPUTracker.SampleInput] = []
 
         for pid in pids where pid > 0 {
-            var ti = proc_taskinfo()
-            let tiSize = Int32(MemoryLayout<proc_taskinfo>.stride)
-            let res = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, tiSize)
-            guard res == tiSize else { continue }
+            var ri = rusage_info_v6()
+            let ok = withUnsafeMutablePointer(to: &ri) { ptr in
+                proc_pid_rusage(
+                    pid,
+                    RUSAGE_INFO_V6,
+                    UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
+                )
+            }
+            guard ok == 0 else { continue }
 
-            let totalTicks = ti.pti_total_user &+ ti.pti_total_system
-            nextTicks[pid] = NativeSample(machTotalTicks: totalTicks, timestamp: now)
+            let totalTicks = ri.ri_user_time &+ ri.ri_system_time
+            let idleWkups = ri.ri_pkg_idle_wkups
+            nextRusage[pid] = RusageSample(cpuTicks: totalTicks, idleWakeups: idleWkups, timestamp: now)
 
-            let cpuPercent: Double
-            if let prev = previousNativeTicks[pid] {
-                let dt = now.timeIntervalSince(prev.timestamp)
-                if dt > 0.05 && totalTicks >= prev.machTotalTicks {
-                    let deltaTicks = totalTicks - prev.machTotalTicks
-                    let deltaNS = Double(deltaTicks) * Double(timebaseNumer) / Double(timebaseDenom)
-                    cpuPercent = max(0, (deltaNS / (dt * 1_000_000_000.0)) * 100.0)
-                } else {
-                    cpuPercent = 0
-                }
+            let (cpuPercent, energyImpact) = computeDeltaMetrics(
+                pid: pid,
+                totalTicks: totalTicks,
+                idleWakeups: idleWkups,
+                now: now
+            )
+
+            let path: String
+            if let cached = cachedPathsByPID[pid] {
+                path = cached
             } else {
-                cpuPercent = 0
+                path = Self.readProcessPath(pid: pid)
+            }
+            if !path.isEmpty {
+                nextPaths[pid] = path
             }
 
-            let path = Self.readProcessPath(pid: pid)
             let identity = Self.extractIdentity(fromCommandLine: path, knownExecutablePath: path)
+            let footprintBytes = ri.ri_phys_footprint > 0 ? ri.ri_phys_footprint : ri.ri_resident_size
 
             trackerInputs.append(RunawayCPUTracker.SampleInput(pid: pid, name: identity.name, cpuPercent: cpuPercent))
             entries.append(
@@ -283,7 +407,8 @@ public actor ProcessMonitor {
                     ppid: 0,
                     uid: currentUID,
                     cpuPercent: cpuPercent,
-                    rssBytes: ti.pti_resident_size,
+                    energyImpact: energyImpact,
+                    rssBytes: footprintBytes,
                     elapsedText: "",
                     name: identity.name,
                     executablePath: path,
@@ -296,7 +421,8 @@ public actor ProcessMonitor {
             )
         }
 
-        previousNativeTicks = nextTicks
+        previousRusage = nextRusage
+        cachedPathsByPID = nextPaths
         let sustainedMap = tracker.update(samples: trackerInputs, at: now)
 
         return entries.map { entry in
@@ -305,6 +431,7 @@ public actor ProcessMonitor {
                 ppid: entry.ppid,
                 uid: entry.uid,
                 cpuPercent: entry.cpuPercent,
+                energyImpact: entry.energyImpact,
                 rssBytes: entry.rssBytes,
                 elapsedText: entry.elapsedText,
                 name: entry.name,
@@ -318,7 +445,7 @@ public actor ProcessMonitor {
         }
     }
 
-    /// Full process snapshot via `/bin/ps ... args=` returning all processes so trees preserve every parent PID.
+    /// Full process snapshot via `/bin/ps ... args=` merged with zero-fork `proc_pid_rusage` Energy Impact deltas.
     public func sampleFullProcesses(now: Date = Date()) async -> [ProcessEntry] {
         let result = await CommandRunner.run(
             executable: "/bin/ps",
@@ -329,29 +456,59 @@ public actor ProcessMonitor {
             return sampleLightweightUserProcesses(now: now)
         }
 
-        var knownPaths: [Int32: String] = [:]
-        for pid in Self.listAllPIDs() where pid > 0 {
-            let p = Self.readProcessPath(pid: pid)
-            if !p.isEmpty {
-                knownPaths[pid] = p
+        let livePIDs = Self.listAllPIDs()
+        var nextPaths: [Int32: String] = [:]
+        nextPaths.reserveCapacity(livePIDs.count)
+        var nextRusage: [Int32: RusageSample] = [:]
+        var rusageEnergyByPID: [Int32: Double] = [:]
+
+        for pid in livePIDs where pid > 0 {
+            if let cached = cachedPathsByPID[pid] {
+                nextPaths[pid] = cached
+            } else {
+                let p = Self.readProcessPath(pid: pid)
+                if !p.isEmpty {
+                    nextPaths[pid] = p
+                }
+            }
+
+            var ri = rusage_info_v6()
+            let ok = withUnsafeMutablePointer(to: &ri) { ptr in
+                proc_pid_rusage(
+                    pid,
+                    RUSAGE_INFO_V6,
+                    UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
+                )
+            }
+            if ok == 0 {
+                let totalTicks = ri.ri_user_time &+ ri.ri_system_time
+                let idleWkups = ri.ri_pkg_idle_wkups
+                nextRusage[pid] = RusageSample(cpuTicks: totalTicks, idleWakeups: idleWkups, timestamp: now)
+                if let impact = computeRusageEnergyImpact(pid: pid, totalTicks: totalTicks, idleWakeups: idleWkups, now: now) {
+                    rusageEnergyByPID[pid] = impact
+                }
             }
         }
+        cachedPathsByPID = nextPaths
+        previousRusage = nextRusage
 
         let prelim = Self.parsePSOutput(
             result.stdout,
             currentUID: currentUID,
             sustainedByPID: [:],
-            knownPathsByPID: knownPaths
+            knownPathsByPID: nextPaths
         )
         let inputs = prelim.map { RunawayCPUTracker.SampleInput(pid: $0.pid, name: $0.name, cpuPercent: $0.cpuPercent) }
         let sustainedMap = tracker.update(samples: inputs, at: now)
 
         return prelim.map { entry in
-            ProcessEntry(
+            let impact = rusageEnergyByPID[entry.pid] ?? entry.cpuPercent
+            return ProcessEntry(
                 pid: entry.pid,
                 ppid: entry.ppid,
                 uid: entry.uid,
                 cpuPercent: entry.cpuPercent,
+                energyImpact: impact,
                 rssBytes: entry.rssBytes,
                 elapsedText: entry.elapsedText,
                 name: entry.name,
@@ -363,6 +520,46 @@ public actor ProcessMonitor {
                 sustainedHighCPUSeconds: sustainedMap[entry.pid] ?? 0
             )
         }
+    }
+
+    /// Computes `(cpuPercent, energyImpact)` from `proc_pid_rusage` deltas.
+    /// Energy Impact mirrors Activity Monitor: `(cpu_us + pkg_idle_wkups * 200us) / elapsed_us * 100`.
+    private func computeDeltaMetrics(
+        pid: Int32,
+        totalTicks: UInt64,
+        idleWakeups: UInt64,
+        now: Date
+    ) -> (cpuPercent: Double, energyImpact: Double) {
+        guard let prev = previousRusage[pid] else { return (0, 0) }
+        let dt = now.timeIntervalSince(prev.timestamp)
+        guard dt > 0.05 else { return (0, 0) }
+
+        let dTicks = totalTicks >= prev.cpuTicks ? (totalTicks - prev.cpuTicks) : 0
+        let dWkups = idleWakeups >= prev.idleWakeups ? (idleWakeups - prev.idleWakeups) : 0
+
+        let deltaNS = Double(dTicks) * Double(timebaseNumer) / Double(timebaseDenom)
+        let cpuPct = max(0, (deltaNS / (dt * 1_000_000_000.0)) * 100.0)
+        let wakeupTaxUs = Double(dWkups) * 200.0
+        let impact = max(0, ((deltaNS / 1000.0) + wakeupTaxUs) / (dt * 1_000_000.0) * 100.0)
+        return (cpuPct, impact)
+    }
+
+    private func computeRusageEnergyImpact(
+        pid: Int32,
+        totalTicks: UInt64,
+        idleWakeups: UInt64,
+        now: Date
+    ) -> Double? {
+        guard let prev = previousRusage[pid] else { return nil }
+        let dt = now.timeIntervalSince(prev.timestamp)
+        guard dt > 0.05 else { return nil }
+
+        let dTicks = totalTicks >= prev.cpuTicks ? (totalTicks - prev.cpuTicks) : 0
+        let dWkups = idleWakeups >= prev.idleWakeups ? (idleWakeups - prev.idleWakeups) : 0
+
+        let deltaNS = Double(dTicks) * Double(timebaseNumer) / Double(timebaseDenom)
+        let wakeupTaxUs = Double(dWkups) * 200.0
+        return max(0, ((deltaNS / 1000.0) + wakeupTaxUs) / (dt * 1_000_000.0) * 100.0)
     }
 
     /// Pure parser for `/bin/ps -axo pid=,ppid=,uid=,%cpu=,rss=,etime=,args=`.

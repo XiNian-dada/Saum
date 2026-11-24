@@ -1,5 +1,23 @@
 import Foundation
 
+/// Threshold preset for identifying "Apps Using Significant Energy" (aligned with macOS Activity Monitor Energy Impact).
+public enum HighEnergyThreshold: String, Codable, CaseIterable, Identifiable, Sendable {
+    case low
+    case medium
+    case high
+
+    public var id: String { rawValue }
+
+    /// Minimum Energy Impact score (`CPU% + idle-wakeup tax`) required to flag an app.
+    public var impactThreshold: Double {
+        switch self {
+        case .low: return 10.0
+        case .medium: return 20.0
+        case .high: return 40.0
+        }
+    }
+}
+
 /// Persisted user customization for menu bar items, visible tabs, overview cards, battery limits, and fan curve.
 public struct UserPreferences: Codable, Sendable, Equatable {
     private static let storageKey = "SysPulse.preferences"
@@ -35,6 +53,10 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var chargeHysteresisPercent: Int = 2
     public var batteryShowDetailedStats: Bool = false
 
+    // High-energy apps filter (aligned with macOS Battery Menu & AlDente Pro)
+    public var highEnergyThreshold: HighEnergyThreshold = .medium
+    public var includeSystemInHighEnergy: Bool = false
+
     // Simple Auto Fan Curve
     public var fanAutoCurveEnabled: Bool = false
     public var fanCurveStartTempC: Double = 65
@@ -48,6 +70,51 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var showCacheScannerInPorts: Bool = true
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = UserPreferences()
+
+        self.menuBarDotOnly = try c.decodeIfPresent(Bool.self, forKey: .menuBarDotOnly) ?? d.menuBarDotOnly
+        self.showMenuBarCPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarCPU) ?? d.showMenuBarCPU
+        self.showMenuBarMemory = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarMemory) ?? d.showMenuBarMemory
+        self.showMenuBarBattery = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarBattery) ?? d.showMenuBarBattery
+        self.showMenuBarPowerWatts = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarPowerWatts) ?? d.showMenuBarPowerWatts
+        self.showMenuBarTemp = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarTemp) ?? d.showMenuBarTemp
+        self.showMenuBarFanRPM = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarFanRPM) ?? d.showMenuBarFanRPM
+
+        self.showProcessesTab = try c.decodeIfPresent(Bool.self, forKey: .showProcessesTab) ?? d.showProcessesTab
+        self.showBatteryTab = try c.decodeIfPresent(Bool.self, forKey: .showBatteryTab) ?? d.showBatteryTab
+        self.showFansTab = try c.decodeIfPresent(Bool.self, forKey: .showFansTab) ?? d.showFansTab
+        self.showStartupTab = try c.decodeIfPresent(Bool.self, forKey: .showStartupTab) ?? d.showStartupTab
+        self.showPortsTab = try c.decodeIfPresent(Bool.self, forKey: .showPortsTab) ?? d.showPortsTab
+
+        self.showOverviewCPU = try c.decodeIfPresent(Bool.self, forKey: .showOverviewCPU) ?? d.showOverviewCPU
+        self.showOverviewMemory = try c.decodeIfPresent(Bool.self, forKey: .showOverviewMemory) ?? d.showOverviewMemory
+        self.showOverviewDisk = try c.decodeIfPresent(Bool.self, forKey: .showOverviewDisk) ?? d.showOverviewDisk
+        self.showOverviewBattery = try c.decodeIfPresent(Bool.self, forKey: .showOverviewBattery) ?? d.showOverviewBattery
+        self.showOverviewNetFans = try c.decodeIfPresent(Bool.self, forKey: .showOverviewNetFans) ?? d.showOverviewNetFans
+        self.showOverviewTopGroups = try c.decodeIfPresent(Bool.self, forKey: .showOverviewTopGroups) ?? d.showOverviewTopGroups
+        self.showOverviewSparklines = try c.decodeIfPresent(Bool.self, forKey: .showOverviewSparklines) ?? d.showOverviewSparklines
+
+        self.chargeLimitEnabled = try c.decodeIfPresent(Bool.self, forKey: .chargeLimitEnabled) ?? d.chargeLimitEnabled
+        self.chargeLimitPercent = try c.decodeIfPresent(Int.self, forKey: .chargeLimitPercent) ?? d.chargeLimitPercent
+        self.chargeHysteresisPercent = try c.decodeIfPresent(Int.self, forKey: .chargeHysteresisPercent) ?? d.chargeHysteresisPercent
+        self.batteryShowDetailedStats = try c.decodeIfPresent(Bool.self, forKey: .batteryShowDetailedStats) ?? d.batteryShowDetailedStats
+
+        self.highEnergyThreshold = try c.decodeIfPresent(HighEnergyThreshold.self, forKey: .highEnergyThreshold) ?? d.highEnergyThreshold
+        self.includeSystemInHighEnergy = try c.decodeIfPresent(Bool.self, forKey: .includeSystemInHighEnergy) ?? d.includeSystemInHighEnergy
+
+        self.fanAutoCurveEnabled = try c.decodeIfPresent(Bool.self, forKey: .fanAutoCurveEnabled) ?? d.fanAutoCurveEnabled
+        self.fanCurveStartTempC = try c.decodeIfPresent(Double.self, forKey: .fanCurveStartTempC) ?? d.fanCurveStartTempC
+        self.fanCurveHighTempC = try c.decodeIfPresent(Double.self, forKey: .fanCurveHighTempC) ?? d.fanCurveHighTempC
+        self.fanCurveHighPercent = try c.decodeIfPresent(Double.self, forKey: .fanCurveHighPercent) ?? d.fanCurveHighPercent
+
+        self.notificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? d.notificationsEnabled
+        self.runawayThresholdSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .runawayThresholdSeconds) ?? d.runawayThresholdSeconds
+        self.highDiskWriteAlertMBPerSec = try c.decodeIfPresent(Double.self, forKey: .highDiskWriteAlertMBPerSec) ?? d.highDiskWriteAlertMBPerSec
+        self.showCacheScannerInPorts = try c.decodeIfPresent(Bool.self, forKey: .showCacheScannerInPorts) ?? d.showCacheScannerInPorts
+    }
 
     public static func load(from defaults: UserDefaults = .standard) -> UserPreferences {
         guard let data = defaults.data(forKey: storageKey),

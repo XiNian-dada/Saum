@@ -108,6 +108,31 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 210)
                 }
+
+                HStack {
+                    Text(state.t("settings.energy_threshold"))
+                        .font(.system(size: 12.5))
+                    Spacer()
+                    Picker("", selection: $state.prefs.highEnergyThreshold) {
+                        Text(state.t("battery.energy.threshold.short.low")).tag(HighEnergyThreshold.low)
+                        Text(state.t("battery.energy.threshold.short.medium")).tag(HighEnergyThreshold.medium)
+                        Text(state.t("battery.energy.threshold.short.high")).tag(HighEnergyThreshold.high)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
+
+                Toggle(isOn: $state.prefs.includeSystemInHighEnergy) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.t("settings.energy_include_system"))
+                            .font(.system(size: 12.5))
+                        Text(state.t("settings.energy_include_system.subtitle"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
             }
         }
     }

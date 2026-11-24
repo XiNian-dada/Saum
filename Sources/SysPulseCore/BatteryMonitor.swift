@@ -3,7 +3,11 @@ import IOKit
 
 /// Reads AppleSmartBattery IORegistry telemetry merged with SMC power/charge keys.
 public enum BatteryMonitor {
-    public static func readTelemetry(smcClient: SMCClient = SMCClient()) -> BatteryTelemetry? {
+    public static func readTelemetry(
+        smcClient: SMCClient = SMCClient(),
+        preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
+        preloadedControlState: SMCBatteryControlState? = nil
+    ) -> BatteryTelemetry? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
@@ -48,8 +52,8 @@ public enum BatteryMonitor {
         let adapterManufacturer = adapter?["Manufacturer"] as? String
         let adapterSerial = adapter?["SerialString"] as? String
 
-        let thermalPower = smcClient.readThermalAndPower()
-        let controlState = smcClient.readBatteryControlState()
+        let thermalPower = preloadedThermalPower ?? smcClient.readThermalAndPower()
+        let controlState = preloadedControlState ?? smcClient.readBatteryControlState()
         let resolvedBatteryPowerW = Self.resolveBatteryPowerW(
             amperageMa: amperageMa,
             voltageMv: voltageMv,

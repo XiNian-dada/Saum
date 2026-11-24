@@ -16,23 +16,29 @@ struct SysPulseApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PopoverRootView(state: appState)
-                .frame(width: 480, height: 610)
-                .background(
-                    PopoverWindowVisibilityObserver { isVisible in
-                        if isVisible {
-                            NSApp.activate()
-                        }
-                        appState.setPopoverOpen(isVisible)
+            Group {
+                if appState.isPopoverOpen {
+                    PopoverRootView(state: appState)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: 480, height: 610)
+            .background(
+                PopoverWindowVisibilityObserver { isVisible in
+                    if isVisible {
+                        NSApp.activate()
                     }
-                )
-                .onAppear {
-                    NSApp.activate()
-                    appState.setPopoverOpen(true)
+                    appState.setPopoverOpen(isVisible)
                 }
-                .onDisappear {
-                    appState.setPopoverOpen(false)
-                }
+            )
+            .onAppear {
+                NSApp.activate()
+                appState.setPopoverOpen(true)
+            }
+            .onDisappear {
+                appState.setPopoverOpen(false)
+            }
         } label: {
             MenuBarLabel(state: appState)
         }
@@ -40,8 +46,8 @@ struct SysPulseApp: App {
     }
 }
 
-/// Bridges AppKit `NSWindow` occlusion/close events so `MenuBarExtra(.window)` immediately
-/// stops high-frequency polling and animations when the popover hides even if `.onDisappear` lags.
+/// Bridges AppKit `NSWindow.isVisible` KVO + window lifecycle notifications so `MenuBarExtra(.window)`
+/// reliably detects `orderOut` dismissal on macOS 26 even when SwiftUI keeps the hosting view cached.
 private struct PopoverWindowVisibilityObserver: NSViewRepresentable {
     let onVisibilityChange: @MainActor (Bool) -> Void
 
@@ -59,9 +65,11 @@ private struct PopoverWindowVisibilityObserver: NSViewRepresentable {
     final class ObserverNSView: NSView {
         var onVisibilityChange: (@MainActor (Bool) -> Void)?
         private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+        private nonisolated(unsafe) var visibilityObservation: NSKeyValueObservation?
         private var lastReportedVisible: Bool?
 
         deinit {
+            visibilityObservation?.invalidate()
             for token in observers {
                 NotificationCenter.default.removeObserver(token)
             }
@@ -69,17 +77,45 @@ private struct PopoverWindowVisibilityObserver: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            let nc = NotificationCenter.default
-            for token in observers {
-                nc.removeObserver(token)
-            }
-            observers.removeAll()
+            teardownObservers()
 
             guard let win = window else {
                 report(false)
                 return
             }
 
+            // KVO on NSWindow.isVisible fires immediately on AppKit orderFront / orderOut.
+            visibilityObservation = win.observe(\.isVisible, options: [.new]) { [weak self] window, _ in
+                Task { @MainActor [weak self] in
+                    self?.report(window.isVisible)
+                }
+            }
+
+            let nc = NotificationCenter.default
+            let becomeKeyToken = nc.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: win,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let w = self.window else { return }
+                    self.report(w.isVisible)
+                }
+            }
+            let resignKeyToken = nc.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: win,
+                queue: .main
+            ) { [weak self] _ in
+                // Defer 1 runloop tick so confirmation sheets keep `w.isVisible == true`,
+                // while clicking outside to dismiss the popover immediately reads `w.isVisible == false`.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.report(self.window?.isVisible ?? false)
+                    }
+                }
+            }
             let occlusionToken = nc.addObserver(
                 forName: NSWindow.didChangeOcclusionStateNotification,
                 object: win,
@@ -99,8 +135,21 @@ private struct PopoverWindowVisibilityObserver: NSViewRepresentable {
                     self?.report(false)
                 }
             }
-            observers = [occlusionToken, closeToken]
-            report(win.isVisible && win.occlusionState.contains(.visible))
+            observers = [becomeKeyToken, resignKeyToken, occlusionToken, closeToken]
+
+            if win.isVisible {
+                report(true)
+            }
+        }
+
+        private func teardownObservers() {
+            visibilityObservation?.invalidate()
+            visibilityObservation = nil
+            let nc = NotificationCenter.default
+            for token in observers {
+                nc.removeObserver(token)
+            }
+            observers.removeAll()
         }
 
         private func report(_ visible: Bool) {

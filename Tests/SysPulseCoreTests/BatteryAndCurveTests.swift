@@ -279,4 +279,139 @@ final class BatteryAndCurveTests: XCTestCase {
         )
         XCTAssertEqual(peripheralDrawW, 0.0, accuracy: 0.01)
     }
+
+    func testHighEnergyAppEvaluatorFiltersSystemServicesAndAppliesThreshold() {
+        let windowServer = ProcessNode(
+            entry: ProcessEntry(
+                pid: 415,
+                ppid: 1,
+                uid: 88,
+                cpuPercent: 55.0,
+                energyImpact: 55.0,
+                rssBytes: 300 * 1024 * 1024,
+                elapsedText: "10:00",
+                name: "WindowServer",
+                executablePath: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+                isOwnedByCurrentUser: false,
+                sustainedHighCPUSeconds: 0
+            ),
+            children: [],
+            totalCPUPercent: 55.0,
+            totalEnergyImpact: 55.0,
+            totalRSSBytes: 300 * 1024 * 1024,
+            totalProcessCount: 1,
+            ancestorNames: []
+        )
+
+        let edge = ProcessNode(
+            entry: ProcessEntry(
+                pid: 2675,
+                ppid: 1,
+                uid: 501,
+                cpuPercent: 12.0,
+                energyImpact: 12.0,
+                rssBytes: 280 * 1024 * 1024,
+                elapsedText: "05:00",
+                name: "Microsoft Edge",
+                executablePath: "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                appGroupName: "Microsoft Edge",
+                isOwnedByCurrentUser: true,
+                sustainedHighCPUSeconds: 0
+            ),
+            children: [],
+            totalCPUPercent: 47.0,
+            totalEnergyImpact: 48.5,
+            totalRSSBytes: 900 * 1024 * 1024,
+            totalProcessCount: 6,
+            ancestorNames: []
+        )
+
+        let antigravity = ProcessNode(
+            entry: ProcessEntry(
+                pid: 1781,
+                ppid: 1,
+                uid: 501,
+                cpuPercent: 26.0,
+                energyImpact: 27.4,
+                rssBytes: 500 * 1024 * 1024,
+                elapsedText: "05:00",
+                name: "Antigravity",
+                executablePath: "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
+                appGroupName: "Antigravity",
+                isOwnedByCurrentUser: true,
+                sustainedHighCPUSeconds: 0
+            ),
+            children: [],
+            totalCPUPercent: 26.0,
+            totalEnergyImpact: 27.4,
+            totalRSSBytes: 500 * 1024 * 1024,
+            totalProcessCount: 4,
+            ancestorNames: []
+        )
+
+        let idleMusic = ProcessNode(
+            entry: ProcessEntry(
+                pid: 14106,
+                ppid: 1,
+                uid: 501,
+                cpuPercent: 2.7,
+                energyImpact: 3.1,
+                rssBytes: 350 * 1024 * 1024,
+                elapsedText: "05:00",
+                name: "QQMusic",
+                executablePath: "/Applications/QQMusic.app/Contents/MacOS/QQMusic",
+                appGroupName: "QQMusic",
+                isOwnedByCurrentUser: true,
+                sustainedHighCPUSeconds: 0
+            ),
+            children: [],
+            totalCPUPercent: 2.7,
+            totalEnergyImpact: 3.1,
+            totalRSSBytes: 350 * 1024 * 1024,
+            totalProcessCount: 2,
+            ancestorNames: []
+        )
+
+        let roots = [windowServer, edge, antigravity, idleMusic]
+        let regularPIDs: Set<Int32> = [2675, 1781, 14106]
+
+        // Default: excludes WindowServer, excludes idleMusic (< 20), returns BOTH Edge and Antigravity sorted descending.
+        let defaultList = HighEnergyAppEvaluator.evaluate(
+            roots: roots,
+            regularAppPIDs: regularPIDs,
+            threshold: HighEnergyThreshold.medium.impactThreshold,
+            includeSystemServices: false
+        )
+        XCTAssertEqual(defaultList.map(\.pid), [2675, 1781])
+        XCTAssertTrue(defaultList.allSatisfy { !$0.isSystemService })
+
+        // Including system services surfaces WindowServer first with isSystemService == true.
+        let withSystem = HighEnergyAppEvaluator.evaluate(
+            roots: roots,
+            regularAppPIDs: regularPIDs,
+            threshold: HighEnergyThreshold.medium.impactThreshold,
+            includeSystemServices: true
+        )
+        XCTAssertEqual(withSystem.map(\.pid), [415, 2675, 1781])
+        XCTAssertTrue(withSystem[0].isSystemService)
+        XCTAssertFalse(withSystem[1].isSystemService)
+
+        // When no app exceeds threshold, returns empty instead of falsely labeling #1.
+        let noneAbove = HighEnergyAppEvaluator.evaluate(
+            roots: roots,
+            regularAppPIDs: regularPIDs,
+            threshold: 60.0,
+            includeSystemServices: true
+        )
+        XCTAssertTrue(noneAbove.isEmpty)
+    }
+
+    func testUserPreferencesDecodesLegacyJSONWithoutNewKeys() throws {
+        let legacyJSON = #"{"showMenuBarBattery":true,"chargeLimitPercent":85}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(UserPreferences.self, from: legacyJSON)
+        XCTAssertTrue(decoded.showMenuBarBattery)
+        XCTAssertEqual(decoded.chargeLimitPercent, 85)
+        XCTAssertEqual(decoded.highEnergyThreshold, .medium)
+        XCTAssertFalse(decoded.includeSystemInHighEnergy)
+    }
 }
