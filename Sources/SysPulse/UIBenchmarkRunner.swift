@@ -262,7 +262,7 @@ final class UIBenchmarkRunner {
             }
         }
 
-        // 6. Rapid Popover Open/Close Cycle (10 cycles with 0.22s entrance animation)
+        // 6. Rapid Popover Open/Close Cycle (10 cycles with 0.20s entrance animation)
         if shouldRun("popover_open_close") {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(250))
@@ -275,6 +275,56 @@ final class UIBenchmarkRunner {
                     try? await Task.sleep(for: .milliseconds(280))
                 }
                 return "cycles=\(cycles)"
+            }
+        }
+
+        // 7. Realistic warm menu-bar user check: sit closed-idle 4s -> Open -> switch to Processes -> let natural sample complete
+        if shouldRun("self_tree_check") {
+            closeAction()
+            try? await Task.sleep(for: .seconds(4))
+            await appState.refreshAllNowForBench()
+            try? await Task.sleep(for: .seconds(2))
+
+            let ru0 = currentRUsage()
+            let t0 = CFAbsoluteTimeGetCurrent()
+            openAction()
+            try? await Task.sleep(for: .milliseconds(300))
+            let ruOpen = currentRUsage()
+
+            appState.selectedTab = .processes
+            try? await Task.sleep(for: .milliseconds(500))
+            let ruSwitch = currentRUsage()
+
+            await appState.refreshAllNowForBench()
+            let ruRefresh = currentRUsage()
+            let totalWall = max(0.001, CFAbsoluteTimeGetCurrent() - t0)
+
+            let openMs = ((ruOpen.user - ru0.user) + (ruOpen.sys - ru0.sys)) * 1000.0
+            let switchMs = ((ruSwitch.user - ruOpen.user) + (ruSwitch.sys - ruOpen.sys)) * 1000.0
+            let refreshMs = ((ruRefresh.user - ruSwitch.user) + (ruRefresh.sys - ruSwitch.sys)) * 1000.0
+            log(String(format: "SELF_BREAKDOWN open=%.1fms switchToProcs=%.1fms refreshProcs=%.1fms", openMs, switchMs, refreshMs))
+            let openSwitchCPU = (openMs + switchMs + refreshMs) / (totalWall * 1000.0) * 100.0
+
+            let ownPID = getpid()
+            func findSelf(_ nodes: [ProcessNode]) -> ProcessNode? {
+                for n in nodes {
+                    if n.entry.pid == ownPID { return n }
+                    if let hit = findSelf(n.children) { return hit }
+                }
+                return nil
+            }
+            if let selfNode = findSelf(appState.processTreeRoots) {
+                log(String(
+                    format: "SELF_TREE_CHECK pid=%d totalCount=%d children=%d reportedCPU=%.1f%% measuredWindowCPU=%.2f%% totalRSS=%@",
+                    selfNode.entry.pid,
+                    selfNode.totalProcessCount,
+                    selfNode.children.count,
+                    selfNode.totalCPUPercent,
+                    openSwitchCPU,
+                    SysPulseFormat.bytes(selfNode.totalRSSBytes)
+                ))
+            } else {
+                log("SELF_TREE_CHECK not_found")
             }
         }
 
@@ -321,6 +371,7 @@ final class UIBenchmarkRunner {
     }
 
     private func collectHoverViews(in view: NSView) -> [HoverBackdropNSView] {
+        guard !view.isHidden else { return [] }
         var found: [HoverBackdropNSView] = []
         if let hover = view as? HoverBackdropNSView {
             found.append(hover)

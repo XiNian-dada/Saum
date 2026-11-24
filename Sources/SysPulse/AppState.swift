@@ -75,10 +75,24 @@ public final class AppState {
     public var selectedTab: Tab = .overview {
         didSet {
             guard isPopoverOpen, selectedTab != oldValue else { return }
-            if selectedTab == .processes || selectedTab == .battery || selectedTab == .overview {
-                let stale = lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 4.0 } ?? true
+            let target = selectedTab
+            if target == .processes || target == .battery || target == .overview {
+                let stale = lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 6.0 } ?? true
                 if stale {
-                    Task { await refreshProcessesOnce(forceFull: true) }
+                    Task { [weak self] in
+                        // Let the 0.14s tab transition complete before spawning /bin/ps.
+                        try? await Task.sleep(for: .milliseconds(260))
+                        guard let self, self.isPopoverOpen else { return }
+                        let stillStale = self.lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 5.5 } ?? true
+                        if stillStale {
+                            await self.refreshProcessesOnce(forceFull: true)
+                        }
+                    }
+                }
+            } else if (target == .startup || target == .ports) && lastAuditAt == nil {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(220))
+                    await self?.refreshAuditsOnce()
                 }
             }
         }
@@ -252,20 +266,14 @@ public final class AppState {
                 refreshHelperStatusAsync()
             }
 
-            let vitalsStale = (lastVitalsSampleAt.map { now.timeIntervalSince($0) > 1.5 } ?? true)
-                || (lastHardwareSMCSampleAt.map { now.timeIntervalSince($0) > 2.5 } ?? true)
-            let auditStale = lastAuditAt.map { now.timeIntervalSince($0) > 45 } ?? true
-            if vitalsStale || auditStale {
-                Task {
-                    if vitalsStale && auditStale {
-                        async let v: Void = refreshVitalsOnce()
-                        async let a: Void = refreshAuditsOnce()
-                        _ = await (v, a)
-                    } else if vitalsStale {
-                        await refreshVitalsOnce()
-                    } else {
-                        await refreshAuditsOnce()
-                    }
+            let vitalsStale = (lastVitalsSampleAt.map { now.timeIntervalSince($0) > 2.0 } ?? true)
+                || (lastHardwareSMCSampleAt.map { now.timeIntervalSince($0) > 3.0 } ?? true)
+            if vitalsStale {
+                Task { [weak self] in
+                    // Allow the 0.20s popover open animation to finish uncontended before sampling SMC/vitals.
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard let self, self.isPopoverOpen else { return }
+                    await self.refreshVitalsOnce()
                 }
             }
         } else {
@@ -283,6 +291,10 @@ public final class AppState {
             async let auditsWork: Void = refreshAuditsOnce()
             _ = await (vitalsWork, processesWork, auditsWork)
         }
+    }
+
+    func refreshAllNowForBench() async {
+        await refreshProcessesOnce(forceFull: true)
     }
 
     public func routeToAnomaly(_ anomaly: Anomaly) {
@@ -656,16 +668,14 @@ public final class AppState {
         processTask = Task { [weak self] in
             guard let self else { return }
             if self.isPopoverOpen {
-                // Respect freshness cooldown on rapid open/close so reopening within 3.5s never storms `/bin/ps`.
+                // Always let the 0.20s popover entrance animation settle, and respect a 5s freshness cooldown
+                // so opening/reopening the popover never triggers an immediate /bin/ps CPU burst.
                 if let last = self.lastFullProcessSampleAt {
                     let age = Date().timeIntervalSince(last)
-                    if age < 3.5 {
-                        let waitMs = max(250, Int((3.5 - age) * 1000))
-                        try? await Task.sleep(for: .milliseconds(waitMs))
-                    }
+                    let waitMs = age < 5.0 ? max(360, Int((5.0 - age) * 1000)) : 360
+                    try? await Task.sleep(for: .milliseconds(waitMs))
                 } else {
-                    // Slight stagger off vitalsTask so initial open doesn't stack SMC + /bin/ps in the same 50ms window.
-                    try? await Task.sleep(for: .milliseconds(120))
+                    try? await Task.sleep(for: .milliseconds(360))
                 }
                 while !Task.isCancelled && self.isPopoverOpen {
                     let tabNeedsProcesses = (self.selectedTab == .processes || self.selectedTab == .overview || self.selectedTab == .battery)
@@ -676,9 +686,10 @@ public final class AppState {
                     try? await Task.sleep(for: interval)
                 }
             } else {
-                // Background closed state: wait before zero-fork lightweight user-process check every 30s (no /bin/ps spawns).
+                // Background closed state: lightweight zero-fork `proc_pid_rusage` check (~0.5ms = 0.008% CPU)
+                // every 6s so runaway CPU tracking and Activity-Monitor-style rusage baselines stay fresh on open.
                 while !Task.isCancelled && !self.isPopoverOpen {
-                    try? await Task.sleep(for: .seconds(30))
+                    try? await Task.sleep(for: .seconds(6))
                     guard !Task.isCancelled && !self.isPopoverOpen else { break }
                     await self.refreshProcessesOnce(forceFull: false)
                 }

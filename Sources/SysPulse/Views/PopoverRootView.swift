@@ -32,15 +32,8 @@ struct PopoverRootView: View {
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 0.5)
 
-            ScrollView {
-                PopoverActiveTabContent(state: state)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-            }
-            .background(
-                GPUCrossfadeTrigger(token: state.selectedTab)
-                    .allowsHitTesting(false)
-            )
+            AppKitTabDeckView(state: state)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
@@ -196,32 +189,24 @@ private struct PopoverBannersView: View {
     }
 }
 
-/// Native macOS 26 Liquid Glass capsule tab bar with a silky spring-gliding selection pill
-/// and zero-ViewGraph CALayer hover highlights.
+/// Native macOS 26 Liquid Glass capsule tab bar with a pure CoreAnimation `CASpringAnimation`
+/// selection pill and zero-ViewGraph `CALayer` hover highlights (0 SwiftUI animation frames).
 private struct PopoverTabBar: View {
     let state: AppState
     @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var tabNamespace
-    @State private var visualSelectedTab: AppState.Tab
-
-    init(state: AppState) {
-        self.state = state
-        _visualSelectedTab = State(initialValue: state.selectedTab)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let tabs = state.visibleTabs
+        let selectedIndex = tabs.firstIndex(of: state.selectedTab) ?? 0
 
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
-                let isSelected = visualSelectedTab == tab
+                let isSelected = (state.selectedTab == tab)
                 let indicatorColor = tabIndicatorColor(for: tab)
 
                 Button {
                     guard state.selectedTab != tab else { return }
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        visualSelectedTab = tab
-                    }
                     state.selectedTab = tab
                 } label: {
                     HStack(spacing: 4) {
@@ -241,31 +226,27 @@ private struct PopoverTabBar: View {
                     .padding(.vertical, 7.5)
                     .padding(.horizontal, 4)
                     .contentShape(Capsule())
-                    .background {
-                        if isSelected {
-                            Capsule()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.17 : 0.11))
-                                .matchedGeometryEffect(id: "activeGlassTab", in: tabNamespace)
-                        } else {
-                            HoverHighlightBackdrop(
-                                isCapsule: true,
-                                hoverAlpha: colorScheme == .dark ? 0.075 : 0.055
-                            )
-                        }
-                    }
+                    .background(
+                        HoverHighlightBackdrop(
+                            isCapsule: true,
+                            hoverAlpha: colorScheme == .dark ? 0.065 : 0.050
+                        )
+                    )
                 }
                 .buttonStyle(.plain)
             }
         }
+        .background(
+            TabSlidingPillBackdrop(
+                tabCount: max(1, tabs.count),
+                selectedIndex: selectedIndex,
+                isDark: colorScheme == .dark,
+                reduceMotion: reduceMotion
+            )
+            .allowsHitTesting(false)
+        )
         .padding(4)
         .liquidGlassSurface(in: Capsule(), tint: nil, interactive: true)
-        .onChange(of: state.selectedTab) { _, newTab in
-            if visualSelectedTab != newTab {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    visualSelectedTab = newTab
-                }
-            }
-        }
     }
 
     private func tabTitle(for tab: AppState.Tab) -> String {
@@ -301,57 +282,281 @@ private struct PopoverTabBar: View {
     }
 }
 
-/// Mounts only the active tab (keeping memory footprint and FocusBridge minimal) while relying on
-/// `GPUCrossfadeTrigger` (`CATransition(.fade)`) for zero-CPU 120Hz WindowServer crossfade transitions.
-private struct PopoverActiveTabContent: View {
-    let state: AppState
+private struct TabSlidingPillBackdrop: NSViewRepresentable {
+    let tabCount: Int
+    let selectedIndex: Int
+    let isDark: Bool
+    let reduceMotion: Bool
 
-    var body: some View {
-        switch state.selectedTab {
-        case .overview:
-            OverviewTabView(state: state)
-        case .processes:
-            ProcessesTabView(state: state)
-        case .battery:
-            BatteryTabView(state: state)
-        case .fans:
-            FansTabView(state: state)
-        case .startup:
-            StartupTabView(state: state)
-        case .ports:
-            PortsLogsTabView(state: state)
+    func makeNSView(context: Context) -> TabSlidingPillNSView {
+        let view = TabSlidingPillNSView()
+        view.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, animated: false)
+        return view
+    }
+
+    func updateNSView(_ nsView: TabSlidingPillNSView, context: Context) {
+        nsView.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, animated: !reduceMotion)
+    }
+}
+
+@MainActor
+private final class TabSlidingPillNSView: NSView {
+    private let pillLayer = CALayer()
+    private var tabCount: Int = 1
+    private var selectedIndex: Int = 0
+    private var isDark: Bool = true
+    private var hasLaidOutOnce = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        pillLayer.cornerCurve = .continuous
+        layer?.addSublayer(pillLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(tabCount: Int, selectedIndex: Int, isDark: Bool, animated: Bool) {
+        let indexChanged = (self.selectedIndex != selectedIndex) || (self.tabCount != tabCount)
+        let darkChanged = (self.isDark != isDark)
+        self.tabCount = max(1, tabCount)
+        self.selectedIndex = min(max(0, selectedIndex), self.tabCount - 1)
+        self.isDark = isDark
+
+        if darkChanged || !hasLaidOutOnce {
+            var resolved = NSColor.clear.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                resolved = NSColor.labelColor.withAlphaComponent(isDark ? 0.17 : 0.11).cgColor
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pillLayer.backgroundColor = resolved
+            CATransaction.commit()
+        }
+
+        if bounds.width > 1 && bounds.height > 1 {
+            applyGeometry(animated: animated && indexChanged && hasLaidOutOnce)
+            hasLaidOutOnce = true
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 1 && bounds.height > 1 else { return }
+        applyGeometry(animated: false)
+        hasLaidOutOnce = true
+    }
+
+    private func applyGeometry(animated: Bool) {
+        let spacing: CGFloat = 2.0
+        let totalSpacing = spacing * CGFloat(max(0, tabCount - 1))
+        let itemWidth = max(10.0, (bounds.width - totalSpacing) / CGFloat(tabCount))
+        let targetX = CGFloat(selectedIndex) * (itemWidth + spacing) + itemWidth * 0.5
+        let targetY = bounds.height * 0.5
+        let radius = bounds.height * 0.5
+
+        if animated {
+            let fromPos = pillLayer.presentation()?.position ?? pillLayer.position
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pillLayer.bounds = CGRect(x: 0, y: 0, width: itemWidth, height: bounds.height)
+            pillLayer.cornerRadius = radius
+            pillLayer.position = CGPoint(x: targetX, y: targetY)
+            CATransaction.commit()
+
+            let spring = CASpringAnimation(keyPath: "position.x")
+            spring.fromValue = fromPos.x
+            spring.toValue = targetX
+            spring.mass = 1.0
+            spring.stiffness = 420.0
+            spring.damping = 34.0
+            spring.initialVelocity = 0.0
+            spring.duration = spring.settlingDuration
+            pillLayer.add(spring, forKey: "slidePill")
+        } else {
+            pillLayer.removeAnimation(forKey: "slidePill")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pillLayer.bounds = CGRect(x: 0, y: 0, width: itemWidth, height: bounds.height)
+            pillLayer.cornerRadius = radius
+            pillLayer.position = CGPoint(x: targetX, y: targetY)
+            CATransaction.commit()
         }
     }
 }
 
-/// Triggers a pure CoreAnimation GPU `.fade` `CATransition` on the hosting layer whenever `token` changes —
-/// smooth 120Hz crossfade with ZERO SwiftUI `InterpolatedDisplayList` CPU frames.
-private struct GPUCrossfadeTrigger<Token: Equatable>: NSViewRepresentable {
-    let token: Token
+extension Notification.Name {
+    static let sysPulseEvictSecondaryTabs = Notification.Name("SysPulseEvictSecondaryTabs")
+    static let sysPulsePrewarmOverview = Notification.Name("SysPulsePrewarmOverview")
+}
+
+/// AppKit-level tab deck caching an independent `NSHostingView` per visited tab, attaching ONLY the active
+/// tab's `NSHostingView` to the window (`window == nil` for inactive/closed tabs -> 0 background SwiftUI ticks,
+/// 0 `FocusBridge` bloat, <2ms warm tab switches, and GPU `CATransition(.fade)` crossfading).
+private struct AppKitTabDeckView: NSViewRepresentable {
+    let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    final class Coordinator {
-        var lastToken: Token?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        context.coordinator.lastToken = token
+    func makeNSView(context: Context) -> AppKitTabDeckNSView {
+        let view = AppKitTabDeckNSView(state: state)
+        view.sync(selectedTab: state.selectedTab, isPopoverOpen: state.isPopoverOpen, reduceMotion: reduceMotion)
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard context.coordinator.lastToken != token else { return }
-        context.coordinator.lastToken = token
-        guard !reduceMotion, let targetLayer = nsView.superview?.layer ?? nsView.layer else { return }
+    func updateNSView(_ nsView: AppKitTabDeckNSView, context: Context) {
+        nsView.sync(selectedTab: state.selectedTab, isPopoverOpen: state.isPopoverOpen, reduceMotion: reduceMotion)
+    }
+}
 
-        let transition = CATransition()
-        transition.type = .fade
-        transition.duration = 0.14
-        transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        targetLayer.add(transition, forKey: "sysPulseTabFade")
+@MainActor
+final class AppKitTabDeckNSView: NSView {
+    private let state: AppState
+    private var hosts: [AppState.Tab: NSHostingView<AnyView>] = [:]
+    private var mountedTab: AppState.Tab?
+
+    init(state: AppState) {
+        self.state = state
+        super.init(frame: .zero)
+        wantsLayer = true
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleEvictNotification),
+            name: .sysPulseEvictSecondaryTabs,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePrewarmNotification),
+            name: .sysPulsePrewarmOverview,
+            object: nil
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func handleEvictNotification() {
+        evictSecondaryTabs()
+    }
+
+    @objc private func handlePrewarmNotification() {
+        prewarmOverviewIfNeeded()
+    }
+
+    override func layout() {
+        super.layout()
+        for host in hosts.values where host.frame != bounds {
+            host.frame = bounds
+        }
+    }
+
+    func prewarmOverviewIfNeeded() {
+        let targetBounds = bounds.width > 1 ? bounds : NSRect(x: 0, y: 0, width: 480, height: 470)
+        for tab in [AppState.Tab.overview, AppState.Tab.processes] where hosts[tab] == nil {
+            let host = buildHost(for: tab)
+            host.frame = targetBounds
+            host.autoresizingMask = [.width, .height]
+            host.isHidden = (tab != state.selectedTab)
+            addSubview(host)
+            host.layoutSubtreeIfNeeded()
+            hosts[tab] = host
+        }
+        mountedTab = state.selectedTab
+    }
+
+    func evictSecondaryTabs() {
+        guard !state.isPopoverOpen else { return }
+        for (tab, host) in hosts where tab != .overview && tab != .processes {
+            host.removeFromSuperview()
+            hosts.removeValue(forKey: tab)
+        }
+        if let active = mountedTab, hosts[active] == nil {
+            mountedTab = .overview
+            hosts[.overview]?.isHidden = false
+        }
+    }
+
+    func sync(selectedTab: AppState.Tab, isPopoverOpen: Bool, reduceMotion: Bool) {
+        guard mountedTab != selectedTab || hosts[selectedTab] == nil else {
+            if let host = hosts[selectedTab], host.isHidden {
+                host.isHidden = false
+            }
+            return
+        }
+
+        let hadPreviousMounted = (mountedTab != nil) && isPopoverOpen
+
+        if let prev = mountedTab, prev != selectedTab, let prevHost = hosts[prev] {
+            prevHost.isHidden = true
+        }
+
+        let nextHost: NSHostingView<AnyView>
+        if let cached = hosts[selectedTab] {
+            if cached.superview !== self {
+                cached.frame = bounds
+                cached.autoresizingMask = [.width, .height]
+                addSubview(cached)
+            } else if cached.frame != bounds && bounds.width > 1 {
+                cached.frame = bounds
+            }
+            cached.isHidden = false
+            nextHost = cached
+        } else {
+            let created = buildHost(for: selectedTab)
+            created.frame = bounds
+            created.autoresizingMask = [.width, .height]
+            created.isHidden = false
+            addSubview(created)
+            hosts[selectedTab] = created
+            nextHost = created
+        }
+        _ = nextHost
+        mountedTab = selectedTab
+
+        if hadPreviousMounted && !reduceMotion, let targetLayer = self.layer {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = 0.13
+            transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            targetLayer.add(transition, forKey: "sysPulseTabFade")
+        }
+    }
+
+    private func buildHost(for tab: AppState.Tab) -> NSHostingView<AnyView> {
+        let state = self.state
+        let content: AnyView = switch tab {
+        case .overview:
+            AnyView(OverviewTabView(state: state))
+        case .processes:
+            AnyView(ProcessesTabView(state: state))
+        case .battery:
+            AnyView(BatteryTabView(state: state))
+        case .fans:
+            AnyView(FansTabView(state: state))
+        case .startup:
+            AnyView(StartupTabView(state: state))
+        case .ports:
+            AnyView(PortsLogsTabView(state: state))
+        }
+
+        let wrapped = AnyView(
+            ScrollView {
+                content
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            }
+        )
+        let host = NSHostingView(rootView: wrapped)
+        host.sizingOptions = []
+        return host
     }
 }
 

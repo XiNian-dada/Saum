@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 : nil
             Task { @MainActor [weak self] in
                 guard let self, let state = self.appState, let item = self.statusItem, let pop = self.popover else { return }
+                self.prewarmPopoverIfNeeded(pop: pop, state: state)
                 let runner = UIBenchmarkRunner(
                     appState: state,
                     statusItem: item,
@@ -68,6 +69,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     closeAction: { [weak self] in self?.popover?.performClose(nil) }
                 )
                 await runner.run(filter: filter)
+            }
+        } else {
+            // Gently pre-warm the popover shell + Overview + Processes inside an offscreen window
+            // 0.8s after launch while idle so the first click and tab switch are already realized.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(800))
+                guard let self, let pop = self.popover, let state = self.appState, !pop.isShown else { return }
+                self.prewarmPopoverIfNeeded(pop: pop, state: state)
             }
         }
     }
@@ -82,6 +91,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func makePopoverContentController(state: AppState) -> PopoverContentViewController {
         PopoverContentViewController(state: state)
+    }
+
+    private func prewarmPopoverIfNeeded(pop: NSPopover, state: AppState) {
+        guard pop.contentViewController == nil else { return }
+        let vc = makePopoverContentController(state: state)
+        let warmWin = NSWindow(
+            contentRect: NSRect(x: -10000, y: -10000, width: 480, height: 610),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        warmWin.isReleasedWhenClosed = false
+        warmWin.contentView = vc.view
+        vc.view.layoutSubtreeIfNeeded()
+        NotificationCenter.default.post(name: .sysPulsePrewarmOverview, object: nil)
+        vc.view.layoutSubtreeIfNeeded()
+        warmWin.contentView = nil
+        warmWin.close()
+        pop.contentViewController = vc
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
@@ -157,13 +185,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         appState?.setPopoverOpen(false)
 
-        // Keep hosting controller warm for 20s for instant re-open, then detach to reclaim
-        // CoreAnimation/Metal/Liquid Glass memory and stop background SwiftUI observations.
+        // Keep shell + Overview + Processes warm for instant re-open, and evict secondary tabs after 30s.
         unmountPopoverTask?.cancel()
         unmountPopoverTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(20))
+            try? await Task.sleep(for: .seconds(30))
             guard !Task.isCancelled, let self, let pop = self.popover, !pop.isShown else { return }
-            pop.contentViewController = nil
+            NotificationCenter.default.post(name: .sysPulseEvictSecondaryTabs, object: nil)
         }
     }
 

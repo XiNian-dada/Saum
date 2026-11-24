@@ -476,6 +476,7 @@ public actor ProcessMonitor {
         var nextPaths: [Int32: String] = [:]
         nextPaths.reserveCapacity(livePIDs.count)
         var nextRusage: [Int32: RusageSample] = [:]
+        var rusageCPUByPID: [Int32: Double] = [:]
         var rusageEnergyByPID: [Int32: Double] = [:]
 
         for pid in livePIDs where pid > 0 {
@@ -499,10 +500,19 @@ public actor ProcessMonitor {
             if ok == 0 {
                 let totalTicks = ri.ri_user_time &+ ri.ri_system_time
                 let idleWkups = ri.ri_pkg_idle_wkups
-                nextRusage[pid] = RusageSample(cpuTicks: totalTicks, idleWakeups: idleWkups, timestamp: now)
-                if let impact = computeRusageEnergyImpact(pid: pid, totalTicks: totalTicks, idleWakeups: idleWkups, now: now) {
-                    rusageEnergyByPID[pid] = impact
+                if let prev = previousRusage[pid] {
+                    let dt = now.timeIntervalSince(prev.timestamp)
+                    if dt > 0.05 {
+                        let metrics = computeDeltaMetrics(pid: pid, totalTicks: totalTicks, idleWakeups: idleWkups, now: now)
+                        rusageEnergyByPID[pid] = metrics.energyImpact
+                        // Use exact Mach-timebase CPU % (same counter as Activity Monitor) over 1.2s..12s windows;
+                        // avoid tiny sub-second windows and >12s stale gaps.
+                        if dt >= 1.2 && dt <= 12.0 {
+                            rusageCPUByPID[pid] = metrics.cpuPercent
+                        }
+                    }
                 }
+                nextRusage[pid] = RusageSample(cpuTicks: totalTicks, idleWakeups: idleWkups, timestamp: now)
             }
         }
         cachedPathsByPID = nextPaths
@@ -512,6 +522,7 @@ public actor ProcessMonitor {
         nextIdentityCache.reserveCapacity(livePIDs.count)
 
         let ownPID = getpid()
+        let transientProbes: Set<String> = ["ps", "lsof", "launchctl", "syspulse-smc"]
         let prelim = Self.parsePSOutput(
             result.stdout,
             currentUID: currentUID,
@@ -519,18 +530,19 @@ public actor ProcessMonitor {
             knownPathsByPID: nextPaths,
             cachedIdentityByPID: cachedIdentityByPID,
             updatedIdentityCache: &nextIdentityCache
-        ).filter { !($0.ppid == ownPID && $0.name == "ps") }
+        ).filter { !($0.ppid == ownPID && transientProbes.contains($0.name)) }
         cachedIdentityByPID = nextIdentityCache
         let inputs = prelim.map { RunawayCPUTracker.SampleInput(pid: $0.pid, name: $0.name, cpuPercent: $0.cpuPercent) }
         let sustainedMap = tracker.update(samples: inputs, at: now)
 
         return prelim.map { entry in
-            let impact = rusageEnergyByPID[entry.pid] ?? entry.cpuPercent
+            let cpu = rusageCPUByPID[entry.pid] ?? entry.cpuPercent
+            let impact = rusageEnergyByPID[entry.pid] ?? cpu
             return ProcessEntry(
                 pid: entry.pid,
                 ppid: entry.ppid,
                 uid: entry.uid,
-                cpuPercent: entry.cpuPercent,
+                cpuPercent: cpu,
                 energyImpact: impact,
                 rssBytes: entry.rssBytes,
                 elapsedText: entry.elapsedText,

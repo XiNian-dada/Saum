@@ -172,7 +172,8 @@ public enum LaunchdAuditor {
         // Fetch `launchctl print` only for loaded, non-running user/global agents showing failures or unexpected KeepAlive gaps.
         var printSummaries: [String: LaunchctlPrintSummary] = [:]
         for item in prelims {
-            let shouldInspect = item.isLoaded
+            let shouldInspect = !item.label.hasPrefix("com.apple.")
+                && item.isLoaded
                 && !item.isRunning
                 && (item.scope == .userAgent || item.scope == .globalAgent)
                 && (((item.lastExitCode ?? 0) != 0) || (item.keepAlive && !item.isDisabled))
