@@ -5,8 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "Building SysPulse and syspulse-smc in release mode..."
-swift build -c release --product SysPulse
-swift build -c release --product syspulse-smc
+swift build -c release
 
 BIN_DIR="$(swift build -c release --show-bin-path)"
 APP_DIR="$ROOT_DIR/dist/SysPulse.app"
@@ -19,6 +18,7 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$BIN_DIR/SysPulse" "$MACOS_DIR/SysPulse"
 cp "$BIN_DIR/syspulse-smc" "$MACOS_DIR/syspulse-smc"
+xcrun strip -rSTx "$MACOS_DIR/SysPulse" "$MACOS_DIR/syspulse-smc"
 chmod +x "$MACOS_DIR/SysPulse" "$MACOS_DIR/syspulse-smc"
 
 # Embed SwiftPM resource bundle for Bundle.module and standard .lproj folders for macOS.

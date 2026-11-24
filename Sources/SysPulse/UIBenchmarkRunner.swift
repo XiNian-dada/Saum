@@ -6,14 +6,38 @@ import SwiftUI
 import SysPulseCore
 
 /// Automated in-process UI stress & CPU/memory profiler invoked ONLY when launched with `--ui-bench`
-/// (or `--ui-bench=<scenario>`). Zero runtime overhead during normal menu-bar execution.
+/// (or `--ui-bench=<scenario>`). Separates monotonic wall time, `RUSAGE_SELF` CPU, `RUSAGE_CHILDREN` CPU,
+/// peak physical footprint, delivered event rate, and natural vs forced idle memory reclaim.
 @MainActor
 final class UIBenchmarkRunner {
+    private struct PhaseMetric: Encodable {
+        let name: String
+        let wallSeconds: Double
+        let selfUserMs: Double
+        let selfSysMs: Double
+        let selfCPUPercent: Double
+        let childUserMs: Double
+        let childSysMs: Double
+        let childCPUPercent: Double
+        let fpBeforeMB: Double
+        let fpAfterMB: Double
+        let fpPeakMB: Double
+        let note: String
+    }
+
+    private struct RUsageSnapshot {
+        let selfUser: Double
+        let selfSys: Double
+        let childUser: Double
+        let childSys: Double
+    }
+
     private let appState: AppState
     private let popoverProvider: () -> NSPopover?
     private let openAction: () -> Void
     private let closeAction: () -> Void
     private let reclaimAction: () async -> Void
+    private var recordedMetrics: [PhaseMetric] = []
 
     init(
         appState: AppState,
@@ -50,7 +74,7 @@ final class UIBenchmarkRunner {
             return filter == name
         }
 
-        // 1. Open Popover Idle (Overview tab open, live 2s vitals + 3s process sampling running, no mouse)
+        // 1. Open Popover Idle (Overview tab open, live 2.5s vitals + 6s process sampling running, no input)
         if shouldRun("open_idle") {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(400))
@@ -60,11 +84,11 @@ final class UIBenchmarkRunner {
             }
         }
 
-        // 2a. Realistic 120Hz cursor sweep over Overview (mouseMoved + real hit-tested HoverBackdropNSView enter/exit)
+        // 2a. Realistic cursor sweep over Overview (mouseMoved + real hit-tested HoverBackdropNSView enter/exit)
         if shouldRun("hover_overview") {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(300))
-            await measure("2a_overview_cursor_sweep_120hz") {
+            await measure("2a_overview_cursor_sweep") {
                 guard let pop = popoverProvider(),
                       let popWin = pop.contentViewController?.view.window,
                       let contentView = pop.contentViewController?.view else { return "no_window" }
@@ -72,7 +96,8 @@ final class UIBenchmarkRunner {
                 let bounds = contentView.bounds
                 var currentHover: HoverBackdropNSView?
                 var hoverTransitions = 0
-                let ticks = 360 // ~3s at 120Hz
+                let ticks = 360
+                let sweepStart = monotonicSeconds()
                 for i in 0..<ticks {
                     let t = Double(i) / Double(ticks)
                     let x = 24.0 + (bounds.width - 48.0) * (0.5 + 0.48 * sin(t * 24.0))
@@ -90,23 +115,25 @@ final class UIBenchmarkRunner {
                     }
                     try? await Task.sleep(for: .milliseconds(8))
                 }
+                let actualHz = Double(ticks) / max(0.001, monotonicSeconds() - sweepStart)
                 if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
                     currentHover?.mouseExited(with: ev)
                 }
-                return "hoverViews=\(hoverViews.count) transitions=\(hoverTransitions) ticks=\(ticks)"
+                return String(format: "hoverViews=%d transitions=%d ticks=%d actualHz=%.1f", hoverViews.count, hoverTransitions, ticks, actualHz)
             }
         }
 
-        // 2b. Stress ALL HoverBackdropNSView enter/exit directly at 120Hz (worst-case rapid zig-zag over rows)
+        // 2b. Stress ALL HoverBackdropNSView enter/exit directly (worst-case rapid zig-zag over rows)
         if shouldRun("hover_calayer") {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(300))
-            await measure("2b_hover_calayer_zigzag_120hz") {
+            await measure("2b_hover_calayer_zigzag") {
                 guard let contentView = popoverProvider()?.contentViewController?.view else { return "no_content_view" }
                 let hoverViews = collectHoverViews(in: contentView)
                 guard !hoverViews.isEmpty else { return "hoverViews=0" }
                 let dummyEvent = makeMouseEvent(window: contentView.window, type: .mouseMoved, point: .zero)
                 let ticks = 360
+                let sweepStart = monotonicSeconds()
                 for i in 0..<ticks {
                     let prev = hoverViews[(i + hoverViews.count - 1) % hoverViews.count]
                     let curr = hoverViews[i % hoverViews.count]
@@ -116,21 +143,23 @@ final class UIBenchmarkRunner {
                     }
                     try? await Task.sleep(for: .milliseconds(8))
                 }
+                let actualHz = Double(ticks) / max(0.001, monotonicSeconds() - sweepStart)
                 if let ev = dummyEvent {
                     hoverViews.forEach { $0.mouseExited(with: ev) }
                 }
-                return "hoverViews=\(hoverViews.count) ticks=\(ticks)"
+                return String(format: "hoverViews=%d ticks=%d actualHz=%.1f", hoverViews.count, ticks, actualHz)
             }
         }
 
-        // 2c. 120Hz mouseMoved sweep ONLY over top Liquid Glass chrome (header glass buttons + interactive glass TabBar)
+        // 2c. mouseMoved sweep ONLY over top Liquid Glass chrome (header glass buttons + interactive glass TabBar)
         if shouldRun("hover_glass_chrome") {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(300))
-            await measure("2c_mouseMoved_top_glass_120hz") {
+            await measure("2c_mouseMoved_top_glass") {
                 guard let popWin = popoverProvider()?.contentViewController?.view.window else { return "no_window" }
                 let bounds = popWin.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 480, height: 610)
                 let ticks = 360
+                let sweepStart = monotonicSeconds()
                 for i in 0..<ticks {
                     let t = Double(i) / Double(ticks)
                     let x = 20.0 + (bounds.width - 40.0) * (0.5 + 0.48 * sin(t * 30.0))
@@ -140,7 +169,8 @@ final class UIBenchmarkRunner {
                     }
                     try? await Task.sleep(for: .milliseconds(8))
                 }
-                return "ticks=\(ticks)"
+                let actualHz = Double(ticks) / max(0.001, monotonicSeconds() - sweepStart)
+                return String(format: "ticks=%d actualHz=%.1f", ticks, actualHz)
             }
         }
 
@@ -170,7 +200,7 @@ final class UIBenchmarkRunner {
             }
         }
 
-        // 4. Battery Tab Open with live GPU PowerFlowView + real battery telemetry + 120Hz cursor sweep
+        // 4. Battery Tab Open with live GPU PowerFlowView + real battery telemetry + cursor sweep
         if shouldRun("battery_flow") {
             appState.selectedTab = .battery
             try? await Task.sleep(for: .milliseconds(400))
@@ -182,6 +212,7 @@ final class UIBenchmarkRunner {
                 let bounds = contentView.bounds
                 var currentHover: HoverBackdropNSView?
                 let ticks = 360
+                let sweepStart = monotonicSeconds()
                 for i in 0..<ticks {
                     let t = Double(i) / Double(ticks)
                     let x = 30.0 + (bounds.width - 60.0) * (0.5 + 0.45 * sin(t * 16.0))
@@ -198,47 +229,46 @@ final class UIBenchmarkRunner {
                     }
                     try? await Task.sleep(for: .milliseconds(8))
                 }
+                let actualHz = Double(ticks) / max(0.001, monotonicSeconds() - sweepStart)
                 if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
                     currentHover?.mouseExited(with: ev)
                 }
-                return "hoverViews=\(hoverViews.count) battery=\(appState.battery?.chargePercent ?? -1)% ticks=\(ticks)"
+                return String(format: "hoverViews=%d battery=%d%% ticks=%d actualHz=%.1f", hoverViews.count, appState.battery?.chargePercent ?? -1, ticks, actualHz)
             }
         }
 
-        // 5. Processes Tab: REAL 950+ processes, rapid chevron expand/collapse + 120Hz hover sweep
+        // 5a. Processes Tab: REAL 950+ processes, verified expand/collapse state flips + hover sweep
         if shouldRun("processes_stress") {
             appState.selectedTab = .processes
             appState.processViewMode = .tree
             try? await Task.sleep(for: .milliseconds(500))
-            await measure("5_processes_expand_collapse_and_hover") {
+            await measure("5a_processes_expand_collapse_hover") {
                 guard let pop = popoverProvider(),
                       let popWin = pop.contentViewController?.view.window,
                       let contentView = pop.contentViewController?.view else { return "no_window" }
-                let bounds = contentView.bounds
-                // Find the row index of the first multi-child root in filteredProcessTreeRoots (usually index 0..3)
-                let filtered = appState.filteredProcessTreeRoots
-                let multiIdx = filtered.prefix(6).firstIndex(where: { !$0.children.isEmpty }) ?? 0
-                let multiName = filtered.indices.contains(multiIdx) ? filtered[multiIdx].entry.name : "none"
-                let multiChildren = filtered.indices.contains(multiIdx) ? filtered[multiIdx].children.count : 0
+                let roots = appState.processTreeRoots
+                let multiRoot = roots.prefix(8).first(where: { !$0.children.isEmpty })
+                let targetPID = multiRoot?.entry.pid ?? 0
+                let multiName = multiRoot?.entry.name ?? "none"
+                let multiChildren = multiRoot?.children.count ?? 0
 
-                // Approximate chevron Y for top rows inside ScrollView (header+tab ~108pt, controlsCard ~98pt, each row ~48pt)
-                let chevronX: CGFloat = 38.0
-                let targetY = bounds.height - 235.0 - CGFloat(multiIdx) * 48.0
-                var clicks = 0
-                var minHovers = Int.max
-                var maxHovers = 0
+                var flips = 0
+                var minRows = Int.max
+                var maxRows = 0
                 for _ in 0..<20 {
-                    let pt = NSPoint(x: chevronX, y: max(80, targetY))
-                    if let down = makeMouseEvent(window: popWin, type: .leftMouseDown, point: pt),
-                       let up = makeMouseEvent(window: popWin, type: .leftMouseUp, point: pt) {
-                        popWin.sendEvent(down)
-                        popWin.sendEvent(up)
-                        clicks += 1
+                    if targetPID > 0 {
+                        let beforeExpanded = appState.expandedProcessPIDs.contains(targetPID)
+                        appState.toggleProcessExpanded(pid: targetPID)
+                        let afterExpanded = appState.expandedProcessPIDs.contains(targetPID)
+                        if beforeExpanded != afterExpanded {
+                            flips += 1
+                        }
                     }
-                    // Sweep mouse across visible rows between clicks
+                    let rowCount = appState.derivedProcessDisplay.rows.count
+                    minRows = min(minRows, rowCount)
+                    maxRows = max(maxRows, rowCount)
+
                     let hoverViews = collectHoverViews(in: contentView).filter { !$0.trackingAreas.isEmpty }
-                    minHovers = min(minHovers, hoverViews.count)
-                    maxHovers = max(maxHovers, hoverViews.count)
                     var cur: HoverBackdropNSView?
                     for j in 0..<10 {
                         let y = 90.0 + 320.0 * Double(j) / 10.0
@@ -258,7 +288,35 @@ final class UIBenchmarkRunner {
                         cur?.mouseExited(with: mv)
                     }
                 }
-                return "clicks=\(clicks) target=\(multiName)(\(multiChildren)ch) activeHovers=\(minHovers)..\(maxHovers) roots=\(filtered.count)"
+                return "verifiedFlips=\(flips)/20 target=\(multiName)(\(multiChildren)ch) rows=\(minRows)..\(maxRows) roots=\(roots.count)"
+            }
+
+            // 5b. Processes search input & mode switch off-main-thread latency
+            await measure("5b_processes_search_and_flat_mode") {
+                let queries = ["a", "ap", "app", "helper", "sys", ""]
+                var latenciesMs: [Double] = []
+                for mode in [AppState.ProcessViewMode.tree, .flat] {
+                    appState.processViewMode = mode
+                    try? await Task.sleep(for: .milliseconds(80))
+                    for q in queries {
+                        let before = appState.derivedProcessDisplay
+                        let t0 = monotonicSeconds()
+                        appState.processSearchQuery = q
+                        let deadline = t0 + 0.5
+                        while monotonicSeconds() < deadline {
+                            if appState.derivedProcessDisplay != before { break }
+                            try? await Task.sleep(for: .milliseconds(5))
+                        }
+                        latenciesMs.append((monotonicSeconds() - t0) * 1000.0)
+                    }
+                }
+                appState.processSearchQuery = ""
+                appState.processViewMode = .tree
+                let sorted = latenciesMs.sorted()
+                let p50 = sorted[sorted.count / 2]
+                let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+                let maxMs = sorted.last ?? 0
+                return String(format: "queries=%d p50=%.1fms p95=%.1fms max=%.1fms", latenciesMs.count, p50, p95, maxMs)
             }
         }
 
@@ -278,7 +336,7 @@ final class UIBenchmarkRunner {
             }
         }
 
-        // 7. Realistic warm menu-bar user check: sit closed-idle 4s -> Open -> switch to Processes -> let natural sample complete
+        // 7. Realistic warm menu-bar user check: separately records wall time, self CPU, and child CPU
         if shouldRun("self_tree_check") {
             closeAction()
             try? await Task.sleep(for: .seconds(4))
@@ -286,7 +344,7 @@ final class UIBenchmarkRunner {
             try? await Task.sleep(for: .seconds(2))
 
             let ru0 = currentRUsage()
-            let t0 = CFAbsoluteTimeGetCurrent()
+            let t0 = monotonicSeconds()
             openAction()
             try? await Task.sleep(for: .milliseconds(300))
             let ruOpen = currentRUsage()
@@ -295,15 +353,21 @@ final class UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(500))
             let ruSwitch = currentRUsage()
 
+            let tRefresh0 = monotonicSeconds()
             await appState.refreshAllNowForBench()
+            let refreshWallMs = (monotonicSeconds() - tRefresh0) * 1000.0
             let ruRefresh = currentRUsage()
-            let totalWall = max(0.001, CFAbsoluteTimeGetCurrent() - t0)
+            let totalWall = max(0.001, monotonicSeconds() - t0)
 
-            let openMs = ((ruOpen.user - ru0.user) + (ruOpen.sys - ru0.sys)) * 1000.0
-            let switchMs = ((ruSwitch.user - ruOpen.user) + (ruSwitch.sys - ruOpen.sys)) * 1000.0
-            let refreshMs = ((ruRefresh.user - ruSwitch.user) + (ruRefresh.sys - ruSwitch.sys)) * 1000.0
-            log(String(format: "SELF_BREAKDOWN open=%.1fms switchToProcs=%.1fms refreshProcs=%.1fms", openMs, switchMs, refreshMs))
-            let openSwitchCPU = (openMs + switchMs + refreshMs) / (totalWall * 1000.0) * 100.0
+            let openSelfMs = ((ruOpen.selfUser - ru0.selfUser) + (ruOpen.selfSys - ru0.selfSys)) * 1000.0
+            let switchSelfMs = ((ruSwitch.selfUser - ruOpen.selfUser) + (ruSwitch.selfSys - ruOpen.selfSys)) * 1000.0
+            let refreshSelfMs = ((ruRefresh.selfUser - ruSwitch.selfUser) + (ruRefresh.selfSys - ruSwitch.selfSys)) * 1000.0
+            let refreshChildMs = ((ruRefresh.childUser - ruSwitch.childUser) + (ruRefresh.childSys - ruSwitch.childSys)) * 1000.0
+            log(String(
+                format: "SELF_BREAKDOWN openSelf=%.1fms switchSelf=%.1fms refreshWall=%.1fms refreshSelfCPU=%.1fms refreshChildCPU=%.1fms",
+                openSelfMs, switchSelfMs, refreshWallMs, refreshSelfMs, refreshChildMs
+            ))
+            let openSwitchSelfCPU = (openSelfMs + switchSelfMs + refreshSelfMs) / (totalWall * 1000.0) * 100.0
 
             let ownPID = getpid()
             func findSelf(_ nodes: [ProcessNode]) -> ProcessNode? {
@@ -315,12 +379,12 @@ final class UIBenchmarkRunner {
             }
             if let selfNode = findSelf(appState.processTreeRoots) {
                 log(String(
-                    format: "SELF_TREE_CHECK pid=%d totalCount=%d children=%d reportedCPU=%.1f%% measuredWindowCPU=%.2f%% totalRSS=%@",
+                    format: "SELF_TREE_CHECK pid=%d totalCount=%d children=%d reportedCPU=%.1f%% measuredSelfWindowCPU=%.2f%% totalRSS=%@",
                     selfNode.entry.pid,
                     selfNode.totalProcessCount,
                     selfNode.children.count,
                     selfNode.totalCPUPercent,
-                    openSwitchCPU,
+                    openSwitchSelfCPU,
                     SysPulseFormat.bytes(selfNode.totalRSSBytes)
                 ))
             } else {
@@ -328,20 +392,46 @@ final class UIBenchmarkRunner {
             }
         }
 
-        closeAction()
-        try? await Task.sleep(for: .milliseconds(350))
-        let preReclaimMB = currentFootprintMB()
-        await reclaimAction()
-        try? await Task.sleep(for: .milliseconds(250))
-        let finalMB = currentFootprintMB()
-        log(String(format: "UI_BENCH_DONE pre_reclaim_mb=%.1f post_reclaim_mb=%.1f", preReclaimMB, finalMB))
+        // 8. Natural 12s timer reclaim measurement (invoked via `--ui-bench=natural_reclaim`)
+        if filter == "natural_reclaim" {
+            for tab in appState.visibleTabs {
+                appState.selectedTab = tab
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            let preCloseMB = currentFootprintMB()
+            let preCloseRoots = appState.processTreeRoots.count
+            closeAction()
+            var samples: [String] = []
+            for sec in [1, 11, 13, 16] {
+                let wait = (sec == 1) ? 1 : (sec == 11 ? 10 : (sec == 13 ? 2 : 3))
+                try? await Task.sleep(for: .seconds(wait))
+                let fp = currentFootprintMB()
+                let roots = appState.processTreeRoots.count
+                let popAlive = popoverProvider() != nil
+                samples.append(String(format: "t%ds=%.1fMB(roots=%d,pop=%@)", sec, fp, roots, popAlive ? "Y" : "N"))
+            }
+            log(String(format: "NATURAL_RECLAIM preClose=%.1fMB(roots=%d) %@", preCloseMB, preCloseRoots, samples.joined(separator: " ")))
+        } else {
+            closeAction()
+            try? await Task.sleep(for: .milliseconds(350))
+            let preReclaimMB = currentFootprintMB()
+            await reclaimAction()
+            try? await Task.sleep(for: .milliseconds(250))
+            let finalMB = currentFootprintMB()
+            log(String(format: "UI_BENCH_DONE forced_reclaim pre_reclaim_mb=%.1f post_reclaim_mb=%.1f", preReclaimMB, finalMB))
+        }
+
+        if let jsonData = try? JSONEncoder().encode(recordedMetrics),
+           let jsonStr = String(data: jsonData, encoding: .utf8) {
+            log("UI_BENCH_JSON \(jsonStr)")
+        }
         fflush(stdout)
         exit(0)
     }
 
     private func waitUntilDataReady(timeout: TimeInterval) async {
-        let deadline = CFAbsoluteTimeGetCurrent() + timeout
-        while CFAbsoluteTimeGetCurrent() < deadline {
+        let deadline = monotonicSeconds() + timeout
+        while monotonicSeconds() < deadline {
             if appState.vitals != nil && !appState.processTreeRoots.isEmpty {
                 return
             }
@@ -351,25 +441,59 @@ final class UIBenchmarkRunner {
 
     private func measure(_ name: String, work: () async -> String) async {
         let fpBefore = currentFootprintMB()
+        var fpPeak = fpBefore
         let ruBefore = currentRUsage()
-        let t0 = CFAbsoluteTimeGetCurrent()
+        let t0 = monotonicSeconds()
+
+        let peakTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, let self else { break }
+                let cur = self.currentFootprintMB()
+                if cur > fpPeak {
+                    fpPeak = cur
+                }
+            }
+        }
 
         log("PHASE_BEGIN \(name)")
         let note = await work()
+        peakTask.cancel()
 
-        let wall = max(0.001, CFAbsoluteTimeGetCurrent() - t0)
+        let wall = max(0.001, monotonicSeconds() - t0)
         let ruAfter = currentRUsage()
         let fpAfter = currentFootprintMB()
+        fpPeak = max(fpPeak, fpAfter)
 
-        let userMs = (ruAfter.user - ruBefore.user) * 1000.0
-        let sysMs = (ruAfter.sys - ruBefore.sys) * 1000.0
-        let totalMs = userMs + sysMs
-        let cpuPct = (totalMs / (wall * 1000.0)) * 100.0
+        let selfUserMs = (ruAfter.selfUser - ruBefore.selfUser) * 1000.0
+        let selfSysMs = (ruAfter.selfSys - ruBefore.selfSys) * 1000.0
+        let selfCPUPct = ((selfUserMs + selfSysMs) / (wall * 1000.0)) * 100.0
+
+        let childUserMs = (ruAfter.childUser - ruBefore.childUser) * 1000.0
+        let childSysMs = (ruAfter.childSys - ruBefore.childSys) * 1000.0
+        let childCPUPct = ((childUserMs + childSysMs) / (wall * 1000.0)) * 100.0
+
+        recordedMetrics.append(
+            PhaseMetric(
+                name: name,
+                wallSeconds: wall,
+                selfUserMs: selfUserMs,
+                selfSysMs: selfSysMs,
+                selfCPUPercent: selfCPUPct,
+                childUserMs: childUserMs,
+                childSysMs: childSysMs,
+                childCPUPercent: childCPUPct,
+                fpBeforeMB: fpBefore,
+                fpAfterMB: fpAfter,
+                fpPeakMB: fpPeak,
+                note: note
+            )
+        )
 
         let paddedName = name.padding(toLength: 38, withPad: " ", startingAt: 0)
         log(String(
-            format: "PHASE_END %@ wall=%.2fs user=%.1fms sys=%.1fms cpu=%.2f%% fp=%.1f->%.1fMB (%@)",
-            paddedName, wall, userMs, sysMs, cpuPct, fpBefore, fpAfter, note
+            format: "PHASE_END %@ wall=%.2fs selfCPU=%.2f%%(u=%.1f,s=%.1fms) childCPU=%.2f%%(u=%.1f,s=%.1fms) fp=%.1f->%.1f(peak=%.1f)MB (%@)",
+            paddedName, wall, selfCPUPct, selfUserMs, selfSysMs, childCPUPct, childUserMs, childSysMs, fpBefore, fpAfter, fpPeak, note
         ))
     }
 
@@ -409,12 +533,21 @@ final class UIBenchmarkRunner {
         )
     }
 
-    private func currentRUsage() -> (user: Double, sys: Double) {
-        var ru = rusage()
-        getrusage(RUSAGE_SELF, &ru)
-        let u = Double(ru.ru_utime.tv_sec) + Double(ru.ru_utime.tv_usec) / 1_000_000.0
-        let s = Double(ru.ru_stime.tv_sec) + Double(ru.ru_stime.tv_usec) / 1_000_000.0
-        return (u, s)
+    private func monotonicSeconds() -> Double {
+        Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000.0
+    }
+
+    private func currentRUsage() -> RUsageSnapshot {
+        var ruSelf = rusage()
+        getrusage(RUSAGE_SELF, &ruSelf)
+        var ruChild = rusage()
+        getrusage(RUSAGE_CHILDREN, &ruChild)
+        return RUsageSnapshot(
+            selfUser: Double(ruSelf.ru_utime.tv_sec) + Double(ruSelf.ru_utime.tv_usec) / 1_000_000.0,
+            selfSys: Double(ruSelf.ru_stime.tv_sec) + Double(ruSelf.ru_stime.tv_usec) / 1_000_000.0,
+            childUser: Double(ruChild.ru_utime.tv_sec) + Double(ruChild.ru_utime.tv_usec) / 1_000_000.0,
+            childSys: Double(ruChild.ru_stime.tv_sec) + Double(ruChild.ru_stime.tv_usec) / 1_000_000.0
+        )
     }
 
     private func currentFootprintMB() -> Double {
