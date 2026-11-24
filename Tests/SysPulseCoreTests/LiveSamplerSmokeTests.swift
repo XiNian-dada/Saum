@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import SysPulseCore
 
@@ -63,5 +64,51 @@ final class LiveSamplerSmokeTests: XCTestCase {
         XCTAssertEqual(scanned.count, 1)
         XCTAssertEqual(scanned.first?.name, "big.log")
         XCTAssertEqual(scanned.first?.sizeBytes, 4096)
+    }
+
+    func testListAllPIDsMatchesReadableHostPIDCoverage() {
+        let byteCapacity = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
+        XCTAssertGreaterThan(byteCapacity, 0)
+
+        let slotCount = Int(byteCapacity) / MemoryLayout<pid_t>.stride + 128
+        var refBuf = [pid_t](repeating: 0, count: slotCount)
+        let refBytes = refBuf.withUnsafeMutableBufferPointer { ptr in
+            proc_listpids(UInt32(PROC_ALL_PIDS), 0, ptr.baseAddress, Int32(slotCount * MemoryLayout<pid_t>.stride))
+        }
+        let refPIDs = Set(refBuf.prefix(max(0, Int(refBytes) / MemoryLayout<pid_t>.stride)).filter { $0 > 0 })
+        let listedPIDs = Set(ProcessMonitor.listAllPIDs().filter { $0 > 0 })
+
+        XCTAssertTrue(listedPIDs.contains(getpid()))
+
+        let readableRef = refPIDs.filter { pid in
+            var ri = rusage_info_v6()
+            return withUnsafeMutablePointer(to: &ri) { ptr in
+                proc_pid_rusage(pid, RUSAGE_INFO_V6, UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)) == 0
+            }
+        }
+        guard !readableRef.isEmpty else { return }
+
+        let covered = readableRef.intersection(listedPIDs).count
+        let coverageRatio = Double(covered) / Double(readableRef.count)
+        XCTAssertGreaterThanOrEqual(coverageRatio, 0.95, "Expected >=95% readable PID coverage, got \(covered)/\(readableRef.count)")
+    }
+
+    func testVitalsSamplerDoesNotAccumulateMachHostPortRefs() async {
+        let sampler = VitalsSampler()
+        _ = await sampler.sample(includeThermalPower: false, lightweightClosedMode: true)
+
+        let probePort = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, probePort) }
+
+        var refsBefore: mach_port_urefs_t = 0
+        XCTAssertEqual(mach_port_get_refs(mach_task_self_, probePort, MACH_PORT_RIGHT_SEND, &refsBefore), KERN_SUCCESS)
+
+        for _ in 0..<32 {
+            _ = await sampler.sample(includeThermalPower: false, lightweightClosedMode: true)
+        }
+
+        var refsAfter: mach_port_urefs_t = 0
+        XCTAssertEqual(mach_port_get_refs(mach_task_self_, probePort, MACH_PORT_RIGHT_SEND, &refsAfter), KERN_SUCCESS)
+        XCTAssertEqual(refsAfter, refsBefore, "Mach host port send-right urefs should remain constant across samples")
     }
 }

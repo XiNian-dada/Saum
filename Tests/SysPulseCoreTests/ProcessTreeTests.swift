@@ -52,4 +52,31 @@ final class ProcessTreeTests: XCTestCase {
         XCTAssertEqual(chatRoot.totalProcessCount, 2)
         XCTAssertEqual(chatRoot.children.first?.entry.pid, 1902)
     }
+
+    func testCollectAllPIDsRespectsPIDCountAndExpandsWhenBufferFills() {
+        let actualPIDs = (1...320).map { pid_t($0 * 3) }
+        var callIndex = 0
+        var observedByteSizes: [Int32] = []
+
+        let collected = ProcessMonitor.collectAllPIDs { buffer, byteSize in
+            callIndex += 1
+            if buffer == nil || byteSize == 0 {
+                // Report an underestimate (120 PIDs) so initial buffer (184 PIDs) fills completely.
+                return 120
+            }
+            observedByteSizes.append(byteSize)
+            let maxPIDSlots = Int(byteSize) / MemoryLayout<pid_t>.stride
+            let writeCount = min(maxPIDSlots, actualPIDs.count)
+            if let buffer {
+                for idx in 0..<writeCount {
+                    buffer[idx] = actualPIDs[idx]
+                }
+            }
+            return Int32(writeCount)
+        }
+
+        XCTAssertEqual(collected, actualPIDs)
+        XCTAssertGreaterThanOrEqual(observedByteSizes.count, 2, "Should retry with larger buffer when initial capacity fills")
+        XCTAssertEqual(observedByteSizes.first, Int32((120 + 64) * MemoryLayout<pid_t>.stride))
+    }
 }

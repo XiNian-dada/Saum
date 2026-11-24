@@ -39,9 +39,10 @@ public actor VitalsSampler {
     private var lastClosedDiskIO: (readPerSec: Double, writePerSec: Double) = (0, 0)
     private let cachedTotalMemoryBytes: UInt64
     private let cachedLogicalCores: Int
+    private static let hostPort: host_t = mach_host_self()
     private static let cachedPageBytes: UInt64 = {
         var pageSize: vm_size_t = 0
-        host_page_size(mach_host_self(), &pageSize)
+        host_page_size(hostPort, &pageSize)
         return UInt64(pageSize > 0 ? pageSize : 16384)
     }()
     private let smcClient = SMCClient()
@@ -82,6 +83,7 @@ public actor VitalsSampler {
                 swap = (0, 0)
                 diskIO = lastClosedDiskIO
             }
+            previousNet = nil
             net = (0, 0)
         } else {
             loads = Self.readLoadAverages()
@@ -219,7 +221,7 @@ public actor VitalsSampler {
         var info = host_cpu_load_info_data_t()
         let kr = withUnsafeMutablePointer(to: &info) { ptr in
             ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics64(mach_host_self(), HOST_CPU_LOAD_INFO, intPtr, &count)
+                host_statistics64(Self.hostPort, HOST_CPU_LOAD_INFO, intPtr, &count)
             }
         }
         guard kr == KERN_SUCCESS else { return nil }
@@ -251,7 +253,7 @@ public actor VitalsSampler {
         var vm = vm_statistics64_data_t()
         let kr = withUnsafeMutablePointer(to: &vm) { ptr in
             ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &count)
+                host_statistics64(Self.hostPort, HOST_VM_INFO64, intPtr, &count)
             }
         }
         guard kr == KERN_SUCCESS else {

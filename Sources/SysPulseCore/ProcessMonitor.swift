@@ -1183,17 +1183,31 @@ public actor ProcessMonitor {
         return token
     }
 
-    private static func listAllPIDs() -> [pid_t] {
-        let initialBytes = proc_listallpids(nil, 0)
-        guard initialBytes > 0 else { return [] }
-        let capacity = Int(initialBytes) / MemoryLayout<pid_t>.stride + 64
-        var pids = [pid_t](repeating: 0, count: capacity)
-        let bytesReturned = pids.withUnsafeMutableBufferPointer { buf in
-            proc_listallpids(buf.baseAddress, Int32(capacity * MemoryLayout<pid_t>.stride))
+    static func listAllPIDs() -> [pid_t] {
+        collectAllPIDs()
+    }
+
+    static func collectAllPIDs(
+        using fetcher: (UnsafeMutablePointer<pid_t>?, Int32) -> Int32 = { proc_listallpids($0, $1) }
+    ) -> [pid_t] {
+        let estimatedCount = Int(fetcher(nil, 0))
+        guard estimatedCount > 0 else { return [] }
+
+        var capacity = max(64, estimatedCount + 64)
+        for attempt in 0..<4 {
+            var pids = [pid_t](repeating: 0, count: capacity)
+            let byteSize = Int32(clamping: capacity * MemoryLayout<pid_t>.stride)
+            let countReturned = Int(pids.withUnsafeMutableBufferPointer { buf in
+                fetcher(buf.baseAddress, byteSize)
+            })
+            guard countReturned > 0 else { return [] }
+            if countReturned < capacity || attempt == 3 {
+                let actualCount = min(capacity, countReturned)
+                return Array(pids.prefix(actualCount))
+            }
+            capacity = max(capacity * 2, countReturned + 128)
         }
-        guard bytesReturned > 0 else { return [] }
-        let actualCount = min(capacity, Int(bytesReturned) / MemoryLayout<pid_t>.stride)
-        return Array(pids.prefix(actualCount))
+        return []
     }
 
     private static func readProcessPath(pid: pid_t) -> String {
