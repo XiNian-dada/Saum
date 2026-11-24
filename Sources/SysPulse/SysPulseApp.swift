@@ -53,6 +53,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         startStatusBarObservation()
+
+        if let benchArg = CommandLine.arguments.first(where: { $0 == "--ui-bench" || $0.hasPrefix("--ui-bench=") }) {
+            let filter: String? = benchArg.hasPrefix("--ui-bench=")
+                ? String(benchArg.dropFirst("--ui-bench=".count))
+                : nil
+            Task { @MainActor [weak self] in
+                guard let self, let state = self.appState, let item = self.statusItem, let pop = self.popover else { return }
+                let runner = UIBenchmarkRunner(
+                    appState: state,
+                    statusItem: item,
+                    popover: pop,
+                    openAction: { [weak self] in self?.openPopoverProgrammatically() },
+                    closeAction: { [weak self] in self?.popover?.performClose(nil) }
+                )
+                await runner.run(filter: filter)
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -63,19 +80,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         isTrackingStatusBar = false
     }
 
-    private func makePopoverHostingController(state: AppState) -> NSHostingController<AnyView> {
-        let hostingController = NSHostingController(
-            rootView: AnyView(
-                PopoverRootView(state: state)
-                    .frame(width: 480, height: 610)
-            )
-        )
-        hostingController.sizingOptions = []
-        return hostingController
+    private func makePopoverContentController(state: AppState) -> PopoverContentViewController {
+        PopoverContentViewController(state: state)
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
-        guard let pop = popover, let button = statusItem?.button, let state = appState else { return }
+        guard let pop = popover else { return }
 
         let now = CFAbsoluteTimeGetCurrent()
         if !pop.isShown && now < suppressToggleUntil {
@@ -88,29 +98,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
+        openPopoverProgrammatically(activateApp: true)
+    }
+
+    private func openPopoverProgrammatically(activateApp: Bool = false) {
+        guard let pop = popover, let button = statusItem?.button, let state = appState else { return }
+        if pop.isShown { return }
+
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
         if pop.contentViewController == nil {
-            pop.contentViewController = makePopoverHostingController(state: state)
+            pop.contentViewController = makePopoverContentController(state: state)
         }
 
-        NSApp.activate()
+        if activateApp {
+            NSApp.activate()
+        }
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
 
         if let popWindow = pop.contentViewController?.view.window {
-            popWindow.makeKey()
+            if activateApp {
+                popWindow.makeKey()
+            }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 popWindow.alphaValue = 1.0
             } else {
-                let targetOrigin = popWindow.frame.origin
-                // Smooth GPU-composited drop-in & fade from menu bar (zero SwiftUI layout overhead).
+                // Pure GPU WindowServer opacity fade + CoreAnimation content glide (0 NSWindow frame/layout passes).
                 popWindow.alphaValue = 0.0
-                popWindow.setFrameOrigin(NSPoint(x: targetOrigin.x, y: targetOrigin.y + 6))
+                (pop.contentViewController as? PopoverContentViewController)?.playEntranceAnimation()
                 NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.22
+                    context.duration = 0.20
                     context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
                     popWindow.animator().alphaValue = 1.0
-                    popWindow.animator().setFrameOrigin(targetOrigin)
                 }
             }
         }
@@ -242,5 +261,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             lastRenderedImage = rendered
             button.image = rendered
         }
+    }
+}
+
+/// Thin AppKit container around `NSHostingController` so the pop-open entrance animation runs
+/// 100% on a CoreAnimation GPU layer without touching `NSWindow.frame` or SwiftUI `AttributeGraph`.
+@MainActor
+private final class PopoverContentViewController: NSViewController {
+    private let hostingController: NSHostingController<AnyView>
+    private let animatedHostView = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 610))
+
+    init(state: AppState) {
+        let hc = NSHostingController(
+            rootView: AnyView(
+                PopoverRootView(state: state)
+                    .frame(width: 480, height: 610)
+            )
+        )
+        hc.sizingOptions = []
+        self.hostingController = hc
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 610))
+        root.wantsLayer = true
+
+        animatedHostView.wantsLayer = true
+        animatedHostView.frame = root.bounds
+        animatedHostView.autoresizingMask = [.width, .height]
+        root.addSubview(animatedHostView)
+
+        addChild(hostingController)
+        hostingController.view.frame = animatedHostView.bounds
+        hostingController.view.autoresizingMask = [.width, .height]
+        animatedHostView.addSubview(hostingController.view)
+
+        self.view = root
+    }
+
+    func playEntranceAnimation() {
+        guard let layer = animatedHostView.layer else { return }
+        layer.removeAnimation(forKey: "popoverEntrance")
+
+        let cx = layer.bounds.width * 0.5
+        let topY = layer.bounds.height
+        var from = CATransform3DIdentity
+        from = CATransform3DTranslate(from, cx, topY, 0)
+        from = CATransform3DScale(from, 0.985, 0.985, 1.0)
+        from = CATransform3DTranslate(from, -cx, -topY + 6.0, 0)
+
+        let anim = CABasicAnimation(keyPath: "transform")
+        anim.fromValue = NSValue(caTransform3D: from)
+        anim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        anim.duration = 0.20
+        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
+        layer.add(anim, forKey: "popoverEntrance")
     }
 }

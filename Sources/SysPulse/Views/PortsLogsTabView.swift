@@ -70,7 +70,7 @@ struct PortsLogsTabView: View {
                         .foregroundStyle(Color.readableSecondary)
                         .padding(.vertical, 6)
                 } else {
-                    VStack(spacing: 2) {
+                    LazyVStack(spacing: 2) {
                         ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -181,7 +181,7 @@ struct PortsLogsTabView: View {
                     }
                     .padding(.vertical, 4)
                 } else {
-                    VStack(spacing: 2) {
+                    LazyVStack(spacing: 2) {
                         ForEach(Array(state.largeLogs.enumerated()), id: \.element.id) { index, log in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -249,7 +249,7 @@ struct PortsLogsTabView: View {
                         .foregroundStyle(Color.readableSecondary)
                         .transition(.opacity)
                 } else {
-                    VStack(spacing: 2) {
+                    LazyVStack(spacing: 2) {
                         ForEach(Array(state.devCaches.enumerated()), id: \.element.id) { index, item in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {

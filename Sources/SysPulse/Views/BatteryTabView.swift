@@ -263,7 +263,7 @@ struct BatteryTabView: View {
                 PowerFlowView(
                     telemetry: bat,
                     isDischargeActive: state.isDischargeActive,
-                    isPopoverOpen: state.isPopoverOpen,
+                    isPopoverOpen: state.isPopoverOpen && state.selectedTab == .battery,
                     adapterTitle: state.t("battery.power.adapter"),
                     batteryTitle: state.t("battery.power.battery"),
                     systemTitle: state.t("battery.power.system")

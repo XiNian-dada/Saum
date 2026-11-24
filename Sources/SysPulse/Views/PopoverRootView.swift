@@ -1,3 +1,5 @@
+import AppKit
+import QuartzCore
 import SwiftUI
 import SysPulseCore
 
@@ -35,6 +37,10 @@ struct PopoverRootView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             }
+            .background(
+                GPUCrossfadeTrigger(token: state.selectedTab)
+                    .allowsHitTesting(false)
+            )
 
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
@@ -295,30 +301,57 @@ private struct PopoverTabBar: View {
     }
 }
 
+/// Mounts only the active tab (keeping memory footprint and FocusBridge minimal) while relying on
+/// `GPUCrossfadeTrigger` (`CATransition(.fade)`) for zero-CPU 120Hz WindowServer crossfade transitions.
 private struct PopoverActiveTabContent: View {
     let state: AppState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Group {
-            switch state.selectedTab {
-            case .overview:
-                OverviewTabView(state: state)
-            case .processes:
-                ProcessesTabView(state: state)
-            case .battery:
-                BatteryTabView(state: state)
-            case .fans:
-                FansTabView(state: state)
-            case .startup:
-                StartupTabView(state: state)
-            case .ports:
-                PortsLogsTabView(state: state)
-            }
+        switch state.selectedTab {
+        case .overview:
+            OverviewTabView(state: state)
+        case .processes:
+            ProcessesTabView(state: state)
+        case .battery:
+            BatteryTabView(state: state)
+        case .fans:
+            FansTabView(state: state)
+        case .startup:
+            StartupTabView(state: state)
+        case .ports:
+            PortsLogsTabView(state: state)
         }
-        .id(state.selectedTab)
-        .transition(.opacity)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: state.selectedTab)
+    }
+}
+
+/// Triggers a pure CoreAnimation GPU `.fade` `CATransition` on the hosting layer whenever `token` changes —
+/// smooth 120Hz crossfade with ZERO SwiftUI `InterpolatedDisplayList` CPU frames.
+private struct GPUCrossfadeTrigger<Token: Equatable>: NSViewRepresentable {
+    let token: Token
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    final class Coordinator {
+        var lastToken: Token?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.lastToken = token
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard context.coordinator.lastToken != token else { return }
+        context.coordinator.lastToken = token
+        guard !reduceMotion, let targetLayer = nsView.superview?.layer ?? nsView.layer else { return }
+
+        let transition = CATransition()
+        transition.type = .fade
+        transition.duration = 0.14
+        transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        targetLayer.add(transition, forKey: "sysPulseTabFade")
     }
 }
 

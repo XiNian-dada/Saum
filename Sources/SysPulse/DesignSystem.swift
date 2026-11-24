@@ -277,12 +277,22 @@ private struct HoverHighlightRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> HoverBackdropNSView {
         let view = HoverBackdropNSView()
-        view.configure(cornerRadius: cornerRadius, isCapsule: isCapsule, hoverColor: hoverColor, hoverAlpha: hoverAlpha)
+        view.configure(
+            cornerRadius: cornerRadius,
+            isCapsule: isCapsule,
+            hoverColor: hoverColor,
+            hoverAlpha: hoverAlpha
+        )
         return view
     }
 
     func updateNSView(_ nsView: HoverBackdropNSView, context: Context) {
-        nsView.configure(cornerRadius: cornerRadius, isCapsule: isCapsule, hoverColor: hoverColor, hoverAlpha: hoverAlpha)
+        nsView.configure(
+            cornerRadius: cornerRadius,
+            isCapsule: isCapsule,
+            hoverColor: hoverColor,
+            hoverAlpha: hoverAlpha
+        )
     }
 }
 
