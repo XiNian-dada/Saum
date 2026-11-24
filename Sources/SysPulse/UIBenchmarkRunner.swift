@@ -10,28 +10,26 @@ import SysPulseCore
 @MainActor
 final class UIBenchmarkRunner {
     private let appState: AppState
-    private let statusItem: NSStatusItem
-    private let popover: NSPopover
+    private let popoverProvider: () -> NSPopover?
     private let openAction: () -> Void
     private let closeAction: () -> Void
+    private let reclaimAction: () async -> Void
 
     init(
         appState: AppState,
-        statusItem: NSStatusItem,
-        popover: NSPopover,
+        popoverProvider: @escaping () -> NSPopover?,
         openAction: @escaping () -> Void,
-        closeAction: @escaping () -> Void
+        closeAction: @escaping () -> Void,
+        reclaimAction: @escaping () async -> Void
     ) {
         self.appState = appState
-        self.statusItem = statusItem
-        self.popover = popover
+        self.popoverProvider = popoverProvider
         self.openAction = openAction
         self.closeAction = closeAction
+        self.reclaimAction = reclaimAction
     }
 
     func run(filter: String?) async {
-        popover.behavior = .applicationDefined
-
         let pid = getpid()
         log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all")")
 
@@ -67,8 +65,9 @@ final class UIBenchmarkRunner {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(300))
             await measure("2a_overview_cursor_sweep_120hz") {
-                guard let popWin = popover.contentViewController?.view.window,
-                      let contentView = popover.contentViewController?.view else { return "no_window" }
+                guard let pop = popoverProvider(),
+                      let popWin = pop.contentViewController?.view.window,
+                      let contentView = pop.contentViewController?.view else { return "no_window" }
                 let hoverViews = collectHoverViews(in: contentView)
                 let bounds = contentView.bounds
                 var currentHover: HoverBackdropNSView?
@@ -103,7 +102,7 @@ final class UIBenchmarkRunner {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(300))
             await measure("2b_hover_calayer_zigzag_120hz") {
-                guard let contentView = popover.contentViewController?.view else { return "no_content_view" }
+                guard let contentView = popoverProvider()?.contentViewController?.view else { return "no_content_view" }
                 let hoverViews = collectHoverViews(in: contentView)
                 guard !hoverViews.isEmpty else { return "hoverViews=0" }
                 let dummyEvent = makeMouseEvent(window: contentView.window, type: .mouseMoved, point: .zero)
@@ -129,7 +128,7 @@ final class UIBenchmarkRunner {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(300))
             await measure("2c_mouseMoved_top_glass_120hz") {
-                guard let popWin = popover.contentViewController?.view.window else { return "no_window" }
+                guard let popWin = popoverProvider()?.contentViewController?.view.window else { return "no_window" }
                 let bounds = popWin.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 480, height: 610)
                 let ticks = 360
                 for i in 0..<ticks {
@@ -176,8 +175,9 @@ final class UIBenchmarkRunner {
             appState.selectedTab = .battery
             try? await Task.sleep(for: .milliseconds(400))
             await measure("4_battery_powerflow_plus_hover") {
-                guard let popWin = popover.contentViewController?.view.window,
-                      let contentView = popover.contentViewController?.view else { return "no_window" }
+                guard let pop = popoverProvider(),
+                      let popWin = pop.contentViewController?.view.window,
+                      let contentView = pop.contentViewController?.view else { return "no_window" }
                 let hoverViews = collectHoverViews(in: contentView)
                 let bounds = contentView.bounds
                 var currentHover: HoverBackdropNSView?
@@ -211,8 +211,9 @@ final class UIBenchmarkRunner {
             appState.processViewMode = .tree
             try? await Task.sleep(for: .milliseconds(500))
             await measure("5_processes_expand_collapse_and_hover") {
-                guard let popWin = popover.contentViewController?.view.window,
-                      let contentView = popover.contentViewController?.view else { return "no_window" }
+                guard let pop = popoverProvider(),
+                      let popWin = pop.contentViewController?.view.window,
+                      let contentView = pop.contentViewController?.view else { return "no_window" }
                 let bounds = contentView.bounds
                 // Find the row index of the first multi-child root in filteredProcessTreeRoots (usually index 0..3)
                 let filtered = appState.filteredProcessTreeRoots
@@ -328,9 +329,12 @@ final class UIBenchmarkRunner {
         }
 
         closeAction()
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(for: .milliseconds(350))
+        let preReclaimMB = currentFootprintMB()
+        await reclaimAction()
+        try? await Task.sleep(for: .milliseconds(250))
         let finalMB = currentFootprintMB()
-        log(String(format: "UI_BENCH_DONE final_footprint_mb=%.1f", finalMB))
+        log(String(format: "UI_BENCH_DONE pre_reclaim_mb=%.1f post_reclaim_mb=%.1f", preReclaimMB, finalMB))
         fflush(stdout)
         exit(0)
     }

@@ -458,24 +458,32 @@ public actor ProcessMonitor {
         cachedPathsByPID = nextPaths
         let sustainedMap = tracker.update(samples: trackerInputs, at: now)
 
-        return entries.map { entry in
-            ProcessEntry(
-                pid: entry.pid,
-                ppid: entry.ppid,
-                uid: entry.uid,
-                cpuPercent: entry.cpuPercent,
-                energyImpact: entry.energyImpact,
-                rssBytes: entry.rssBytes,
-                elapsedText: entry.elapsedText,
-                name: entry.name,
-                executablePath: entry.executablePath,
-                commandLine: entry.commandLine,
-                appGroupName: entry.appGroupName,
-                contextDetail: entry.contextDetail,
-                isOwnedByCurrentUser: entry.isOwnedByCurrentUser,
-                sustainedHighCPUSeconds: sustainedMap[entry.pid] ?? 0
+        // Closed background anomaly check only needs non-idle / sustained-CPU processes;
+        // avoid allocating 600+ idle ProcessEntry structs every 8s.
+        var activeEntries: [ProcessEntry] = []
+        for entry in entries {
+            let sustained = sustainedMap[entry.pid] ?? 0
+            guard entry.cpuPercent >= 20.0 || sustained > 0 else { continue }
+            activeEntries.append(
+                ProcessEntry(
+                    pid: entry.pid,
+                    ppid: entry.ppid,
+                    uid: entry.uid,
+                    cpuPercent: entry.cpuPercent,
+                    energyImpact: entry.energyImpact,
+                    rssBytes: entry.rssBytes,
+                    elapsedText: entry.elapsedText,
+                    name: entry.name,
+                    executablePath: entry.executablePath,
+                    commandLine: entry.commandLine,
+                    appGroupName: entry.appGroupName,
+                    contextDetail: entry.contextDetail,
+                    isOwnedByCurrentUser: entry.isOwnedByCurrentUser,
+                    sustainedHighCPUSeconds: sustained
+                )
             )
         }
+        return activeEntries
     }
 
     /// Full process snapshot using incremental `/bin/ps` (`etime=` without `args=` after seed — 2× faster, 5× smaller stdout)
@@ -503,6 +511,8 @@ public actor ProcessMonitor {
         var nextRusage: [Int32: RusageSample] = [:]
         var rusageCPUByPID: [Int32: Double] = [:]
         var rusageEnergyByPID: [Int32: Double] = [:]
+        var rusageFootprintByPID: [Int32: UInt64] = [:]
+        rusageFootprintByPID.reserveCapacity(livePIDs.count)
 
         for pid in livePIDs where pid > 0 {
             if let cached = cachedPathsByPID[pid] {
@@ -523,6 +533,9 @@ public actor ProcessMonitor {
                 )
             }
             if ok == 0 {
+                if ri.ri_phys_footprint > 0 {
+                    rusageFootprintByPID[pid] = ri.ri_phys_footprint
+                }
                 let totalTicks = ri.ri_user_time &+ ri.ri_system_time
                 let idleWkups = ri.ri_pkg_idle_wkups
                 if let prev = previousRusage[pid] {
@@ -650,13 +663,15 @@ public actor ProcessMonitor {
         return prelim.map { entry in
             let cpu = rusageCPUByPID[entry.pid] ?? entry.cpuPercent
             let impact = rusageEnergyByPID[entry.pid] ?? cpu
+            // Prefer true kernel `phys_footprint` (matches Activity Monitor's Memory column, excluding ~70MB shared dyld frameworks).
+            let memoryBytes = rusageFootprintByPID[entry.pid] ?? entry.rssBytes
             return ProcessEntry(
                 pid: entry.pid,
                 ppid: entry.ppid,
                 uid: entry.uid,
                 cpuPercent: cpu,
                 energyImpact: impact,
-                rssBytes: entry.rssBytes,
+                rssBytes: memoryBytes,
                 elapsedText: entry.elapsedText,
                 name: entry.name,
                 executablePath: entry.executablePath,

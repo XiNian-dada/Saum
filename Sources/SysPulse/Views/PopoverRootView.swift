@@ -435,6 +435,15 @@ final class AppKitTabDeckNSView: NSView {
         }
     }
 
+    func tearDownAll() {
+        for host in hosts.values {
+            host.removeFromSuperview()
+        }
+        hosts.removeAll(keepingCapacity: false)
+        lruOrder.removeAll(keepingCapacity: false)
+        mountedTab = nil
+    }
+
     func sync(selectedTab: AppState.Tab, isPopoverOpen: Bool, reduceMotion: Bool) {
         guard mountedTab != selectedTab || hosts[selectedTab] == nil else {
             if let host = hosts[selectedTab], host.isHidden {

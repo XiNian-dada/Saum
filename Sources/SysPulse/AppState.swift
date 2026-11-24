@@ -318,6 +318,14 @@ public final class AppState {
         await refreshProcessesOnce(forceFull: true)
     }
 
+    func releaseClosedUICaches() {
+        guard !isPopoverOpen else { return }
+        topProcesses.removeAll(keepingCapacity: false)
+        processTreeRoots.removeAll(keepingCapacity: false)
+        ancestorChainByPID.removeAll(keepingCapacity: false)
+        ProcessIconCache.shared.clearCache()
+    }
+
     public func routeToAnomaly(_ anomaly: Anomaly) {
         switch anomaly.category {
         case .cpu:
@@ -690,13 +698,13 @@ public final class AppState {
             guard let self else { return }
             if self.isPopoverOpen {
                 // Always let the 0.20s popover entrance animation settle, and respect a 5s freshness cooldown
-                // so opening/reopening the popover never triggers an immediate /bin/ps CPU burst.
-                if let last = self.lastFullProcessSampleAt {
+                // (unless the UI process list was reclaimed while idle-closed).
+                if !self.processTreeRoots.isEmpty, let last = self.lastFullProcessSampleAt {
                     let age = Date().timeIntervalSince(last)
                     let waitMs = age < 5.0 ? max(360, Int((5.0 - age) * 1000)) : 360
                     try? await Task.sleep(for: .milliseconds(waitMs))
                 } else {
-                    try? await Task.sleep(for: .milliseconds(360))
+                    try? await Task.sleep(for: .milliseconds(220))
                 }
                 while !Task.isCancelled && self.isPopoverOpen {
                     let tabNeedsProcesses = (self.selectedTab == .processes || self.selectedTab == .overview || self.selectedTab == .battery)

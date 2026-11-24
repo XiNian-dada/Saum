@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Observation
 import QuartzCore
 import SwiftUI
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var appState: AppState?
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var isBenchMode = false
     private var lastRenderedImage: NSImage?
     private var appearanceObservation: NSKeyValueObservation?
     private var unmountPopoverTask: Task<Void, Never>?
@@ -39,13 +41,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         self.statusItem = item
 
-        let pop = NSPopover()
-        pop.contentSize = NSSize(width: 480, height: 610)
-        pop.behavior = .transient
-        pop.animates = true
-        pop.delegate = self
-        self.popover = pop
-
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 self?.refreshStatusBarImageNow()
@@ -55,17 +50,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         startStatusBarObservation()
 
         if let benchArg = CommandLine.arguments.first(where: { $0 == "--ui-bench" || $0.hasPrefix("--ui-bench=") }) {
+            isBenchMode = true
             let filter: String? = benchArg.hasPrefix("--ui-bench=")
                 ? String(benchArg.dropFirst("--ui-bench=".count))
                 : nil
             Task { @MainActor [weak self] in
-                guard let self, let state = self.appState, let item = self.statusItem, let pop = self.popover else { return }
+                guard let self, let state = self.appState else { return }
                 let runner = UIBenchmarkRunner(
                     appState: state,
-                    statusItem: item,
-                    popover: pop,
+                    popoverProvider: { [weak self] in self?.popover },
                     openAction: { [weak self] in self?.openPopoverProgrammatically() },
-                    closeAction: { [weak self] in self?.popover?.performClose(nil) }
+                    closeAction: { [weak self] in
+                        guard let pop = self?.popover else { return }
+                        pop.animates = false
+                        pop.close()
+                        pop.animates = true
+                    },
+                    reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() }
                 )
                 await runner.run(filter: filter)
             }
@@ -80,20 +81,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         isTrackingStatusBar = false
     }
 
+    private func ensurePopover() -> NSPopover {
+        if let existing = popover {
+            return existing
+        }
+        let pop = NSPopover()
+        pop.contentSize = NSSize(width: 480, height: 610)
+        pop.behavior = isBenchMode ? .applicationDefined : .transient
+        pop.animates = true
+        pop.delegate = self
+        self.popover = pop
+        return pop
+    }
+
     private func makePopoverContentController(state: AppState) -> PopoverContentViewController {
         PopoverContentViewController(state: state)
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
-        guard let pop = popover else { return }
-
         let now = CFAbsoluteTimeGetCurrent()
-        if !pop.isShown && now < suppressToggleUntil {
+        if !(popover?.isShown ?? false) && now < suppressToggleUntil {
             suppressToggleUntil = 0
             return
         }
 
-        if pop.isShown {
+        if let pop = popover, pop.isShown {
             pop.performClose(sender)
             return
         }
@@ -102,7 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func openPopoverProgrammatically(activateApp: Bool = false) {
-        guard let pop = popover, let button = statusItem?.button, let state = appState else { return }
+        guard let button = statusItem?.button, let state = appState else { return }
+        let pop = ensurePopover()
         if pop.isShown { return }
 
         unmountPopoverTask?.cancel()
@@ -157,14 +170,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         appState?.setPopoverOpen(false)
 
-        // Keep popover warm for 15s for quick re-opens, then release all SwiftUI/Metal/Liquid Glass
-        // buffers so closed background memory drops back to ~12-13 MB.
+        // Keep popover warm for 12s for quick re-opens, then destroy `_NSPopoverWindow` (reclaiming ~5MB IOSurfaces),
+        // release UI process/icon caches, and return freed malloc pages to macOS.
         unmountPopoverTask?.cancel()
         unmountPopoverTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(15))
-            guard !Task.isCancelled, let self, let pop = self.popover, !pop.isShown else { return }
-            pop.contentViewController = nil
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled, let self, !(self.popover?.isShown ?? false) else { return }
+            await self.performIdleMemoryReclaimNow()
         }
+    }
+
+    private func performIdleMemoryReclaimNow() async {
+        guard !(popover?.isShown ?? false) else { return }
+        autoreleasepool {
+            if let pop = popover {
+                (pop.contentViewController as? PopoverContentViewController)?.tearDown()
+                pop.delegate = nil
+                pop.contentViewController = nil
+                self.popover = nil
+            }
+            appState?.releaseClosedUICaches()
+            CATransaction.flush()
+        }
+        // Let RunLoop & CoreAnimation release deferred window/IOSurface/AttributeGraph backing stores,
+        // then return freed malloc pages to the kernel.
+        try? await Task.sleep(for: .milliseconds(180))
+        malloc_zone_pressure_relief(nil, 0)
     }
 
     // MARK: - Direct AppKit Status Item Observation (Zero SwiftUI Hosting Overhead in Menu Bar)
@@ -322,5 +353,22 @@ private final class PopoverContentViewController: NSViewController {
         anim.duration = 0.20
         anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
         layer.add(anim, forKey: "popoverEntrance")
+    }
+
+    func tearDown() {
+        Self.tearDownDecks(in: hostingController.view)
+        hostingController.rootView = AnyView(EmptyView())
+        hostingController.view.removeFromSuperview()
+        hostingController.removeFromParent()
+        animatedHostView.removeFromSuperview()
+    }
+
+    private static func tearDownDecks(in view: NSView) {
+        if let deck = view as? AppKitTabDeckNSView {
+            deck.tearDownAll()
+        }
+        for sub in view.subviews {
+            tearDownDecks(in: sub)
+        }
     }
 }
