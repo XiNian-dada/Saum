@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import SysPulseCore
+import SysPulseSMC
 
 @_silgen_name("launch_activate_socket")
 private func launch_activate_socket(
@@ -47,7 +47,7 @@ private func formatFans(_ fans: [FanInfo], json: Bool) -> String {
                 minRPM: $0.minRPM,
                 maxRPM: $0.maxRPM,
                 targetRPM: $0.targetRPM,
-                mode: $0.mode.label.lowercased(),
+                mode: $0.mode.rawLabel,
                 rpmDataType: $0.rpmDataType
             )
         }
@@ -66,7 +66,7 @@ private func formatFans(_ fans: [FanInfo], json: Bool) -> String {
     return fans.map { fan in
         String(
             format: "Fan %d (%@): actual=%.0f RPM target=%.0f RPM range=%.0f..%.0f mode=%@ type=%@",
-            fan.index, fan.name, fan.actualRPM, fan.targetRPM, fan.minRPM, fan.maxRPM, fan.mode.label.lowercased(), fan.rpmDataType
+            fan.index, fan.name, fan.actualRPM, fan.targetRPM, fan.minRPM, fan.maxRPM, fan.mode.rawLabel, fan.rpmDataType
         )
     }.joined(separator: "\n")
 }
@@ -142,7 +142,7 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
             continue
         }
 
-        let (lineData, readTimedOut) = SMCHelperClient.readLineWithDeadline(
+        let (lineData, readTimedOut) = SMCSocketIO.readLineWithDeadline(
             fd: clientFD,
             maxBytes: 512,
             timeoutSeconds: 1.5

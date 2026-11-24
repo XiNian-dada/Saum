@@ -61,17 +61,17 @@ public enum SMCError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .serviceNotFound:
-            return L10n.string("error.smc.no_service")
+            return "AppleSMC IOKit service not found."
         case .openFailed(let kr):
-            return L10n.format("error.smc.open_failed_fmt", kr)
+            return "Failed to open AppleSMC connection (kern_return=\(kr))."
         case .notPrivileged:
-            return L10n.string("error.smc.not_privileged")
+            return "Root privileges are required for SMC write operations."
         case .smcFailure(let key, let kr, let result):
-            return L10n.format("error.smc.call_failed_fmt", key, kr, result)
+            return "AppleSMC call failed for key '\(key)' (kern_return=\(kr), result=\(result))."
         case .invalidFanIndex(let index):
-            return L10n.format("error.smc.invalid_fan_fmt", index)
+            return "Invalid fan index: \(index)."
         case .unsupportedType(let type):
-            return L10n.format("error.smc.unsupported_type_fmt", type)
+            return "Unsupported SMC data type: \(type)."
         }
     }
 }

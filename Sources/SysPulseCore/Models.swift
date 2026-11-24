@@ -1,4 +1,5 @@
 import Foundation
+@_exported import SysPulseSMC
 
 /// Overall health level aggregated across system vitals and ops checks.
 public enum HealthLevel: Int, Comparable, Sendable, CaseIterable {
@@ -425,11 +426,7 @@ public struct LargeLogEntry: Sendable, Identifiable, Equatable {
     }
 }
 
-/// SMC fan control mode (`F{i}Md`).
-public enum FanMode: Int, Sendable, Equatable {
-    case auto = 0
-    case manual = 1
-
+extension FanMode {
     public var label: String {
         localizedLabel(language: .system)
     }
@@ -442,38 +439,7 @@ public enum FanMode: Int, Sendable, Equatable {
     }
 }
 
-/// Hardware fan telemetry from AppleSMC.
-public struct FanInfo: Sendable, Identifiable, Equatable {
-    public var id: Int { index }
-    public let index: Int
-    public let name: String
-    public let actualRPM: Double
-    public let minRPM: Double
-    public let maxRPM: Double
-    public let targetRPM: Double
-    public let mode: FanMode
-    public let rpmDataType: String
-
-    public init(
-        index: Int,
-        name: String,
-        actualRPM: Double,
-        minRPM: Double,
-        maxRPM: Double,
-        targetRPM: Double,
-        mode: FanMode,
-        rpmDataType: String
-    ) {
-        self.index = index
-        self.name = name
-        self.actualRPM = actualRPM
-        self.minRPM = minRPM
-        self.maxRPM = maxRPM
-        self.targetRPM = targetRPM
-        self.mode = mode
-        self.rpmDataType = rpmDataType
-    }
-
+extension FanInfo {
     public func localizedName(totalFans: Int, language: AppLanguage = .system) -> String {
         if totalFans == 2 {
             return index == 0
@@ -482,11 +448,24 @@ public struct FanInfo: Sendable, Identifiable, Equatable {
         }
         return L10n.format("fans.name.numbered_fmt", language: language, index)
     }
+}
 
-    public var speedPercent: Double {
-        guard maxRPM > minRPM else { return 0 }
-        let clamped = min(max(actualRPM, minRPM), maxRPM)
-        return (clamped - minRPM) / (maxRPM - minRPM) * 100.0
+extension SMCError {
+    public func localizedMessage(language: AppLanguage = .system) -> String {
+        switch self {
+        case .serviceNotFound:
+            return L10n.string("error.smc.no_service", language: language)
+        case .openFailed(let kr):
+            return L10n.format("error.smc.open_failed_fmt", language: language, kr)
+        case .notPrivileged:
+            return L10n.string("error.smc.not_privileged", language: language)
+        case .smcFailure(let key, let kr, let result):
+            return L10n.format("error.smc.call_failed_fmt", language: language, key, kr, result)
+        case .invalidFanIndex(let index):
+            return L10n.format("error.smc.invalid_fan_fmt", language: language, index)
+        case .unsupportedType(let type):
+            return L10n.format("error.smc.unsupported_type_fmt", language: language, type)
+        }
     }
 }
 

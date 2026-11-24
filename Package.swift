@@ -9,13 +9,21 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
+        .library(name: "SysPulseSMC", targets: ["SysPulseSMC"]),
         .library(name: "SysPulseCore", targets: ["SysPulseCore"]),
         .executable(name: "SysPulse", targets: ["SysPulse"]),
         .executable(name: "syspulse-smc", targets: ["syspulse-smc"])
     ],
     targets: [
         .target(
+            name: "SysPulseSMC",
+            linkerSettings: [
+                .linkedFramework("IOKit")
+            ]
+        ),
+        .target(
             name: "SysPulseCore",
+            dependencies: ["SysPulseSMC"],
             resources: [
                 .process("Resources")
             ],
@@ -31,14 +39,14 @@ let package = Package(
         ),
         .executableTarget(
             name: "syspulse-smc",
-            dependencies: ["SysPulseCore"],
+            dependencies: ["SysPulseSMC"],
             linkerSettings: [
                 .linkedFramework("IOKit")
             ]
         ),
         .testTarget(
             name: "SysPulseCoreTests",
-            dependencies: ["SysPulseCore"]
+            dependencies: ["SysPulseCore", "SysPulseSMC"]
         )
     ]
 )

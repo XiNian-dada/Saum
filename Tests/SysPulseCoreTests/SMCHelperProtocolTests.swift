@@ -1,5 +1,6 @@
 import Darwin
 import os
+import SysPulseSMC
 import XCTest
 @testable import SysPulseCore
 
@@ -234,5 +235,10 @@ final class SMCHelperProtocolTests: XCTestCase {
         // With submission-time deadline, req2 expires immediately upon dequeue (~0.30s total) and only 1 client socket was accepted!
         XCTAssertLessThan(totalElapsed, 0.40)
         XCTAssertEqual(acceptedLock.withLock({ $0.count }), 1, "Queued request expired during wait should not even connect")
+    }
+
+    func testSysPulseSMCFanModeRawLabelIsLocaleIndependent() {
+        XCTAssertEqual(FanMode.auto.rawLabel, "auto")
+        XCTAssertEqual(FanMode.manual.rawLabel, "manual")
     }
 }
