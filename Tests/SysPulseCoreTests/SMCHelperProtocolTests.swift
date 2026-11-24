@@ -1,4 +1,5 @@
 import Darwin
+import os
 import XCTest
 @testable import SysPulseCore
 
@@ -132,13 +133,106 @@ final class SMCHelperProtocolTests: XCTestCase {
             write(fds[1], buf.baseAddress!, buf.count)
         }
 
-        let t0 = CFAbsoluteTimeGetCurrent()
+        let t0 = DispatchTime.now().uptimeNanoseconds
         let result = SMCHelperClient.readLineWithDeadline(fd: fds[0], maxBytes: 512, timeoutSeconds: 0.2)
-        let elapsed = CFAbsoluteTimeGetCurrent() - t0
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000_000.0
 
         XCTAssertTrue(result.timedOut)
         XCTAssertEqual(String(decoding: result.data, as: UTF8.self), "PI")
         XCTAssertGreaterThanOrEqual(elapsed, 0.15)
         XCTAssertLessThan(elapsed, 1.0)
+    }
+
+    func testMonotonicDeadlineAndExpiredSocketBudgetDoNotGrantExtraGrace() throws {
+        // 1. Expired MonotonicDeadline reports zero remaining and immediate expiry.
+        let past = MonotonicDeadline(uptimeNanoseconds: 1)
+        XCTAssertTrue(past.isExpired())
+        XCTAssertEqual(past.remainingNanoseconds(), 0)
+        XCTAssertEqual(past.remainingSeconds(), 0)
+
+        // 2. readLineWithDeadline with an already-expired deadline must return immediately (no 50ms floor).
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        defer {
+            close(fds[0])
+            close(fds[1])
+        }
+
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let immediate = SMCHelperClient.readLineWithDeadline(fd: fds[0], maxBytes: 512, deadline: past)
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        XCTAssertTrue(immediate.timedOut)
+        XCTAssertTrue(immediate.data.isEmpty)
+        XCTAssertLessThan(elapsedMs, 30.0)
+
+        // 3. send(...) with already-expired deadline fails immediately with timeout before connect.
+        let t1 = DispatchTime.now().uptimeNanoseconds
+        let res = SMCHelperClient.send(.ping, socketPath: "/tmp/nonexistent-syspulse-test.sock", deadline: past)
+        let sendElapsedMs = Double(DispatchTime.now().uptimeNanoseconds - t1) / 1_000_000.0
+        if case .failure = res {
+            // Expected timeout failure
+        } else {
+            XCTFail("Expected expired SMCHelperClient.send to fail")
+        }
+        XCTAssertLessThan(sendElapsedMs, 30.0)
+    }
+
+    func testSMCHelperSendAsyncDeadlineCoversQueueWait() async throws {
+        // Spin up a local AF_UNIX server that accepts connections and stalls without replying.
+        let sockPath = "/tmp/sp-ipc-\(getpid())-\(Int.random(in: 1000...9999)).sock"
+        unlink(sockPath)
+        defer { unlink(sockPath) }
+
+        let listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(listenFD, 0)
+        defer { close(listenFD) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(sockPath.utf8CString)
+        withUnsafeMutableBytes(of: &addr.sun_path) { dest in
+            for (idx, b) in pathBytes.enumerated() { dest[idx] = UInt8(bitPattern: b) }
+        }
+        let bindRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        XCTAssertEqual(bindRes, 0)
+        XCTAssertEqual(listen(listenFD, 4), 0)
+
+        let acceptedLock = OSAllocatedUnfairLock(initialState: [Int32]())
+        let serverTask = Task.detached {
+            while !Task.isCancelled {
+                var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+                if poll(&pfd, 1, 50) > 0 {
+                    let clientFD = accept(listenFD, nil, nil)
+                    if clientFD >= 0 {
+                        acceptedLock.withLock { $0.append(clientFD) }
+                    }
+                }
+            }
+        }
+        defer {
+            serverTask.cancel()
+            for fd in acceptedLock.withLock({ $0 }) { close(fd) }
+        }
+
+        // Request 1 blocks ipcQueue for ~0.30s. Request 2 has a 0.12s total timeout submitted immediately after;
+        // once Request 1 finishes, Request 2's submission-time deadline is already expired and must NOT wait another 0.12s!
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        async let req1 = SMCHelperClient.sendAsync(.ping, socketPath: sockPath, timeoutSeconds: 0.30)
+        try? await Task.sleep(for: .milliseconds(20))
+        async let req2 = SMCHelperClient.sendAsync(.ping, socketPath: sockPath, timeoutSeconds: 0.12)
+
+        let (r1, r2) = await (req1, req2)
+        let totalElapsed = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000_000.0
+        if case .success = r1 { XCTFail("req1 should time out") }
+        if case .success = r2 { XCTFail("req2 should time out") }
+
+        // If req2 had started its 0.12s timer only after dequeueing, totalElapsed would be >= 0.42s.
+        // With submission-time deadline, req2 expires immediately upon dequeue (~0.30s total) and only 1 client socket was accepted!
+        XCTAssertLessThan(totalElapsed, 0.40)
+        XCTAssertEqual(acceptedLock.withLock({ $0.count }), 1, "Queued request expired during wait should not even connect")
     }
 }

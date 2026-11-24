@@ -164,17 +164,30 @@ public enum SMCHelperClient {
         maxBytes: Int = 1024,
         timeoutSeconds: Double
     ) -> (data: Data, timedOut: Bool) {
-        let deadline = CFAbsoluteTimeGetCurrent() + max(0.05, timeoutSeconds)
+        readLineWithDeadline(
+            fd: fd,
+            maxBytes: maxBytes,
+            deadline: .after(seconds: timeoutSeconds)
+        )
+    }
+
+    /// Reads up to `maxBytes` or the first newline (`\n`) from a socket against a shared monotonic deadline.
+    public static func readLineWithDeadline(
+        fd: Int32,
+        maxBytes: Int = 1024,
+        deadline: MonotonicDeadline
+    ) -> (data: Data, timedOut: Bool) {
         var readBuf = [UInt8](repeating: 0, count: min(512, max(64, maxBytes)))
         var accumulated = Data()
         accumulated.reserveCapacity(min(256, maxBytes))
 
         while accumulated.count < maxBytes {
-            let remaining = deadline - CFAbsoluteTimeGetCurrent()
-            if remaining <= 0 {
+            let remainingNs = deadline.remainingNanoseconds()
+            if remainingNs == 0 {
                 return (accumulated, true)
             }
-            let waitMs = max(1, Int32(min(remaining * 1000.0, Double(Int32.max))))
+            let waitMs64 = max(UInt64(1), (remainingNs + 999_999) / 1_000_000)
+            let waitMs = Int32(min(waitMs64, UInt64(Int32.max)))
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = poll(&pfd, 1, waitMs)
             if ready == 0 {
@@ -206,9 +219,11 @@ public enum SMCHelperClient {
         socketPath: String = SMCHelperProtocol.helperSocketPath,
         timeoutSeconds: Double = 3.0
     ) async -> Result<String, ActionError> {
-        await withCheckedContinuation { continuation in
+        // Stamp monotonic deadline at submission time so queue waiting, connect, write, and read share one budget.
+        let deadline = MonotonicDeadline.after(seconds: timeoutSeconds)
+        return await withCheckedContinuation { continuation in
             ipcQueue.async {
-                let res = send(command, socketPath: socketPath, timeoutSeconds: timeoutSeconds)
+                let res = send(command, socketPath: socketPath, deadline: deadline)
                 continuation.resume(returning: res)
             }
         }
@@ -219,7 +234,18 @@ public enum SMCHelperClient {
         socketPath: String = SMCHelperProtocol.helperSocketPath,
         timeoutSeconds: Double = 3.0
     ) -> Result<String, ActionError> {
-        let deadline = CFAbsoluteTimeGetCurrent() + max(0.1, timeoutSeconds)
+        send(command, socketPath: socketPath, deadline: .after(seconds: timeoutSeconds))
+    }
+
+    public static func send(
+        _ command: SMCHelperProtocol.Command,
+        socketPath: String = SMCHelperProtocol.helperSocketPath,
+        deadline: MonotonicDeadline
+    ) -> Result<String, ActionError> {
+        guard !deadline.isExpired() else {
+            return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
+        }
+
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", String(cString: strerror(errno)))))
@@ -229,12 +255,8 @@ public enum SMCHelperClient {
         var noSigPipe: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
-        let secs = Int(timeoutSeconds)
-        let usecs = Int32((timeoutSeconds - Double(secs)) * 1_000_000)
-        var tv = timeval(tv_sec: secs, tv_usec: usecs)
-        withUnsafePointer(to: &tv) { ptr in
-            _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
-            _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        guard applyRemainingSocketTimeouts(fd: fd, deadline: deadline) else {
+            return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
         }
 
         var addr = sockaddr_un()
@@ -261,17 +283,35 @@ public enum SMCHelperClient {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", String(cString: strerror(errno)))))
         }
 
-        let payload = Array((SMCHelperProtocol.serialize(command) + "\n").utf8)
-        let sent = payload.withUnsafeBytes { buf -> Int in
-            guard let base = buf.baseAddress else { return -1 }
-            return write(fd, base, buf.count)
-        }
-        guard sent == payload.count else {
-            return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", String(cString: strerror(errno)))))
+        guard applyRemainingSocketTimeouts(fd: fd, deadline: deadline) else {
+            return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
         }
 
-        let remaining = max(0.05, deadline - CFAbsoluteTimeGetCurrent())
-        let (accumulated, timedOut) = readLineWithDeadline(fd: fd, maxBytes: 1024, timeoutSeconds: remaining)
+        let payload = Array((SMCHelperProtocol.serialize(command) + "\n").utf8)
+        var totalSent = 0
+        while totalSent < payload.count {
+            guard !deadline.isExpired() else {
+                return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
+            }
+            let sent = payload.withUnsafeBytes { buf -> Int in
+                guard let base = buf.baseAddress else { return -1 }
+                return write(fd, base.advanced(by: totalSent), buf.count - totalSent)
+            }
+            if sent > 0 {
+                totalSent += sent
+            } else if sent < 0 && errno == EINTR {
+                continue
+            } else {
+                let errMsg = (errno == EAGAIN || errno == EWOULDBLOCK) ? "timed out" : String(cString: strerror(errno))
+                return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", errMsg)))
+            }
+        }
+
+        guard !deadline.isExpired() else {
+            return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
+        }
+
+        let (accumulated, timedOut) = readLineWithDeadline(fd: fd, maxBytes: 1024, deadline: deadline)
         if timedOut {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
         }
@@ -285,5 +325,21 @@ public enum SMCHelperClient {
             return .failure(.executionFailed(String(reply.dropFirst(4))))
         }
         return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", reply.isEmpty ? "empty reply" : reply)))
+    }
+
+    /// Updates `SO_RCVTIMEO` and `SO_SNDTIMEO` from remaining monotonic budget, ensuring `timeval` is never `(0, 0)` (infinite in POSIX).
+    private static func applyRemainingSocketTimeouts(fd: Int32, deadline: MonotonicDeadline) -> Bool {
+        let remNs = deadline.remainingNanoseconds()
+        guard remNs > 0 else { return false }
+        let totalUsecs = max(UInt64(1), (remNs + 999) / 1_000)
+        var tv = timeval(
+            tv_sec: Int(totalUsecs / 1_000_000),
+            tv_usec: __darwin_suseconds_t(totalUsecs % 1_000_000)
+        )
+        withUnsafePointer(to: &tv) { ptr in
+            _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+            _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+        return true
     }
 }

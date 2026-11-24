@@ -43,10 +43,11 @@ public enum CommandRunner {
             return CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: true)
         }
 
+        let deadline: MonotonicDeadline? = timeout > 0 ? .after(seconds: timeout) : nil
         let execution = ProcessExecution(
             executable: executable,
             arguments: arguments,
-            timeout: timeout,
+            deadline: deadline,
             captureStderr: captureStderr,
             maxOutputBytes: max(1024, maxOutputBytes),
             qos: qos
@@ -88,25 +89,27 @@ private final class ProcessExecution: @unchecked Sendable {
 
     private let executable: String
     private let arguments: [String]
-    private let timeout: TimeInterval
+    private let deadline: MonotonicDeadline?
     private let captureStderr: Bool
     private let maxOutputBytes: Int
+    private let qos: DispatchQoS.QoSClass
     private let ioQueue: DispatchQueue
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     init(
         executable: String,
         arguments: [String],
-        timeout: TimeInterval,
+        deadline: MonotonicDeadline?,
         captureStderr: Bool,
         maxOutputBytes: Int,
         qos: DispatchQoS.QoSClass
     ) {
         self.executable = executable
         self.arguments = arguments
-        self.timeout = timeout
+        self.deadline = deadline
         self.captureStderr = captureStderr
         self.maxOutputBytes = maxOutputBytes
+        self.qos = qos
         self.ioQueue = DispatchQueue(
             label: "com.bernard.syspulse.cmd",
             qos: DispatchQoS(qosClass: qos, relativePriority: 0)
@@ -114,20 +117,56 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     func start(continuation: CheckedContinuation<CommandResult, Never>) {
-        let shouldCancelImmediately = state.withLock { st -> Bool in
+        // Arm a single shared monotonic deadline timer immediately at submission time (covering queue wait, spawn, runtime, and drain)
+        // on a concurrent global queue so a blocked `process.run()` or busy `ioQueue` cannot delay expiration.
+        let timer: DispatchSourceTimer? = deadline.map { dl in
+            let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: qos))
+            t.schedule(deadline: dl.dispatchTime)
+            t.setEventHandler { [weak self] in
+                self?.handleDeadlineExpired()
+            }
+            return t
+        }
+
+        enum ImmediateOutcome {
+            case run
+            case cancelled
+            case timedOut
+        }
+
+        let immediate = state.withLock { st -> ImmediateOutcome in
             st.continuation = continuation
             st.started = true
             if st.cancelled {
                 st.finished = true
-                return true
+                return .cancelled
             }
-            return false
+            if let deadline, deadline.isExpired() {
+                st.timedOut = true
+                st.finished = true
+                return .timedOut
+            }
+            st.deadlineTimer = timer
+            return .run
         }
-        if shouldCancelImmediately {
+
+        switch immediate {
+        case .cancelled:
+            timer?.cancel()
+            timer?.resume()
             continuation.resume(
                 returning: CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: true)
             )
             return
+        case .timedOut:
+            timer?.cancel()
+            timer?.resume()
+            continuation.resume(
+                returning: CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true, truncated: false, cancelled: false)
+            )
+            return
+        case .run:
+            timer?.resume()
         }
 
         ioQueue.async { [self] in
@@ -143,8 +182,10 @@ private final class ProcessExecution: @unchecked Sendable {
                 return nil
             }
             if st.process == nil {
-                // Not launched yet on ioQueue; complete immediately when launch checks st.cancelled or right now.
+                // Not launched yet on ioQueue; complete immediately and cancel shared deadline timer.
                 st.finished = true
+                st.deadlineTimer?.cancel()
+                st.deadlineTimer = nil
                 let c = st.continuation
                 st.continuation = nil
                 return c
@@ -164,10 +205,45 @@ private final class ProcessExecution: @unchecked Sendable {
         }
     }
 
+    private func handleDeadlineExpired() {
+        let outcome = state.withLock { st -> (proc: Process?, immediateCont: CheckedContinuation<CommandResult, Never>?) in
+            guard !st.finished else { return (nil, nil) }
+            st.timedOut = true
+            if st.process == nil {
+                // Still queued on ioQueue or blocked inside `process.run()`: complete caller immediately.
+                st.finished = true
+                st.deadlineTimer?.cancel()
+                st.deadlineTimer = nil
+                let c = st.continuation
+                st.continuation = nil
+                return (nil, c)
+            }
+            return (st.process, nil)
+        }
+
+        if let immediateCont = outcome.immediateCont {
+            immediateCont.resume(
+                returning: CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true, truncated: false, cancelled: false)
+            )
+            return
+        }
+
+        if let proc = outcome.proc {
+            terminateProcess(proc)
+        }
+        ioQueue.async { [self] in
+            finishIfReady(force: true)
+        }
+    }
+
     private func launchOnIOQueue() {
-        let alreadyDone = state.withLock { $0.finished || $0.cancelled }
+        let alreadyDone = state.withLock { $0.finished || $0.cancelled || $0.timedOut }
         if alreadyDone {
             finishIfReady(force: true)
+            return
+        }
+        if let deadline, deadline.isExpired() {
+            abortExecution(timedOut: true, cancelled: false)
             return
         }
 
@@ -194,6 +270,8 @@ private final class ProcessExecution: @unchecked Sendable {
             let cont = state.withLock { st -> CheckedContinuation<CommandResult, Never>? in
                 guard !st.finished else { return nil }
                 st.finished = true
+                st.deadlineTimer?.cancel()
+                st.deadlineTimer = nil
                 let c = st.continuation
                 st.continuation = nil
                 return c
@@ -218,18 +296,8 @@ private final class ProcessExecution: @unchecked Sendable {
         let outSource = makeReadSource(pipe: stdoutPipe, isStdout: true)
         let errSource = stderrPipe.map { makeReadSource(pipe: $0, isStdout: false) }
 
-        let timer: DispatchSourceTimer? = {
-            guard timeout > 0 else { return nil }
-            let t = DispatchSource.makeTimerSource(queue: ioQueue)
-            t.schedule(deadline: .now() + timeout)
-            t.setEventHandler { [weak self] in
-                self?.abortExecution(timedOut: true, cancelled: false)
-            }
-            return t
-        }()
-
-        let cancelledDuringLaunch = state.withLock { st -> Bool in
-            if st.finished || st.cancelled {
+        let abortedDuringLaunch = state.withLock { st -> Bool in
+            if st.finished || st.cancelled || st.timedOut {
                 st.process = process
                 return true
             }
@@ -239,14 +307,14 @@ private final class ProcessExecution: @unchecked Sendable {
             st.stdoutSource = outSource
             st.stderrSource = errSource
             st.stderrDone = (errSource == nil)
-            st.deadlineTimer = timer
             return false
         }
 
-        if cancelledDuringLaunch {
+        if abortedDuringLaunch {
             outSource.cancel()
+            outSource.resume()
             errSource?.cancel()
-            timer?.cancel()
+            errSource?.resume()
             terminateProcess(process)
             finishIfReady(force: true)
             return
@@ -254,7 +322,6 @@ private final class ProcessExecution: @unchecked Sendable {
 
         outSource.resume()
         errSource?.resume()
-        timer?.resume()
     }
 
     private func makeReadSource(pipe: Pipe, isStdout: Bool) -> DispatchSourceRead {

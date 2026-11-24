@@ -25,6 +25,22 @@ final class UIBenchmarkRunner {
         let note: String
     }
 
+    private struct NaturalReclaimSample: Encodable {
+        let elapsedSeconds: Int
+        let footprintMB: Double
+        let processTreeRoots: Int
+        let popoverAlive: Bool
+    }
+
+    private struct NaturalReclaimReport: Encodable {
+        let preCloseMB: Double
+        let preCloseRoots: Int
+        let samples: [NaturalReclaimSample]
+        let rootsClearedAt13s: Bool
+        let popoverReleasedAt13s: Bool
+        let reclaimVerified: Bool
+    }
+
     private struct RUsageSnapshot {
         let selfUser: Double
         let selfSys: Double
@@ -291,32 +307,71 @@ final class UIBenchmarkRunner {
                 return "verifiedFlips=\(flips)/20 target=\(multiName)(\(multiChildren)ch) rows=\(minRows)..\(maxRows) roots=\(roots.count)"
             }
 
-            // 5b. Processes search input & mode switch off-main-thread latency
+            // 5b. Processes search input & mode switch off-main-thread latency (revision-verified commit + presentation)
             await measure("5b_processes_search_and_flat_mode") {
                 let queries = ["a", "ap", "app", "helper", "sys", ""]
-                var latenciesMs: [Double] = []
+                var debouncedModelMs: [Double] = []
+                var debouncedFrameMs: [Double] = []
+                var clearModelMs: [Double] = []
+                var clearFrameMs: [Double] = []
+                var timeouts = 0
+
                 for mode in [AppState.ProcessViewMode.tree, .flat] {
                     appState.processViewMode = mode
-                    try? await Task.sleep(for: .milliseconds(80))
+                    let modeTarget = appState.currentDisplayInputRevision
+                    let modeDeadline = monotonicSeconds() + 0.5
+                    while monotonicSeconds() < modeDeadline && appState.committedDisplayInputRevision < modeTarget {
+                        try? await Task.sleep(for: .milliseconds(2))
+                    }
                     for q in queries {
-                        let before = appState.derivedProcessDisplay
                         let t0 = monotonicSeconds()
                         appState.processSearchQuery = q
+                        let targetRev = appState.currentDisplayInputRevision
                         let deadline = t0 + 0.5
+                        var committed = false
                         while monotonicSeconds() < deadline {
-                            if appState.derivedProcessDisplay != before { break }
-                            try? await Task.sleep(for: .milliseconds(5))
+                            if appState.committedDisplayInputRevision >= targetRev {
+                                committed = true
+                                break
+                            }
+                            try? await Task.sleep(for: .milliseconds(2))
                         }
-                        latenciesMs.append((monotonicSeconds() - t0) * 1000.0)
+                        let modelMs = (monotonicSeconds() - t0) * 1000.0
+                        if !committed {
+                            timeouts += 1
+                        }
+                        // Force AppKit/CoreAnimation layout + commit pass to capture presentation work separately.
+                        if let popWin = popoverProvider()?.contentViewController?.view.window {
+                            popWin.layoutIfNeeded()
+                            popWin.displayIfNeeded()
+                        }
+                        CATransaction.flush()
+                        let frameMs = (monotonicSeconds() - t0) * 1000.0
+
+                        if q.isEmpty {
+                            clearModelMs.append(modelMs)
+                            clearFrameMs.append(frameMs)
+                        } else {
+                            debouncedModelMs.append(modelMs)
+                            debouncedFrameMs.append(frameMs)
+                        }
                     }
                 }
                 appState.processSearchQuery = ""
                 appState.processViewMode = .tree
-                let sorted = latenciesMs.sorted()
-                let p50 = sorted[sorted.count / 2]
-                let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
-                let maxMs = sorted.last ?? 0
-                return String(format: "queries=%d p50=%.1fms p95=%.1fms max=%.1fms", latenciesMs.count, p50, p95, maxMs)
+                let debModelSorted = debouncedModelMs.sorted()
+                let debFrameSorted = debouncedFrameMs.sorted()
+                let clrModelSorted = clearModelMs.sorted()
+                let p50Model = debModelSorted[debModelSorted.count / 2]
+                let p95Model = debModelSorted[min(debModelSorted.count - 1, Int(Double(debModelSorted.count - 1) * 0.95))]
+                let maxModel = debModelSorted.last ?? 0
+                let p50Frame = debFrameSorted[debFrameSorted.count / 2]
+                let p95Frame = debFrameSorted[min(debFrameSorted.count - 1, Int(Double(debFrameSorted.count - 1) * 0.95))]
+                let clearMax = clrModelSorted.last ?? 0
+                return String(
+                    format: "debounced=%d model(p50=%.1f p95=%.1f max=%.1fms) frame(p50=%.1f p95=%.1fms) clear(n=%d max=%.1fms) timeouts=%d",
+                    debouncedModelMs.count, p50Model, p95Model, maxModel, p50Frame, p95Frame, clearModelMs.count, clearMax, timeouts
+                )
             }
         }
 
@@ -393,24 +448,59 @@ final class UIBenchmarkRunner {
         }
 
         // 8. Natural 12s timer reclaim measurement (invoked via `--ui-bench=natural_reclaim`)
+        var exitStatus: Int32 = 0
         if filter == "natural_reclaim" {
             for tab in appState.visibleTabs {
                 appState.selectedTab = tab
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            let preCloseMB = currentFootprintMB()
-            let preCloseRoots = appState.processTreeRoots.count
-            closeAction()
-            var samples: [String] = []
-            for sec in [1, 11, 13, 16] {
-                let wait = (sec == 1) ? 1 : (sec == 11 ? 10 : (sec == 13 ? 2 : 3))
-                try? await Task.sleep(for: .seconds(wait))
-                let fp = currentFootprintMB()
-                let roots = appState.processTreeRoots.count
-                let popAlive = popoverProvider() != nil
-                samples.append(String(format: "t%ds=%.1fMB(roots=%d,pop=%@)", sec, fp, roots, popAlive ? "Y" : "N"))
+            var reclaimReport: NaturalReclaimReport?
+            await measure("8_natural_reclaim") {
+                let preCloseMB = currentFootprintMB()
+                let preCloseRoots = appState.processTreeRoots.count
+                closeAction()
+                var structuredSamples: [NaturalReclaimSample] = []
+                var textSamples: [String] = []
+                for sec in [1, 11, 13, 16] {
+                    let wait = (sec == 1) ? 1 : (sec == 11 ? 10 : (sec == 13 ? 2 : 3))
+                    try? await Task.sleep(for: .seconds(wait))
+                    let fp = currentFootprintMB()
+                    let roots = appState.processTreeRoots.count
+                    let popAlive = popoverProvider() != nil
+                    structuredSamples.append(
+                        NaturalReclaimSample(
+                            elapsedSeconds: sec,
+                            footprintMB: fp,
+                            processTreeRoots: roots,
+                            popoverAlive: popAlive
+                        )
+                    )
+                    textSamples.append(String(format: "t%ds=%.1fMB(roots=%d,pop=%@)", sec, fp, roots, popAlive ? "Y" : "N"))
+                }
+                let sample13 = structuredSamples.first(where: { $0.elapsedSeconds == 13 })
+                let sample16 = structuredSamples.first(where: { $0.elapsedSeconds == 16 })
+                let rootsCleared = (sample13?.processTreeRoots == 0) && (sample16?.processTreeRoots == 0)
+                let popoverReleased = (sample13?.popoverAlive == false) && (sample16?.popoverAlive == false)
+                let verified = preCloseRoots > 0 && rootsCleared && popoverReleased
+                let report = NaturalReclaimReport(
+                    preCloseMB: preCloseMB,
+                    preCloseRoots: preCloseRoots,
+                    samples: structuredSamples,
+                    rootsClearedAt13s: rootsCleared,
+                    popoverReleasedAt13s: popoverReleased,
+                    reclaimVerified: verified
+                )
+                reclaimReport = report
+                log(String(format: "NATURAL_RECLAIM preClose=%.1fMB(roots=%d) %@ verified=%@", preCloseMB, preCloseRoots, textSamples.joined(separator: " "), verified ? "PASS" : "FAIL"))
+                if let jsonData = try? JSONEncoder().encode(report),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    log("NATURAL_RECLAIM_JSON \(jsonStr)")
+                }
+                return String(format: "preClose=%.1fMB(roots=%d) verified=%@", preCloseMB, preCloseRoots, verified ? "true" : "false")
             }
-            log(String(format: "NATURAL_RECLAIM preClose=%.1fMB(roots=%d) %@", preCloseMB, preCloseRoots, samples.joined(separator: " ")))
+            if reclaimReport?.reclaimVerified != true {
+                exitStatus = 2
+            }
         } else {
             closeAction()
             try? await Task.sleep(for: .milliseconds(350))
@@ -426,7 +516,7 @@ final class UIBenchmarkRunner {
             log("UI_BENCH_JSON \(jsonStr)")
         }
         fflush(stdout)
-        exit(0)
+        exit(exitStatus)
     }
 
     private func waitUntilDataReady(timeout: TimeInterval) async {
