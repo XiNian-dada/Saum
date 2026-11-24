@@ -208,4 +208,103 @@ final class ProcessTreeTests: XCTestCase {
             XCTFail("Expected .degradedLightweight on timed-out /bin/ps")
         }
     }
+
+    func testProcessDisplayDeriverRowEquatableAndFlatModeIndependence() {
+        let makeEntry: (Int32, String, Double, UInt64, String) -> ProcessEntry = { pid, name, cpu, rss, etime in
+            ProcessEntry(
+                pid: pid,
+                ppid: 1,
+                uid: 501,
+                cpuPercent: cpu,
+                rssBytes: rss,
+                elapsedText: etime,
+                name: name,
+                executablePath: "/Applications/\(name).app/Contents/MacOS/\(name)",
+                commandLine: "/Applications/\(name).app/Contents/MacOS/\(name) --flag",
+                appGroupName: name,
+                isOwnedByCurrentUser: true,
+                sustainedHighCPUSeconds: 0
+            )
+        }
+
+        let snap1 = [
+            makeEntry(101, "Alpha", 1.21, 100 * 1024 * 1024, "05:00"),
+            makeEntry(102, "Beta", 0.01, 50 * 1024 * 1024, "12:30")
+        ]
+        let snap2 = [
+            makeEntry(101, "Alpha", 1.24, 100 * 1024 * 1024 + 1024, "05:04"),
+            makeEntry(102, "Beta", 0.02, 50 * 1024 * 1024 + 512, "12:34")
+        ]
+
+        let tree1 = ProcessTreeBuilder.buildTree(from: snap1, sortByCPU: true)
+        let tree2 = ProcessTreeBuilder.buildTree(from: snap2, sortByCPU: true)
+
+        let derived1 = ProcessDisplayDeriver.derive(
+            isTreeMode: true,
+            sortByCPU: true,
+            query: "",
+            roots: tree1.roots,
+            flatEntries: snap1,
+            ancestorChainByPID: tree1.ancestorChainByPID,
+            expandedPIDs: [],
+            inspectedPID: nil,
+            runawayThresholdSeconds: 180,
+            language: .en
+        )
+        let derived2 = ProcessDisplayDeriver.derive(
+            isTreeMode: true,
+            sortByCPU: true,
+            query: "",
+            roots: tree2.roots,
+            flatEntries: snap2,
+            ancestorChainByPID: tree2.ancestorChainByPID,
+            expandedPIDs: [],
+            inspectedPID: nil,
+            runawayThresholdSeconds: 180,
+            language: .en
+        )
+
+        // Per-second elapsedText changes and sub-0.1% CPU noise must NOT invalidate DerivedProcessRow equality.
+        XCTAssertEqual(derived1.rows, derived2.rows)
+
+        // Flat mode computes directly from flatEntries without traversing process tree roots.
+        let flatDerived = ProcessDisplayDeriver.derive(
+            isTreeMode: false,
+            sortByCPU: true,
+            query: "beta",
+            roots: [],
+            flatEntries: snap1,
+            ancestorChainByPID: tree1.ancestorChainByPID,
+            expandedPIDs: [],
+            inspectedPID: nil,
+            runawayThresholdSeconds: 180,
+            language: .en
+        )
+        XCTAssertEqual(flatDerived.matchedCount, 1)
+        XCTAssertEqual(flatDerived.rows.map(\.id), [102])
+    }
+
+    func testLRUCacheEvictsPerItemAndPreservesHotKeys() {
+        let cache = LRUCache<Int, String>(capacity: 64)
+
+        // Warm 20 hot keys and 50 cold keys (70 total > 64 capacity).
+        for id in 0..<20 {
+            cache.set(id, value: "hot-\(id)")
+        }
+        for id in 20..<70 {
+            // Keep touching hot keys between cold insertions so hot keys remain MRU.
+            _ = cache.get(id % 20)
+            cache.set(id, value: "cold-\(id)")
+        }
+
+        XCTAssertEqual(cache.count, 64, "Per-item LRU must remain full at capacity instead of clearing the whole table")
+        XCTAssertEqual(cache.evictions, 6)
+
+        // Every hot key must still be cached with 100% hit rate.
+        let hitsBefore = cache.hits
+        for id in 0..<20 {
+            XCTAssertEqual(cache.get(id), "hot-\(id)")
+        }
+        XCTAssertEqual(cache.hits - hitsBefore, 20)
+    }
 }

@@ -456,6 +456,8 @@ final class AppKitTabDeckNSView: NSView {
 
         if let prev = mountedTab, prev != selectedTab, let prevHost = hosts[prev] {
             prevHost.isHidden = true
+            // Detach inactive LRU tab from window hierarchy (`window == nil`) so SwiftUI stops running background updates on it.
+            prevHost.removeFromSuperview()
         }
 
         if let cached = hosts[selectedTab] {

@@ -1,8 +1,9 @@
 import AppKit
 import Foundation
+import SysPulseCore
 
-/// Main-actor cache mapping `.app` bundle executables to downsampled `18×18 pt` (`36×36 px` Retina) icons.
-/// Avoids retaining `NSWorkspace.icon(forFile:)`'s full `1024×1024` multi-representation bitmaps (~350 KB/icon -> ~5 KB/icon).
+/// Main-actor LRU cache mapping `.app` bundle executables to downsampled `18×18 pt` (`36×36 px` Retina) icons.
+/// Uses per-item LRU eviction (128 entries ≈ 650 KB) to avoid whole-table cache cliffs during scrolling.
 @MainActor
 final class ProcessIconCache {
     static let shared = ProcessIconCache()
@@ -11,7 +12,7 @@ final class ProcessIconCache {
     private static let colorSpace = CGColorSpaceCreateDeviceRGB()
     private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
-    private var cache: [String: NSImage] = [:]
+    private let cache = LRUCache<String, NSImage>(capacity: 128)
     private lazy var genericExecutableIcon: NSImage = {
         downsample(NSWorkspace.shared.icon(forFile: "/bin/zsh"))
     }()
@@ -23,7 +24,7 @@ final class ProcessIconCache {
             return genericExecutableIcon
         }
 
-        if let existing = cache[bundlePath] {
+        if let existing = cache.get(bundlePath) {
             return existing
         }
 
@@ -34,10 +35,7 @@ final class ProcessIconCache {
             image = genericExecutableIcon
         }
 
-        if cache.count >= 64 {
-            cache.removeAll(keepingCapacity: false)
-        }
-        cache[bundlePath] = image
+        cache.set(bundlePath, value: image)
         return image
     }
 

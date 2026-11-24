@@ -41,6 +41,7 @@ public final class AppState {
             UserDefaults.standard.set(language.rawValue, forKey: Self.languageDefaultsKey)
             recomputeAuditAnomalies()
             recomputeTelemetryAnomalies()
+            scheduleProcessDisplayDerivation(debounceMs: 0)
         }
     }
 
@@ -67,6 +68,9 @@ public final class AppState {
                 || prefs.highDiskWriteAlertMBPerSec != oldValue.highDiskWriteAlertMBPerSec {
                 recomputeTelemetryAnomalies()
             }
+            if prefs.runawayThresholdSeconds != oldValue.runawayThresholdSeconds {
+                scheduleProcessDisplayDerivation(debounceMs: 0)
+            }
         }
     }
 
@@ -77,6 +81,7 @@ public final class AppState {
 
     public var topProcesses: [ProcessEntry] = []
     public var processTreeRoots: [ProcessNode] = []
+    public private(set) var derivedProcessDisplay: DerivedProcessDisplay = .empty
     public var highEnergyApps: [HighEnergyAppItem] = []
     public var ancestorChainByPID: [Int32: [ProcessEntry]] = [:]
     public var startupItems: [StartupItem] = []
@@ -123,9 +128,22 @@ public final class AppState {
             rebuildProcessTree()
         }
     }
-    public var processViewMode: ProcessViewMode = .tree
-    public var processSearchQuery = ""
+    public var processViewMode: ProcessViewMode = .tree {
+        didSet {
+            guard processViewMode != oldValue else { return }
+            scheduleProcessDisplayDerivation(debounceMs: 0)
+        }
+    }
+    public var processSearchQuery = "" {
+        didSet {
+            guard processSearchQuery != oldValue else { return }
+            let isCleared = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            scheduleProcessDisplayDerivation(debounceMs: isCleared ? 0 : 60)
+        }
+    }
     public var focusedProcessPID: Int32?
+    @ObservationIgnored public private(set) var expandedProcessPIDs: Set<Int32> = []
+    @ObservationIgnored public private(set) var inspectedProcessPID: Int32?
 
     public var showOnlyStartupIssues = false
     public var hideExpectedSystemPorts = true
@@ -173,6 +191,8 @@ public final class AppState {
     @ObservationIgnored private var inFlightFullProcessTask: Task<Void, Never>?
     @ObservationIgnored private var inFlightFullProcessRequestID: UInt64 = 0
     @ObservationIgnored private var inFlightTreeRebuildTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightProcessDeriveTask: Task<Void, Never>?
+    @ObservationIgnored private var processDeriveGeneration: UInt64 = 0
     @ObservationIgnored private var pendingTabRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
     @ObservationIgnored private var cacheScanTask: Task<Void, Never>?
@@ -380,11 +400,44 @@ public final class AppState {
         inFlightFullProcessTask = nil
         inFlightTreeRebuildTask?.cancel()
         inFlightTreeRebuildTask = nil
+        inFlightProcessDeriveTask?.cancel()
+        inFlightProcessDeriveTask = nil
+        processDeriveGeneration &+= 1
         commitGuard.invalidateOnReclaim()
         topProcesses.removeAll(keepingCapacity: false)
         processTreeRoots.removeAll(keepingCapacity: false)
         ancestorChainByPID.removeAll(keepingCapacity: false)
+        expandedProcessPIDs.removeAll(keepingCapacity: false)
+        inspectedProcessPID = nil
+        derivedProcessDisplay = .empty
         ProcessIconCache.shared.clearCache()
+    }
+
+    public func toggleProcessExpanded(pid: Int32) {
+        if expandedProcessPIDs.contains(pid) {
+            expandedProcessPIDs.remove(pid)
+        } else {
+            expandedProcessPIDs.insert(pid)
+        }
+        deriveProcessDisplaySynchronouslyIfFast()
+    }
+
+    public func toggleProcessInspected(pid: Int32) {
+        inspectedProcessPID = (inspectedProcessPID == pid) ? nil : pid
+        deriveProcessDisplaySynchronouslyIfFast()
+    }
+
+    public func consumeFocusedProcessPID() {
+        guard let focused = focusedProcessPID else { return }
+        if let chain = ancestorChainByPID[focused] {
+            for ancestor in chain {
+                expandedProcessPIDs.insert(ancestor.pid)
+            }
+        }
+        expandedProcessPIDs.insert(focused)
+        inspectedProcessPID = focused
+        focusedProcessPID = nil
+        deriveProcessDisplaySynchronouslyIfFast()
     }
 
     public func flushPendingPreferencesSave() {
@@ -1211,16 +1264,55 @@ public final class AppState {
             switch outcome {
             case .complete(let full):
                 let initialSortByCPU = (self.processSortMode == .cpu)
-                var treeResult = await Task.detached(priority: .userInitiated) {
-                    ProcessTreeBuilder.buildTree(from: full, sortByCPU: initialSortByCPU)
+                let initialIsTree = (self.processViewMode == .tree)
+                let initialQuery = self.processSearchQuery
+                let initialExpanded = self.expandedProcessPIDs
+                let initialInspected = self.inspectedProcessPID
+                let initialRunaway = self.prefs.runawayThresholdSeconds
+                let initialLang = self.language
+
+                var computed = await Task.detached(priority: .userInitiated) {
+                    let tree = ProcessTreeBuilder.buildTree(from: full, sortByCPU: initialSortByCPU)
+                    let derived = ProcessDisplayDeriver.derive(
+                        isTreeMode: initialIsTree,
+                        sortByCPU: initialSortByCPU,
+                        query: initialQuery,
+                        roots: tree.roots,
+                        flatEntries: full,
+                        ancestorChainByPID: tree.ancestorChainByPID,
+                        expandedPIDs: initialExpanded,
+                        inspectedPID: initialInspected,
+                        runawayThresholdSeconds: initialRunaway,
+                        language: initialLang
+                    )
+                    return (tree, derived)
                 }.value
                 guard !Task.isCancelled else { return }
 
                 // If sort mode flipped while building the tree, rebuild once against the latest sort mode before committing.
                 if (self.processSortMode == .cpu) != initialSortByCPU {
                     let updatedSortByCPU = (self.processSortMode == .cpu)
-                    treeResult = await Task.detached(priority: .userInitiated) {
-                        ProcessTreeBuilder.buildTree(from: full, sortByCPU: updatedSortByCPU)
+                    let updatedIsTree = (self.processViewMode == .tree)
+                    let updatedQuery = self.processSearchQuery
+                    let updatedExpanded = self.expandedProcessPIDs
+                    let updatedInspected = self.inspectedProcessPID
+                    let updatedRunaway = self.prefs.runawayThresholdSeconds
+                    let updatedLang = self.language
+                    computed = await Task.detached(priority: .userInitiated) {
+                        let tree = ProcessTreeBuilder.buildTree(from: full, sortByCPU: updatedSortByCPU)
+                        let derived = ProcessDisplayDeriver.derive(
+                            isTreeMode: updatedIsTree,
+                            sortByCPU: updatedSortByCPU,
+                            query: updatedQuery,
+                            roots: tree.roots,
+                            flatEntries: full,
+                            ancestorChainByPID: tree.ancestorChainByPID,
+                            expandedPIDs: updatedExpanded,
+                            inspectedPID: updatedInspected,
+                            runawayThresholdSeconds: updatedRunaway,
+                            language: updatedLang
+                        )
+                        return (tree, derived)
                     }.value
                     guard !Task.isCancelled else { return }
                 }
@@ -1238,9 +1330,28 @@ public final class AppState {
 
                 self.topProcesses = full
                 self.backgroundUserProcesses = full
-                self.processTreeRoots = treeResult.roots
-                self.ancestorChainByPID = treeResult.ancestorChainByPID
+                self.processTreeRoots = computed.0.roots
+                self.ancestorChainByPID = computed.0.ancestorChainByPID
                 self.lastFullProcessSampleAt = Date()
+
+                // If UI search/expand/view-mode changed while sampling, re-derive off main thread; otherwise commit directly.
+                let displayInputsUnchanged = ((self.processViewMode == .tree) == initialIsTree)
+                    && (self.processSearchQuery == initialQuery)
+                    && (self.expandedProcessPIDs == initialExpanded)
+                    && (self.inspectedProcessPID == initialInspected)
+                    && (self.language == initialLang)
+                    && (self.prefs.runawayThresholdSeconds == initialRunaway)
+                if displayInputsUnchanged {
+                    self.inFlightProcessDeriveTask?.cancel()
+                    self.inFlightProcessDeriveTask = nil
+                    self.processDeriveGeneration &+= 1
+                    if self.derivedProcessDisplay != computed.1 {
+                        self.derivedProcessDisplay = computed.1
+                    }
+                } else {
+                    self.scheduleProcessDisplayDerivation(debounceMs: 0)
+                }
+
                 self.recomputeHighEnergyApps()
                 self.recomputeTelemetryAnomalies()
 
@@ -1269,13 +1380,34 @@ public final class AppState {
         let entries = topProcesses
         guard !entries.isEmpty else {
             _ = commitGuard.beginSortRebuild()
+            derivedProcessDisplay = .empty
             return
         }
         let sortByCPU = (processSortMode == .cpu)
+        let isTree = (processViewMode == .tree)
+        let query = processSearchQuery
+        let expanded = expandedProcessPIDs
+        let inspected = inspectedProcessPID
+        let runaway = prefs.runawayThresholdSeconds
+        let lang = language
         let token = commitGuard.beginSortRebuild()
+
         inFlightTreeRebuildTask = Task { [weak self] in
-            let treeResult = await Task.detached(priority: .userInitiated) {
-                ProcessTreeBuilder.buildTree(from: entries, sortByCPU: sortByCPU)
+            let computed = await Task.detached(priority: .userInitiated) {
+                let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: sortByCPU)
+                let derived = ProcessDisplayDeriver.derive(
+                    isTreeMode: isTree,
+                    sortByCPU: sortByCPU,
+                    query: query,
+                    roots: tree.roots,
+                    flatEntries: entries,
+                    ancestorChainByPID: tree.ancestorChainByPID,
+                    expandedPIDs: expanded,
+                    inspectedPID: inspected,
+                    runawayThresholdSeconds: runaway,
+                    language: lang
+                )
+                return (tree, derived)
             }.value
             guard !Task.isCancelled,
                   let self,
@@ -1283,9 +1415,98 @@ public final class AppState {
                 return
             }
             self.inFlightTreeRebuildTask = nil
-            self.processTreeRoots = treeResult.roots
-            self.ancestorChainByPID = treeResult.ancestorChainByPID
+            self.processTreeRoots = computed.0.roots
+            self.ancestorChainByPID = computed.0.ancestorChainByPID
+            if self.derivedProcessDisplay != computed.1 {
+                self.derivedProcessDisplay = computed.1
+            }
             self.recomputeHighEnergyApps()
+        }
+    }
+
+    private func deriveProcessDisplaySynchronouslyIfFast() {
+        guard !topProcesses.isEmpty || !processTreeRoots.isEmpty else {
+            derivedProcessDisplay = .empty
+            return
+        }
+        let isTree = (processViewMode == .tree)
+        let trimmed = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isTree && trimmed.isEmpty {
+            // Fast path: flattening top 50 tree roots with no search takes <0.1ms and avoids flicker on chevron click.
+            inFlightProcessDeriveTask?.cancel()
+            inFlightProcessDeriveTask = nil
+            processDeriveGeneration &+= 1
+            let next = ProcessDisplayDeriver.derive(
+                isTreeMode: true,
+                sortByCPU: processSortMode == .cpu,
+                query: "",
+                roots: processTreeRoots,
+                flatEntries: topProcesses,
+                ancestorChainByPID: ancestorChainByPID,
+                expandedPIDs: expandedProcessPIDs,
+                inspectedPID: inspectedProcessPID,
+                runawayThresholdSeconds: prefs.runawayThresholdSeconds,
+                language: language
+            )
+            if derivedProcessDisplay != next {
+                derivedProcessDisplay = next
+            }
+        } else {
+            scheduleProcessDisplayDerivation(debounceMs: 0)
+        }
+    }
+
+    private func scheduleProcessDisplayDerivation(debounceMs: Int) {
+        inFlightProcessDeriveTask?.cancel()
+        processDeriveGeneration &+= 1
+        let gen = processDeriveGeneration
+        let epoch = commitGuard.lifecycleEpoch
+
+        let isTree = (processViewMode == .tree)
+        let sortByCPU = (processSortMode == .cpu)
+        let query = processSearchQuery
+        let roots = processTreeRoots
+        let flat = topProcesses
+        let chains = ancestorChainByPID
+        let expanded = expandedProcessPIDs
+        let inspected = inspectedProcessPID
+        let runaway = prefs.runawayThresholdSeconds
+        let lang = language
+
+        guard !roots.isEmpty || !flat.isEmpty else {
+            derivedProcessDisplay = .empty
+            return
+        }
+
+        inFlightProcessDeriveTask = Task { [weak self] in
+            if debounceMs > 0 {
+                try? await Task.sleep(for: .milliseconds(debounceMs))
+                guard !Task.isCancelled else { return }
+            }
+            let derived = await Task.detached(priority: .userInitiated) {
+                ProcessDisplayDeriver.derive(
+                    isTreeMode: isTree,
+                    sortByCPU: sortByCPU,
+                    query: query,
+                    roots: roots,
+                    flatEntries: flat,
+                    ancestorChainByPID: chains,
+                    expandedPIDs: expanded,
+                    inspectedPID: inspected,
+                    runawayThresholdSeconds: runaway,
+                    language: lang
+                )
+            }.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.processDeriveGeneration == gen,
+                  self.commitGuard.lifecycleEpoch == epoch else {
+                return
+            }
+            self.inFlightProcessDeriveTask = nil
+            if self.derivedProcessDisplay != derived {
+                self.derivedProcessDisplay = derived
+            }
         }
     }
 
