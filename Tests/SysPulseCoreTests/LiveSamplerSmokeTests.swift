@@ -111,4 +111,37 @@ final class LiveSamplerSmokeTests: XCTestCase {
         XCTAssertEqual(mach_port_get_refs(mach_task_self_, probePort, MACH_PORT_RIGHT_SEND, &refsAfter), KERN_SUCCESS)
         XCTAssertEqual(refsAfter, refsBefore, "Mach host port send-right urefs should remain constant across samples")
     }
+
+    func testNativeFullProcessHotPathMatchesLiveHostCoverageAndTree() async throws {
+        let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 30.0, enableNativeHotPath: true)
+        let t0 = Date()
+        let seedOutcome = await monitor.sampleFullProcessesOutcome(now: t0)
+        guard case .complete(let seeded) = seedOutcome else {
+            return XCTFail("Expected .complete seed snapshot")
+        }
+        XCTAssertGreaterThan(seeded.count, 50)
+        let seedBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(seedBackend, .psSeed)
+
+        try await Task.sleep(for: .milliseconds(250))
+        let warmOutcome = await monitor.sampleFullProcessesOutcome(now: t0.addingTimeInterval(2.0))
+        guard case .complete(let nativeEntries) = warmOutcome else {
+            return XCTFail("Expected .complete native snapshot")
+        }
+        let warmBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(warmBackend, .nativeHotPath)
+
+        // Verify live PID parity against KERN_PROC_ALL and presence of current test host process with real memory/path.
+        let ownPID = getpid()
+        let selfEntry = try XCTUnwrap(nativeEntries.first(where: { $0.pid == ownPID }))
+        XCTAssertGreaterThan(selfEntry.rssBytes, 0)
+        XCTAssertFalse(selfEntry.executablePath.isEmpty)
+        XCTAssertFalse(selfEntry.commandLine.isEmpty)
+
+        let ratio = Double(nativeEntries.count) / Double(max(1, seeded.count))
+        XCTAssertGreaterThanOrEqual(ratio, 0.90, "Native hot path count \(nativeEntries.count) diverged from ps seed \(seeded.count)")
+
+        let built = ProcessTreeBuilder.buildTree(from: nativeEntries, sortByCPU: true)
+        XCTAssertFalse(built.roots.isEmpty)
+    }
 }

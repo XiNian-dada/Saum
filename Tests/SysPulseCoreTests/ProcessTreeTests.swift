@@ -307,4 +307,155 @@ final class ProcessTreeTests: XCTestCase {
         }
         XCTAssertEqual(cache.hits - hitsBefore, 20)
     }
+
+    func testParseProcArgs2BufferStopsAtArgcAndFallsBackToExecPath() {
+        var bytes: [UInt8] = []
+        // Little-endian argc = 3
+        let argc: Int32 = 3
+        withUnsafeBytes(of: argc.littleEndian) { bytes.append(contentsOf: $0) }
+        bytes.append(contentsOf: "/usr/local/bin/node".utf8)
+        bytes.append(contentsOf: [0, 0, 0, 0]) // exec_path NUL + alignment padding
+        bytes.append(contentsOf: "/usr/local/bin/node".utf8)
+        bytes.append(0)
+        bytes.append(contentsOf: "--max-old-space-size=4096".utf8)
+        bytes.append(0)
+        bytes.append(contentsOf: "server.js".utf8)
+        bytes.append(0)
+        // Trailing envp entry must NEVER be read past argc
+        bytes.append(contentsOf: "SECRET_TOKEN=should_not_appear".utf8)
+        bytes.append(0)
+
+        let parsed = bytes.withUnsafeBufferPointer { ProcessMonitor.parseProcArgs2Buffer($0) }
+        XCTAssertEqual(parsed, "/usr/local/bin/node --max-old-space-size=4096 server.js")
+
+        // argc = 0 falls back to exec_path
+        var execOnly: [UInt8] = []
+        withUnsafeBytes(of: Int32(0).littleEndian) { execOnly.append(contentsOf: $0) }
+        execOnly.append(contentsOf: "/Applications/Test.app/Contents/MacOS/Test".utf8)
+        execOnly.append(0)
+        let parsedExec = execOnly.withUnsafeBufferPointer { ProcessMonitor.parseProcArgs2Buffer($0) }
+        XCTAssertEqual(parsedExec, "/Applications/Test.app/Contents/MacOS/Test")
+
+        // Truncated/negative argc returns nil
+        let shortBuf: [UInt8] = [1, 2]
+        XCTAssertNil(shortBuf.withUnsafeBufferPointer { ProcessMonitor.parseProcArgs2Buffer($0) })
+    }
+
+    func testFormatElapsedTimeMatchesPSEtimeFormat() {
+        XCTAssertEqual(ProcessMonitor.formatElapsedTime(startTimeSec: 0, nowSec: 1_700_000_000), "00:00")
+        XCTAssertEqual(ProcessMonitor.formatElapsedTime(startTimeSec: 1_000, nowSec: 1_309), "05:09")
+        XCTAssertEqual(ProcessMonitor.formatElapsedTime(startTimeSec: 1_000, nowSec: 1_000 + 2 * 3600 + 3 * 60 + 4), "02:03:04")
+        XCTAssertEqual(ProcessMonitor.formatElapsedTime(startTimeSec: 1_000, nowSec: 1_000 + 3 * 86_400 + 4 * 3600 + 5 * 60 + 6), "3-04:05:06")
+    }
+
+    func testNativeHotPathEliminatesPSForkAndFallsBackCleanly() async {
+        let myPID = getpid()
+        let myUID = getuid()
+        let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 30.0, enableNativeHotPath: true)
+
+        final class Counter: @unchecked Sendable {
+            var psCalls = 0
+            var argsQueriedPIDs: [Int32] = []
+        }
+        let counter = Counter()
+
+        let seedPS = """
+          \(myPID)     1   \(myUID)   1.5  50000 00:10 /Applications/SysPulse.app/Contents/MacOS/SysPulse
+             415     1      88  12.0 200000 10:00 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+        """
+        let runner: @Sendable ([String], TimeInterval) async -> CommandResult = { args, _ in
+            counter.psCalls += 1
+            if args.contains("-p") {
+                return CommandResult(exitCode: 0, stdout: "", stderr: "", timedOut: false)
+            }
+            return CommandResult(exitCode: 0, stdout: seedPS, stderr: "", timedOut: false)
+        }
+
+        let seedKInfo: [ProcessMonitor.NativeKInfoProc] = [
+            .init(pid: myPID, ppid: 1, uid: myUID, startTimeSec: 1_700_000_000, startTimeUsec: 123, comm: "SysPulse"),
+            .init(pid: 415, ppid: 1, uid: 88, startTimeSec: 1_699_990_000, startTimeUsec: 456, comm: "WindowServer")
+        ]
+
+        // 1. First sample seeds baseline via `/bin/ps`.
+        let t0 = Date(timeIntervalSince1970: 1_700_000_100)
+        let seedOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0,
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { seedKInfo },
+            pathProvider: { pid in
+                pid == 415
+                    ? "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+                    : "/Applications/SysPulse.app/Contents/MacOS/SysPulse"
+            }
+        )
+        guard case .complete(let seeded) = seedOutcome else { return XCTFail("Expected .complete on seed") }
+        XCTAssertEqual(seeded.count, 2)
+        XCTAssertEqual(counter.psCalls, 1)
+        let seedBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(seedBackend, .psSeed)
+
+        // 2. Warm tick (+4s) adds a brand-new user process + a brand-new root process with failing args:
+        //    must use zero-fork nativeHotPath (psCalls stays 1!) and only query KERN_PROCARGS2 for the new user PID.
+        let warmKInfo: [ProcessMonitor.NativeKInfoProc] = seedKInfo + [
+            .init(pid: 99001, ppid: myPID, uid: myUID, startTimeSec: 1_700_000_102, startTimeUsec: 0, comm: "node"),
+            .init(pid: 99002, ppid: 1, uid: 0, startTimeSec: 1_700_000_103, startTimeUsec: 0, comm: "roothelper")
+        ]
+        let warmOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(4),
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { warmKInfo },
+            argsProvider: { pid in
+                counter.argsQueriedPIDs.append(pid)
+                return pid == 99001 ? "/opt/homebrew/bin/node script.mjs" : nil
+            },
+            pathProvider: { pid in
+                switch pid {
+                case 99001: return "/opt/homebrew/bin/node"
+                case 99002: return "" // Forces fallback to kinfo.comm ("roothelper")
+                default: return ""
+                }
+            }
+        )
+        guard case .complete(let warmEntries) = warmOutcome else { return XCTFail("Expected .complete on native hot path") }
+        let warmBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(warmBackend, .nativeHotPath)
+        XCTAssertEqual(counter.psCalls, 1, "Warm native hot path must NOT fork /bin/ps")
+        XCTAssertEqual(counter.argsQueriedPIDs, [99001], "Should query KERN_PROCARGS2 ONLY for new/cache-miss user PIDs")
+
+        let nodeRow = warmEntries.first(where: { $0.pid == 99001 })
+        XCTAssertEqual(nodeRow?.name, "node")
+        XCTAssertEqual(nodeRow?.contextDetail, "script.mjs")
+
+        let rootFallbackRow = warmEntries.first(where: { $0.pid == 99002 })
+        XCTAssertEqual(rootFallbackRow?.name, "roothelper", "Should fall back to kinfo.comm when proc_pidpath is empty")
+
+        let wsRow = warmEntries.first(where: { $0.pid == 415 })
+        XCTAssertEqual(wsRow?.rssBytes, 200_000 * 1024, "Should preserve seeded RSS for unchanged non-user PID")
+
+        // 3. If KERN_PROC_ALL fails (returns nil), falls back cleanly to `/bin/ps`.
+        let fallbackOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(8),
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { nil }
+        )
+        guard case .complete = fallbackOutcome else { return XCTFail("Expected .complete on fallback") }
+        let fallbackBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(fallbackBackend, .psFallback)
+        XCTAssertEqual(counter.psCalls, 2)
+
+        // 4. Past systemPSRefreshInterval (+45s), runs periodic compact `/bin/ps` refresh for system metrics.
+        let periodicOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(45),
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { seedKInfo }
+        )
+        guard case .complete = periodicOutcome else { return XCTFail("Expected .complete on periodic refresh") }
+        let periodicBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(periodicBackend, .psPeriodicSystemRefresh)
+        XCTAssertEqual(counter.psCalls, 3)
+    }
 }
