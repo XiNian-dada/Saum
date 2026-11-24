@@ -107,7 +107,9 @@ public final class AppState {
             if hasActiveFullProcessConsumer {
                 scheduleFullProcessRefreshIfStale(delayMs: 260)
             }
-            if target == .fans || target == .battery || target == .overview {
+            if (target == .fans && (lastFansHardwareSampleAt.map { Date().timeIntervalSince($0) > 2.2 } ?? true))
+                || (target == .battery && batteryPresence != .absent && (lastBatteryHardwareSampleAt.map { Date().timeIntervalSince($0) > 2.2 } ?? true))
+                || (target == .overview && (lastHardwareSMCSampleAt.map { Date().timeIntervalSince($0) > 2.5 } ?? true)) {
                 Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(160))
                     guard let self, self.isPopoverOpen, !self.showSettings, self.selectedTab == target else { return }
@@ -209,6 +211,8 @@ public final class AppState {
     @ObservationIgnored private var batteryPresence: BatteryPresence = .unknown
     @ObservationIgnored private var lastVitalsSampleAt: Date?
     @ObservationIgnored private var lastHardwareSMCSampleAt: Date?
+    @ObservationIgnored private var lastBatteryHardwareSampleAt: Date?
+    @ObservationIgnored private var lastFansHardwareSampleAt: Date?
     @ObservationIgnored private var lastFullProcessSampleAt: Date?
     @ObservationIgnored private var lastStartupAuditAt: Date?
     @ObservationIgnored private var lastPortsAuditAt: Date?
@@ -975,9 +979,11 @@ public final class AppState {
             lastHardwareSMCSampleAt = now
 
             if shouldReadBattery {
+                lastBatteryHardwareSampleAt = now
                 applySampledBattery(hw.1, forcePublish: isPopoverOpen)
             }
             if let readFans = hw.0.fans {
+                lastFansHardwareSampleAt = now
                 applySampledFans(readFans, forcePublish: isPopoverOpen)
             }
         } else {

@@ -284,15 +284,17 @@ public struct DerivedProcessRow: Identifiable, Equatable, Sendable {
 public struct DerivedProcessDisplay: Sendable, Equatable {
     public let rows: [DerivedProcessRow]
     public let matchedCount: Int
+    public let totalProcessCount: Int
     public let inspectedEntry: ProcessEntry?
 
-    public init(rows: [DerivedProcessRow], matchedCount: Int, inspectedEntry: ProcessEntry?) {
+    public init(rows: [DerivedProcessRow], matchedCount: Int, totalProcessCount: Int = 0, inspectedEntry: ProcessEntry?) {
         self.rows = rows
         self.matchedCount = matchedCount
+        self.totalProcessCount = totalProcessCount
         self.inspectedEntry = inspectedEntry
     }
 
-    public static let empty = DerivedProcessDisplay(rows: [], matchedCount: 0, inspectedEntry: nil)
+    public static let empty = DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: 0, inspectedEntry: nil)
 }
 
 /// Pure off-main-thread deriver for Processes tab tree/flat filtering, sorting, and row text formatting.
@@ -330,7 +332,7 @@ public enum ProcessDisplayDeriver {
             }
             let matchedCount = filteredRoots.count
             guard matchedCount > 0 else {
-                return DerivedProcessDisplay(rows: [], matchedCount: 0, inspectedEntry: inspectedEntry)
+                return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
             }
 
             let visibleRoots = filteredRoots.prefix(maxTreeRoots)
@@ -345,7 +347,7 @@ public enum ProcessDisplayDeriver {
                 language: language,
                 maxRows: maxTreeVisibleRows
             )
-            return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, inspectedEntry: inspectedEntry)
+            return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
         } else {
             let matching: [ProcessEntry]
             if trimmedQuery.isEmpty {
@@ -355,7 +357,7 @@ public enum ProcessDisplayDeriver {
             }
             let matchedCount = matching.count
             guard matchedCount > 0 else {
-                return DerivedProcessDisplay(rows: [], matchedCount: 0, inspectedEntry: inspectedEntry)
+                return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
             }
 
             let sorted = matching.sorted { lhs, rhs in
@@ -407,7 +409,7 @@ public enum ProcessDisplayDeriver {
                 )
             }
 
-            return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, inspectedEntry: inspectedEntry)
+            return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
         }
     }
 

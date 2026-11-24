@@ -10,7 +10,7 @@ struct ProcessesTabView: View {
         let display = state.derivedProcessDisplay
 
         VStack(spacing: 12) {
-            controlsCard(matchedCount: display.matchedCount)
+            controlsCard(matchedCount: display.matchedCount, totalProcessCount: display.totalProcessCount)
 
             if display.rows.isEmpty {
                 emptyStateCard
@@ -44,7 +44,7 @@ struct ProcessesTabView: View {
         }
     }
 
-    private func controlsCard(matchedCount: Int) -> some View {
+    private func controlsCard(matchedCount: Int, totalProcessCount: Int) -> some View {
         SurfaceCard(padding: 12) {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
@@ -95,7 +95,7 @@ struct ProcessesTabView: View {
 
                     Spacer()
 
-                    Text(state.f("processes.count_summary_fmt", matchedCount, state.topProcesses.count))
+                    Text(state.f("processes.count_summary_fmt", matchedCount, totalProcessCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
