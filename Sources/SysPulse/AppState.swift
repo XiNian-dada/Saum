@@ -968,17 +968,23 @@ public final class AppState {
         defer { isSamplingProcesses = false }
 
         if forceFull {
-            let full = await processMonitor.sampleFullProcesses()
-            let sortByCPU = (processSortMode == .cpu)
-            let treeResult = await Task.detached(priority: .userInitiated) {
-                ProcessTreeBuilder.buildTree(from: full, sortByCPU: sortByCPU)
-            }.value
-            self.topProcesses = full
-            self.backgroundUserProcesses = full
-            self.processTreeRoots = treeResult.roots
-            self.ancestorChainByPID = treeResult.ancestorChainByPID
-            self.lastFullProcessSampleAt = Date()
-            recomputeHighEnergyApps()
+            let outcome = await processMonitor.sampleFullProcessesOutcome()
+            switch outcome {
+            case .complete(let full):
+                let sortByCPU = (processSortMode == .cpu)
+                let treeResult = await Task.detached(priority: .userInitiated) {
+                    ProcessTreeBuilder.buildTree(from: full, sortByCPU: sortByCPU)
+                }.value
+                self.topProcesses = full
+                self.backgroundUserProcesses = full
+                self.processTreeRoots = treeResult.roots
+                self.ancestorChainByPID = treeResult.ancestorChainByPID
+                self.lastFullProcessSampleAt = Date()
+                recomputeHighEnergyApps()
+            case .degradedLightweight(let light):
+                // Preserve the previous full process tree & timestamp when `/bin/ps` fails or times out.
+                self.backgroundUserProcesses = light
+            }
         } else {
             let light = await processMonitor.sampleLightweightUserProcesses()
             self.backgroundUserProcesses = light
@@ -1115,7 +1121,7 @@ public final class AppState {
     }
 
     private func recomputeAnomalies() {
-        let procsForEval = isPopoverOpen ? topProcesses : backgroundUserProcesses
+        let procsForEval = backgroundUserProcesses.isEmpty ? topProcesses : backgroundUserProcesses
         let evaluation = AnomalyEngine.evaluate(
             vitals: latestSampledVitals ?? vitals,
             processes: procsForEval,
