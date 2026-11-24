@@ -133,6 +133,48 @@ public struct SMCUnifiedSnapshot: Sendable, Equatable {
     }
 }
 
+/// Bitmask selecting the exact AppleSMC sensor domains needed for the current sampling tick.
+public struct SMCSampleOptions: OptionSet, Sendable, Equatable {
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    public static let socTemp = SMCSampleOptions(rawValue: 1 << 0)
+    public static let systemPower = SMCSampleOptions(rawValue: 1 << 1)
+    public static let batteryTempAndPower = SMCSampleOptions(rawValue: 1 << 2)
+    public static let batteryControl = SMCSampleOptions(rawValue: 1 << 3)
+    public static let fans = SMCSampleOptions(rawValue: 1 << 4)
+    public static let fanTargets = SMCSampleOptions(rawValue: 1 << 5)
+
+    public static let all: SMCSampleOptions = [
+        .socTemp,
+        .systemPower,
+        .batteryTempAndPower,
+        .batteryControl,
+        .fans,
+        .fanTargets
+    ]
+}
+
+/// Result of a selective AppleSMC probe; unrequested domains remain `nil`.
+public struct SMCSelectiveSnapshot: Sendable, Equatable {
+    public let thermalPower: SMCThermalPowerSnapshot
+    public let batteryControl: SMCBatteryControlState?
+    public let fans: [FanInfo]?
+
+    public init(
+        thermalPower: SMCThermalPowerSnapshot,
+        batteryControl: SMCBatteryControlState?,
+        fans: [FanInfo]?
+    ) {
+        self.thermalPower = thermalPower
+        self.batteryControl = batteryControl
+        self.fans = fans
+    }
+}
+
 /// Root-free AppleSMC reader and privileged AppleSMC fan controller using the 80-byte Apple Silicon/Intel struct ABI.
 public struct SMCClient: Sendable {
     public static let structSize = MemoryLayout<SMCKeyData_t>.size
@@ -148,7 +190,17 @@ public struct SMCClient: Sendable {
         case missing(kernReturn: kern_return_t, result: UInt8)
     }
 
+    private struct CachedFanSpec: Sendable {
+        let index: Int
+        let name: String
+        let minRPM: Double
+        let maxRPM: Double
+        let rpmDataType: String
+        let hasModeKey: Bool
+    }
+
     private static let keyInfoCache = OSAllocatedUnfairLock(initialState: [UInt32: CachedKeyInfo]())
+    private static let fanSpecsCache = OSAllocatedUnfairLock(initialState: [CachedFanSpec]?.none)
 
     public init() {}
 
@@ -308,21 +360,59 @@ public struct SMCClient: Sendable {
         }
     }
 
-    /// Reads thermal/power, battery control state, and fans over a single AppleSMC IOKit connection.
-    public func readUnifiedSnapshot() -> SMCUnifiedSnapshot {
+    /// Reads only the requested AppleSMC domains over a single IOKit connection (zero calls when `options.isEmpty`).
+    public func readSelectiveSnapshot(options: SMCSampleOptions) -> SMCSelectiveSnapshot {
+        let emptyThermal = SMCThermalPowerSnapshot(
+            socPeakTempC: nil,
+            batteryTempC: nil,
+            systemPowerW: nil,
+            adapterPowerW: nil,
+            batteryPowerW: nil
+        )
+        guard !options.isEmpty else {
+            return SMCSelectiveSnapshot(thermalPower: emptyThermal, batteryControl: nil, fans: nil)
+        }
         guard let conn = try? openConnection() else {
-            return SMCUnifiedSnapshot(
-                thermalPower: SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil),
-                batteryControl: SMCBatteryControlState(chargingInhibited: false, dischargeActive: false, supportsChargeControl: false, supportsDischargeControl: false),
-                fans: nil
-            )
+            return SMCSelectiveSnapshot(thermalPower: emptyThermal, batteryControl: nil, fans: nil)
         }
         defer { IOServiceClose(conn) }
 
-        let thermal = readThermalAndPower(on: conn)
-        let control = readBatteryControlState(on: conn)
-        let fans = try? readFans(on: conn)
-        return SMCUnifiedSnapshot(thermalPower: thermal, batteryControl: control, fans: fans)
+        let thermal: SMCThermalPowerSnapshot
+        if options.contains(.socTemp) || options.contains(.systemPower) || options.contains(.batteryTempAndPower) {
+            thermal = readThermalAndPower(
+                on: conn,
+                includeSOCTemp: options.contains(.socTemp),
+                includeSystemPower: options.contains(.systemPower) || options.contains(.batteryTempAndPower),
+                includeBatteryPowerAndTemp: options.contains(.batteryTempAndPower)
+            )
+        } else {
+            thermal = emptyThermal
+        }
+
+        let control = options.contains(.batteryControl) ? readBatteryControlState(on: conn) : nil
+        let fans: [FanInfo]?
+        if options.contains(.fans) || options.contains(.fanTargets) {
+            fans = try? readFans(on: conn, includeTargetRPM: options.contains(.fanTargets))
+        } else {
+            fans = nil
+        }
+
+        return SMCSelectiveSnapshot(thermalPower: thermal, batteryControl: control, fans: fans)
+    }
+
+    /// Reads thermal/power, battery control state, and fans over a single AppleSMC IOKit connection.
+    public func readUnifiedSnapshot() -> SMCUnifiedSnapshot {
+        let selective = readSelectiveSnapshot(options: .all)
+        return SMCUnifiedSnapshot(
+            thermalPower: selective.thermalPower,
+            batteryControl: selective.batteryControl ?? SMCBatteryControlState(
+                chargingInhibited: false,
+                dischargeActive: false,
+                supportsChargeControl: false,
+                supportsDischargeControl: false
+            ),
+            fans: selective.fans
+        )
     }
 
     /// Reads SoC peak temperature and system/adapter/battery power without root privileges.
@@ -331,30 +421,48 @@ public struct SMCClient: Sendable {
             return SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil)
         }
         defer { IOServiceClose(conn) }
-        return readThermalAndPower(on: conn)
+        return readThermalAndPower(
+            on: conn,
+            includeSOCTemp: true,
+            includeSystemPower: true,
+            includeBatteryPowerAndTemp: true
+        )
     }
 
-    private func readThermalAndPower(on conn: io_connect_t) -> SMCThermalPowerSnapshot {
-        let cpuTempKeys = ["Tp01", "Tp05", "Tp09", "Tp0D", "Tp0T", "Tp0b", "Tc0a", "TC0P"]
+    private func readThermalAndPower(
+        on conn: io_connect_t,
+        includeSOCTemp: Bool,
+        includeSystemPower: Bool,
+        includeBatteryPowerAndTemp: Bool
+    ) -> SMCThermalPowerSnapshot {
         var maxCPUTemp: Double?
-        for key in cpuTempKeys {
-            if let val = try? readNumericKey(key, on: conn).value {
-                let d = Double(val)
-                if d >= 10.0 && d <= 130.0 {
-                    maxCPUTemp = max(maxCPUTemp ?? d, d)
+        if includeSOCTemp {
+            let cpuTempKeys = ["Tp01", "Tp05", "Tp09", "Tp0D", "Tp0T", "Tp0b", "Tc0a", "TC0P"]
+            for key in cpuTempKeys {
+                if let val = try? readNumericKey(key, on: conn).value {
+                    let d = Double(val)
+                    if d >= 10.0 && d <= 130.0 {
+                        maxCPUTemp = max(maxCPUTemp ?? d, d)
+                    }
                 }
             }
         }
 
-        let batTemp: Double? = {
+        let batTemp: Double? = includeBatteryPowerAndTemp ? {
             guard let raw = try? readNumericKey("TB0T", on: conn).value else { return nil }
             let d = Double(raw)
             return (d >= 5.0 && d <= 90.0) ? d : nil
-        }()
+        }() : nil
 
-        let sysW = (try? readNumericKey("PSTR", on: conn).value).map(Double.init).flatMap { ($0 >= 0 && $0 <= 300) ? $0 : nil }
-        let adpW = (try? readNumericKey("PDTR", on: conn).value).map(Double.init).flatMap { ($0 >= 0 && $0 <= 300) ? $0 : nil }
-        let batW = (try? readNumericKey("PPBR", on: conn).value).map(Double.init).flatMap { ($0 >= -150 && $0 <= 150) ? $0 : nil }
+        let sysW: Double? = includeSystemPower
+            ? (try? readNumericKey("PSTR", on: conn).value).map(Double.init).flatMap { ($0 >= 0 && $0 <= 300) ? $0 : nil }
+            : nil
+        let adpW: Double? = includeBatteryPowerAndTemp
+            ? (try? readNumericKey("PDTR", on: conn).value).map(Double.init).flatMap { ($0 >= 0 && $0 <= 300) ? $0 : nil }
+            : nil
+        let batW: Double? = includeBatteryPowerAndTemp
+            ? (try? readNumericKey("PPBR", on: conn).value).map(Double.init).flatMap { ($0 >= -150 && $0 <= 150) ? $0 : nil }
+            : nil
 
         return SMCThermalPowerSnapshot(
             socPeakTempC: maxCPUTemp,
@@ -454,45 +562,78 @@ public struct SMCClient: Sendable {
         return Array(0..<fanCount)
     }
 
-    private func readFans(on conn: io_connect_t) throws -> [FanInfo] {
-        guard keyExists("FNum", on: conn) else { return [] }
+    private func resolveFanSpecs(on conn: io_connect_t) throws -> [CachedFanSpec] {
+        if let cached = Self.fanSpecsCache.withLock({ $0 }) {
+            return cached
+        }
+        guard keyExists("FNum", on: conn) else {
+            Self.fanSpecsCache.withLock { $0 = [] }
+            return []
+        }
         let fNum = try readKey("FNum", on: conn)
         let fanCount = Int(fNum.bytes.first ?? 0)
-        guard fanCount > 0 else { return [] }
+        guard fanCount > 0 else {
+            Self.fanSpecsCache.withLock { $0 = [] }
+            return []
+        }
 
-        var fans: [FanInfo] = []
-        fans.reserveCapacity(fanCount)
-
+        var specs: [CachedFanSpec] = []
+        specs.reserveCapacity(fanCount)
         for i in 0..<fanCount {
-            let actual = try readNumericKey("F\(i)Ac", on: conn)
             let minVal = try readNumericKey("F\(i)Mn", on: conn)
             let maxVal = try readNumericKey("F\(i)Mx", on: conn)
-            let target = try readNumericKey("F\(i)Tg", on: conn)
+            let targetInfo = try getKeyInfo("F\(i)Tg", on: conn)
+            let hasMode = keyExists("F\(i)Md", on: conn)
+            let displayName = (fanCount == 2) ? (i == 0 ? "Left Fan" : "Right Fan") : "Fan #\(i)"
+            specs.append(
+                CachedFanSpec(
+                    index: i,
+                    name: displayName,
+                    minRPM: Double(minVal.value),
+                    maxRPM: Double(maxVal.value),
+                    rpmDataType: targetInfo.dataType,
+                    hasModeKey: hasMode
+                )
+            )
+        }
+        let immutableSpecs = specs
+        Self.fanSpecsCache.withLock { $0 = immutableSpecs }
+        return immutableSpecs
+    }
 
+    private func readFans(on conn: io_connect_t, includeTargetRPM: Bool = true) throws -> [FanInfo] {
+        let specs = try resolveFanSpecs(on: conn)
+        guard !specs.isEmpty else { return [] }
+
+        var fans: [FanInfo] = []
+        fans.reserveCapacity(specs.count)
+
+        for spec in specs {
+            let actual = try readNumericKey("F\(spec.index)Ac", on: conn)
             let modeByte: UInt8
-            if keyExists("F\(i)Md", on: conn) {
-                modeByte = (try? readKey("F\(i)Md", on: conn).bytes.first) ?? 0
+            if spec.hasModeKey {
+                modeByte = (try? readKey("F\(spec.index)Md", on: conn).bytes.first) ?? 0
             } else {
                 modeByte = 0
             }
-
-            let displayName: String
-            if fanCount == 2 {
-                displayName = i == 0 ? "Left Fan" : "Right Fan"
+            let mode: FanMode = (modeByte == 1) ? .manual : .auto
+            let targetRPM: Double
+            if includeTargetRPM || mode == .manual {
+                targetRPM = Double((try? readNumericKey("F\(spec.index)Tg", on: conn).value) ?? actual.value)
             } else {
-                displayName = "Fan #\(i)"
+                targetRPM = Double(actual.value)
             }
 
             fans.append(
                 FanInfo(
-                    index: i,
-                    name: displayName,
+                    index: spec.index,
+                    name: spec.name,
                     actualRPM: Double(actual.value),
-                    minRPM: Double(minVal.value),
-                    maxRPM: Double(maxVal.value),
-                    targetRPM: Double(target.value),
-                    mode: modeByte == 1 ? .manual : .auto,
-                    rpmDataType: target.dataType
+                    minRPM: spec.minRPM,
+                    maxRPM: spec.maxRPM,
+                    targetRPM: targetRPM,
+                    mode: mode,
+                    rpmDataType: spec.rpmDataType
                 )
             )
         }

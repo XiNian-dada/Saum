@@ -414,4 +414,117 @@ final class BatteryAndCurveTests: XCTestCase {
         XCTAssertEqual(decoded.highEnergyThreshold, .medium)
         XCTAssertFalse(decoded.includeSystemInHighEnergy)
     }
+
+    func testHardwareProbePlannerMinimalDomainsPerScenario() {
+        let basePrefs = UserPreferences()
+
+        // 1. Default closed CPU/RAM-only: zero SMC and zero SmartBattery probes even when batteryPresence is unknown.
+        let closedDefault = HardwareProbePlanner.plan(
+            isPopoverOpen: false,
+            showSettings: false,
+            selectedTab: .overview,
+            prefs: basePrefs,
+            batteryPresence: .unknown,
+            isTopUpActive: false,
+            isDischargeActive: false,
+            hasManualFans: false,
+            hasActiveBatteryOverride: false
+        )
+        XCTAssertFalse(closedDefault.requiresAnyHardwareProbe)
+        XCTAssertEqual(closedDefault.smcOptions, [])
+        XCTAssertFalse(closedDefault.readSmartBattery)
+
+        // 2. Closed RPM-only menu bar: only `.fans` (no temp, power, battery, or fan target keys).
+        var rpmPrefs = basePrefs
+        rpmPrefs.showMenuBarFanRPM = true
+        let closedRPM = HardwareProbePlanner.plan(
+            isPopoverOpen: false,
+            showSettings: false,
+            selectedTab: .overview,
+            prefs: rpmPrefs,
+            batteryPresence: .present,
+            isTopUpActive: false,
+            isDischargeActive: false,
+            hasManualFans: false,
+            hasActiveBatteryOverride: false
+        )
+        XCTAssertEqual(closedRPM.smcOptions, [.fans])
+        XCTAssertFalse(closedRPM.readSmartBattery)
+
+        // 3. Closed battery-only menu bar: SmartBattery + batteryControl only (no SoC temp, fans, or watts).
+        var batPrefs = basePrefs
+        batPrefs.showMenuBarBattery = true
+        let closedBat = HardwareProbePlanner.plan(
+            isPopoverOpen: false,
+            showSettings: false,
+            selectedTab: .overview,
+            prefs: batPrefs,
+            batteryPresence: .present,
+            isTopUpActive: false,
+            isDischargeActive: false,
+            hasManualFans: false,
+            hasActiveBatteryOverride: false
+        )
+        XCTAssertEqual(closedBat.smcOptions, [.batteryControl])
+        XCTAssertTrue(closedBat.readSmartBattery)
+
+        // 4. Desktop Mac with no battery (`batteryPresence == .absent`): never probes battery even when open on Battery tab.
+        let desktopBatTab = HardwareProbePlanner.plan(
+            isPopoverOpen: true,
+            showSettings: false,
+            selectedTab: .battery,
+            prefs: batPrefs,
+            batteryPresence: .absent,
+            isTopUpActive: false,
+            isDischargeActive: false,
+            hasManualFans: false,
+            hasActiveBatteryOverride: false
+        )
+        XCTAssertFalse(desktopBatTab.readSmartBattery)
+        XCTAssertFalse(desktopBatTab.smcOptions.contains(.batteryControl))
+        XCTAssertFalse(desktopBatTab.smcOptions.contains(.batteryTempAndPower))
+
+        // 5. Open Fans tab: probes socTemp + fans + fanTargets, skips battery.
+        let openFans = HardwareProbePlanner.plan(
+            isPopoverOpen: true,
+            showSettings: false,
+            selectedTab: .fans,
+            prefs: basePrefs,
+            batteryPresence: .present,
+            isTopUpActive: false,
+            isDischargeActive: false,
+            hasManualFans: false,
+            hasActiveBatteryOverride: false
+        )
+        XCTAssertEqual(openFans.smcOptions, [.socTemp, .fans, .fanTargets])
+        XCTAssertFalse(openFans.readSmartBattery)
+
+        // 6. Open Settings overlay: suppresses tab-driven hardware probes.
+        let openSettings = HardwareProbePlanner.plan(
+            isPopoverOpen: true,
+            showSettings: true,
+            selectedTab: .overview,
+            prefs: basePrefs,
+            batteryPresence: .present,
+            isTopUpActive: false,
+            isDischargeActive: false,
+            hasManualFans: false,
+            hasActiveBatteryOverride: false
+        )
+        XCTAssertFalse(openSettings.requiresAnyHardwareProbe)
+    }
+
+    func testSelectiveSMCSnapshotRespectsEmptyAndFanOnlyOptions() {
+        let client = SMCClient()
+        let empty = client.readSelectiveSnapshot(options: [])
+        XCTAssertNil(empty.thermalPower.socPeakTempC)
+        XCTAssertNil(empty.thermalPower.systemPowerW)
+        XCTAssertNil(empty.batteryControl)
+        XCTAssertNil(empty.fans)
+
+        let fanOnly = client.readSelectiveSnapshot(options: [.fans])
+        XCTAssertNil(fanOnly.thermalPower.socPeakTempC)
+        XCTAssertNil(fanOnly.thermalPower.systemPowerW)
+        XCTAssertNil(fanOnly.batteryControl)
+    }
 }

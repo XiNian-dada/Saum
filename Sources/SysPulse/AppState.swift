@@ -89,6 +89,12 @@ public final class AppState {
                         }
                     }
                 }
+            } else if target == .fans || target == .battery {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(160))
+                    guard let self, self.isPopoverOpen, self.selectedTab == target else { return }
+                    await self.refreshVitalsOnce()
+                }
             } else if (target == .startup || target == .ports) && lastAuditAt == nil {
                 Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(220))
@@ -117,7 +123,11 @@ public final class AppState {
     public var isApplyingFan = false
 
     public var isTopUpActive = false
-    public var isDischargeActive = false
+    public var isDischargeActive = false {
+        didSet { updateActiveBatteryOverrideFlag() }
+    }
+    public private(set) var hasManualFans = false
+    public private(set) var hasActiveBatteryOverride = false
     public var isAlDenteRunning = false
     public var batteryActionMessage: String?
     public var batteryActionIsError = false
@@ -140,6 +150,9 @@ public final class AppState {
     @ObservationIgnored private var internalCPUHistory: [Double] = []
     @ObservationIgnored private var internalMemoryHistory: [Double] = []
     @ObservationIgnored private var latestSampledVitals: SystemVitals?
+    @ObservationIgnored private var latestSampledBattery: BatteryTelemetry?
+    @ObservationIgnored private var latestSampledFans: [FanInfo] = []
+    @ObservationIgnored private var batteryPresence: BatteryPresence = .unknown
     @ObservationIgnored private var lastVitalsSampleAt: Date?
     @ObservationIgnored private var lastHardwareSMCSampleAt: Date?
     @ObservationIgnored private var lastFullProcessSampleAt: Date?
@@ -208,14 +221,6 @@ public final class AppState {
         return list
     }
 
-    public var hasManualFans: Bool {
-        fans.contains { $0.mode == .manual }
-    }
-
-    public var hasActiveBatteryOverride: Bool {
-        isDischargeActive || (battery?.isAdapterInhibitedSMC == true)
-    }
-
     public var helperNeedsUpgrade: Bool {
         hasCheckedHelperVersion && isSMCHelperInstalled && helperVersion != "PONG v2"
     }
@@ -265,9 +270,15 @@ public final class AppState {
         isPopoverOpen = open
 
         if open {
-            // Flush latest buffered vitals & sparklines accumulated while popover was closed.
-            if let latestSampledVitals {
+            // Flush latest buffered vitals, battery, fans & sparklines accumulated while popover was closed.
+            if let latestSampledVitals, self.vitals != latestSampledVitals {
                 self.vitals = latestSampledVitals
+            }
+            if self.battery != latestSampledBattery {
+                self.battery = latestSampledBattery
+            }
+            if !latestSampledFans.isEmpty && self.fans != latestSampledFans {
+                self.fans = latestSampledFans
             }
             if self.cpuHistory != internalCPUHistory {
                 self.cpuHistory = internalCPUHistory
@@ -669,7 +680,8 @@ public final class AppState {
     private func startLoops() {
         vitalsTask = Task { [weak self] in
             guard let self else { return }
-            _ = await self.vitalsSampler.sample()
+            // Zero-SMC CPU tick baseline warmup.
+            _ = await self.vitalsSampler.sample(includeThermalPower: false, lightweightClosedMode: true)
             try? await Task.sleep(for: .milliseconds(250))
 
             while !Task.isCancelled {
@@ -727,17 +739,27 @@ public final class AppState {
     }
 
     private func refreshBatteryOnlyAsync() async {
+        guard batteryPresence != .absent else { return }
         let smc = self.smcClient
         let readBat = await Task.detached(priority: .userInitiated) {
-            let unified = smc.readUnifiedSnapshot()
+            let selective = smc.readSelectiveSnapshot(options: [.batteryTempAndPower, .batteryControl])
             return BatteryMonitor.readTelemetry(
                 smcClient: smc,
-                preloadedThermalPower: unified.thermalPower,
-                preloadedControlState: unified.batteryControl
+                preloadedThermalPower: selective.thermalPower,
+                preloadedControlState: selective.batteryControl
             )
         }.value
-        if self.battery != readBat {
-            self.battery = readBat
+        applySampledBattery(readBat, forcePublish: isPopoverOpen)
+    }
+
+    private var hardwareConsumerTab: HardwareConsumerTab {
+        switch selectedTab {
+        case .overview: return .overview
+        case .processes: return .processes
+        case .battery: return .battery
+        case .fans: return .fans
+        case .startup: return .startup
+        case .ports: return .ports
         }
     }
 
@@ -746,47 +768,64 @@ public final class AppState {
         isSamplingVitals = true
         defer { isSamplingVitals = false }
 
-        let needsHardwareSMC = isPopoverOpen
-            || prefs.showMenuBarBattery
-            || prefs.showMenuBarPowerWatts
-            || prefs.showMenuBarTemp
-            || prefs.showMenuBarFanRPM
-            || prefs.chargeLimitEnabled
-            || isTopUpActive
-            || isDischargeActive
-            || prefs.fanAutoCurveEnabled
-            || hasManualFans
-            || battery == nil
+        let plan = HardwareProbePlanner.plan(
+            isPopoverOpen: isPopoverOpen,
+            showSettings: showSettings,
+            selectedTab: hardwareConsumerTab,
+            prefs: prefs,
+            batteryPresence: batteryPresence,
+            isTopUpActive: isTopUpActive,
+            isDischargeActive: isDischargeActive,
+            hasManualFans: hasManualFans,
+            hasActiveBatteryOverride: hasActiveBatteryOverride
+        )
 
         let sampled: SystemVitals
         let now = Date()
-
         let closedLightweight = !isPopoverOpen
 
-        if needsHardwareSMC {
+        if plan.requiresAnyHardwareProbe {
             let smc = self.smcClient
-            let hw = await Task.detached(priority: .userInitiated) {
-                let unified = smc.readUnifiedSnapshot()
-                let bat = BatteryMonitor.readTelemetry(
-                    smcClient: smc,
-                    preloadedThermalPower: unified.thermalPower,
-                    preloadedControlState: unified.batteryControl
-                )
-                return (unified, bat)
+            let smcOptions = plan.smcOptions
+            let shouldReadBattery = plan.readSmartBattery
+            let hw = await Task.detached(priority: closedLightweight ? .utility : .userInitiated) {
+                let selective = smc.readSelectiveSnapshot(options: smcOptions)
+                let bat: BatteryTelemetry?
+                if shouldReadBattery {
+                    bat = BatteryMonitor.readTelemetry(
+                        smcClient: smc,
+                        preloadedThermalPower: selective.thermalPower,
+                        preloadedControlState: selective.batteryControl
+                    )
+                } else {
+                    bat = nil
+                }
+                return (selective, bat)
             }.value
 
+            // Preserve last known thermal/power metrics for unrequested domains while updating freshly sampled ones.
+            let mergedThermal = SMCThermalPowerSnapshot(
+                socPeakTempC: smcOptions.contains(.socTemp) ? hw.0.thermalPower.socPeakTempC : latestSampledVitals?.socPeakTempC,
+                batteryTempC: smcOptions.contains(.batteryTempAndPower) ? hw.0.thermalPower.batteryTempC : latestSampledBattery?.batteryTempC,
+                systemPowerW: (smcOptions.contains(.systemPower) || smcOptions.contains(.batteryTempAndPower))
+                    ? hw.0.thermalPower.systemPowerW
+                    : latestSampledVitals?.systemPowerW,
+                adapterPowerW: smcOptions.contains(.batteryTempAndPower) ? hw.0.thermalPower.adapterPowerW : latestSampledBattery?.adapterPowerW,
+                batteryPowerW: smcOptions.contains(.batteryTempAndPower) ? hw.0.thermalPower.batteryPowerW : latestSampledBattery?.batteryPowerW
+            )
+
             sampled = await vitalsSampler.sample(
-                preloadedThermalPower: hw.0.thermalPower,
+                preloadedThermalPower: mergedThermal,
                 includeThermalPower: true,
                 lightweightClosedMode: closedLightweight
             )
             lastHardwareSMCSampleAt = now
 
-            if self.battery != hw.1 {
-                self.battery = hw.1
+            if shouldReadBattery {
+                applySampledBattery(hw.1, forcePublish: isPopoverOpen)
             }
-            if let readFans = hw.0.fans, self.fans != readFans {
-                self.fans = readFans
+            if let readFans = hw.0.fans {
+                applySampledFans(readFans, forcePublish: isPopoverOpen)
             }
         } else {
             // Closed popover with CPU/RAM-only menu bar and no active battery/fan automation:
@@ -810,24 +849,79 @@ public final class AppState {
         if internalMemoryHistory.count > 30 { internalMemoryHistory.removeFirst(internalMemoryHistory.count - 30) }
 
         // Only push UI-only observed fields (`lastUpdated`, sparklines) while popover is visible
-        // so the 20s warm-mounted popover never runs hidden layout passes when closed.
+        // so the 12s warm-mounted popover never runs hidden layout passes when closed.
         if isPopoverOpen {
             self.lastUpdated = now
             self.cpuHistory = internalCPUHistory
             self.memoryHistory = internalMemoryHistory
         }
 
-        if needsHardwareSMC {
-            await enforceBatteryPolicyIfNeeded(force: false)
-            await enforceFanCurveIfNeeded()
+        if plan.readSmartBattery {
+            await enforceBatteryPolicyIfNeeded(force: false, telemetry: latestSampledBattery)
+        }
+        if plan.smcOptions.contains(.socTemp) && plan.smcOptions.contains(.fans) {
+            await enforceFanCurveIfNeeded(sampledTempC: sampled.socPeakTempC, currentFans: latestSampledFans, at: now)
         }
         recomputeAnomalies()
     }
 
-    private func enforceBatteryPolicyIfNeeded(force: Bool) async {
+    private func applySampledBattery(_ sampled: BatteryTelemetry?, forcePublish: Bool) {
+        if let sampled {
+            batteryPresence = .present
+            latestSampledBattery = sampled
+        } else {
+            batteryPresence = .absent
+            latestSampledBattery = nil
+        }
+        updateActiveBatteryOverrideFlag()
+        if forcePublish || shouldPublishClosedBattery(from: self.battery, to: sampled) {
+            if self.battery != sampled {
+                self.battery = sampled
+            }
+        }
+    }
+
+    private func applySampledFans(_ sampled: [FanInfo], forcePublish: Bool) {
+        latestSampledFans = sampled
+        let manual = sampled.contains { $0.mode == .manual }
+        if self.hasManualFans != manual {
+            self.hasManualFans = manual
+        }
+        if forcePublish || shouldPublishClosedFans(from: self.fans, to: sampled) {
+            if self.fans != sampled {
+                self.fans = sampled
+            }
+        }
+    }
+
+    private func updateActiveBatteryOverrideFlag() {
+        let active = isDischargeActive || (latestSampledBattery?.isAdapterInhibitedSMC == true)
+        if hasActiveBatteryOverride != active {
+            hasActiveBatteryOverride = active
+        }
+    }
+
+    private func shouldPublishClosedBattery(from prev: BatteryTelemetry?, to next: BatteryTelemetry?) -> Bool {
+        guard !prefs.menuBarDotOnly && prefs.showMenuBarBattery else { return false }
+        guard let prev, let next else { return prev != next }
+        return prev.chargePercent != next.chargePercent
+            || prev.isCharging != next.isCharging
+            || prev.isExternalConnected != next.isExternalConnected
+            || prev.isChargingInhibitedSMC != next.isChargingInhibitedSMC
+            || prev.isAdapterInhibitedSMC != next.isAdapterInhibitedSMC
+    }
+
+    private func shouldPublishClosedFans(from prev: [FanInfo], to next: [FanInfo]) -> Bool {
+        guard !prefs.menuBarDotOnly && prefs.showMenuBarFanRPM else { return false }
+        guard let p0 = prev.first, let n0 = next.first else { return prev.isEmpty != next.isEmpty }
+        return Int(p0.actualRPM.rounded()) != Int(n0.actualRPM.rounded()) || p0.mode != n0.mode
+    }
+
+    private func enforceBatteryPolicyIfNeeded(force: Bool, telemetry: BatteryTelemetry? = nil) async {
         guard isSMCHelperInstalled else { return }
-        guard prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || (battery?.isAdapterInhibitedSMC == true) else { return }
-        guard let bat = battery else { return }
+        let bat = telemetry ?? latestSampledBattery ?? battery
+        guard prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || (bat?.isAdapterInhibitedSMC == true) else { return }
+        guard let bat else { return }
 
         let now = Date()
         if !force, let last = lastBatteryEnforceAt, now.timeIntervalSince(last) < 10 {
@@ -874,15 +968,21 @@ public final class AppState {
         }
     }
 
-    private func enforceFanCurveIfNeeded() async {
+    private func enforceFanCurveIfNeeded(
+        sampledTempC: Double? = nil,
+        currentFans: [FanInfo]? = nil,
+        at now: Date = Date()
+    ) async {
+        // Always consume the freshest raw sampled temperature & fans rather than debounced closed-UI `vitals`.
+        let resolvedTempC = sampledTempC ?? latestSampledVitals?.socPeakTempC ?? vitals?.socPeakTempC
+        let resolvedFans = currentFans ?? (latestSampledFans.isEmpty ? fans : latestSampledFans)
         guard prefs.fanAutoCurveEnabled,
               isSMCHelperInstalled,
-              let tempC = vitals?.socPeakTempC,
-              let refFan = fans.first else {
+              let tempC = resolvedTempC,
+              let refFan = resolvedFans.first else {
             return
         }
 
-        let now = Date()
         if let last = lastFanCurveCheckAt, now.timeIntervalSince(last) < 6 {
             return
         }
@@ -905,7 +1005,7 @@ public final class AppState {
             _ = await SystemActions.applyFanControl(request: .restoreAuto(fanIndex: nil), language: language)
             lastCurveAppliedPercent = nil
             if let readFans = await Task.detached(priority: .userInitiated, operation: { try? smc.readFans() }).value {
-                self.fans = readFans
+                self.applySampledFans(readFans, forcePublish: self.isPopoverOpen)
             }
         case .setPercent(let pct):
             let clampedPct = min(100, max(0, pct)) / 100.0
@@ -917,7 +1017,7 @@ public final class AppState {
             _ = await SystemActions.applyFanControl(request: .setTargetRPM(fanIndex: nil, rpm: rpm), language: language)
             lastCurveAppliedPercent = pct
             if let readFans = await Task.detached(priority: .userInitiated, operation: { try? smc.readFans() }).value {
-                self.fans = readFans
+                self.applySampledFans(readFans, forcePublish: self.isPopoverOpen)
             }
         }
     }
@@ -928,8 +1028,8 @@ public final class AppState {
             let readFans = await Task.detached(priority: .userInitiated) {
                 try? smc.readFans()
             }.value
-            if let self, let readFans, self.fans != readFans {
-                self.fans = readFans
+            if let self, let readFans {
+                self.applySampledFans(readFans, forcePublish: self.isPopoverOpen)
             }
         }
     }

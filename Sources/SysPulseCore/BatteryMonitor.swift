@@ -1,6 +1,119 @@
 import Foundation
 import IOKit
 
+/// Explicit hardware capability state for internal Mac battery presence (prevents repeated probing on desktop Macs).
+public enum BatteryPresence: Sendable, Equatable {
+    case unknown
+    case present
+    case absent
+}
+
+/// Active UI tab identifier mirrored for core hardware probe planning.
+public enum HardwareConsumerTab: Sendable, Equatable {
+    case overview
+    case processes
+    case battery
+    case fans
+    case startup
+    case ports
+}
+
+/// Exact set of hardware probes required for the current tick.
+public struct HardwareProbePlan: Sendable, Equatable {
+    public let smcOptions: SMCSampleOptions
+    public let readSmartBattery: Bool
+
+    public init(smcOptions: SMCSampleOptions, readSmartBattery: Bool) {
+        self.smcOptions = smcOptions
+        self.readSmartBattery = readSmartBattery
+    }
+
+    public var requiresAnyHardwareProbe: Bool {
+        !smcOptions.isEmpty || readSmartBattery
+    }
+}
+
+/// Pure demand planner computing the minimal SMC/SmartBattery probe set for the active UI, menu bar, and automations.
+public enum HardwareProbePlanner {
+    public static func plan(
+        isPopoverOpen: Bool,
+        showSettings: Bool,
+        selectedTab: HardwareConsumerTab,
+        prefs: UserPreferences,
+        batteryPresence: BatteryPresence,
+        isTopUpActive: Bool,
+        isDischargeActive: Bool,
+        hasManualFans: Bool,
+        hasActiveBatteryOverride: Bool
+    ) -> HardwareProbePlan {
+        var options: SMCSampleOptions = []
+        var readBattery = false
+        let mayHaveBattery = (batteryPresence != .absent)
+
+        // 1. Visible popover tab consumers (only when popover is open and not obscured by Settings).
+        if isPopoverOpen && !showSettings {
+            switch selectedTab {
+            case .overview:
+                if prefs.showOverviewCPU {
+                    options.insert(.socTemp)
+                }
+                if prefs.showOverviewNetFans {
+                    options.insert(.fans)
+                }
+                if prefs.showOverviewBattery && mayHaveBattery {
+                    readBattery = true
+                    options.insert(.batteryTempAndPower)
+                    options.insert(.batteryControl)
+                }
+            case .battery:
+                if mayHaveBattery {
+                    readBattery = true
+                    options.insert(.batteryTempAndPower)
+                    options.insert(.batteryControl)
+                }
+            case .fans:
+                options.insert(.socTemp)
+                options.insert(.fans)
+                options.insert(.fanTargets)
+            case .processes, .startup, .ports:
+                break
+            }
+        }
+
+        // 2. Menu bar consumers.
+        if !prefs.menuBarDotOnly {
+            if prefs.showMenuBarBattery && mayHaveBattery {
+                readBattery = true
+                options.insert(.batteryControl)
+            }
+            if prefs.showMenuBarPowerWatts {
+                options.insert(.systemPower)
+            }
+            if prefs.showMenuBarTemp {
+                options.insert(.socTemp)
+            }
+            if prefs.showMenuBarFanRPM {
+                options.insert(.fans)
+            }
+        }
+
+        // 3. Background safety & automation consumers.
+        if mayHaveBattery && (prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || hasActiveBatteryOverride) {
+            readBattery = true
+            options.insert(.batteryControl)
+        }
+        if prefs.fanAutoCurveEnabled {
+            options.insert(.socTemp)
+            options.insert(.fans)
+        }
+        if hasManualFans {
+            options.insert(.fans)
+        }
+
+        return HardwareProbePlan(smcOptions: options, readSmartBattery: readBattery)
+    }
+}
+
 /// Reads AppleSmartBattery IORegistry telemetry merged with SMC power/charge keys.
 public enum BatteryMonitor {
     public static func readTelemetry(
