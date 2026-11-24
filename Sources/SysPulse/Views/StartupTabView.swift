@@ -98,6 +98,7 @@ struct StartupTabView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
                             .frame(width: 22, height: 22)
 
                         Text(item.label)

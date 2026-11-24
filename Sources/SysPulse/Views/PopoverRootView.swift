@@ -191,12 +191,11 @@ private struct PopoverBannersView: View {
 }
 
 /// Native macOS 26 Liquid Glass capsule tab bar with a silky spring-gliding selection pill
-/// decoupled from the heavy tab body swap so switching tabs stays instantaneous.
+/// and zero-ViewGraph CALayer hover highlights.
 private struct PopoverTabBar: View {
     let state: AppState
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var tabNamespace
-    @State private var hoveredTab: AppState.Tab?
     @State private var visualSelectedTab: AppState.Tab
 
     init(state: AppState) {
@@ -210,12 +209,11 @@ private struct PopoverTabBar: View {
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
                 let isSelected = visualSelectedTab == tab
-                let isHovered = hoveredTab == tab
                 let indicatorColor = tabIndicatorColor(for: tab)
 
                 Button {
                     guard state.selectedTab != tab else { return }
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.84)) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         visualSelectedTab = tab
                     }
                     state.selectedTab = tab
@@ -242,27 +240,22 @@ private struct PopoverTabBar: View {
                             Capsule()
                                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.17 : 0.11))
                                 .matchedGeometryEffect(id: "activeGlassTab", in: tabNamespace)
-                        } else if isHovered {
-                            Capsule()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.05))
+                        } else {
+                            HoverHighlightBackdrop(
+                                isCapsule: true,
+                                hoverAlpha: colorScheme == .dark ? 0.075 : 0.055
+                            )
                         }
                     }
                 }
                 .buttonStyle(.plain)
-                .onHover { hovering in
-                    if hovering {
-                        hoveredTab = tab
-                    } else if hoveredTab == tab {
-                        hoveredTab = nil
-                    }
-                }
             }
         }
         .padding(4)
         .liquidGlassSurface(in: Capsule(), tint: nil, interactive: true)
         .onChange(of: state.selectedTab) { _, newTab in
             if visualSelectedTab != newTab {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.84)) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                     visualSelectedTab = newTab
                 }
             }
@@ -304,22 +297,28 @@ private struct PopoverTabBar: View {
 
 private struct PopoverActiveTabContent: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        switch state.selectedTab {
-        case .overview:
-            OverviewTabView(state: state)
-        case .processes:
-            ProcessesTabView(state: state)
-        case .battery:
-            BatteryTabView(state: state)
-        case .fans:
-            FansTabView(state: state)
-        case .startup:
-            StartupTabView(state: state)
-        case .ports:
-            PortsLogsTabView(state: state)
+        Group {
+            switch state.selectedTab {
+            case .overview:
+                OverviewTabView(state: state)
+            case .processes:
+                ProcessesTabView(state: state)
+            case .battery:
+                BatteryTabView(state: state)
+            case .fans:
+                FansTabView(state: state)
+            case .startup:
+                StartupTabView(state: state)
+            case .ports:
+                PortsLogsTabView(state: state)
+            }
         }
+        .id(state.selectedTab)
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: state.selectedTab)
     }
 }
 
@@ -337,14 +336,19 @@ private struct PopoverFooterBar: View {
                 HStack(spacing: 8) {
                     Button {
                         state.copyDiagnosticReport()
-                        copiedRecently = true
+                        withAnimation(SysPulseMotion.snappy) {
+                            copiedRecently = true
+                        }
                         Task {
                             try? await Task.sleep(for: .seconds(1.5))
-                            copiedRecently = false
+                            withAnimation(SysPulseMotion.snappy) {
+                                copiedRecently = false
+                            }
                         }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: copiedRecently ? "checkmark" : "doc.on.doc")
+                                .contentTransition(.symbolEffect(.replace))
                             Text(copiedRecently ? state.t("footer.copied") : state.t("footer.copy_report"))
                         }
                         .font(.system(size: 12, weight: .medium))

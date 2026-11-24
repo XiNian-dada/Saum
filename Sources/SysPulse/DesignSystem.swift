@@ -1,3 +1,5 @@
+import AppKit
+import QuartzCore
 import SwiftUI
 import SysPulseCore
 
@@ -143,6 +145,7 @@ struct AnimatedGaugeBar: View {
                         )
                     )
                     .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
+                    .animation(SysPulseMotion.metric, value: clampedProgress)
                     .clipShape(Capsule())
             }
         }
@@ -174,7 +177,6 @@ struct CompactPillButtonStyle: ButtonStyle {
 private struct CompactPillButtonBody: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
 
     let configuration: ButtonStyle.Configuration
     let tone: CompactPillTone
@@ -187,7 +189,17 @@ private struct CompactPillButtonBody: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 5.5)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 26)
-            .background(Capsule().fill(backgroundColor))
+            .background {
+                ZStack {
+                    Capsule().fill(backgroundColor)
+                    HoverHighlightBackdrop(
+                        cornerRadius: 0,
+                        isCapsule: true,
+                        hoverColor: (tone == .prominent || tone == .destructive) ? .white : .labelColor,
+                        hoverAlpha: (tone == .prominent || tone == .destructive) ? 0.16 : 0.09
+                    )
+                }
+            }
             .overlay {
                 if let borderColor {
                     Capsule()
@@ -196,10 +208,8 @@ private struct CompactPillButtonBody: View {
             }
             .contentShape(Capsule())
             .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .onHover { hovered in
-                isHovered = hovered
-            }
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .animation(.spring(response: 0.18, dampingFraction: 0.80), value: configuration.isPressed)
     }
 
     private var foregroundColor: Color {
@@ -218,13 +228,13 @@ private struct CompactPillButtonBody: View {
     private var backgroundColor: Color {
         switch tone {
         case .neutral:
-            return Color.primary.opacity(isHovered ? 0.16 : 0.10)
+            return Color.primary.opacity(0.10)
         case .prominent:
-            return Color.accentColor.opacity(isHovered ? 0.96 : 0.86)
+            return Color.accentColor.opacity(0.88)
         case .destructive:
-            return Color(red: 0.84, green: 0.19, blue: 0.19).opacity(isHovered ? 1.0 : 0.88)
+            return Color(red: 0.84, green: 0.19, blue: 0.19).opacity(0.90)
         case .positive:
-            return Color(red: 0.14, green: 0.65, blue: 0.35).opacity(isHovered ? 0.34 : 0.24)
+            return Color(red: 0.14, green: 0.65, blue: 0.35).opacity(0.25)
         }
     }
 
@@ -237,6 +247,151 @@ private struct CompactPillButtonBody: View {
         case .prominent, .destructive:
             return Color.white.opacity(colorScheme == .dark ? 0.18 : 0.28)
         }
+    }
+}
+
+/// Pure CoreAnimation `CALayer` hover highlight using `NSTrackingArea` —
+/// smooth 120Hz GPU fade-in/out with ZERO SwiftUI `@State` / `ViewGraph` / `NSHostingView.layout()` invalidation.
+struct HoverHighlightBackdrop: View {
+    var cornerRadius: CGFloat = 10
+    var isCapsule: Bool = false
+    var hoverColor: NSColor = .labelColor
+    var hoverAlpha: CGFloat = 0.065
+
+    var body: some View {
+        HoverHighlightRepresentable(
+            cornerRadius: cornerRadius,
+            isCapsule: isCapsule,
+            hoverColor: hoverColor,
+            hoverAlpha: hoverAlpha
+        )
+        .allowsHitTesting(false)
+    }
+}
+
+private struct HoverHighlightRepresentable: NSViewRepresentable {
+    var cornerRadius: CGFloat
+    var isCapsule: Bool
+    var hoverColor: NSColor
+    var hoverAlpha: CGFloat
+
+    func makeNSView(context: Context) -> HoverBackdropNSView {
+        let view = HoverBackdropNSView()
+        view.configure(cornerRadius: cornerRadius, isCapsule: isCapsule, hoverColor: hoverColor, hoverAlpha: hoverAlpha)
+        return view
+    }
+
+    func updateNSView(_ nsView: HoverBackdropNSView, context: Context) {
+        nsView.configure(cornerRadius: cornerRadius, isCapsule: isCapsule, hoverColor: hoverColor, hoverAlpha: hoverAlpha)
+    }
+}
+
+@MainActor
+final class HoverBackdropNSView: NSView {
+    private var cornerRadius: CGFloat = 10
+    private var isCapsule = false
+    private var hoverColor: NSColor = .labelColor
+    private var hoverAlpha: CGFloat = 0.065
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    // Never intercept clicks, drags, or scroll wheel events.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    func configure(cornerRadius: CGFloat, isCapsule: Bool, hoverColor: NSColor, hoverAlpha: CGFloat) {
+        self.cornerRadius = cornerRadius
+        self.isCapsule = isCapsule
+        self.hoverColor = hoverColor
+        self.hoverAlpha = hoverAlpha
+        updateCornerRadius()
+        if isHovered {
+            applyHoverColor(animated: false)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        updateCornerRadius()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard !isHovered else { return }
+        isHovered = true
+        applyHoverColor(animated: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard isHovered else { return }
+        isHovered = false
+        applyHoverColor(animated: true)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil && isHovered {
+            isHovered = false
+            applyHoverColor(animated: false)
+        }
+    }
+
+    private func updateCornerRadius() {
+        let radius = isCapsule ? (bounds.height * 0.5) : cornerRadius
+        if layer?.cornerRadius != radius {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.cornerRadius = radius
+            CATransaction.commit()
+        }
+    }
+
+    private func applyHoverColor(animated: Bool) {
+        let targetCGColor: CGColor = {
+            guard isHovered else { return NSColor.clear.cgColor }
+            var resolved = NSColor.clear.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                resolved = hoverColor.withAlphaComponent(hoverAlpha).cgColor
+            }
+            return resolved
+        }()
+
+        CATransaction.begin()
+        if animated {
+            CATransaction.setAnimationDuration(0.12)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        layer?.backgroundColor = targetCGColor
+        CATransaction.commit()
     }
 }
 
@@ -262,18 +417,11 @@ struct LiquidGlassGroup<Content: View>: View {
 
 private struct InteractiveRowModifier: ViewModifier {
     let cornerRadius: CGFloat
-    @State private var isHovered = false
 
     func body(content: Content) -> some View {
         content
-            .background(
-                Color.primary.opacity(isHovered ? 0.065 : 0),
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            )
+            .background(HoverHighlightBackdrop(cornerRadius: cornerRadius, hoverAlpha: 0.065))
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .onHover { hovered in
-                isHovered = hovered
-            }
     }
 }
 

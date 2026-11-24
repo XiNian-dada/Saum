@@ -379,6 +379,7 @@ private struct ProcessRowCell: View, Equatable {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
+                        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: row.isExpanded)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }

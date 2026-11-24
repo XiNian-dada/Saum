@@ -511,6 +511,7 @@ public actor ProcessMonitor {
         var nextIdentityCache: [Int32: CachedIdentity] = [:]
         nextIdentityCache.reserveCapacity(livePIDs.count)
 
+        let ownPID = getpid()
         let prelim = Self.parsePSOutput(
             result.stdout,
             currentUID: currentUID,
@@ -518,7 +519,7 @@ public actor ProcessMonitor {
             knownPathsByPID: nextPaths,
             cachedIdentityByPID: cachedIdentityByPID,
             updatedIdentityCache: &nextIdentityCache
-        )
+        ).filter { !($0.ppid == ownPID && $0.name == "ps") }
         cachedIdentityByPID = nextIdentityCache
         let inputs = prelim.map { RunawayCPUTracker.SampleInput(pid: $0.pid, name: $0.name, cpuPercent: $0.cpuPercent) }
         let sustainedMap = tracker.update(samples: inputs, at: now)

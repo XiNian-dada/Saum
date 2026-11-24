@@ -70,7 +70,6 @@ public final class AppState {
     public var healthLevel: HealthLevel = .healthy
 
     public var isPopoverOpen = false
-    public var isPopoverViewMounted = false
     public var lastUpdated: Date?
     public var lastAuditAt: Date?
     public var selectedTab: Tab = .overview {
@@ -123,7 +122,6 @@ public final class AppState {
     @ObservationIgnored private var vitalsTask: Task<Void, Never>?
     @ObservationIgnored private var processTask: Task<Void, Never>?
     @ObservationIgnored private var auditTask: Task<Void, Never>?
-    @ObservationIgnored private var unmountPopoverTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundUserProcesses: [ProcessEntry] = []
     @ObservationIgnored private var internalCPUHistory: [Double] = []
     @ObservationIgnored private var internalMemoryHistory: [Double] = []
@@ -235,12 +233,6 @@ public final class AppState {
         isPopoverOpen = open
 
         if open {
-            unmountPopoverTask?.cancel()
-            unmountPopoverTask = nil
-            if !isPopoverViewMounted {
-                isPopoverViewMounted = true
-            }
-
             // Flush buffered history accumulated while popover was closed.
             if self.cpuHistory != internalCPUHistory {
                 self.cpuHistory = internalCPUHistory
@@ -280,15 +272,6 @@ public final class AppState {
             rescheduleProcessLoop()
             showSettings = false
             showQuitFanGuard = false
-
-            // Keep the popover view graph warm for 20s so rapid open/close never rebuilds Liquid Glass layers,
-            // then unmount cleanly when genuinely idle to reclaim CoreAnimation/Metal memory.
-            unmountPopoverTask?.cancel()
-            unmountPopoverTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(20))
-                guard !Task.isCancelled, let self, !self.isPopoverOpen else { return }
-                self.isPopoverViewMounted = false
-            }
         }
     }
 

@@ -4,31 +4,106 @@ import SysPulseCore
 struct OverviewTabView: View {
     @Bindable var state: AppState
 
+    var body: some View {
+        VStack(spacing: 14) {
+            OverviewAnomaliesSection(state: state)
+            OverviewPrimaryVitalsSection(state: state)
+
+            if state.prefs.showOverviewNetFans {
+                OverviewNetAndFansSection(state: state)
+            }
+
+            if state.prefs.showOverviewTopGroups {
+                OverviewTopGroupsSection(state: state)
+            }
+        }
+    }
+}
+
+private struct OverviewAnomaliesSection: View {
+    let state: AppState
+
+    var body: some View {
+        if !state.anomalies.isEmpty {
+            SurfaceCard(padding: 14, tint: state.healthLevel == .critical ? .red : .orange) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label(state.t("overview.alerts"), systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(state.healthLevel == .critical ? .red : .orange)
+                        Spacer()
+                        Text(state.t("overview.click_to_inspect"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+
+                    VStack(spacing: 4) {
+                        ForEach(state.anomalies) { anomaly in
+                            Button {
+                                state.routeToAnomaly(anomaly)
+                            } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Circle()
+                                        .fill(anomaly.severity == .critical ? Color.red : Color.orange)
+                                        .frame(width: 6, height: 6)
+                                        .padding(.top, 5)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(anomaly.title)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                        Text(anomaly.detail)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(Color.readableSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(Color.readableSecondary)
+                                }
+                                .padding(.vertical, 5)
+                                .padding(.horizontal, 6)
+                                .interactiveRow(cornerRadius: 10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct OverviewPrimaryVitalsSection: View {
+    let state: AppState
+
     private enum PrimaryVitalKind: String, Identifiable {
         case cpu, memory, disk, battery
         var id: String { rawValue }
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            if !state.anomalies.isEmpty {
-                anomaliesCard
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            if !visiblePrimaryCards.isEmpty {
-                primaryVitalsGrid
-            }
-
-            if state.prefs.showOverviewNetFans {
-                netAndFansCard
-            }
-
-            if state.prefs.showOverviewTopGroups {
-                topGroupsCard
+        let cards = visiblePrimaryCards
+        if !cards.isEmpty {
+            let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+            if cards.count == 1 {
+                primaryCardView(for: cards[0])
+            } else if cards.count == 3 {
+                VStack(spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        primaryCardView(for: cards[0])
+                        primaryCardView(for: cards[1])
+                    }
+                    primaryCardView(for: cards[2])
+                }
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(cards) { kind in
+                        primaryCardView(for: kind)
+                    }
+                }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.anomalies.isEmpty)
     }
 
     private var visiblePrimaryCards: [PrimaryVitalKind] {
@@ -38,78 +113,6 @@ struct OverviewTabView: View {
         if state.prefs.showOverviewDisk { list.append(.disk) }
         if state.prefs.showOverviewBattery, state.battery != nil { list.append(.battery) }
         return list
-    }
-
-    private var anomaliesCard: some View {
-        SurfaceCard(padding: 14, tint: state.healthLevel == .critical ? .red : .orange) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label(state.t("overview.alerts"), systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(state.healthLevel == .critical ? .red : .orange)
-                    Spacer()
-                    Text(state.t("overview.click_to_inspect"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
-                }
-
-                VStack(spacing: 4) {
-                    ForEach(state.anomalies) { anomaly in
-                        Button {
-                            state.routeToAnomaly(anomaly)
-                        } label: {
-                            HStack(alignment: .top, spacing: 8) {
-                                Circle()
-                                    .fill(anomaly.severity == .critical ? Color.red : Color.orange)
-                                    .frame(width: 6, height: 6)
-                                    .padding(.top, 5)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(anomaly.title)
-                                        .font(.system(size: 12.5, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                    Text(anomaly.detail)
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(Color.readableSecondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2)
-                                    .foregroundStyle(Color.readableSecondary)
-                            }
-                            .padding(.vertical, 5)
-                            .padding(.horizontal, 6)
-                            .interactiveRow(cornerRadius: 10)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var primaryVitalsGrid: some View {
-        let cards = visiblePrimaryCards
-        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-
-        if cards.count == 1 {
-            primaryCardView(for: cards[0])
-        } else if cards.count == 3 {
-            VStack(spacing: 12) {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    primaryCardView(for: cards[0])
-                    primaryCardView(for: cards[1])
-                }
-                primaryCardView(for: cards[2])
-            }
-        } else {
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(cards) { kind in
-                    primaryCardView(for: kind)
-                }
-            }
-        }
     }
 
     @ViewBuilder
@@ -364,7 +367,20 @@ struct OverviewTabView: View {
         .buttonStyle(.plain)
     }
 
-    private var netAndFansCard: some View {
+    private func pressureColor(_ level: MemoryPressureLevel) -> Color {
+        switch level {
+        case .normal: return .green
+        case .warning: return .orange
+        case .critical: return .red
+        case .unknown: return .gray
+        }
+    }
+}
+
+private struct OverviewNetAndFansSection: View {
+    let state: AppState
+
+    var body: some View {
         SurfaceCard(padding: 14) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -444,11 +460,15 @@ struct OverviewTabView: View {
             + " "
             + state.t("overview.fans_rpm_suffix")
     }
+}
 
-    private var topGroupsCard: some View {
+private struct OverviewTopGroupsSection: View {
+    @Bindable var state: AppState
+
+    var body: some View {
         let topRoots = Array(state.processTreeRoots.prefix(4))
 
-        return SurfaceCard(padding: 14) {
+        SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Text(state.t("overview.top_groups"))
@@ -559,14 +579,5 @@ struct OverviewTabView: View {
             .interactiveRow(cornerRadius: 10)
         }
         .buttonStyle(.plain)
-    }
-
-    private func pressureColor(_ level: MemoryPressureLevel) -> Color {
-        switch level {
-        case .normal: return .green
-        case .warning: return .orange
-        case .critical: return .red
-        case .unknown: return .gray
-        }
     }
 }
