@@ -2,19 +2,35 @@ import AppKit
 import CoreText
 
 /// Renders and caches crisp Retina-ready menu bar status icons + per-metric SF Symbol pairs
-/// using pre-rasterized symbol `CGImage`s and an 8-bit `CGContext` + `CoreText` pipeline
-/// (avoids `NSCustomImageRep` redraw callbacks, repeated `CUICatalog` lookups, and float16 rasterization).
+/// with per-item semantic accents and optional corner micro-badges (e.g. battery pause / AC plug / discharge / memory pressure),
+/// using pre-rasterized symbol `CGImage`s and an 8-bit `CGContext` + `CoreText` pipeline.
 @MainActor
 enum MenuBarRenderer {
-    enum StatusTone: Equatable, Hashable, Sendable {
-        case monochrome
-        case orange
-        case red
+    enum StatusTone: Int, Equatable, Hashable, Sendable {
+        case monochrome = 0
+        case green = 1
+        case cyan = 2
+        case orange = 3
+        case red = 4
     }
 
-    struct MetricItem: Equatable, Sendable {
+    struct MetricItem: Equatable, Hashable, Sendable {
         let symbolName: String
+        let overlaySymbol: String?
+        let symbolTone: StatusTone
         let text: String
+
+        init(
+            symbolName: String,
+            overlaySymbol: String? = nil,
+            symbolTone: StatusTone = .monochrome,
+            text: String
+        ) {
+            self.symbolName = symbolName
+            self.overlaySymbol = overlaySymbol
+            self.symbolTone = symbolTone
+            self.text = text
+        }
     }
 
     private struct RenderKey: Equatable {
@@ -28,8 +44,8 @@ enum MenuBarRenderer {
 
     private struct SymbolCacheKey: Hashable {
         let name: String
-        let isStatus: Bool
-        let tintKind: Int // 0 = black/template, 1 = dark-mode white label, 2 = orange, 3 = red
+        let role: Int // 0 = metric, 1 = leading status, 2 = micro overlay
+        let colorKey: Int // 0 = black, 1 = white, 2 = green, 3 = cyan, 4 = orange, 5 = red
         let scale: Int
     }
 
@@ -54,8 +70,9 @@ enum MenuBarRenderer {
         badgeCount: Int?
     ) -> NSImage {
         let scale = max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
+        let hasSemanticTint = (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
         let isDark: Bool = {
-            if tone == .monochrome { return false }
+            guard hasSemanticTint else { return false }
             let match = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
             return match == .darkAqua
         }()
@@ -78,33 +95,38 @@ enum MenuBarRenderer {
         let itemGap: CGFloat = 7.5
         let statusToItemsGap: CGFloat = 6
 
-        let primaryTintKind: Int = (tone == .monochrome) ? 0 : (isDark ? 1 : 0)
-        let accentTintKind: Int = switch tone {
-        case .monochrome: 0
-        case .orange: 2
-        case .red: 3
+        let primaryColorKey: Int = hasSemanticTint ? (isDark ? 1 : 0) : 0
+        let primaryColor: NSColor = (primaryColorKey == 1) ? .white : .black
+
+        func resolveColor(for itemTone: StatusTone) -> (key: Int, color: NSColor) {
+            switch itemTone {
+            case .monochrome:
+                return (primaryColorKey, primaryColor)
+            case .green:
+                return (2, isDark ? NSColor(red: 0.24, green: 0.86, blue: 0.46, alpha: 1.0) : .systemGreen)
+            case .cyan:
+                return (3, isDark ? NSColor(red: 0.34, green: 0.78, blue: 0.98, alpha: 1.0) : .systemBlue)
+            case .orange:
+                return (4, .systemOrange)
+            case .red:
+                return (5, .systemRed)
+            }
         }
 
-        let primaryColor: NSColor = (tone == .monochrome) ? .black : (isDark ? .white : .black)
-        let accentColor: NSColor = switch tone {
-        case .monochrome: .black
-        case .orange: .systemOrange
-        case .red: .systemRed
-        }
-
+        let statusTint = resolveColor(for: tone)
         let textAttrs: [NSAttributedString.Key: Any] = [
             .font: textFont,
             .foregroundColor: primaryColor
         ]
         let badgeAttrs: [NSAttributedString.Key: Any] = [
             .font: badgeFont,
-            .foregroundColor: accentColor
+            .foregroundColor: statusTint.color
         ]
 
         var totalWidth: CGFloat = horizontalMargin
 
         let resolvedStatus = statusSymbol.flatMap {
-            cachedSymbol(name: $0, isStatus: true, tintKind: accentTintKind, color: accentColor, scale: scale)
+            cachedSymbol(name: $0, role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale)
         }
         if let resolvedStatus {
             totalWidth += resolvedStatus.size.width
@@ -126,6 +148,8 @@ enum MenuBarRenderer {
 
         struct PreparedMetric {
             let symbol: CachedSymbol?
+            let overlay: CachedSymbol?
+            let slotWidth: CGFloat
             let line: CTLine
             let textWidth: CGFloat
             let ascent: CGFloat
@@ -135,13 +159,30 @@ enum MenuBarRenderer {
         var preparedItems: [PreparedMetric] = []
         preparedItems.reserveCapacity(items.count)
         for item in items {
-            let sym = cachedSymbol(name: item.symbolName, isStatus: false, tintKind: primaryTintKind, color: primaryColor, scale: scale)
+            let itemTint = resolveColor(for: item.symbolTone)
+            let sym = cachedSymbol(name: item.symbolName, role: 0, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            let ov = item.overlaySymbol.flatMap {
+                cachedSymbol(name: $0, role: 2, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            }
+            let baseW = sym?.size.width ?? 12
+            let slotW = baseW + (ov != nil ? 2.5 : 0)
+
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: item.text, attributes: textAttrs))
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
             var leading: CGFloat = 0
             let w = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-            preparedItems.append(PreparedMetric(symbol: sym, line: line, textWidth: w, ascent: ascent, descent: descent))
+            preparedItems.append(
+                PreparedMetric(
+                    symbol: sym,
+                    overlay: ov,
+                    slotWidth: slotW,
+                    line: line,
+                    textWidth: w,
+                    ascent: ascent,
+                    descent: descent
+                )
+            )
         }
 
         if !preparedItems.isEmpty {
@@ -149,7 +190,7 @@ enum MenuBarRenderer {
                 totalWidth += statusToItemsGap
             }
             for (idx, metric) in preparedItems.enumerated() {
-                totalWidth += (metric.symbol?.size.width ?? 12) + symbolToTextGap + metric.textWidth
+                totalWidth += metric.slotWidth + symbolToTextGap + metric.textWidth
                 if idx < preparedItems.count - 1 {
                     totalWidth += itemGap
                 }
@@ -203,10 +244,20 @@ enum MenuBarRenderer {
             if let sym = metric.symbol {
                 let symY = (canvasHeight - sym.size.height) / 2
                 ctx.draw(sym.cgImage, in: CGRect(x: x, y: symY, width: sym.size.width, height: sym.size.height))
-                x += sym.size.width + symbolToTextGap
-            } else {
-                x += 12 + symbolToTextGap
+
+                if let ov = metric.overlay {
+                    // Punch a crisp 1pt knockout halo in the bottom-right corner before drawing the micro-badge.
+                    let ovX = x + sym.size.width - ov.size.width + 2.5
+                    let ovY = max(1.0, symY - 1.2)
+                    let ovRect = CGRect(x: ovX, y: ovY, width: ov.size.width, height: ov.size.height)
+                    ctx.saveGState()
+                    ctx.setBlendMode(.clear)
+                    ctx.fillEllipse(in: ovRect.insetBy(dx: -0.9, dy: -0.9))
+                    ctx.restoreGState()
+                    ctx.draw(ov.cgImage, in: ovRect)
+                }
             }
+            x += metric.slotWidth + symbolToTextGap
 
             let txtY = (canvasHeight - (metric.ascent + metric.descent)) / 2 + metric.descent
             ctx.textPosition = CGPoint(x: x, y: txtY)
@@ -224,7 +275,7 @@ enum MenuBarRenderer {
         } else {
             image = NSImage(size: NSSize(width: totalWidth, height: canvasHeight))
         }
-        image.isTemplate = (tone == .monochrome)
+        image.isTemplate = !hasSemanticTint
 
         lastKey = key
         lastImage = image
@@ -233,19 +284,26 @@ enum MenuBarRenderer {
 
     private static func cachedSymbol(
         name: String,
-        isStatus: Bool,
-        tintKind: Int,
+        role: Int,
+        colorKey: Int,
         color: NSColor,
         scale: CGFloat
     ) -> CachedSymbol? {
-        let key = SymbolCacheKey(name: name, isStatus: isStatus, tintKind: tintKind, scale: Int(scale.rounded()))
+        let key = SymbolCacheKey(name: name, role: role, colorKey: colorKey, scale: Int(scale.rounded()))
         if let hit = symbolCache[key] {
             return hit
         }
 
+        let ptFontSize: CGFloat = switch role {
+        case 1: 12.5
+        case 2: 7.5
+        default: 11.5
+        }
+        let weight: NSFont.Weight = (role == 0) ? .medium : .bold
+
         let baseConfig = NSImage.SymbolConfiguration(
-            pointSize: isStatus ? 12.5 : 11.5,
-            weight: isStatus ? .semibold : .medium
+            pointSize: ptFontSize,
+            weight: weight
         ).applying(NSImage.SymbolConfiguration(paletteColors: [color]))
 
         guard let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil)?

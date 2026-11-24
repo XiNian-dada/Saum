@@ -431,6 +431,7 @@ struct LiquidGlassGroup<Content: View>: View {
     }
 
     var body: some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             GlassEffectContainer(spacing: spacing) {
                 content
@@ -438,6 +439,9 @@ struct LiquidGlassGroup<Content: View>: View {
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
@@ -454,6 +458,7 @@ private struct InteractiveRowModifier: ViewModifier {
 extension View {
     @ViewBuilder
     func liquidGlassSurface<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let baseGlass: Glass = {
                 var glass = Glass.regular
@@ -480,6 +485,20 @@ extension View {
                     shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
                 )
         }
+        #else
+        self
+            .background {
+                ZStack {
+                    shape.fill(.thinMaterial)
+                    if let tint {
+                        shape.fill(tint)
+                    }
+                }
+            }
+            .overlay(
+                shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
+            )
+        #endif
     }
 
     func liquidGlassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {
@@ -488,6 +507,7 @@ extension View {
 
     @ViewBuilder
     func sysPulseGlassButton(prominent: Bool = false) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if prominent {
                 self.buttonStyle(.glassProminent)
@@ -501,6 +521,13 @@ extension View {
                 self.buttonStyle(.bordered)
             }
         }
+        #else
+        if prominent {
+            self.buttonStyle(.borderedProminent)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+        #endif
     }
 
     func compactPillButton(_ tone: CompactPillTone = .neutral, fullWidth: Bool = false) -> some View {

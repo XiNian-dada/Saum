@@ -7,7 +7,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.5.4-0f766e?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.5.5-0f766e?style=flat-square)
 ![Tests](https://img.shields.io/badge/tests-29_passing-15803d?style=flat-square)
 
 [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [设计取舍与边界](#设计取舍与边界) · [目录结构](#目录结构)
@@ -23,7 +23,7 @@
 ## 核心能力
 
 - **低扰动菜单栏与实时概览 (`Overview`)**
-  - 按需组合菜单栏指标（`CPU`、`内存`、`电池`、`整机功耗 W`、`SoC 峰值温度`、`风扇转速` 或纯状态圆点），支持中英双语实时切换。
+  - 按需组合菜单栏指标（`CPU`、`内存`、`电池`、`整机功耗 W`、`SoC 峰值温度`、`风扇转速` 或纯状态圆点），图标随负载与供电态动态演化（如五档电量 + 绿电快充 / 青色限充暂停角标 / 插电保持角标 / 橙色强制放电角标 / 内存压力告警角标），支持中英双语实时切换。
   - 基于 Mach `host_statistics64`、`sysctl`、IOKit `IOBlockStorageDriver` 与 `getifaddrs` 零子进程采样 CPU、内存压力/压缩内存/Swap、APFS 可用空间、磁盘读写速率与网卡吞吐；关窗期间若四舍五入显示值未变化，自动抑制主线程 UI 广播。
 - **应用归组进程树与精确能耗评估 (`Processes`)**
   - 自动将离散进程聚合至所属 `.app` 包与父子进程树，提取渲染器/脚本上下文（如 `Renderer`、Node/Python 入口参数），提供完整祖先链路、Finder 定位与当前用户进程安全 `SIGTERM`。

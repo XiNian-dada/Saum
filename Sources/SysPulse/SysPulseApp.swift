@@ -228,26 +228,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if !state.prefs.menuBarDotOnly {
             if let v = state.vitals {
                 if state.prefs.showMenuBarCPU {
-                    items.append(.init(symbolName: "cpu", text: String(format: "%.0f%%", v.cpuTotalPercent)))
+                    let cpu = v.cpuTotalPercent
+                    let cpuSymbol = cpu >= 60 ? "cpu.fill" : "cpu"
+                    let cpuTone: MenuBarRenderer.StatusTone = cpu >= 85 ? .red : (cpu >= 72 ? .orange : .monochrome)
+                    items.append(.init(
+                        symbolName: cpuSymbol,
+                        symbolTone: cpuTone,
+                        text: String(format: "%.0f%%", cpu)
+                    ))
                 }
                 if state.prefs.showMenuBarMemory {
-                    items.append(.init(symbolName: "memorychip", text: String(format: "%.0f%%", v.memoryUsedPercent)))
+                    let memPct = v.memoryUsedPercent
+                    let memSymbol = (memPct >= 75 || v.memoryPressure != .normal) ? "memorychip.fill" : "memorychip"
+                    let memOverlay: String?
+                    let memTone: MenuBarRenderer.StatusTone
+                    switch v.memoryPressure {
+                    case .critical:
+                        memOverlay = "exclamationmark.circle.fill"
+                        memTone = .red
+                    case .warning:
+                        memOverlay = "exclamationmark.circle.fill"
+                        memTone = .orange
+                    case .normal, .unknown:
+                        if memPct >= 88 {
+                            memOverlay = "exclamationmark.circle.fill"
+                            memTone = .orange
+                        } else {
+                            memOverlay = nil
+                            memTone = .monochrome
+                        }
+                    }
+                    items.append(.init(
+                        symbolName: memSymbol,
+                        overlaySymbol: memOverlay,
+                        symbolTone: memTone,
+                        text: String(format: "%.0f%%", memPct)
+                    ))
                 }
                 if state.prefs.showMenuBarBattery, let bat = state.battery {
+                    let levelSym = Self.batteryLevelSymbol(for: bat.chargePercent)
+                    let batSym: String
+                    let batOverlay: String?
+                    let batTone: MenuBarRenderer.StatusTone
+
+                    if bat.isAdapterInhibitedSMC || state.isDischargeActive {
+                        // Forced discharge while plugged in
+                        batSym = levelSym
+                        batOverlay = "bolt.slash.fill"
+                        batTone = .orange
+                    } else if bat.isCharging {
+                        // Actively charging
+                        batSym = "battery.100percent.bolt"
+                        batOverlay = nil
+                        batTone = .green
+                    } else if bat.isExternalConnected {
+                        if bat.isChargingInhibitedSMC || (state.prefs.chargeLimitEnabled && bat.chargePercent < 99) {
+                            // Plugged in, charging paused at limit
+                            batSym = levelSym
+                            batOverlay = "pause.circle.fill"
+                            batTone = .cyan
+                        } else {
+                            // Plugged in on AC power (full / holding)
+                            batSym = levelSym
+                            batOverlay = "powerplug.fill"
+                            batTone = .monochrome
+                        }
+                    } else {
+                        // Running on battery (unplugged)
+                        batSym = levelSym
+                        batOverlay = nil
+                        batTone = bat.chargePercent <= 15 ? .red : (bat.chargePercent <= 25 ? .orange : .monochrome)
+                    }
+
                     items.append(.init(
-                        symbolName: bat.isCharging ? "battery.100.bolt" : "battery.75",
+                        symbolName: batSym,
+                        overlaySymbol: batOverlay,
+                        symbolTone: batTone,
                         text: "\(bat.chargePercent)%"
                     ))
                 }
                 if state.prefs.showMenuBarPowerWatts, let pwr = v.systemPowerW {
-                    items.append(.init(symbolName: "bolt.fill", text: String(format: "%.0fW", pwr)))
+                    let pwrSym = pwr >= 20 ? "bolt.fill" : "bolt"
+                    let pwrTone: MenuBarRenderer.StatusTone = pwr >= 45 ? .orange : .monochrome
+                    items.append(.init(
+                        symbolName: pwrSym,
+                        symbolTone: pwrTone,
+                        text: String(format: "%.0fW", pwr)
+                    ))
                 }
                 if state.prefs.showMenuBarTemp, let temp = v.socPeakTempC {
-                    items.append(.init(symbolName: "thermometer.medium", text: String(format: "%.0f°", temp)))
+                    let tempSym = temp >= 78 ? "thermometer.high" : (temp >= 60 ? "thermometer.medium" : "thermometer.low")
+                    let tempTone: MenuBarRenderer.StatusTone = temp >= 88 ? .red : (temp >= 75 ? .orange : .monochrome)
+                    items.append(.init(
+                        symbolName: tempSym,
+                        symbolTone: tempTone,
+                        text: String(format: "%.0f°", temp)
+                    ))
                 }
             }
             if state.prefs.showMenuBarFanRPM, let fan = state.fans.first {
-                items.append(.init(symbolName: "fan", text: String(format: "%.0f", fan.actualRPM)))
+                let isManual = state.hasManualFans
+                let fanSym = (isManual || fan.actualRPM >= 2600) ? "fan.fill" : "fan"
+                let fanTone: MenuBarRenderer.StatusTone = isManual ? .orange : .monochrome
+                items.append(.init(
+                    symbolName: fanSym,
+                    symbolTone: fanTone,
+                    text: String(format: "%.0f", fan.actualRPM)
+                ))
             }
         }
 
@@ -262,9 +349,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if state.hasManualFans {
                 "fan.fill"
             } else if state.hasActiveBatteryOverride {
-                "battery.75"
+                "bolt.slash.fill"
             } else {
-                "gauge.with.dots.needle.50percent"
+                Self.gaugeNeedleSymbol(vitals: state.vitals)
             }
         case .warning:
             "exclamationmark.triangle.fill"
@@ -291,6 +378,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if rendered !== lastRenderedImage {
             lastRenderedImage = rendered
             button.image = rendered
+        }
+    }
+
+    private static func batteryLevelSymbol(for percent: Int) -> String {
+        switch percent {
+        case ..<13: return "battery.0percent"
+        case 13..<38: return "battery.25percent"
+        case 38..<63: return "battery.50percent"
+        case 63..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
+    }
+
+    private static func gaugeNeedleSymbol(vitals: SystemVitals?) -> String {
+        guard let v = vitals else { return "gauge.with.dots.needle.33percent" }
+        let load = max(v.cpuTotalPercent, v.memoryUsedPercent * 0.75)
+        switch load {
+        case ..<20: return "gauge.with.dots.needle.0percent"
+        case 20..<42: return "gauge.with.dots.needle.33percent"
+        case 42..<65: return "gauge.with.dots.needle.50percent"
+        case 65..<85: return "gauge.with.dots.needle.67percent"
+        default: return "gauge.with.dots.needle.100percent"
         }
     }
 }

@@ -1006,8 +1006,13 @@ public final class AppState {
         if prefs.showMenuBarCPU && Int(prev.cpuTotalPercent.rounded()) != Int(next.cpuTotalPercent.rounded()) {
             return true
         }
-        if prefs.showMenuBarMemory && Int(prev.memoryUsedPercent.rounded()) != Int(next.memoryUsedPercent.rounded()) {
-            return true
+        if prefs.showMenuBarMemory {
+            if Int(prev.memoryUsedPercent.rounded()) != Int(next.memoryUsedPercent.rounded()) {
+                return true
+            }
+            if prev.memoryPressure != next.memoryPressure {
+                return true
+            }
         }
         if prefs.showMenuBarPowerWatts {
             let p0 = prev.systemPowerW.map { Int($0.rounded()) }
