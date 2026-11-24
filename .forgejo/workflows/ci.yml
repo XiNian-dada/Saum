@@ -1,0 +1,70 @@
+name: macOS CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-test-x64:
+    name: Build & Test (macos-26-x64)
+    runs-on: macos-26-x64
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout exact commit from Forgejo
+        working-directory: .
+        env:
+          SOURCE_SERVER: ${{ forgejo.server_url }}
+          SOURCE_REPOSITORY: ${{ forgejo.repository }}
+          SOURCE_COMMIT: ${{ forgejo.sha }}
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE"
+          printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
+            curl -q --fail --silent --show-error --proto '=https' --connect-timeout 30 --max-time 300 \
+              --config - --output "$RUNNER_TEMP/source.tar.gz" \
+              "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Print runner toolchain
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -a
+          xcodebuild -version || true
+          swift --version
+
+      - name: Lint localization strings
+        run: |
+          set -euo pipefail
+          plutil -lint \
+            Sources/SysPulseCore/Resources/en.lproj/Localizable.strings \
+            Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings
+
+      - name: Run unit and smoke tests
+        run: |
+          set -euo pipefail
+          swift test
+
+      - name: Package Release app bundle
+        run: |
+          set -euo pipefail
+          ./scripts/build-app.sh
+          file dist/SysPulse.app/Contents/MacOS/SysPulse dist/SysPulse.app/Contents/MacOS/syspulse-smc
+          mkdir -p artifacts
+          ditto -c -k --keepParent dist/SysPulse.app artifacts/SysPulse-macos-x64.zip
+          (cd artifacts && shasum -a 256 SysPulse-macos-x64.zip > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload packaged x86_64 bundle
+        uses: https://data.forgejo.org/actions/upload-artifact@c6a3b2bd78b3985e4b2f15397fec357f0fd808de
+        with:
+          name: SysPulse-macos-x64
+          path: artifacts
