@@ -436,7 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private func recreatePrimaryStatusItem() {
+    private func removePrimaryStatusItem() {
         if let obs = mainStatusMoveObserver {
             NotificationCenter.default.removeObserver(obs)
             mainStatusMoveObserver = nil
@@ -446,11 +446,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         forceTouchOverlay?.removeFromSuperview()
         forceTouchOverlay = nil
         if let old = statusItem {
+            // Clear `autosaveName` BEFORE `removeStatusItem` so AppKit does not delete our saved/seeded Preferred Position key!
+            old.autosaveName = nil
             NSStatusBar.system.removeStatusItem(old)
             statusItem = nil
         }
         lastRenderedImage = nil
+    }
 
+    private func installFreshPrimaryStatusItem() {
         let fresh = buildPrimaryStatusItem()
         statusItem = fresh
         observeAppearance(for: fresh)
@@ -501,19 +505,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController?.close()
 
         isAligningCleanMinimal = true
+        // Tear down BOTH old items (with `autosaveName = nil`) BEFORE writing Preferred Positions,
+        // otherwise `removeStatusItem` wipes the newly written keys from `UserDefaults`.
         removeHideBarrier()
+        removePrimaryStatusItem()
         seedCleanMinimalPreferredPositions(saveExistingPrimary: true)
-        recreatePrimaryStatusItem()
+        installFreshPrimaryStatusItem()
 
         cleanMinimalAlignTask = Task { [weak self] in
             // Let macOS ControlCenter place `SysPulse.Primary` right beside the system icons before snapping `SysPulse.Barrier` left of it.
-            try? await Task.sleep(for: .milliseconds(240))
+            try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled, let self else { return }
             self.isAligningCleanMinimal = false
             self.syncHideBarrier(enabled: true)
 
+            // Re-verify barrier geometry after ControlCenter settles its frame so the 10,000pt barrier engages immediately.
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            self.updateHideBarrierLayout()
+
             if wasPopoverOpen {
-                try? await Task.sleep(for: .milliseconds(160))
+                try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
                 self.openPopoverProgrammatically(activateApp: true)
             }
@@ -538,6 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController?.close()
 
         removeHideBarrier()
+        removePrimaryStatusItem()
         let defaults = UserDefaults.standard
         let primaryPosKey = "NSStatusItem Preferred Position \(Self.primaryAutosaveName)"
         let barrierPosKey = "NSStatusItem Preferred Position \(Self.barrierAutosaveName)"
@@ -548,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         } else {
             defaults.removeObject(forKey: primaryPosKey)
         }
-        recreatePrimaryStatusItem()
+        installFreshPrimaryStatusItem()
 
         let keepBarrier = (appState?.prefs.menuBarShelfMode != .off) && (appState?.prefs.menuBarUseHideBarrier == true)
         if keepBarrier {
@@ -556,7 +569,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         if wasPopoverOpen {
             cleanMinimalAlignTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(220))
+                try? await Task.sleep(for: .milliseconds(240))
                 guard !Task.isCancelled, let self else { return }
                 self.openPopoverProgrammatically(activateApp: true)
             }
@@ -592,6 +605,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 DispatchQueue.main.async { [weak self] in
                     self?.updateHideBarrierLayout()
                 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                    self?.updateHideBarrierLayout()
+                }
             } else {
                 updateHideBarrierLayout()
             }
@@ -606,8 +622,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NotificationCenter.default.removeObserver(obs)
             barrierMoveObserver = nil
         }
-        if barrierStatusItem != nil {
-            NSStatusBar.system.removeStatusItem(barrierStatusItem!)
+        if let barrier = barrierStatusItem {
+            barrier.autosaveName = nil
+            NSStatusBar.system.removeStatusItem(barrier)
             barrierStatusItem = nil
             lastBarrierVisualState = nil
             overflowController?.attach(statusItem: statusItem, barrierStatusItem: nil)

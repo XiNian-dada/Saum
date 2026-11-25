@@ -704,11 +704,32 @@ final class MenuBarOverflowController {
                     _ = mirroredMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: -10), in: anchorView)
                     isShowingInlineMenu = false
 
-                    if proxy.didInvoke && proxy.didFail {
-                        // Rare app that rejected headless `AXPress` -> fall through cleanly to Path B.
-                        forwardSyntheticTopBarClick(to: item, isRightClick: isRightClick)
-                    } else {
-                        close(animated: true)
+                    if proxy.didInvoke {
+                        if proxy.didFail {
+                            // Rare app that rejected headless `AXPress` -> fall through cleanly to Path B.
+                            forwardSyntheticTopBarClick(to: item, isRightClick: isRightClick)
+                        } else {
+                            close(animated: true)
+                        }
+                    } else if let currentPanel = panel, currentPanel.isVisible {
+                        // User dismissed the dropdown without choosing a menu item:
+                        // If pointer is inside our floating bar (e.g. clicking another icon to inspect next),
+                        // keep the floating bar open and seamlessly switch directly to that icon if hit!
+                        let mouse = NSEvent.mouseLocation
+                        if currentPanel.frame.contains(mouse) {
+                            installDismissMonitors()
+                            if let content = currentPanel.contentView {
+                                let localPt = content.convert(currentPanel.convertPoint(fromScreen: mouse), from: nil)
+                                if let catcher = Self.findClickCatcher(at: localPt, in: content),
+                                   catcher.itemID != item.id {
+                                    DispatchQueue.main.async {
+                                        catcher.triggerPrimaryClick()
+                                    }
+                                }
+                            }
+                        } else {
+                            close(animated: true)
+                        }
                     }
                     return
                 }
@@ -717,6 +738,18 @@ final class MenuBarOverflowController {
 
         // Path B: Custom-popover / non-NSMenu status items (e.g. OneDrive, ControlCenter Wi-Fi/Battery).
         forwardSyntheticTopBarClick(to: item, isRightClick: isRightClick)
+    }
+
+    private static func findClickCatcher(at point: NSPoint, in root: NSView) -> OverflowClickCatcherNSView? {
+        guard let hit = root.hitTest(point) else { return nil }
+        var cur: NSView? = hit
+        while let v = cur {
+            if let catcher = v as? OverflowClickCatcherNSView {
+                return catcher
+            }
+            cur = v.superview
+        }
+        return nil
     }
 
     private func forwardSyntheticTopBarClick(to item: CapturedOverflowItem, isRightClick: Bool) {
@@ -1212,31 +1245,39 @@ private struct OverflowIconTile: View {
         .frame(width: tileWidth, height: 26)
         .interactiveRow(cornerRadius: 8)
         .overlay(
-            OverflowClickCatcher(onClick: onClick)
+            OverflowClickCatcher(itemID: item.id, onClick: onClick)
         )
         .help(item.displayTitle)
     }
 }
 
 private struct OverflowClickCatcher: NSViewRepresentable {
+    let itemID: UInt32
     let onClick: (Bool, NSView?) -> Void
 
     func makeNSView(context: Context) -> OverflowClickCatcherNSView {
         let view = OverflowClickCatcherNSView()
+        view.itemID = itemID
         view.onClick = onClick
         return view
     }
 
     func updateNSView(_ nsView: OverflowClickCatcherNSView, context: Context) {
+        nsView.itemID = itemID
         nsView.onClick = onClick
     }
 }
 
 @MainActor
 private final class OverflowClickCatcherNSView: NSView {
+    var itemID: UInt32 = 0
     var onClick: ((Bool, NSView?) -> Void)?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func triggerPrimaryClick() {
+        onClick?(false, self)
+    }
 
     override func mouseDown(with event: NSEvent) {
         let isRight = event.modifierFlags.contains(.control)
