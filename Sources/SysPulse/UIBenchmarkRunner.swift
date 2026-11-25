@@ -1184,6 +1184,7 @@ final class UIBenchmarkRunner {
         }
         appState.language = .zhHans
         appState.fans = stressFansManual
+        try? await Task.sleep(for: .milliseconds(550))
         await capturePopover("va_03_fans_manual_zh.png", bg: darkBg) {
             self.appState.fans = stressFansManual
         }

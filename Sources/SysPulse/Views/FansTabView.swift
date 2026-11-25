@@ -6,7 +6,7 @@ struct FansTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var syncAllFans = true
-    @State private var sharedPercent: Double = 35.0
+    @State private var sharedTargetRPM: Double = 2400.0
     @State private var draftRPMByIndex: [Int: Double] = [:]
     @State private var initializedDrafts = false
     @State private var isEditingManual = false
@@ -93,7 +93,7 @@ struct FansTabView: View {
         }
         if syncAllFans || state.fans.count == 1 {
             let range = syncedRPMRange
-            let pendingRPM = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
+            let pendingRPM = SMCClient.clampRPM(sharedTargetRPM, min: range.lowerBound, max: range.upperBound)
             return state.fans.contains { abs($0.targetRPM - pendingRPM) >= 25 }
         }
         return state.fans.contains { fan in
@@ -326,8 +326,10 @@ struct FansTabView: View {
 
                     if syncAllFans || state.fans.count == 1 {
                         let range = syncedRPMRange
-                        let rpm = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
-                        let isAtMin = sharedPercent <= 0.5
+                        let rpm = SMCClient.clampRPM(sharedTargetRPM, min: range.lowerBound, max: range.upperBound)
+                        let span = max(1.0, range.upperBound - range.lowerBound)
+                        let pct = min(100, max(0, ((rpm - range.lowerBound) / span * 100.0).rounded()))
+                        let isAtMin = rpm <= range.lowerBound + 1
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(
@@ -339,21 +341,21 @@ struct FansTabView: View {
                                 .foregroundStyle(hasPendingManualChanges ? Color.orange : Color.primary)
                                 .monospacedDigit()
                                 Spacer()
-                                Text(isAtMin ? state.t("fans.control.min_manual") : String(format: "%.0f%%", sharedPercent))
+                                Text(isAtMin ? state.t("fans.control.min_manual") : String(format: "%.0f%%", pct))
                                     .font(.system(size: 11))
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                             }
                             Slider(
                                 value: Binding(
-                                    get: { sharedPercent },
+                                    get: { SMCClient.clampRPM(sharedTargetRPM, min: range.lowerBound, max: range.upperBound) },
                                     set: {
-                                        sharedPercent = $0
+                                        sharedTargetRPM = $0
                                         userEditedDraft = true
                                     }
                                 ),
-                                in: 0...100,
-                                step: 1
+                                in: range.lowerBound...max(range.lowerBound + 1, range.upperBound),
+                                step: 25
                             )
                             Text(syncedScaleNote(range: range))
                                 .font(.system(size: 11))
@@ -421,13 +423,7 @@ struct FansTabView: View {
                         .compactPillButton(hasPendingManualChanges ? .prominent : .neutral)
                         .disabled(state.isApplyingFan || !hasPendingManualChanges)
 
-                        if state.hasManualFans {
-                            Button(state.t("fans.restore_auto")) {
-                                state.applyFanRequest(.restoreAuto(fanIndex: nil))
-                            }
-                            .compactPillButton(.neutral)
-                            .disabled(state.isApplyingFan)
-                        } else {
+                        if !state.hasManualFans {
                             Button(state.t("fans.control.cancel")) {
                                 cancelDraftEditing()
                             }
@@ -569,19 +565,18 @@ struct FansTabView: View {
             draftRPMByIndex[fan.index] = SMCClient.clampRPM(fan.targetRPM, min: fan.minRPM, max: fan.maxRPM)
         }
         let range = syncedRPMRange
-        if let first = state.fans.first, range.upperBound > range.lowerBound {
+        if let first = state.fans.first {
             let referenceRPM = state.hasManualFans ? first.targetRPM : max(first.actualRPM, range.lowerBound)
-            let pct = (referenceRPM - range.lowerBound) / (range.upperBound - range.lowerBound) * 100.0
-            sharedPercent = min(100, max(0, pct.rounded()))
+            sharedTargetRPM = SMCClient.clampRPM(referenceRPM, min: range.lowerBound, max: range.upperBound)
         }
     }
 
     private func stagePresetPercent(_ pct: Double) {
         isEditingManual = true
         userEditedDraft = true
-        sharedPercent = pct
         let range = syncedRPMRange
         let syncedRPM = rpmForPercent(pct, min: range.lowerBound, max: range.upperBound)
+        sharedTargetRPM = syncedRPM
         for fan in state.fans {
             draftRPMByIndex[fan.index] = syncAllFans
                 ? SMCClient.clampRPM(syncedRPM, min: fan.minRPM, max: fan.maxRPM)
@@ -594,15 +589,15 @@ struct FansTabView: View {
         userEditedDraft = true
         let range = syncedRPMRange
         let anySpinning = state.fans.contains { $0.actualRPM >= 100 }
-        if anySpinning, let ref = state.fans.first, range.upperBound > range.lowerBound {
-            let pct = (ref.actualRPM - range.lowerBound) / (range.upperBound - range.lowerBound) * 100.0
-            sharedPercent = min(100, max(0, pct.rounded()))
+        let seedRPM: Double
+        if anySpinning, let ref = state.fans.first {
+            seedRPM = SMCClient.clampRPM(ref.actualRPM, min: range.lowerBound, max: range.upperBound)
         } else {
-            sharedPercent = 35.0
+            seedRPM = rpmForPercent(35.0, min: range.lowerBound, max: range.upperBound)
         }
-        let syncedRPM = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
+        sharedTargetRPM = seedRPM
         for fan in state.fans {
-            draftRPMByIndex[fan.index] = SMCClient.clampRPM(syncedRPM, min: fan.minRPM, max: fan.maxRPM)
+            draftRPMByIndex[fan.index] = SMCClient.clampRPM(seedRPM, min: fan.minRPM, max: fan.maxRPM)
         }
     }
 
@@ -616,7 +611,7 @@ struct FansTabView: View {
         userEditedDraft = false
         if syncAllFans || state.fans.count == 1 {
             let range = syncedRPMRange
-            let target = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
+            let target = SMCClient.clampRPM(sharedTargetRPM, min: range.lowerBound, max: range.upperBound)
             state.applyFanRequest(.setTargetRPM(fanIndex: nil, rpm: target))
         } else {
             applyPerFan()
