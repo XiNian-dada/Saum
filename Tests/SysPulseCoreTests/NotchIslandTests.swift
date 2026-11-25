@@ -591,4 +591,105 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertEqual(atStart.urgentEvent?.id, "lecture-1")
         XCTAssertTrue(atStart.urgentEvent?.isInProgress(at: start) == true)
     }
+
+    func testBuildDayAgendasGroupsSevenDayWindowAndSeparatesTodayCompletedEvents() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let todayStart = cal.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 0, minute: 0))!
+        let now = todayStart.addingTimeInterval(15 * 3600) // 15:00 today
+
+        let yesterdayMeeting = CalendarEventSummary(
+            id: "yest-1",
+            title: "Yesterday Retro",
+            startDate: todayStart.addingTimeInterval(-10 * 3600), // yesterday 14:00
+            endDate: todayStart.addingTimeInterval(-9 * 3600),
+            isAllDay: false,
+            calendarTitle: "Work"
+        )
+        let todayMorningDone = CalendarEventSummary(
+            id: "today-done",
+            title: "Morning Standup",
+            startDate: todayStart.addingTimeInterval(9 * 3600),
+            endDate: todayStart.addingTimeInterval(9.5 * 3600),
+            isAllDay: false,
+            calendarTitle: "Work"
+        )
+        let todayActive = CalendarEventSummary(
+            id: "today-active",
+            title: "Architecture Lab",
+            startDate: todayStart.addingTimeInterval(14 * 3600),
+            endDate: todayStart.addingTimeInterval(16 * 3600),
+            isAllDay: false,
+            calendarTitle: "Courses"
+        )
+        let todayEvening = CalendarEventSummary(
+            id: "today-evening",
+            title: "Evening Seminar",
+            startDate: todayStart.addingTimeInterval(19 * 3600),
+            endDate: todayStart.addingTimeInterval(20 * 3600),
+            isAllDay: false,
+            calendarTitle: "Courses"
+        )
+        let todayAllDay = CalendarEventSummary(
+            id: "today-allday",
+            title: "Lab Report Due",
+            startDate: todayStart,
+            endDate: todayStart.addingTimeInterval(86_399),
+            isAllDay: true,
+            calendarTitle: "Deadlines"
+        )
+        let tomorrowAllDay = CalendarEventSummary(
+            id: "tmrw-allday",
+            title: "Hackathon Day",
+            startDate: todayStart.addingTimeInterval(86_400),
+            endDate: todayStart.addingTimeInterval(2 * 86_400 - 1),
+            isAllDay: true,
+            calendarTitle: "Events"
+        )
+        let tomorrowClass = CalendarEventSummary(
+            id: "tmrw-1",
+            title: "OS Lecture",
+            startDate: todayStart.addingTimeInterval(86_400 + 10 * 3600),
+            endDate: todayStart.addingTimeInterval(86_400 + 12 * 3600),
+            isAllDay: false,
+            calendarTitle: "Courses"
+        )
+        let day5Event = CalendarEventSummary(
+            id: "d5-1",
+            title: "Sprint Demo",
+            startDate: todayStart.addingTimeInterval(5 * 86_400 + 11 * 3600),
+            endDate: todayStart.addingTimeInterval(5 * 86_400 + 12 * 3600),
+            isAllDay: false,
+            calendarTitle: "Work"
+        )
+
+        let allEvents = [day5Event, tomorrowClass, tomorrowAllDay, todayEvening, todayAllDay, todayActive, todayMorningDone, yesterdayMeeting]
+        let agendas = NotchSchedulePlanner.buildDayAgendas(from: allEvents, now: now, calendar: cal)
+
+        XCTAssertEqual(agendas.map(\.dayOffset), [-1, 0, 1, 2, 3, 4, 5])
+
+        // Yesterday (-1)
+        let yest = agendas[0]
+        XCTAssertEqual(yest.primaryEvents.map(\.id), ["yest-1"])
+        XCTAssertTrue(yest.completedEvents.isEmpty)
+
+        // Today (0): active + upcoming + all-day in primaryEvents; finished morning event in completedEvents
+        let today = agendas[1]
+        XCTAssertEqual(today.primaryEvents.map(\.id), ["today-active", "today-evening", "today-allday"])
+        XCTAssertEqual(today.completedEvents.map(\.id), ["today-done"])
+        XCTAssertEqual(today.totalCount, 4)
+
+        // Tomorrow (+1): all-day first, then timed chronologically
+        let tmrw = agendas[2]
+        XCTAssertEqual(tmrw.primaryEvents.map(\.id), ["tmrw-allday", "tmrw-1"])
+        XCTAssertTrue(tmrw.completedEvents.isEmpty)
+
+        // Day +2..+4 empty, Day +5 populated
+        XCTAssertTrue(agendas[3].isEmpty)
+        XCTAssertEqual(agendas[6].primaryEvents.map(\.id), ["d5-1"])
+
+        // Existing digest evaluator MUST ignore already-finished events for urgent/reminder alerts
+        let digest = NotchSchedulePlanner.evaluate(events: allEvents, now: now)
+        XCTAssertEqual(digest.urgentEvent?.id, "today-active")
+    }
 }

@@ -408,6 +408,34 @@ public struct NotchScheduleDigest: Sendable, Equatable {
     )
 }
 
+/// Complete single-day schedule slice for browsing full-day events & swiping across recent days in Notch Island.
+public struct NotchDayAgenda: Sendable, Equatable, Identifiable {
+    /// Day offset relative to today (`-1` = yesterday, `0` = today, `+1` = tomorrow, etc.).
+    public let dayOffset: Int
+    /// Start-of-day timestamp in the active calendar.
+    public let date: Date
+    /// Upcoming / in-progress events for today (or all events chronologically for non-today days).
+    public let primaryEvents: [CalendarEventSummary]
+    /// Earlier completed events on today (`dayOffset == 0`), empty for other days.
+    public let completedEvents: [CalendarEventSummary]
+
+    public var id: Int { dayOffset }
+    public var totalCount: Int { primaryEvents.count + completedEvents.count }
+    public var isEmpty: Bool { totalCount == 0 }
+
+    public init(
+        dayOffset: Int,
+        date: Date,
+        primaryEvents: [CalendarEventSummary],
+        completedEvents: [CalendarEventSummary] = []
+    ) {
+        self.dayOffset = dayOffset
+        self.date = date
+        self.primaryEvents = primaryEvents
+        self.completedEvents = completedEvents
+    }
+}
+
 /// Pure, AppKit-free display descriptor used to evaluate multi-screen hardware notch placement and pointer ownership.
 public struct DisplayScreenDescriptor: Sendable, Equatable {
     public let id: String
@@ -482,6 +510,84 @@ public enum NotchSchedulePlanner {
     public static let defaultMilestoneLeadMinutes: [Int] = [60, 30, 15, 10, 5]
     /// Default continuous pre-start sub-notch countdown window: entire 3 minutes right before start.
     public static let defaultContinuousCountdownSeconds: TimeInterval = 180
+    /// Default 7-day recent agenda window: yesterday (-1), today (0), and the next 5 days (+1...+5).
+    public static let defaultDayOffsetRange: ClosedRange<Int> = -1...5
+
+    /// Groups all events across a recent multi-day window (default `-1...5`: yesterday through +5 days).
+    /// - For today (`dayOffset == 0`), active/upcoming events appear first in `primaryEvents` so the current
+    ///   or next event is immediately visible, while earlier finished events remain scrollable in `completedEvents`.
+    /// - For other days, all events overlapping that calendar day appear chronologically in `primaryEvents`
+    ///   (all-day banners first, then timed events by start time).
+    public static func buildDayAgendas(
+        from events: [CalendarEventSummary],
+        now: Date,
+        dayRange: ClosedRange<Int> = NotchSchedulePlanner.defaultDayOffsetRange,
+        calendar: Calendar = .current
+    ) -> [NotchDayAgenda] {
+        let todayStart = calendar.startOfDay(for: now)
+
+        return dayRange.map { offset in
+            let dayStart = calendar.date(byAdding: .day, value: offset, to: todayStart)
+                ?? todayStart.addingTimeInterval(TimeInterval(offset) * 86_400)
+            let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
+                ?? dayStart.addingTimeInterval(86_400)
+
+            let overlapping = events.filter { ev in
+                if ev.isAllDay {
+                    // EventKit all-day events span startOfDay .. 23:59:59 (or next 00:00:00).
+                    let effectiveEnd = max(ev.endDate, ev.startDate.addingTimeInterval(60))
+                    return ev.startDate < dayEnd && effectiveEnd > dayStart
+                }
+                return ev.startDate < dayEnd && ev.endDate > dayStart
+            }
+
+            if offset == 0 {
+                let activeOrUpcoming = overlapping
+                    .filter { $0.isAllDay || $0.endDate > now }
+                    .sorted { lhs, rhs in
+                        // Keep timed in-progress/upcoming events ahead of all-day banners on Today
+                        // so the hero countdown row sits immediately at the top.
+                        if lhs.isAllDay != rhs.isAllDay {
+                            return !lhs.isAllDay
+                        }
+                        if lhs.startDate != rhs.startDate {
+                            return lhs.startDate < rhs.startDate
+                        }
+                        return lhs.title < rhs.title
+                    }
+                let completed = overlapping
+                    .filter { !$0.isAllDay && $0.endDate <= now }
+                    .sorted { lhs, rhs in
+                        if lhs.startDate != rhs.startDate {
+                            return lhs.startDate < rhs.startDate
+                        }
+                        return lhs.title < rhs.title
+                    }
+                return NotchDayAgenda(
+                    dayOffset: offset,
+                    date: dayStart,
+                    primaryEvents: activeOrUpcoming,
+                    completedEvents: completed
+                )
+            } else {
+                let chronological = overlapping.sorted { lhs, rhs in
+                    if lhs.isAllDay != rhs.isAllDay {
+                        return lhs.isAllDay
+                    }
+                    if lhs.startDate != rhs.startDate {
+                        return lhs.startDate < rhs.startDate
+                    }
+                    return lhs.title < rhs.title
+                }
+                return NotchDayAgenda(
+                    dayOffset: offset,
+                    date: dayStart,
+                    primaryEvents: chronological,
+                    completedEvents: []
+                )
+            }
+        }
+    }
 
     /// Selects upcoming events for display, the urgent collapsed-wing badge, continuous final-3-minute
     /// countdown event, due milestone/iCalendar reminders, and the exact next wake timestamp.
