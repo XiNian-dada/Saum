@@ -52,6 +52,23 @@ final class NotchIslandModel {
         scheduleDigest.urgentEvent != nil
     }
 
+    /// Ultra-compact extension added exclusively to the LEFT of the hardware notch in collapsed/hoverPeek states.
+    /// Uses a `22pt` Apple-Watch-style circular complication (number centered inside the ring) so the ear stays
+    /// razor-slim (`32pt` Focus only, `38pt` Ring only, `60pt` both) and keeps the right bezel 100% flush with
+    /// the physical hardware notch — zero overlap with right-side menu bar icons.
+    var collapsedLeftEarExtension: CGFloat {
+        switch (hasLeftEarBadge, hasRightEarBadge) {
+        case (false, false): return 0
+        case (true, false): return 32
+        case (false, true): return 40
+        case (true, true): return 62
+        }
+    }
+
+    var collapsedLogicalWidth: CGFloat {
+        notchWidth + collapsedLeftEarExtension
+    }
+
     /// Logical island width in points for the current presentation phase.
     var currentWidth: CGFloat {
         switch phase {
@@ -61,22 +78,28 @@ final class NotchIslandModel {
         case .schedulePeek:
             return max(342, notchWidth + 148)
         case .focusHUD:
-            return max(notchWidth + 176, 356)
+            // Compact Focus HUD wings with comfortable room for 4-char CJK / English Focus names without truncation.
+            return max(notchWidth + 172, 358)
         case .hoverPeek:
-            let base = collapsedLogicalWidth
-            return base + 22
+            return collapsedLogicalWidth + 10
         case .collapsed:
             return collapsedLogicalWidth
         }
     }
 
-    var collapsedLogicalWidth: CGFloat {
-        if hasLeftEarBadge || hasRightEarBadge {
-            // Consistent right-ear width across both `[● 2m]` and `[○ 42m]` prevents secondary menu-bar reflow when a class starts.
-            let extraPerSide: CGFloat = hasRightEarBadge ? 60 : 34
-            return notchWidth + extraPerSide * 2
+    /// Horizontal offset relative to the hardware notch center (`canvasWidth / 2`).
+    /// Negative in collapsed/hoverPeek so the right edge stays pinned flush to the hardware notch right bezel,
+    /// and `0` (perfectly centered) in expanded / schedulePeek / focusHUD states.
+    var currentHorizontalOffset: CGFloat {
+        guard hasHardwareNotch else { return 0 }
+        switch phase {
+        case .collapsed:
+            return -collapsedLeftEarExtension * 0.5
+        case .hoverPeek:
+            return -(collapsedLeftEarExtension + 10) * 0.5
+        case .expanded, .schedulePeek, .focusHUD:
+            return 0
         }
-        return notchWidth
     }
 
     /// Logical island height in points for the current presentation phase.
@@ -127,9 +150,6 @@ final class NotchIslandController {
     var onOpenMainPopover: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onTriggerMenuBarShelf: (() -> Void)?
-    /// Invoked whenever the steady-state collapsed island right edge changes so SysPulse's own menu bar item
-    /// can auto-trim trailing metrics and never collide with the Notch Island.
-    var onCollapsedFootprintChanged: (() -> Void)?
 
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
@@ -155,7 +175,6 @@ final class NotchIslandController {
     private var suppressHoverUntil: CFAbsoluteTime = 0
     private var cachedPanelMidX: CGFloat = 0
     private var cachedPanelTopY: CGFloat = 0
-    private var lastNotifiedCollapsedRightX: CGFloat?
 
     var isPanelAlive: Bool {
         panel != nil
@@ -165,12 +184,14 @@ final class NotchIslandController {
         panel?.ignoresMouseEvents ?? true
     }
 
-    /// Steady-state collapsed right edge of the Notch Island when it extends past the physical hardware notch
-    /// (i.e., when right/left collapsed ear badges are active), or `nil` when disabled or flush with the notch.
+    /// Steady-state collapsed right edge of the Notch Island on its target display, or `nil` when disabled.
+    /// On notched Macs this always equals the physical hardware notch right bezel (`cachedPanelMidX + notchWidth * 0.5`)
+    /// because collapsed badges extend exclusively into the wide-open left side of the notch.
     var collapsedRightEdgeOnScreen: (screen: NSScreen, rightX: CGFloat)? {
         guard isStarted, panel != nil, let screen = targetNotchScreen() else { return nil }
-        guard model.collapsedLogicalWidth > model.notchWidth + 2 else { return nil }
-        return (screen, cachedPanelMidX + model.collapsedLogicalWidth * 0.5)
+        let collapsedOffset = model.hasHardwareNotch ? -model.collapsedLeftEarExtension * 0.5 : 0
+        let rightEdge = cachedPanelMidX + collapsedOffset + model.collapsedLogicalWidth * 0.5
+        return (screen, rightEdge)
     }
 
     var panelContentViewForBench: NSView? {
@@ -191,7 +212,6 @@ final class NotchIslandController {
             guard let self else { return }
             self.model.focusState = newState
             self.syncPanelMousePassThrough()
-            self.notifyCollapsedFootprintIfNeeded()
             if isTransition && self.appState.prefs.notchShowFocusPrompts {
                 self.presentFocusHUD(for: newState)
             }
@@ -232,7 +252,6 @@ final class NotchIslandController {
                         model.visibleEventCount = 0
                     }
                     syncPanelMousePassThrough()
-                    notifyCollapsedFootprintIfNeeded()
                 }
             }
         } else if isStarted {
@@ -347,7 +366,6 @@ final class NotchIslandController {
         model.scheduleDigest = digest
         model.visibleEventCount = min(2, digest.displayEvents.count)
         syncPanelMousePassThrough()
-        notifyCollapsedFootprintIfNeeded()
     }
 
     func stop() {
@@ -375,7 +393,6 @@ final class NotchIslandController {
         model.scheduleDigest = .empty
         model.visibleEventCount = 0
         lastObservedExternalPower = nil
-        notifyCollapsedFootprintIfNeeded()
         CATransaction.flush()
     }
 
@@ -412,7 +429,6 @@ final class NotchIslandController {
         installPointerMonitors()
         syncPanelMousePassThrough()
         panel?.orderFrontRegardless()
-        notifyCollapsedFootprintIfNeeded()
     }
 
     private func ensurePanel() {
@@ -503,17 +519,6 @@ final class NotchIslandController {
         // Read back actual frame coordinates (constrainFrameRect is bypassed by NotchGesturePanel)
         cachedPanelMidX = p.frame.midX
         cachedPanelTopY = p.frame.maxY
-        notifyCollapsedFootprintIfNeeded()
-    }
-
-    private func notifyCollapsedFootprintIfNeeded() {
-        let currentRightX: CGFloat? = (isStarted && panel != nil && model.collapsedLogicalWidth > model.notchWidth + 2)
-            ? (cachedPanelMidX + model.collapsedLogicalWidth * 0.5)
-            : nil
-        if currentRightX != lastNotifiedCollapsedRightX {
-            lastNotifiedCollapsedRightX = currentRightX
-            onCollapsedFootprintChanged?()
-        }
     }
 
     private func targetNotchScreen() -> NSScreen? {
@@ -571,7 +576,7 @@ final class NotchIslandController {
         guard panel != nil else { return false }
         return NotchSchedulePlanner.isPointerInsideIsland(
             point: point,
-            panelMidX: cachedPanelMidX,
+            panelMidX: cachedPanelMidX + model.currentHorizontalOffset,
             panelTopY: cachedPanelTopY,
             islandWidth: model.currentWidth,
             islandHeight: model.currentHeight,
@@ -862,7 +867,6 @@ final class NotchIslandController {
         model.visibleEventCount = min(2, digest.displayEvents.count)
         calendarMonitor.scheduleExactWake(at: digest.nextWakeDate)
         syncPanelMousePassThrough()
-        notifyCollapsedFootprintIfNeeded()
 
         if let due = digest.dueReminder {
             remindedEventIDs.insert(due.triggerKey)
@@ -1114,6 +1118,7 @@ private struct NotchIslandSurfaceView: View {
                     onTapNotch()
                 }
             }
+            .offset(x: model.currentHorizontalOffset)
 
             Spacer(minLength: 0)
         }
@@ -1121,56 +1126,67 @@ private struct NotchIslandSurfaceView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    // MARK: - Collapsed Ear Wings (Live Focus Icon + Circular Event Countdown Ring)
+    // MARK: - Collapsed Ultra-Slim Left Ear Wing (22pt Ring Complication + Flush Right Edge)
 
     @ViewBuilder
     private var collapsedWingStrip: some View {
         if model.hasLeftEarBadge || model.hasRightEarBadge {
             HStack(spacing: 0) {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     if model.focusState.isActive {
                         Image(systemName: model.focusState.symbolName)
                             .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, earRadius + 10)
-
-                Spacer()
-                    .frame(width: model.notchWidth)
-
-                HStack(spacing: 5) {
                     if let urgent = model.scheduleDigest.urgentEvent {
                         let now = model.clockTick
                         let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
                         if urgent.isInProgress(at: now) {
-                            ScheduleCountdownRing(
-                                remainingFraction: urgent.remainingFraction(at: now),
-                                color: color,
-                                size: 13,
-                                lineWidth: 2.0
-                            )
-                            Text(urgent.compactRemainingLabel(at: now))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
-                                .monospacedDigit()
-                                .lineLimit(1)
+                            // Larger 22pt circular countdown ring with crisp number centered inside (Apple Watch complication style)
+                            ZStack {
+                                ScheduleCountdownRing(
+                                    remainingFraction: urgent.remainingFraction(at: now),
+                                    color: color,
+                                    size: 22,
+                                    lineWidth: 2.2
+                                )
+                                Text(urgent.ringInsideRemainingLabel(at: now))
+                                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.95))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                            .frame(width: 22, height: 22)
                         } else {
-                            Circle()
-                                .fill(color)
-                                .frame(width: 5.5, height: 5.5)
-                            Text("\(max(1, urgent.minutesUntilStart(at: now)))m")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
-                                .monospacedDigit()
-                                .lineLimit(1)
+                            // Imminent upcoming event: matching 22pt tinted circular countdown badge
+                            ZStack {
+                                Circle()
+                                    .fill(color.opacity(0.20))
+                                    .overlay(
+                                        Circle()
+                                            .stroke(color.opacity(0.75), lineWidth: 1.5)
+                                    )
+                                Text(urgent.ringInsideUpcomingLabel(at: now))
+                                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.95))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                            .frame(width: 22, height: 22)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, earRadius + 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, earRadius + 6)
+                .padding(.trailing, 4)
+
+                if model.hasHardwareNotch {
+                    Spacer()
+                        .frame(width: model.notchWidth)
+                }
             }
             .frame(height: model.notchHeight)
         } else {

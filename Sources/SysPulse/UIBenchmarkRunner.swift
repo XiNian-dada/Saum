@@ -631,8 +631,8 @@ final class UIBenchmarkRunner {
                     CalendarEventSummary(
                         id: "bench-evt-inprogress",
                         title: "汇编语言与微机接口实验 (304519020)",
-                        startDate: now.addingTimeInterval(-98 * 60),
-                        endDate: now.addingTimeInterval(42 * 60),
+                        startDate: now.addingTimeInterval(-38 * 60),
+                        endDate: now.addingTimeInterval(142 * 60),
                         isAllDay: false,
                         calendarTitle: "Courses",
                         colorRed: 0.24,

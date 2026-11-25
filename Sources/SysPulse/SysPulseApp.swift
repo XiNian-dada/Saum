@@ -25,12 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var unmountPopoverTask: Task<Void, Never>?
     private var suppressToggleUntil: CFAbsoluteTime = 0
     private var isTrackingStatusBar = false
-    private var lastNotchFitDecision: MenuBarNotchFitDecision?
-    private var lastFullMenuBarItemCount: Int = -1
-    private var lastRenderedButtonChromePadding: CGFloat = 16
-    private var lastFitStatusMaxX: CGFloat?
-    private var notchFitRecheckTask: Task<Void, Never>?
-    private var hasRenderedMetricsOnce = false
 
     private static let sharedDelegate = AppDelegate()
 
@@ -121,11 +115,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         notch.onTriggerMenuBarShelf = { [weak self] in
             self?.handleSecondaryStatusBarClick()
-        }
-        notch.onCollapsedFootprintChanged = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.refreshStatusBarImageNow()
-            }
         }
         self.notchIslandController = notch
 
@@ -233,14 +222,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                               win.screen == notchScreen else {
                             return nil
                         }
-                        let leadingPad = self.lastNotchFitDecision?.leadingClearancePadding ?? 0
                         return (
                             notchRightX: notchRightX,
                             statusMinX: win.frame.minX,
-                            visibleMinX: win.frame.minX + leadingPad,
+                            visibleMinX: win.frame.minX,
                             statusMaxX: win.frame.maxX,
-                            trimmed: (self.lastNotchFitDecision?.isAdjustedForNotch ?? false),
-                            leadingPad: leadingPad
+                            trimmed: false,
+                            leadingPad: 0
                         )
                     }
                 )
@@ -414,25 +402,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func handleMainStatusWindowMoved() {
         updateHideBarrierLayout()
-        guard let win = statusItem?.button?.window, win.isVisible else { return }
-        guard let (notchScreen, notchRightX) = notchIslandController?.collapsedRightEdgeOnScreen,
-              win.screen == notchScreen else {
-            return
-        }
-        let currentPad = lastNotchFitDecision?.leadingClearancePadding ?? 0
-        let visibleMinX = win.frame.minX + currentPad
-        // Only react if an actual collision exists; once clear, stay 100% static so we never fight neighboring menu bar apps.
-        guard visibleMinX < notchRightX + 6 else { return }
-        scheduleNotchFitRecheck(delayMs: 180)
-    }
-
-    private func scheduleNotchFitRecheck(delayMs: Int) {
-        notchFitRecheckTask?.cancel()
-        notchFitRecheckTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(delayMs))
-            guard !Task.isCancelled, let self else { return }
-            self.refreshStatusBarImageNow()
-        }
     }
 
     private func updateHideBarrierLayout() {
@@ -622,10 +591,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notchIslandController?.syncDynamicTelemetryHints()
 
         if state.isYieldingMenuBarSpace {
-            notchFitRecheckTask?.cancel()
-            notchFitRecheckTask = nil
-            lastNotchFitDecision = nil
-            lastFitStatusMaxX = nil
             let yieldTone: MenuBarRenderer.StatusTone = switch state.healthLevel {
             case .critical: .red
             case .warning: .orange
@@ -783,89 +748,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ? .orange
             : .monochrome
 
-        // Monotonic, zero-oscillation self-collision avoidance for the small collapsed Notch Island ear badge only
-        // (full expanded peninsula floats over the menu bar freely without ever resizing or fighting the status bar).
-        var leadingClearancePadding: CGFloat = 0
-        if !items.isEmpty {
-            if hasRenderedMetricsOnce,
-               let (notchScreen, notchRightX) = notchIslandController?.collapsedRightEdgeOnScreen,
-               let buttonWindow = button.window,
-               buttonWindow.isVisible,
-               buttonWindow.screen == notchScreen,
-               buttonWindow.frame.width >= 16 {
-                let statusMinX = buttonWindow.frame.minX
-                let statusMaxX = buttonWindow.frame.maxX
-                if let prevImg = lastRenderedImage, buttonWindow.frame.width > prevImg.size.width {
-                    let measuredPad = buttonWindow.frame.width - prevImg.size.width
-                    lastRenderedButtonChromePadding = max(10, min(28, measuredPad))
-                }
-                if items.count != lastFullMenuBarItemCount {
-                    lastFullMenuBarItemCount = items.count
-                    lastNotchFitDecision = nil
-                    lastFitStatusMaxX = nil
-                }
-                let currentPad = lastNotchFitDecision?.leadingClearancePadding ?? 0
-                let visibleMinX = statusMinX + currentPad
-                let decision: MenuBarNotchFitDecision
-                if let existing = lastNotchFitDecision, visibleMinX >= notchRightX + 6 {
-                    // Fast-path lock: already clear -> hold static with zero work and zero menu-bar fighting.
-                    decision = existing
-                } else {
-                    let explicitLeadingSymbol: String? = (state.prefs.menuBarDotOnly || state.hasManualFans || state.hasActiveBatteryOverride)
-                        ? symbolName
-                        : nil
-                    let prefixImageWidths = MenuBarRenderer.measurePrefixWidths(
-                        statusSymbol: alertSummary.isEmpty ? explicitLeadingSymbol : nil,
-                        fallbackEmptyStatusSymbol: alertSummary.isEmpty ? symbolName : nil,
-                        tone: tone,
-                        alertSummary: alertSummary.isEmpty ? nil : alertSummary,
-                        items: items,
-                        appearance: button.effectiveAppearance
-                    )
-                    let candidateWindowWidths = prefixImageWidths.map { $0 + lastRenderedButtonChromePadding }
-                    decision = NotchSchedulePlanner.planMenuBarNotchFit(
-                        candidateWindowWidths: candidateWindowWidths,
-                        statusMinX: statusMinX,
-                        statusMaxX: statusMaxX,
-                        notchCollapsedRightX: notchRightX,
-                        previousDecision: lastNotchFitDecision,
-                        previousStatusMaxX: lastFitStatusMaxX
-                    )
-                }
-                let changedDecision = (decision != lastNotchFitDecision)
-                lastFitStatusMaxX = statusMaxX
-                if decision.isAdjustedForNotch {
-                    items = Array(items.prefix(decision.keptItemCount))
-                    leadingClearancePadding = decision.leadingClearancePadding
-                    lastNotchFitDecision = decision
-                    if changedDecision {
-                        // Single settle re-check after macOS finishes repositioning, in case packed menu bar reflowed us left.
-                        scheduleNotchFitRecheck(delayMs: 180)
-                    }
-                } else {
-                    lastNotchFitDecision = nil
-                }
-            } else {
-                notchFitRecheckTask?.cancel()
-                notchFitRecheckTask = nil
-                lastFullMenuBarItemCount = items.count
-                lastNotchFitDecision = nil
-                lastFitStatusMaxX = nil
-                if !hasRenderedMetricsOnce {
-                    hasRenderedMetricsOnce = true
-                    if notchIslandController?.collapsedRightEdgeOnScreen != nil {
-                        scheduleNotchFitRecheck(delayMs: 120)
-                    }
-                }
-            }
-        } else {
-            notchFitRecheckTask?.cancel()
-            notchFitRecheckTask = nil
-            lastFullMenuBarItemCount = 0
-            lastNotchFitDecision = nil
-            lastFitStatusMaxX = nil
-        }
-
         let showLeadingStatus = state.prefs.menuBarDotOnly
             || items.isEmpty
             || state.hasManualFans
@@ -876,7 +758,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             tone: tone,
             alertSummary: alertSummary.isEmpty ? nil : alertSummary,
             items: items,
-            leadingPadding: leadingClearancePadding,
             appearance: button.effectiveAppearance
         )
 

@@ -277,6 +277,37 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
         let mins = totalMins % 60
         return mins == 0 ? "\(hours)h" : "\(hours)h\(mins)"
     }
+
+    /// Ultra-compact 2–3 character label designed to sit cleanly INSIDE a `22pt` collapsed notch ring
+    /// (e.g. `2h`, `1h`, `42`, `<1`) so it never truncates and utilizes vertical notch height cleanly.
+    public func ringInsideRemainingLabel(at now: Date) -> String {
+        let secs = Int(ceil(remainingSeconds(at: now)))
+        if secs <= 60 {
+            return "<1"
+        }
+        let totalMins = (secs + 59) / 60
+        if totalMins < 60 {
+            return "\(totalMins)"
+        }
+        let roundedHours = max(1, Int((Double(totalMins) / 60.0).rounded()))
+        return "\(roundedHours)h"
+    }
+
+    /// Ultra-compact label for an imminent upcoming event inside a `22pt` circular badge (e.g. `8m`, `15`).
+    public func ringInsideUpcomingLabel(at now: Date) -> String {
+        let mins = max(0, minutesUntilStart(at: now))
+        if mins <= 1 {
+            return "1m"
+        }
+        if mins < 10 {
+            return "\(mins)m"
+        }
+        if mins < 60 {
+            return "\(mins)"
+        }
+        let hours = max(1, Int((Double(mins) / 60.0).rounded()))
+        return "\(hours)h"
+    }
 }
 
 /// A concrete due calendar reminder (synced from an iCalendar `EKAlarm` or fallback lead window).
@@ -532,82 +563,5 @@ public enum NotchSchedulePlanner {
             topOverhang: 16
         )
         return rect.contains(point)
-    }
-
-    /// Computes monotonic, zero-oscillation self-collision avoidance between SysPulse's menu bar item
-    /// and its collapsed Notch Island right ear.
-    ///
-    /// Monotonicity guarantee (eliminates high-frequency tug-of-war with neighboring menu bar icons):
-    /// - While a small collapsed ear is active, once `visibleMinX >= notchCollapsedRightX + safeGap`,
-    ///   the current decision is HELD STATIC (never shrinking `leadingClearancePadding` or re-adding trimmed
-    ///   metrics while the ear remains active, since reducing width causes macOS to pull hidden icons back in
-    ///   and trigger a 60Hz ping-pong loop).
-    /// - When colliding (`visibleMinX < notchCollapsedRightX + safeGap`), first trims 1 trailing metric from the right;
-    ///   if macOS's packed menu bar still keeps `statusMinX` under the ear, applies a single monotonic
-    ///   `leadingClearancePadding` (capped at `maxLeadingPadding`) and locks.
-    /// - Restoration happens cleanly in one step when the collapsed ear disappears (`collapsedRightEdgeOnScreen == nil`).
-    public static func planMenuBarNotchFit(
-        candidateWindowWidths: [CGFloat],
-        statusMinX: CGFloat,
-        statusMaxX: CGFloat,
-        notchCollapsedRightX: CGFloat,
-        previousDecision: MenuBarNotchFitDecision?,
-        previousStatusMaxX: CGFloat?,
-        safeGap: CGFloat = 6,
-        maxLeadingPadding: CGFloat = 68
-    ) -> MenuBarNotchFitDecision {
-        guard candidateWindowWidths.count > 1 else {
-            return MenuBarNotchFitDecision(keptItemCount: 0, leadingClearancePadding: 0, isAdjustedForNotch: false)
-        }
-        let fullCount = candidateWindowWidths.count - 1
-        let currentKept = min(fullCount, previousDecision?.keptItemCount ?? fullCount)
-        let currentPad = previousDecision?.leadingClearancePadding ?? 0
-        let visibleMinX = statusMinX + currentPad
-        let targetMinX = notchCollapsedRightX + safeGap
-
-        // 1. Already clear -> HOLD completely static (zero tug-of-war with neighboring menu bar apps!).
-        if visibleMinX >= targetMinX {
-            return MenuBarNotchFitDecision(
-                keptItemCount: currentKept,
-                leadingClearancePadding: currentPad,
-                isAdjustedForNotch: (currentKept < fullCount) || (currentPad > 0)
-            )
-        }
-
-        // 2. Colliding: Step A — first time colliding, trim 1 trailing metric from the right (keeping core metrics).
-        if previousDecision == nil && currentKept > 1 {
-            return MenuBarNotchFitDecision(
-                keptItemCount: currentKept - 1,
-                leadingClearancePadding: 0,
-                isAdjustedForNotch: true
-            )
-        }
-
-        // 3. Colliding after trimming (or only 1 metric enabled): apply monotonic leading clearance pad once and lock.
-        // Never decrease `currentPad` while the ear is active so macOS cannot pull a neighboring icon back into a loop.
-        let requiredPad = ceil((targetMinX + 2) - statusMinX)
-        let nextPad = min(maxLeadingPadding, max(currentPad, requiredPad))
-        return MenuBarNotchFitDecision(
-            keptItemCount: currentKept,
-            leadingClearancePadding: nextPad,
-            isAdjustedForNotch: (currentKept < fullCount) || (nextPad > 0)
-        )
-    }
-}
-
-/// Decision for self-collision avoidance between SysPulse's menu bar strip and its collapsed Notch Island right ear.
-public struct MenuBarNotchFitDecision: Sendable, Equatable {
-    /// Number of leading metric items to keep (trimming overflow items from the right).
-    public let keptItemCount: Int
-    /// Transparent leading clearance padding (in points) inside SysPulse's status image when macOS's packed menu bar
-    /// keeps the status item window anchored close to the hardware notch.
-    public let leadingClearancePadding: CGFloat
-    /// Whether trimming or leading clearance padding is currently active to avoid colliding with the Notch Island.
-    public let isAdjustedForNotch: Bool
-
-    public init(keptItemCount: Int, leadingClearancePadding: CGFloat = 0, isAdjustedForNotch: Bool) {
-        self.keptItemCount = keptItemCount
-        self.leadingClearancePadding = leadingClearancePadding
-        self.isAdjustedForNotch = isAdjustedForNotch
     }
 }

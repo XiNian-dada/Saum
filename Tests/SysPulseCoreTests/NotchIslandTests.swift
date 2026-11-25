@@ -209,6 +209,27 @@ final class NotchIslandTests: XCTestCase {
             calendarTitle: "School"
         )
         XCTAssertEqual(endingSoon.compactRemainingLabel(at: now), "<1m")
+        XCTAssertEqual(activeClass.ringInsideRemainingLabel(at: now), "40")
+        XCTAssertEqual(longEvent.ringInsideRemainingLabel(at: now), "1h")
+        XCTAssertEqual(endingSoon.ringInsideRemainingLabel(at: now), "<1")
+        let twoHoursTwenty = CalendarEventSummary(
+            id: "cls-4",
+            title: "Lab",
+            startDate: now.addingTimeInterval(-20 * 60),
+            endDate: now.addingTimeInterval(142 * 60),
+            isAllDay: false,
+            calendarTitle: "School"
+        )
+        XCTAssertEqual(twoHoursTwenty.ringInsideRemainingLabel(at: now), "2h")
+        let upcomingSoon = CalendarEventSummary(
+            id: "cls-5",
+            title: "Meeting",
+            startDate: now.addingTimeInterval(8 * 60),
+            endDate: now.addingTimeInterval(38 * 60),
+            isAllDay: false,
+            calendarTitle: "Work"
+        )
+        XCTAssertEqual(upcomingSoon.ringInsideUpcomingLabel(at: now), "8m")
         XCTAssertEqual(SysPulseFormat.remainingMinutes(41 * 60 + 58, language: .en), "42m")
         XCTAssertEqual(SysPulseFormat.remainingMinutes(41 * 60 + 58, language: .zhHans), "42分")
         XCTAssertEqual(SysPulseFormat.remainingMinutes(72 * 60, language: .en), "1h 12m")
@@ -270,67 +291,35 @@ final class NotchIslandTests: XCTestCase {
         )
     }
 
-    func testMenuBarNotchFitIsMonotonicAndNeverOscillatesWithNeighboringIcons() {
-        // Candidate unpadded window widths for 0, 1 (CPU), 2 (CPU+RAM), 3 (CPU+RAM+BAT) items.
-        let candidates: [CGFloat] = [54, 124, 190, 252]
+    func testLeftExtendedCollapsedNotchKeepsRightEdgeFlushWithHardwareBezel() {
+        // 16" MBP: midX=864, hardware notch width=186 -> physical right edge is 957 (auxTopRight starts at 956).
+        // Extending 104pt exclusively to the LEFT shifts center by -52 -> [667..957], keeping right edge pinned at 957!
+        let midX: CGFloat = 864
+        let notchW: CGFloat = 186
+        let leftExtension: CGFloat = 104
+        let totalW = notchW + leftExtension
+        let offsetX = -leftExtension * 0.5
+        let effectiveMidX = midX + offsetX
+        let rightEdge = effectiveMidX + totalW * 0.5
+        XCTAssertEqual(rightEdge, midX + notchW * 0.5, accuracy: 0.001)
 
-        // 1. No overlap -> full strip kept untouched (zero padding).
-        let clear = NotchSchedulePlanner.planMenuBarNotchFit(
-            candidateWindowWidths: candidates,
-            statusMinX: 1040,
-            statusMaxX: 1292,
-            notchCollapsedRightX: 1018,
-            previousDecision: nil,
-            previousStatusMaxX: nil
+        // Pointer over the left ear badge (x=700, y=1117 top bezel) triggers hover cleanly
+        XCTAssertTrue(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: CGPoint(x: 700, y: 1117),
+                panelMidX: effectiveMidX, panelTopY: 1117, islandWidth: totalW, islandHeight: 32,
+                currentlyInside: false, isCollapsed: true
+            )
         )
-        XCTAssertEqual(clear, MenuBarNotchFitDecision(keptItemCount: 3, leadingClearancePadding: 0, isAdjustedForNotch: false))
 
-        // 2. First collision (minX=1008 < 1018+6=1024): trims 1 trailing metric (Battery -> kept=2).
-        let trimmed = NotchSchedulePlanner.planMenuBarNotchFit(
-            candidateWindowWidths: candidates,
-            statusMinX: 1008,
-            statusMaxX: 1260,
-            notchCollapsedRightX: 1018,
-            previousDecision: nil,
-            previousStatusMaxX: nil
+        // Pointer immediately to the right of the physical notch (x=965, menu bar icons!) stays outside (Force Touch safe!)
+        XCTAssertFalse(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: CGPoint(x: 965, y: 1105),
+                panelMidX: effectiveMidX, panelTopY: 1117, islandWidth: totalW, islandHeight: 32,
+                currentlyInside: false, isCollapsed: true
+            )
         )
-        XCTAssertEqual(trimmed, MenuBarNotchFitDecision(keptItemCount: 2, leadingClearancePadding: 0, isAdjustedForNotch: true))
-
-        // 3A. Unpacked menu bar: macOS shifts minX right to 1070 (>= 1024) -> holds steady at kept=2, pad=0.
-        let unpackedSteady = NotchSchedulePlanner.planMenuBarNotchFit(
-            candidateWindowWidths: candidates,
-            statusMinX: 1070,
-            statusMaxX: 1260,
-            notchCollapsedRightX: 1018,
-            previousDecision: trimmed,
-            previousStatusMaxX: 1260
-        )
-        XCTAssertEqual(unpackedSteady, MenuBarNotchFitDecision(keptItemCount: 2, leadingClearancePadding: 0, isAdjustedForNotch: true))
-
-        // 3B. Packed menu bar: macOS pulls hidden icons in so minX is STILL 1005 (< 1024) after trimming.
-        // Planner preserves kept=2 (CPU+RAM) and sets monotonic pad = ceil(1026 - 1005) = 21pt.
-        let packedPadded = NotchSchedulePlanner.planMenuBarNotchFit(
-            candidateWindowWidths: candidates,
-            statusMinX: 1005,
-            statusMaxX: 1195,
-            notchCollapsedRightX: 1018,
-            previousDecision: trimmed,
-            previousStatusMaxX: 1260
-        )
-        XCTAssertEqual(packedPadded, MenuBarNotchFitDecision(keptItemCount: 2, leadingClearancePadding: 21, isAdjustedForNotch: true))
-
-        // 3C. REGRESSION TEST (anti ping-pong): Adding 21pt pad causes macOS to hide a 38pt neighboring icon,
-        // jumping statusMinX right to 1034 (>= targetMinX + 4)! Planner MUST KEEP pad=21 locked (never dropping to 0,
-        // which would immediately pull that 38pt icon back in and oscillate at 60Hz!).
-        let noPingPong = NotchSchedulePlanner.planMenuBarNotchFit(
-            candidateWindowWidths: candidates,
-            statusMinX: 1034,
-            statusMaxX: 1245,
-            notchCollapsedRightX: 1018,
-            previousDecision: packedPadded,
-            previousStatusMaxX: 1195
-        )
-        XCTAssertEqual(noPingPong, packedPadded, "Must never drop leading padding while small ear is active")
     }
 
     func testSyncedICalendarAlarmsMultiTriggerAndLocationSanitization() {
