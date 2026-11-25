@@ -485,11 +485,15 @@ final class NotchNotificationMonitor {
                 if row.recID > self.dbHighWaterRecID {
                     self.dbHighWaterRecID = row.recID
                 }
+                let localInstalled: Bool? = row.appIdentifier.flatMap { bid in
+                    bid.isEmpty ? nil : (NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) != nil)
+                }
                 if let item = UserNotedRecordParser.parseRecordPayload(
                     recordID: row.recID,
                     appIdentifier: row.appIdentifier,
                     data: row.data,
-                    deliveredTimestamp: row.deliveredDate
+                    deliveredTimestamp: row.deliveredDate,
+                    isInstalledLocally: localInstalled
                 ) {
                     let icon = self.resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
                     self.onNotificationReceived?(item, icon, nil)

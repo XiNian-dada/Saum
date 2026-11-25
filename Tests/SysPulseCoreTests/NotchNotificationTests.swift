@@ -12,6 +12,7 @@ final class NotchNotificationTests: XCTestCase {
         XCTAssertEqual(decodedLegacy.notchNotificationMode, .off)
         XCTAssertFalse(decodedLegacy.notchNotificationHidePreview)
         XCTAssertTrue(decodedLegacy.notchNotificationMuteInFocus)
+        XCTAssertTrue(decodedLegacy.notchNotificationIncludeMirroredDevices)
 
         // Round-trip every notification mode
         for mode in NotchNotificationMode.allCases {
@@ -19,11 +20,13 @@ final class NotchNotificationTests: XCTestCase {
             prefs.notchNotificationMode = mode
             prefs.notchNotificationHidePreview = true
             prefs.notchNotificationMuteInFocus = false
+            prefs.notchNotificationIncludeMirroredDevices = false
             let data = try JSONEncoder().encode(prefs)
             let roundTripped = try JSONDecoder().decode(UserPreferences.self, from: data)
             XCTAssertEqual(roundTripped.notchNotificationMode, mode)
             XCTAssertTrue(roundTripped.notchNotificationHidePreview)
             XCTAssertFalse(roundTripped.notchNotificationMuteInFocus)
+            XCTAssertFalse(roundTripped.notchNotificationIncludeMirroredDevices)
         }
     }
 
@@ -142,6 +145,24 @@ final class NotchNotificationTests: XCTestCase {
         XCTAssertEqual(item?.subtitle, "工作群")
         XCTAssertEqual(item?.displayBody, "工作群 · 消息机器人：消息通道配置提醒")
         XCTAssertTrue(item?.isMirroredFromPhone ?? false)
+
+        // Third-party bundle ID not installed on this Mac should also be recognized as mirrored from another device
+        let iosOnlyPayload: [String: Any] = [
+            "app": "com.meituan.imeituan",
+            "req": [
+                "titl": "烤肉自助优惠",
+                "body": "专享折扣待领取"
+            ]
+        ]
+        let iosOnlyData = try PropertyListSerialization.data(fromPropertyList: iosOnlyPayload, format: .binary, options: 0)
+        let iosItem = UserNotedRecordParser.parseRecordPayload(
+            recordID: 43,
+            appIdentifier: "com.meituan.imeituan",
+            data: iosOnlyData,
+            deliveredTimestamp: nil,
+            isInstalledLocally: false
+        )
+        XCTAssertTrue(iosItem?.isMirroredFromPhone ?? false)
 
         // Malformed payload degrades gracefully to nil
         XCTAssertNil(UserNotedRecordParser.parseRecordPayload(recordID: 99, appIdentifier: nil, data: Data("not-a-plist".utf8), deliveredTimestamp: nil))

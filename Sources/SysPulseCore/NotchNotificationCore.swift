@@ -376,8 +376,13 @@ public enum NotificationCenterAXParser {
     private static func detectPhoneMirroring(texts: [String], descriptions: [String]) -> Bool {
         let haystack = (texts + descriptions).joined(separator: " ").lowercased()
         if haystack.contains("from iphone")
+            || haystack.contains("from ipad")
+            || haystack.contains("from another device")
             || haystack.contains("来自 iphone")
             || haystack.contains("来自iphone")
+            || haystack.contains("来自 ipad")
+            || haystack.contains("来自ipad")
+            || haystack.contains("来自其他设备")
             || haystack.contains("iphone mirroring")
             || haystack.contains("iphone 镜像")
             || haystack.contains("continuitynotification") {
@@ -394,6 +399,7 @@ public enum UserNotedRecordParser {
         appIdentifier: String?,
         data: Data,
         deliveredTimestamp: Double?,
+        isInstalledLocally: Bool? = nil,
         now: Date = Date()
     ) -> NotchNotificationItem? {
         guard !data.isEmpty,
@@ -418,7 +424,12 @@ public enum UserNotedRecordParser {
             ?? nonEmpty(plist["app"] as? String)
             ?? nonEmpty(req["app"] as? String)
 
-        let mirrored = detectPhoneMirroring(plist: plist, req: req, bundleIdentifier: bundleID)
+        let mirrored = detectPhoneMirroring(
+            plist: plist,
+            req: req,
+            bundleIdentifier: bundleID,
+            isInstalledLocally: isInstalledLocally
+        )
         let appName = friendlyAppName(fromBundleIdentifier: bundleID, fallbackTitle: cleanTitle)
 
         let receivedDate: Date = {
@@ -469,14 +480,19 @@ public enum UserNotedRecordParser {
     private static func detectPhoneMirroring(
         plist: [String: Any],
         req: [String: Any],
-        bundleIdentifier: String?
+        bundleIdentifier: String?,
+        isInstalledLocally: Bool?
     ) -> Bool {
         if let srce = (plist["srce"] as? String) ?? (req["srce"] as? String),
-           srce.lowercased().contains("iphone") || srce.lowercased().contains("continuity") {
+           srce.lowercased().contains("iphone")
+            || srce.lowercased().contains("ipad")
+            || srce.lowercased().contains("continuity") {
             return true
         }
         if let orig = (plist["orig"] as? String) ?? (req["orig"] as? String),
-           orig.lowercased().contains("iphone") || orig.lowercased().contains("ios") {
+           orig.lowercased().contains("iphone")
+            || orig.lowercased().contains("ipad")
+            || orig.lowercased().contains("ios") {
             return true
         }
         if let mirroredFlag = (plist["mirrored"] as? Bool) ?? (req["mirrored"] as? Bool), mirroredFlag {
@@ -490,10 +506,18 @@ public enum UserNotedRecordParser {
         if let userInfo = (req["user"] as? [String: Any]) ?? (plist["user"] as? [String: Any]) {
             for key in userInfo.keys {
                 let lower = key.lowercased()
-                if lower.contains("iphone") || lower.contains("mirrored") || lower.contains("continuity") {
+                if lower.contains("iphone") || lower.contains("ipad") || lower.contains("mirrored") || lower.contains("continuity") {
                     return true
                 }
             }
+        }
+        // A third-party bundle identifier that is not installed on this Mac strongly indicates an iPhone/iPad mirrored app.
+        if let installed = isInstalledLocally, !installed,
+           let bid = bundleIdentifier?.lowercased(),
+           !bid.isEmpty,
+           !bid.hasPrefix("com.apple."),
+           !bid.hasPrefix("_system_center_") {
+            return true
         }
         return false
     }

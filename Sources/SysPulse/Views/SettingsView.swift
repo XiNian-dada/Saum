@@ -326,7 +326,61 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
                         }
 
-                        if state.prefs.notchShowCalendar || state.prefs.notchShowFocusPrompts {
+                        rowDivider
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text(state.t("settings.notch.notifications"))
+                                    .font(.system(size: 12.5))
+                                Spacer(minLength: 8)
+                                Picker(
+                                    state.t("settings.notch.notifications"),
+                                    selection: reduceMotion
+                                        ? $state.prefs.notchNotificationMode
+                                        : $state.prefs.notchNotificationMode.animation(SysPulseMotion.smooth)
+                                ) {
+                                    Text(state.t("settings.notch.notif_mode.off")).tag(NotchNotificationMode.off)
+                                    Text(state.t("settings.notch.notif_mode.syspulse")).tag(NotchNotificationMode.sysPulseOnly)
+                                    Text(state.t("settings.notch.notif_mode.ax")).tag(NotchNotificationMode.accessibilityBanner)
+                                    Text(state.t("settings.notch.notif_mode.db")).tag(NotchNotificationMode.notificationDatabase)
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .controlSize(.small)
+                                .fixedSize()
+                            }
+
+                            if state.prefs.notchNotificationMode != .off {
+                                Text(notchNotificationModeDescription)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                if state.prefs.notchNotificationMode == .accessibilityBanner
+                                    || state.prefs.notchNotificationMode == .notificationDatabase {
+                                    alignedSwitchRow(
+                                        state.t("settings.notch.notif.other_devices"),
+                                        subtitle: state.t("settings.notch.notif.other_devices.subtitle"),
+                                        isOn: $state.prefs.notchNotificationIncludeMirroredDevices
+                                    )
+                                }
+
+                                alignedSwitchRow(
+                                    state.t("settings.notch.notif.mute_focus"),
+                                    isOn: $state.prefs.notchNotificationMuteInFocus
+                                )
+
+                                alignedSwitchRow(
+                                    state.t("settings.notch.notif.hide_preview"),
+                                    subtitle: state.t("settings.notch.notif.hide_preview.subtitle"),
+                                    isOn: $state.prefs.notchNotificationHidePreview
+                                )
+                            }
+                        }
+
+                        let needsNotifAX = (state.prefs.notchNotificationMode == .accessibilityBanner)
+                        let needsNotifDB = (state.prefs.notchNotificationMode == .notificationDatabase)
+                        if state.prefs.notchShowCalendar || state.prefs.notchShowFocusPrompts || needsNotifAX || needsNotifDB {
                             VStack(spacing: 8) {
                                 if state.prefs.notchShowCalendar {
                                     capabilityPermissionRow(
@@ -349,6 +403,26 @@ struct SettingsView: View {
                                         action: { SystemActions.openFullDiskAccessSettings() }
                                     )
                                 }
+                                if needsNotifAX {
+                                    capabilityPermissionRow(
+                                        title: state.t("settings.notch.perm.notif_ax"),
+                                        subtitle: state.t(state.hasAccessibilityPermission
+                                            ? "settings.notch.perm.notif_ax.granted"
+                                            : "settings.notch.perm.notif_ax.missing"),
+                                        granted: state.hasAccessibilityPermission,
+                                        action: { state.onRequestAccessibilityPermission?() }
+                                    )
+                                }
+                                if needsNotifDB {
+                                    capabilityPermissionRow(
+                                        title: state.t("settings.notch.perm.notif_db"),
+                                        subtitle: state.t(state.hasNotchNotificationDBAccess
+                                            ? "settings.notch.perm.notif_db.granted"
+                                            : "settings.notch.perm.notif_db.missing"),
+                                        granted: state.hasNotchNotificationDBAccess,
+                                        action: { SystemActions.openFullDiskAccessSettings() }
+                                    )
+                                }
                             }
                             .padding(10)
                             .background(Color.primary.opacity(0.04))
@@ -365,6 +439,13 @@ struct SettingsView: View {
                                 }
                                 Button(state.t("settings.notch.preview_schedule")) {
                                     state.onPreviewNotchSchedulePeek?()
+                                }
+                                Divider()
+                                Button(state.t("settings.notch.preview_notif_single")) {
+                                    state.onPreviewNotchNotificationSingle?()
+                                }
+                                Button(state.t("settings.notch.preview_notif_stack")) {
+                                    state.onPreviewNotchNotificationStack?()
                                 }
                             } label: {
                                 Label(state.t("settings.notch.preview_menu"), systemImage: "eye")
@@ -593,6 +674,15 @@ struct SettingsView: View {
         }
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarShelfMode)
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarUseHideBarrier)
+    }
+
+    private var notchNotificationModeDescription: String {
+        switch state.prefs.notchNotificationMode {
+        case .off: return ""
+        case .sysPulseOnly: return state.t("settings.notch.notif_desc.syspulse")
+        case .accessibilityBanner: return state.t("settings.notch.notif_desc.ax")
+        case .notificationDatabase: return state.t("settings.notch.notif_desc.db")
+        }
     }
 
     private var shelfModeDescription: String {

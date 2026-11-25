@@ -1565,6 +1565,9 @@ final class NotchIslandController {
             if appState.prefs.notchNotificationMuteInFocus && model.focusState.isActive {
                 return
             }
+            if !appState.prefs.notchNotificationIncludeMirroredDevices && item.isMirroredFromPhone {
+                return
+            }
         }
         // Respect active manual inspection (`.expanded`) and pinned final-3-minute countdowns.
         guard model.phase != .expanded, !model.isPersistentSchedulePeek else { return }

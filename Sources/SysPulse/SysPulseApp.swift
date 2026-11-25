@@ -116,6 +116,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notch.onTriggerMenuBarShelf = { [weak self] in
             self?.handleSecondaryStatusBarClick()
         }
+        notch.onNotificationAccessChanged = { [weak self] axGranted, dbGranted in
+            guard let st = self?.appState else { return }
+            if st.hasAccessibilityPermission != axGranted {
+                st.hasAccessibilityPermission = axGranted
+            }
+            if st.hasNotchNotificationDBAccess != dbGranted {
+                st.hasNotchNotificationDBAccess = dbGranted
+            }
+        }
         self.notchIslandController = notch
 
         state.onPreviewNotchExpand = { [weak self] in
@@ -130,11 +139,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.popover?.performClose(nil)
             self?.notchIslandController?.previewSchedulePeek()
         }
+        state.onPreviewNotchNotificationSingle = { [weak self] in
+            self?.popover?.performClose(nil)
+            self?.notchIslandController?.previewSingleNotification()
+        }
+        state.onPreviewNotchNotificationStack = { [weak self] in
+            self?.popover?.performClose(nil)
+            self?.notchIslandController?.previewStackedNotifications()
+        }
+        state.onNotchAlertNotification = { [weak self] anomaly in
+            self?.notchIslandController?.presentSysPulseAlert(anomaly)
+        }
         state.onRequestCalendarAccess = { [weak self] in
             self?.notchIslandController?.requestCalendarAccess()
         }
         state.onRefreshNotchStatus = { [weak self] in
             self?.appState?.refreshConflictAppsStatus()
+            self?.overflowController?.refreshPermissionAndScreenInfo()
             self?.notchIslandController?.refreshPermissions()
         }
         state.refreshConflictAppsStatus()
@@ -216,6 +237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     },
                     selectNotchDayOffset: { [weak self] offset in
                         self?.notchIslandController?.previewSelectDayOffset(offset)
+                    },
+                    previewNotchNotificationStack: { [weak self] count in
+                        self?.notchIslandController?.injectBenchNotificationStack(count: count)
                     },
                     notchMenuBarClearanceProvider: { [weak self] in
                         guard let self,
@@ -589,6 +613,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchShowFocusPrompts
         _ = state.prefs.notchShowCalendar
         _ = state.prefs.notchShowSystemPulse
+        _ = state.prefs.notchNotificationMode
+        _ = state.prefs.notchNotificationHidePreview
+        _ = state.prefs.notchNotificationMuteInFocus
+        _ = state.prefs.notchNotificationIncludeMirroredDevices
         _ = state.language
         notchIslandController?.syncEnabledState()
         notchIslandController?.syncDynamicTelemetryHints()

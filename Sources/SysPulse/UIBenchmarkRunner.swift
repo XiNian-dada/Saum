@@ -65,6 +65,7 @@ final class UIBenchmarkRunner {
         let previewNotchSchedulePeek: () -> Void
         let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
         let selectNotchDayOffset: (Int) -> Void
+        let previewNotchNotificationStack: (Int) -> Void
         let notchMenuBarClearanceProvider: () -> (notchRightX: CGFloat, statusMinX: CGFloat, visibleMinX: CGFloat, statusMaxX: CGFloat, trimmed: Bool, leadingPad: CGFloat)?
     }
 
@@ -717,6 +718,14 @@ final class UIBenchmarkRunner {
                     notchView.window?.displayIfNeeded()
                     captureViewSnapshot(notchView, filename: "05b_notch_schedule_peek.png")
                 }
+
+                // Notification vertical stack burst exercise (3 visible rows + overflow + clean collapse)
+                hooks.collapseNotch()
+                try? await Task.sleep(for: .milliseconds(260))
+                hooks.previewNotchNotificationStack(4)
+                try? await Task.sleep(for: .milliseconds(420))
+                hooks.collapseNotch()
+                try? await Task.sleep(for: .milliseconds(240))
 
                 // Restore in-progress event + expanded peninsula snapshot + 6 smooth expand/collapse cycles
                 hooks.injectNotchSample(false, sampleEvents)
@@ -1515,6 +1524,30 @@ final class UIBenchmarkRunner {
                 notchView.window?.layoutIfNeeded()
                 notchView.window?.displayIfNeeded()
                 captureViewSnapshot(notchView, filename: "va_08_notch_expanded_yesterday.png")
+            }
+
+            // Single notification toast & 3-row vertically expanded burst stack (+ grayscale)
+            hooks.collapseNotch()
+            try? await Task.sleep(for: .milliseconds(320))
+            hooks.previewNotchNotificationStack(1)
+            try? await Task.sleep(for: .milliseconds(420))
+            if let notchView = hooks.notchPanelViewProvider() {
+                notchView.window?.layoutIfNeeded()
+                notchView.window?.displayIfNeeded()
+                captureViewSnapshot(notchView, filename: "va_08_notch_notif_single.png")
+            }
+
+            hooks.previewNotchNotificationStack(4)
+            try? await Task.sleep(for: .milliseconds(420))
+            if let notchView = hooks.notchPanelViewProvider() {
+                notchView.window?.layoutIfNeeded()
+                notchView.window?.displayIfNeeded()
+                captureCompositedSnapshot(
+                    notchView,
+                    filename: "va_08_notch_notif_stack.png",
+                    background: nil,
+                    grayscaleFilename: "va_08_notch_notif_stack_gray.png"
+                )
             }
 
             hooks.collapseNotch()

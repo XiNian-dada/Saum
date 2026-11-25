@@ -65,6 +65,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchNotificationMode: NotchNotificationMode = .off
     public var notchNotificationHidePreview: Bool = false
     public var notchNotificationMuteInFocus: Bool = true
+    public var notchNotificationIncludeMirroredDevices: Bool = true
 
     // Visible Tabs customization (Overview is always shown)
     public var showProcessesTab: Bool = true
@@ -133,6 +134,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchNotificationMode = try c.decodeIfPresent(NotchNotificationMode.self, forKey: .notchNotificationMode) ?? d.notchNotificationMode
         self.notchNotificationHidePreview = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationHidePreview) ?? d.notchNotificationHidePreview
         self.notchNotificationMuteInFocus = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationMuteInFocus) ?? d.notchNotificationMuteInFocus
+        self.notchNotificationIncludeMirroredDevices = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationIncludeMirroredDevices) ?? d.notchNotificationIncludeMirroredDevices
 
         self.showProcessesTab = try c.decodeIfPresent(Bool.self, forKey: .showProcessesTab) ?? d.showProcessesTab
         self.showBatteryTab = try c.decodeIfPresent(Bool.self, forKey: .showBatteryTab) ?? d.showBatteryTab

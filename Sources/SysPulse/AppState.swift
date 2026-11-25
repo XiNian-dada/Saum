@@ -227,6 +227,7 @@ public final class AppState {
     public var hasHardwareNotchScreen = true
     public var calendarAccessStatus: CalendarAccessStatus = .notDetermined
     public var hasDetailedFocusAccess = false
+    public var hasNotchNotificationDBAccess = false
 
     @ObservationIgnored public var onToggleYieldSpace: (() -> Void)?
     @ObservationIgnored public var onPreviewOverflowBar: (() -> Void)?
@@ -237,8 +238,12 @@ public final class AppState {
     @ObservationIgnored public var onPreviewNotchExpand: (() -> Void)?
     @ObservationIgnored public var onPreviewNotchFocusHUD: (() -> Void)?
     @ObservationIgnored public var onPreviewNotchSchedulePeek: (() -> Void)?
+    @ObservationIgnored public var onPreviewNotchNotificationSingle: (() -> Void)?
+    @ObservationIgnored public var onPreviewNotchNotificationStack: (() -> Void)?
+    @ObservationIgnored public var onNotchAlertNotification: ((Anomaly) -> Void)?
     @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
+    @ObservationIgnored private var lastNotchAlertAt: [String: Date] = [:]
 
     private let vitalsSampler = VitalsSampler()
     private let processMonitor = ProcessMonitor(cpuThresholdPercent: 85.0)
@@ -2037,6 +2042,20 @@ public final class AppState {
 
         if prefs.notificationsEnabled {
             NotificationManager.shared.notifyIfNeeded(anomalies: filtered.active)
+        }
+        if prefs.notchIslandEnabled && prefs.notchNotificationMode != .off {
+            forwardNotchAlertsIfNeeded(anomalies: filtered.active)
+        }
+    }
+
+    private func forwardNotchAlertsIfNeeded(anomalies: [Anomaly], cooldownSeconds: TimeInterval = 600, now: Date = Date()) {
+        lastNotchAlertAt = lastNotchAlertAt.filter { now.timeIntervalSince($0.value) < max(cooldownSeconds, 60) }
+        for anomaly in anomalies where anomaly.severity >= .warning {
+            if let prev = lastNotchAlertAt[anomaly.id], now.timeIntervalSince(prev) < cooldownSeconds {
+                continue
+            }
+            lastNotchAlertAt[anomaly.id] = now
+            onNotchAlertNotification?(anomaly)
         }
     }
 
