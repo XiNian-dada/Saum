@@ -210,25 +210,18 @@ public enum LaunchdAuditor {
             let runs = summary?.runs
             let exitCode = item.lastExitCode ?? summary?.lastExitCode
 
-            let issue: StartupIssue
-            if let reason = item.brokenReason {
-                issue = .brokenPlist(reason: reason)
-            } else if item.isEmptyPlaceholder {
-                issue = .none
-            } else if !item.isDisabled, let execPath = item.executablePath, !item.executableExists {
-                if let r = runs, r >= 3 {
-                    issue = .crashLoop(runs: r, exitCode: exitCode ?? 1)
-                } else {
-                    issue = .missingExecutable(path: execPath)
-                }
-            } else if let r = runs,
-                      ((r >= 5 && (exitCode ?? 0) != 0) || (summary?.state == "spawn scheduled" && r >= 3)) {
-                issue = .crashLoop(runs: r, exitCode: exitCode ?? 1)
-            } else if let code = exitCode, code != 0, !item.isRunning {
-                issue = .nonZeroExit(code: code)
-            } else {
-                issue = .none
-            }
+            let issue = classifyIssue(
+                brokenReason: item.brokenReason,
+                isEmptyPlaceholder: item.isEmptyPlaceholder,
+                isDisabled: item.isDisabled,
+                executablePath: item.executablePath,
+                executableExists: item.executableExists,
+                keepAlive: item.keepAlive,
+                isRunning: item.isRunning,
+                runs: runs,
+                exitCode: exitCode,
+                state: summary?.state
+            )
 
             let isThirdParty = !item.label.hasPrefix("com.apple.")
             guard isThirdParty else { continue }
@@ -262,11 +255,54 @@ public enum LaunchdAuditor {
         }
     }
 
+    /// Classifies a LaunchAgent or LaunchDaemon's operational status.
+    /// Distinguishes genuine crash loops (`spawn scheduled`, `KeepAlive` respawn loops, or repeated non-SIGKILL errors)
+    /// from on-demand MachServices that accumulated runs over uptime and were reclaimed with `SIGKILL` (`-9`).
+    public static func classifyIssue(
+        brokenReason: String?,
+        isEmptyPlaceholder: Bool,
+        isDisabled: Bool,
+        executablePath: String?,
+        executableExists: Bool,
+        keepAlive: Bool,
+        isRunning: Bool,
+        runs: Int?,
+        exitCode: Int?,
+        state: String?
+    ) -> StartupIssue {
+        if let reason = brokenReason {
+            return .brokenPlist(reason: reason)
+        }
+        if isEmptyPlaceholder {
+            return .none
+        }
+        if !isDisabled, let execPath = executablePath, !executableExists {
+            if let r = runs, r >= 3 {
+                return .crashLoop(runs: r, exitCode: exitCode ?? 1)
+            }
+            return .missingExecutable(path: execPath)
+        }
+        if let r = runs {
+            let isSpawnScheduled = (state == "spawn scheduled")
+            let code = exitCode ?? 0
+            let isRealCrashLoop =
+                (isSpawnScheduled && r >= 3)
+                || (r >= 5 && code != 0 && (keepAlive || code != -9))
+            if isRealCrashLoop {
+                return .crashLoop(runs: r, exitCode: exitCode ?? 1)
+            }
+        }
+        if let code = exitCode, code != 0, !isRunning {
+            return .nonZeroExit(code: code)
+        }
+        return .none
+    }
+
     private static func sortRank(_ item: StartupItem) -> Int {
         switch item.issue {
         case .crashLoop: return 0
         case .brokenPlist, .missingExecutable: return 1
-        case .nonZeroExit: return 2
+        case .nonZeroExit(let code): return code == -9 ? 4 : 2
         case .none:
             if item.isRunning { return 3 }
             if item.isLoaded && !item.isDisabled { return 4 }

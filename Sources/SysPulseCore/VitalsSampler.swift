@@ -36,6 +36,7 @@ public actor VitalsSampler {
     private var previousDiskIO: DiskIOTotals?
     private var cachedDiskUsage: DiskUsageCache?
     private var closedTickCounter: UInt64 = 0
+    private var lastClosedSwap: (used: UInt64, total: UInt64) = (0, 0)
     private var lastClosedDiskIO: (readPerSec: Double, writePerSec: Double) = (0, 0)
     private let cachedTotalMemoryBytes: UInt64
     private let cachedLogicalCores: Int
@@ -77,10 +78,11 @@ public actor VitalsSampler {
             // Check swap & disk I/O only every 3rd closed tick (~12s) for anomaly alerts; skip getifaddrs entirely.
             if closedTickCounter % 3 == 1 {
                 swap = Self.readSwapUsage()
+                lastClosedSwap = swap
                 diskIO = sampleDiskIO(now: now)
                 lastClosedDiskIO = diskIO
             } else {
-                swap = (0, 0)
+                swap = lastClosedSwap
                 diskIO = lastClosedDiskIO
             }
             previousNet = nil

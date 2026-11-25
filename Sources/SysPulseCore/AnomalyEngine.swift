@@ -1,7 +1,38 @@
 import Foundation
 
+/// Result of filtering anomalies against user mute and timed snooze rules.
+public struct FilteredAnomalies: Sendable, Equatable {
+    public let level: HealthLevel
+    public let active: [Anomaly]
+    public let suppressed: [Anomaly]
+    public let criticalCount: Int
+    public let warningCount: Int
+
+    public init(
+        level: HealthLevel,
+        active: [Anomaly],
+        suppressed: [Anomaly],
+        criticalCount: Int,
+        warningCount: Int
+    ) {
+        self.level = level
+        self.active = active
+        self.suppressed = suppressed
+        self.criticalCount = criticalCount
+        self.warningCount = warningCount
+    }
+}
+
 /// Pure diagnostic rule evaluator producing overall health level and actionable anomalies.
 public enum AnomalyEngine {
+    public static func cpuMuteKey(processName: String) -> String { "cpu:\(processName)" }
+    public static func startupMuteKey(label: String) -> String { "startup:\(label)" }
+    public static func portMuteKey(command: String, port: Int) -> String { "port:\(command):\(port)" }
+    public static func logMuteKey(path: String) -> String { "log:\(path)" }
+    public static let memoryMuteKey = "mem-pressure"
+    public static let diskSpaceMuteKey = "disk-low"
+    public static let diskWriteMuteKey = "disk-write-burst"
+
     /// Evaluates high-frequency dynamic telemetry rules (runaway CPU, memory pressure/swap, disk capacity & write burst).
     public static func evaluateTelemetryAnomalies(
         vitals: SystemVitals?,
@@ -19,10 +50,13 @@ public enum AnomalyEngine {
             anomalies.append(
                 Anomaly(
                     id: "cpu-\(proc.pid)",
+                    muteKey: cpuMuteKey(processName: proc.name),
                     severity: severity,
                     title: L10n.format("anomaly.cpu.title_fmt", language: language, proc.name, proc.pid),
                     detail: L10n.format("anomaly.cpu.detail_fmt", language: language, proc.cpuPercent, dur),
-                    category: .cpu
+                    advice: L10n.string("anomaly.advice.cpu", language: language),
+                    category: .cpu,
+                    target: .process(pid: proc.pid, name: proc.name, canTerminate: proc.isOwnedByCurrentUser)
                 )
             )
         }
@@ -33,16 +67,23 @@ public enum AnomalyEngine {
                 anomalies.append(
                     Anomaly(
                         id: "mem-pressure",
+                        muteKey: memoryMuteKey,
                         severity: .critical,
                         title: L10n.string("anomaly.mem.crit.title", language: language),
                         detail: L10n.format("anomaly.mem.crit.detail_fmt", language: language, SysPulseFormat.bytes(vitals.swapUsedBytes)),
-                        category: .memory
+                        advice: L10n.string("anomaly.advice.mem_pressure", language: language),
+                        category: .memory,
+                        target: .memory
                     )
                 )
             } else if vitals.memoryPressure == .warning || vitals.swapUsedBytes >= 4 * 1024 * 1024 * 1024 {
+                let adviceKey = vitals.memoryPressure == .normal
+                    ? "anomaly.advice.mem_swap_normal"
+                    : "anomaly.advice.mem_pressure"
                 anomalies.append(
                     Anomaly(
                         id: "mem-pressure",
+                        muteKey: memoryMuteKey,
                         severity: .warning,
                         title: L10n.string("anomaly.mem.warn.title", language: language),
                         detail: L10n.format(
@@ -51,7 +92,9 @@ public enum AnomalyEngine {
                             vitals.memoryPressure.localizedLabel(language: language),
                             SysPulseFormat.bytes(vitals.swapUsedBytes)
                         ),
-                        category: .memory
+                        advice: L10n.string(adviceKey, language: language),
+                        category: .memory,
+                        target: .memory
                     )
                 )
             }
@@ -66,20 +109,26 @@ public enum AnomalyEngine {
                     anomalies.append(
                         Anomaly(
                             id: "disk-low",
+                            muteKey: diskSpaceMuteKey,
                             severity: .critical,
                             title: L10n.string("anomaly.disk.crit.title", language: language),
                             detail: L10n.format("anomaly.disk.detail_fmt", language: language, SysPulseFormat.bytes(vitals.diskFreeBytes), freePct),
-                            category: .disk
+                            advice: L10n.string("anomaly.advice.disk_low", language: language),
+                            category: .disk,
+                            target: .diskSpace
                         )
                     )
                 } else if vitals.diskFreeBytes < 25 * gb || freePct < 10.0 {
                     anomalies.append(
                         Anomaly(
                             id: "disk-low",
+                            muteKey: diskSpaceMuteKey,
                             severity: .warning,
                             title: L10n.string("anomaly.disk.warn.title", language: language),
                             detail: L10n.format("anomaly.disk.detail_fmt", language: language, SysPulseFormat.bytes(vitals.diskFreeBytes), freePct),
-                            category: .disk
+                            advice: L10n.string("anomaly.advice.disk_low", language: language),
+                            category: .disk,
+                            target: .diskSpace
                         )
                     )
                 }
@@ -90,10 +139,13 @@ public enum AnomalyEngine {
                 anomalies.append(
                     Anomaly(
                         id: "disk-write-burst",
+                        muteKey: diskWriteMuteKey,
                         severity: .warning,
                         title: L10n.string("anomaly.disk_write.title", language: language),
                         detail: L10n.format("anomaly.disk_write.detail_fmt", language: language, SysPulseFormat.rate(vitals.diskWriteBytesPerSec)),
-                        category: .disk
+                        advice: L10n.string("anomaly.advice.disk_write", language: language),
+                        category: .disk,
+                        target: .diskWrite
                     )
                 )
             }
@@ -112,6 +164,13 @@ public enum AnomalyEngine {
         var anomalies: [Anomaly] = []
 
         for item in startupItems {
+            let target = AnomalyTarget.startupItem(
+                id: item.id,
+                label: item.label,
+                plistPath: item.plistPath,
+                canToggle: item.canToggleInUserDomain && !item.isDisabled
+            )
+            let muteKey = startupMuteKey(label: item.label)
             switch item.issue {
             case .none:
                 break
@@ -119,30 +178,39 @@ public enum AnomalyEngine {
                 anomalies.append(
                     Anomaly(
                         id: "startup-loop-\(item.id)",
+                        muteKey: muteKey,
                         severity: .critical,
                         title: L10n.format("anomaly.startup.loop.title_fmt", language: language, item.label),
                         detail: L10n.format("anomaly.startup.loop.detail_fmt", language: language, runs, exitCode),
-                        category: .startup
+                        advice: L10n.string("anomaly.advice.startup_loop", language: language),
+                        category: .startup,
+                        target: target
                     )
                 )
             case .brokenPlist(let reason):
                 anomalies.append(
                     Anomaly(
                         id: "startup-broken-\(item.id)",
+                        muteKey: muteKey,
                         severity: .warning,
                         title: L10n.format("anomaly.startup.broken.title_fmt", language: language, item.label),
                         detail: reason,
-                        category: .startup
+                        advice: L10n.string("anomaly.advice.startup_broken", language: language),
+                        category: .startup,
+                        target: target
                     )
                 )
             case .missingExecutable(let path):
                 anomalies.append(
                     Anomaly(
                         id: "startup-missing-\(item.id)",
+                        muteKey: muteKey,
                         severity: .warning,
                         title: L10n.format("anomaly.startup.missing.title_fmt", language: language, item.label),
                         detail: path,
-                        category: .startup
+                        advice: L10n.string("anomaly.advice.startup_missing", language: language),
+                        category: .startup,
+                        target: target
                     )
                 )
             case .nonZeroExit(let code):
@@ -150,10 +218,13 @@ public enum AnomalyEngine {
                     anomalies.append(
                         Anomaly(
                             id: "startup-exit-\(item.id)",
+                            muteKey: muteKey,
                             severity: .warning,
                             title: L10n.format("anomaly.startup.exit.title_fmt", language: language, item.label),
                             detail: L10n.format("anomaly.startup.exit.detail_fmt", language: language, code),
-                            category: .startup
+                            advice: L10n.string("anomaly.advice.startup_exit", language: language),
+                            category: .startup,
+                            target: target
                         )
                     )
                 }
@@ -164,10 +235,20 @@ public enum AnomalyEngine {
             anomalies.append(
                 Anomaly(
                     id: "port-\(port.id)",
+                    muteKey: portMuteKey(command: port.command, port: port.port),
                     severity: .warning,
                     title: L10n.format("anomaly.port.title_fmt", language: language, port.command, port.port),
                     detail: L10n.format("anomaly.port.detail_fmt", language: language, port.address, port.port),
-                    category: .network
+                    advice: L10n.string("anomaly.advice.port", language: language),
+                    category: .network,
+                    target: .listeningPort(
+                        id: port.id,
+                        command: port.command,
+                        pid: port.pid,
+                        port: port.port,
+                        address: port.address,
+                        user: port.user
+                    )
                 )
             )
         }
@@ -178,10 +259,13 @@ public enum AnomalyEngine {
             anomalies.append(
                 Anomaly(
                     id: "log-\(log.path)",
+                    muteKey: logMuteKey(path: log.path),
                     severity: severity,
                     title: L10n.format("anomaly.log.title_fmt", language: language, log.name),
                     detail: L10n.format("anomaly.log.detail_fmt", language: language, SysPulseFormat.bytes(log.sizeBytes), log.path),
-                    category: .logs
+                    advice: L10n.string("anomaly.advice.log", language: language),
+                    category: .logs,
+                    target: .largeLog(path: log.path, name: log.name)
                 )
             )
         }
@@ -206,6 +290,49 @@ public enum AnomalyEngine {
         }
         let maxSeverity = combined.first?.severity ?? .healthy
         return (maxSeverity, combined)
+    }
+
+    /// Splits evaluated anomalies into active vs user-suppressed (muted or snoozed) buckets with exact per-severity counts.
+    public static func filter(
+        anomalies: [Anomaly],
+        mutedKeys: Set<String>,
+        snoozedUntil: [String: Date],
+        now: Date = Date()
+    ) -> FilteredAnomalies {
+        guard !anomalies.isEmpty else {
+            return FilteredAnomalies(level: .healthy, active: [], suppressed: [], criticalCount: 0, warningCount: 0)
+        }
+
+        var active: [Anomaly] = []
+        var suppressed: [Anomaly] = []
+        active.reserveCapacity(anomalies.count)
+
+        var criticalCount = 0
+        var warningCount = 0
+
+        for anomaly in anomalies {
+            let isMuted = mutedKeys.contains(anomaly.muteKey)
+            let isSnoozed = snoozedUntil[anomaly.muteKey].map { $0 > now } ?? false
+            if isMuted || isSnoozed {
+                suppressed.append(anomaly)
+            } else {
+                active.append(anomaly)
+                switch anomaly.severity {
+                case .critical: criticalCount += 1
+                case .warning: warningCount += 1
+                case .healthy: break
+                }
+            }
+        }
+
+        let level: HealthLevel = criticalCount > 0 ? .critical : (warningCount > 0 ? .warning : .healthy)
+        return FilteredAnomalies(
+            level: level,
+            active: active,
+            suppressed: suppressed,
+            criticalCount: criticalCount,
+            warningCount: warningCount
+        )
     }
 
     public static func evaluate(

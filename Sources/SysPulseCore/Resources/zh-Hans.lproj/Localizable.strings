@@ -368,3 +368,55 @@
 "settings.energy_threshold" = "高耗能应用阈值";
 "settings.energy_include_system" = "高耗能列表包含系统服务";
 "settings.energy_include_system.subtitle" = "默认关闭，与 macOS 及 AlDente 一致（隐藏 WindowServer 等系统守护进程）";
+
+"health.critical_short_fmt" = "%d 严重";
+"health.warning_short_fmt" = "%d 警告";
+"header.alerts_pill.help" = "点击查看活跃告警与处理建议";
+"menubar.tooltip.more_fmt" = "……其余 %d 项告警";
+"overview.click_to_handle" = "点击展开处理";
+
+"feedback.alert_muted_fmt" = "已忽略告警：%@（可在概览底部或设置中恢复）";
+"feedback.alert_snoozed_fmt" = "已将「%@」暂缓提醒 %@。";
+"feedback.alert_restored" = "已恢复该告警提醒。";
+"feedback.alert_restored_all" = "已恢复全部被忽略或暂缓的告警。";
+
+"anomaly.advice.cpu" = "进程持续高占用 CPU，可能造成发热与掉电。可定位进程树排查，或发送 SIGTERM 终止；若为已知高负载任务可暂缓或忽略。";
+"anomaly.advice.mem_pressure" = "系统内存较紧张，可能导致应用卡顿。建议按内存排序排查高占用应用并关闭非必需项。";
+"anomaly.advice.mem_swap_normal" = "当前内存压力正常，系统已将不活跃数据移至交换内存；若无卡顿可暂缓提醒，或按内存排行检查高占用应用。";
+"anomaly.advice.disk_low" = "可用磁盘空间偏低会影响系统更新与交换内存，建议扫描开发缓存、清理大日志或打开系统储存设置。";
+"anomaly.advice.disk_write" = "检测到持续高磁盘写入，可能是构建、索引或同步任务所致，可排查活跃进程或暂缓提醒。";
+"anomaly.advice.startup_loop" = "该自启服务反复异常退出，可能持续消耗资源。建议禁用该自启项，或定位 plist 排查原因。";
+"anomaly.advice.startup_broken" = "自启配置文件无法正常解析，建议在访达中定位检查或清理残留 plist。";
+"anomaly.advice.startup_missing" = "对应的可执行文件已不存在，通常是卸载残留，建议禁用并清理该 plist。";
+"anomaly.advice.startup_exit" = "该自启项上次退出返回了非零状态码，可定位配置排查、禁用或忽略。";
+"anomaly.advice.port" = "监听在所有网卡地址，局域网设备可能访问该端口。如为常用可信应用可直接信任端口，否则可查看或终止进程。";
+"anomaly.advice.log" = "该日志文件占用空间较大，建议在访达中定位确认是否可清理。";
+
+"alerts.muted_badge_fmt" = "已忽略 %d";
+"alerts.suppressed_footer_fmt" = "已忽略或暂缓 %d 项告警";
+"alerts.suppressed_header" = "已静默的告警";
+"alerts.muted_permanently" = "已永久忽略";
+"alerts.snoozed_remaining_fmt" = "暂缓剩余 %@";
+"alerts.restore" = "恢复";
+"alerts.restore_all" = "全部恢复";
+"alerts.action.inspect" = "查看详情";
+"alerts.action.ignore" = "忽略";
+"alerts.action.snooze_1h" = "暂缓 1h";
+"alerts.action.trust_port" = "信任端口";
+"alerts.action.view_process" = "定位进程";
+"alerts.action.view_processes" = "排查进程";
+"alerts.action.terminate" = "终止";
+"alerts.action.check_memory_procs" = "按内存排查";
+"alerts.action.scan_caches" = "扫描缓存";
+"alerts.action.storage_settings" = "储存设置";
+"alerts.action.reveal_file" = "定位文件";
+
+"ports.badge.trusted" = "已信任";
+"ports.trust_tooltip" = "信任此端口（不再触发对外暴露告警）";
+"ports.untrust_tooltip" = "取消信任（恢复对外暴露告警）";
+
+"settings.section.suppressed_alerts" = "已忽略与暂缓的告警";
+"alerts.rule.port_fmt" = "信任端口：%@";
+"alerts.rule.startup_fmt" = "自启项：%@";
+"alerts.rule.cpu_fmt" = "高 CPU 进程：%@";
+"alerts.rule.log_fmt" = "大日志：%@";

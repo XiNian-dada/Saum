@@ -368,3 +368,55 @@
 "settings.energy_threshold" = "High-Energy App Threshold";
 "settings.energy_include_system" = "Include System Services in High-Energy List";
 "settings.energy_include_system.subtitle" = "Off by default like macOS & AlDente (hides WindowServer and system daemons)";
+
+"health.critical_short_fmt" = "%d Crit";
+"health.warning_short_fmt" = "%d Warn";
+"header.alerts_pill.help" = "Click to view active alerts and actions";
+"menubar.tooltip.more_fmt" = "...and %d more alerts";
+"overview.click_to_handle" = "Click to handle";
+
+"feedback.alert_muted_fmt" = "Muted alert: %@ (restore from Overview or Settings)";
+"feedback.alert_snoozed_fmt" = "Snoozed \"%@\" for %@.";
+"feedback.alert_restored" = "Alert restored.";
+"feedback.alert_restored_all" = "Restored all muted and snoozed alerts.";
+
+"anomaly.advice.cpu" = "Sustained high CPU can cause heat and battery drain. Inspect its process tree, terminate with SIGTERM, or snooze/ignore expected workloads.";
+"anomaly.advice.mem_pressure" = "Memory is under pressure and may cause slowdowns. Sort processes by RAM to inspect and close heavy apps.";
+"anomaly.advice.mem_swap_normal" = "Memory pressure is currently normal while macOS holds inactive pages in swap. Inspect top RAM apps or snooze if performance feels smooth.";
+"anomaly.advice.disk_low" = "Low free disk space affects updates and swap. Scan dev caches, check large logs, or open Storage settings.";
+"anomaly.advice.disk_write" = "Sustained disk writes detected (often builds, indexing, or sync). Check active processes or snooze if expected.";
+"anomaly.advice.startup_loop" = "This launch item is repeatedly restarting after errors. Disable it safely or reveal its plist to investigate.";
+"anomaly.advice.startup_broken" = "This plist could not be parsed. Reveal it in Finder to inspect or clean up leftovers.";
+"anomaly.advice.startup_missing" = "Target binary is missing, usually left behind by an uninstalled app. Disable or remove its plist.";
+"anomaly.advice.startup_exit" = "This launch item exited with a non-zero status. Reveal its plist, disable it, or ignore.";
+"anomaly.advice.port" = "Listening on all interfaces makes this port reachable on your LAN. Trust it if expected, or inspect/terminate the process.";
+"anomaly.advice.log" = "This log file is taking significant disk space. Reveal it in Finder to inspect or trim.";
+
+"alerts.muted_badge_fmt" = "%d Muted";
+"alerts.suppressed_footer_fmt" = "%d muted or snoozed alerts";
+"alerts.suppressed_header" = "Suppressed Alerts";
+"alerts.muted_permanently" = "Permanently muted";
+"alerts.snoozed_remaining_fmt" = "Snoozed · %@ left";
+"alerts.restore" = "Restore";
+"alerts.restore_all" = "Restore All";
+"alerts.action.inspect" = "Details";
+"alerts.action.ignore" = "Ignore";
+"alerts.action.snooze_1h" = "Snooze 1h";
+"alerts.action.trust_port" = "Trust Port";
+"alerts.action.view_process" = "Inspect PID";
+"alerts.action.view_processes" = "Processes";
+"alerts.action.terminate" = "Terminate";
+"alerts.action.check_memory_procs" = "Top RAM";
+"alerts.action.scan_caches" = "Scan Caches";
+"alerts.action.storage_settings" = "Storage";
+"alerts.action.reveal_file" = "Reveal";
+
+"ports.badge.trusted" = "Trusted";
+"ports.trust_tooltip" = "Trust this port (mute exposed alert)";
+"ports.untrust_tooltip" = "Untrust port (restore alert)";
+
+"settings.section.suppressed_alerts" = "Muted & Snoozed Alerts";
+"alerts.rule.port_fmt" = "Trusted Port: %@";
+"alerts.rule.startup_fmt" = "Launch Item: %@";
+"alerts.rule.cpu_fmt" = "High CPU: %@";
+"alerts.rule.log_fmt" = "Large Log: %@";

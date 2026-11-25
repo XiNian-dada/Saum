@@ -277,4 +277,156 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         )
         XCTAssertTrue(cancelled.isEmpty)
     }
+
+    func testAnomalyFilterSupportsMutingSnoozingAndExactSeverityCounts() {
+        let now = Date(timeIntervalSince1970: 10_000)
+
+        let critStartup = StartupItem(
+            id: "loop",
+            label: "com.example.loop",
+            scope: .userAgent,
+            plistPath: "/Users/test/Library/LaunchAgents/com.example.loop.plist",
+            executablePath: "/usr/local/bin/broken",
+            isLoaded: true,
+            isRunning: false,
+            pid: nil,
+            isDisabled: false,
+            lastExitCode: 1,
+            runs: 20,
+            keepAlive: true,
+            runAtLoad: true,
+            issue: .crashLoop(runs: 20, exitCode: 1),
+            isThirdParty: true
+        )
+        let portV4 = ListeningPort(
+            id: "854-IPv4-*-9020",
+            command: "Atoll",
+            pid: 854,
+            user: "bernard",
+            protocolVersion: "IPv4",
+            address: "*",
+            port: 9020,
+            isExposedToNetwork: true,
+            isExpectedSystemService: false
+        )
+        let portV6 = ListeningPort(
+            id: "854-IPv6-*-9020",
+            command: "Atoll",
+            pid: 854,
+            user: "bernard",
+            protocolVersion: "IPv6",
+            address: "*",
+            port: 9020,
+            isExposedToNetwork: true,
+            isExpectedSystemService: false
+        )
+        let swapVitals = SystemVitals(
+            timestamp: now,
+            cpuTotalPercent: 10,
+            cpuUserPercent: 7,
+            cpuSystemPercent: 3,
+            load1: 1.0,
+            load5: 1.0,
+            load15: 1.0,
+            logicalCores: 10,
+            memoryTotalBytes: 32 * 1024 * 1024 * 1024,
+            memoryUsedBytes: 20 * 1024 * 1024 * 1024,
+            memoryAppBytes: 12 * 1024 * 1024 * 1024,
+            memoryWiredBytes: 4 * 1024 * 1024 * 1024,
+            memoryCompressedBytes: 4 * 1024 * 1024 * 1024,
+            memoryCachedBytes: 4 * 1024 * 1024 * 1024,
+            swapUsedBytes: 5 * 1024 * 1024 * 1024,
+            swapTotalBytes: 6 * 1024 * 1024 * 1024,
+            memoryPressure: .normal,
+            diskTotalBytes: 460 * 1024 * 1024 * 1024,
+            diskFreeBytes: 100 * 1024 * 1024 * 1024,
+            diskImportantFreeBytes: 100 * 1024 * 1024 * 1024,
+            diskMountPath: "/System/Volumes/Data",
+            netRxBytesPerSec: 0,
+            netTxBytesPerSec: 0,
+            uptimeSeconds: 3600
+        )
+
+        let raw = AnomalyEngine.evaluate(
+            vitals: swapVitals,
+            processes: [],
+            startupItems: [critStartup],
+            listeningPorts: [portV4, portV6],
+            largeLogs: [],
+            language: .zhHans
+        )
+        XCTAssertEqual(raw.anomalies.count, 4)
+
+        // Unfiltered: exact breakdown is 1 critical + 3 warnings (not 4 critical!).
+        let unfiltered = AnomalyEngine.filter(
+            anomalies: raw.anomalies,
+            mutedKeys: [],
+            snoozedUntil: [:],
+            now: now
+        )
+        XCTAssertEqual(unfiltered.level, .critical)
+        XCTAssertEqual(unfiltered.criticalCount, 1)
+        XCTAssertEqual(unfiltered.warningCount, 3)
+        XCTAssertTrue(unfiltered.suppressed.isEmpty)
+
+        // Trusting port Atoll:9020 mutes both IPv4 & IPv6 listeners; muting critical startup downgrades health to .warning.
+        let muted = AnomalyEngine.filter(
+            anomalies: raw.anomalies,
+            mutedKeys: [
+                AnomalyEngine.portMuteKey(command: "Atoll", port: 9020),
+                AnomalyEngine.startupMuteKey(label: "com.example.loop")
+            ],
+            snoozedUntil: [:],
+            now: now
+        )
+        XCTAssertEqual(muted.level, .warning)
+        XCTAssertEqual(muted.criticalCount, 0)
+        XCTAssertEqual(muted.warningCount, 1)
+        XCTAssertEqual(muted.active.map(\.muteKey), [AnomalyEngine.memoryMuteKey])
+        XCTAssertEqual(muted.suppressed.count, 3)
+
+        // Snoozing mem-pressure for 1 hour clears active alerts to .healthy; once expired it returns.
+        let snoozed = AnomalyEngine.filter(
+            anomalies: raw.anomalies,
+            mutedKeys: [
+                AnomalyEngine.portMuteKey(command: "Atoll", port: 9020),
+                AnomalyEngine.startupMuteKey(label: "com.example.loop")
+            ],
+            snoozedUntil: [AnomalyEngine.memoryMuteKey: now.addingTimeInterval(3600)],
+            now: now
+        )
+        XCTAssertEqual(snoozed.level, .healthy)
+        XCTAssertTrue(snoozed.active.isEmpty)
+        XCTAssertEqual(snoozed.suppressed.count, 4)
+
+        let afterExpiry = AnomalyEngine.filter(
+            anomalies: raw.anomalies,
+            mutedKeys: [
+                AnomalyEngine.portMuteKey(command: "Atoll", port: 9020),
+                AnomalyEngine.startupMuteKey(label: "com.example.loop")
+            ],
+            snoozedUntil: [AnomalyEngine.memoryMuteKey: now.addingTimeInterval(3600)],
+            now: now.addingTimeInterval(3601)
+        )
+        XCTAssertEqual(afterExpiry.level, .warning)
+        XCTAssertEqual(afterExpiry.warningCount, 1)
+    }
+
+    func testUserPreferencesAlertSuppressionBackwardCompatibility() throws {
+        // Legacy JSON without mute/snooze fields decodes cleanly with empty defaults.
+        let legacyJSON = #"{"menuBarDotOnly":false,"showMenuBarCPU":true}"#
+        let decodedLegacy = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.mutedAnomalyKeys, [])
+        XCTAssertEqual(decodedLegacy.snoozedAnomalyUntil, [:])
+
+        var prefs = UserPreferences()
+        prefs.mutedAnomalyKeys = ["port:Atoll:9020", "startup:com.example.loop"]
+        let deadline = Date(timeIntervalSince1970: 1_800_000_000)
+        prefs.snoozedAnomalyUntil = ["mem-pressure": deadline]
+
+        let encoded = try JSONEncoder().encode(prefs)
+        let roundTrip = try JSONDecoder().decode(UserPreferences.self, from: encoded)
+        XCTAssertEqual(roundTrip.mutedAnomalyKeys, prefs.mutedAnomalyKeys)
+        XCTAssertEqual(roundTrip.snoozedAnomalyUntil, prefs.snoozedAnomalyUntil)
+    }
 }

@@ -304,7 +304,8 @@ public enum StartupIssue: Sendable, Equatable {
     public var hasProblem: Bool {
         switch self {
         case .none: return false
-        case .crashLoop, .brokenPlist, .missingExecutable, .nonZeroExit: return true
+        case .nonZeroExit(let code): return code != -9
+        case .crashLoop, .brokenPlist, .missingExecutable: return true
         }
     }
 
@@ -313,7 +314,7 @@ public enum StartupIssue: Sendable, Equatable {
         case .none: return .healthy
         case .crashLoop: return .critical
         case .brokenPlist, .missingExecutable: return .warning
-        case .nonZeroExit: return .warning
+        case .nonZeroExit(let code): return code == -9 ? .healthy : .warning
         }
     }
 }
@@ -604,26 +605,47 @@ public enum AnomalyCategory: String, Sendable, Equatable {
     case battery
 }
 
+/// Structured target reference enabling direct in-alert actions and exact tab routing.
+public enum AnomalyTarget: Sendable, Equatable {
+    case process(pid: Int32, name: String, canTerminate: Bool)
+    case memory
+    case diskSpace
+    case diskWrite
+    case startupItem(id: String, label: String, plistPath: String, canToggle: Bool)
+    case listeningPort(id: String, command: String, pid: Int32, port: Int, address: String, user: String)
+    case largeLog(path: String, name: String)
+    case none
+}
+
 /// Actionable diagnostic alert produced by `AnomalyEngine`.
 public struct Anomaly: Sendable, Identifiable, Equatable {
     public let id: String
+    public let muteKey: String
     public let severity: HealthLevel
     public let title: String
     public let detail: String
+    public let advice: String
     public let category: AnomalyCategory
+    public let target: AnomalyTarget
 
     public init(
         id: String,
+        muteKey: String? = nil,
         severity: HealthLevel,
         title: String,
         detail: String,
-        category: AnomalyCategory
+        advice: String = "",
+        category: AnomalyCategory,
+        target: AnomalyTarget = .none
     ) {
         self.id = id
+        self.muteKey = muteKey ?? id
         self.severity = severity
         self.title = title
         self.detail = detail
+        self.advice = advice
         self.category = category
+        self.target = target
     }
 }
 

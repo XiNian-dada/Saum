@@ -37,6 +37,13 @@ public enum SystemActions {
         pasteboard.setString(text, forType: .string)
     }
 
+    @MainActor
+    public static func openStorageSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.Storage") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// Terminates a user-owned process (`uid == getuid()`) via `SIGTERM`.
     public static func terminateUserProcess(
         pid: Int32,

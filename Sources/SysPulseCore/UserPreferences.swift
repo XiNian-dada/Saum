@@ -68,6 +68,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var runawayThresholdSeconds: TimeInterval = 180
     public var highDiskWriteAlertMBPerSec: Double = 120
     public var showCacheScannerInPorts: Bool = true
+    public var mutedAnomalyKeys: [String] = []
+    public var snoozedAnomalyUntil: [String: Date] = [:]
 
     public init() {}
 
@@ -114,6 +116,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.runawayThresholdSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .runawayThresholdSeconds) ?? d.runawayThresholdSeconds
         self.highDiskWriteAlertMBPerSec = try c.decodeIfPresent(Double.self, forKey: .highDiskWriteAlertMBPerSec) ?? d.highDiskWriteAlertMBPerSec
         self.showCacheScannerInPorts = try c.decodeIfPresent(Bool.self, forKey: .showCacheScannerInPorts) ?? d.showCacheScannerInPorts
+        self.mutedAnomalyKeys = try c.decodeIfPresent([String].self, forKey: .mutedAnomalyKeys) ?? d.mutedAnomalyKeys
+        self.snoozedAnomalyUntil = try c.decodeIfPresent([String: Date].self, forKey: .snoozedAnomalyUntil) ?? d.snoozedAnomalyUntil
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> UserPreferences {

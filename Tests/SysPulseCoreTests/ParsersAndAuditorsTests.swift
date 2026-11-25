@@ -186,4 +186,71 @@ final class ParsersAndAuditorsTests: XCTestCase {
         XCTAssertEqual(entries[1].cpuPercent, 99.6, accuracy: 0.01)
         XCTAssertEqual(entries[1].sustainedHighCPUSeconds, 900)
     }
+
+    func testClassifyLaunchdIssueDistinguishesOnDemandSIGKILLFromCrashLoops() {
+        // On-demand MachService (like com.sogou.SogouTaskManager): KeepAlive=false, not running,
+        // accumulated 15 runs over uptime, last signal SIGKILL (-9) -> NOT a crash loop or alert problem.
+        let onDemandSigkill = LaunchdAuditor.classifyIssue(
+            brokenReason: nil,
+            isEmptyPlaceholder: false,
+            isDisabled: false,
+            executablePath: "/Library/Input Methods/SogouInput.app/Contents/SogouTaskManager.app/Contents/MacOS/SogouTaskManager",
+            executableExists: true,
+            keepAlive: false,
+            isRunning: false,
+            runs: 15,
+            exitCode: -9,
+            state: "not running"
+        )
+        XCTAssertEqual(onDemandSigkill, .nonZeroExit(code: -9))
+        XCTAssertFalse(onDemandSigkill.hasProblem)
+        XCTAssertEqual(onDemandSigkill.severity, .healthy)
+
+        // Genuine KeepAlive daemon killed repeatedly -> IS a crash loop.
+        let keepAliveLoop = LaunchdAuditor.classifyIssue(
+            brokenReason: nil,
+            isEmptyPlaceholder: false,
+            isDisabled: false,
+            executablePath: "/usr/local/bin/daemon",
+            executableExists: true,
+            keepAlive: true,
+            isRunning: false,
+            runs: 8,
+            exitCode: -9,
+            state: "not running"
+        )
+        XCTAssertEqual(keepAliveLoop, .crashLoop(runs: 8, exitCode: -9))
+        XCTAssertTrue(keepAliveLoop.hasProblem)
+        XCTAssertEqual(keepAliveLoop.severity, .critical)
+
+        // Actively scheduled respawn loop (`state == "spawn scheduled"`) -> IS a crash loop even with -9.
+        let scheduledLoop = LaunchdAuditor.classifyIssue(
+            brokenReason: nil,
+            isEmptyPlaceholder: false,
+            isDisabled: false,
+            executablePath: "/usr/local/bin/helper",
+            executableExists: true,
+            keepAlive: false,
+            isRunning: false,
+            runs: 4,
+            exitCode: -9,
+            state: "spawn scheduled"
+        )
+        XCTAssertEqual(scheduledLoop, .crashLoop(runs: 4, exitCode: -9))
+
+        // On-demand service failing repeatedly with real non-zero exit code (e.g. 1) -> IS a crash loop.
+        let repeatedError = LaunchdAuditor.classifyIssue(
+            brokenReason: nil,
+            isEmptyPlaceholder: false,
+            isDisabled: false,
+            executablePath: "/usr/local/bin/helper",
+            executableExists: true,
+            keepAlive: false,
+            isRunning: false,
+            runs: 6,
+            exitCode: 1,
+            state: "not running"
+        )
+        XCTAssertEqual(repeatedError, .crashLoop(runs: 6, exitCode: 1))
+    }
 }
