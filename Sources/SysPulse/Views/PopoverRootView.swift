@@ -6,6 +6,11 @@ import SysPulseCore
 struct PopoverRootView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var dividerOpacity: Double {
+        colorSchemeContrast == .increased ? 0.26 : 0.08
+    }
 
     var body: some View {
         ZStack {
@@ -30,15 +35,15 @@ struct PopoverRootView: View {
                 .padding(.bottom, 10)
 
             Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 0.5)
+                .fill(Color.primary.opacity(dividerOpacity))
+                .frame(height: colorSchemeContrast == .increased ? 1.0 : 0.5)
 
             AppKitTabDeckView(state: state)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 0.5)
+                .fill(Color.primary.opacity(dividerOpacity))
+                .frame(height: colorSchemeContrast == .increased ? 1.0 : 0.5)
 
             PopoverFooterBar(state: state)
         }
@@ -207,32 +212,34 @@ private struct PopoverBannersView: View {
 private struct PopoverTabBar: View {
     let state: AppState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let tabs = state.visibleTabs
         let selectedIndex = tabs.firstIndex(of: state.selectedTab) ?? 0
+        let isHighContrast = (colorSchemeContrast == .increased)
 
         HStack(spacing: 2) {
-            ForEach(tabs) { tab in
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isSelected = (state.selectedTab == tab)
-                let indicatorColor = tabIndicatorColor(for: tab)
+                let alertLevel = tabAlertLevel(for: tab)
 
                 Button {
                     guard state.selectedTab != tab else { return }
                     state.selectedTab = tab
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Text(tabTitle(for: tab))
                             .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .minimumScaleFactor(0.80)
 
-                        if let indicatorColor {
-                            Circle()
-                                .fill(indicatorColor)
-                                .frame(width: 5, height: 5)
+                        if let alertLevel {
+                            Image(systemName: alertLevel == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(alertLevel == .critical ? Color.red : Color.orange)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -247,6 +254,7 @@ private struct PopoverTabBar: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .background(
@@ -254,12 +262,18 @@ private struct PopoverTabBar: View {
                 tabCount: max(1, tabs.count),
                 selectedIndex: selectedIndex,
                 isDark: colorScheme == .dark,
+                highContrast: isHighContrast,
                 reduceMotion: reduceMotion
             )
             .allowsHitTesting(false)
         )
         .padding(4)
         .liquidGlassSurface(in: Capsule(), tint: nil, interactive: true)
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(isHighContrast ? 0.34 : 0.0), lineWidth: 1.0)
+                .allowsHitTesting(false)
+        )
     }
 
     private func tabTitle(for tab: AppState.Tab) -> String {
@@ -279,24 +293,21 @@ private struct PopoverTabBar: View {
         }
     }
 
-    private func tabIndicatorColor(for tab: AppState.Tab) -> Color? {
+    private func tabAlertLevel(for tab: AppState.Tab) -> HealthLevel? {
+        let level: HealthLevel?
         switch tab {
         case .overview, .battery, .fans:
-            // Reserve tab warning/critical dots strictly for real anomalies, not user-chosen modes like manual fans or charge limits.
-            return nil
+            // Reserve tab warning/critical indicators strictly for real anomalies, not user-chosen modes like manual fans or charge limits.
+            level = nil
         case .processes:
-            return indicatorColor(for: state.processesAlertLevel)
+            level = state.processesAlertLevel
         case .startup:
-            return indicatorColor(for: state.startupAlertLevel)
+            level = state.startupAlertLevel
         case .ports:
-            return indicatorColor(for: state.portsLogsAlertLevel)
+            level = state.portsLogsAlertLevel
         }
-    }
-
-    private func indicatorColor(for level: HealthLevel?) -> Color? {
         switch level {
-        case .critical: return .red
-        case .warning: return .orange
+        case .critical, .warning: return level
         case .healthy, .none: return nil
         }
     }
@@ -306,16 +317,17 @@ private struct TabSlidingPillBackdrop: NSViewRepresentable {
     let tabCount: Int
     let selectedIndex: Int
     let isDark: Bool
+    let highContrast: Bool
     let reduceMotion: Bool
 
     func makeNSView(context: Context) -> TabSlidingPillNSView {
         let view = TabSlidingPillNSView()
-        view.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, animated: false)
+        view.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, highContrast: highContrast, animated: false)
         return view
     }
 
     func updateNSView(_ nsView: TabSlidingPillNSView, context: Context) {
-        nsView.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, animated: !reduceMotion)
+        nsView.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, highContrast: highContrast, animated: !reduceMotion)
     }
 }
 
@@ -325,6 +337,7 @@ private final class TabSlidingPillNSView: NSView {
     private var tabCount: Int = 1
     private var selectedIndex: Int = 0
     private var isDark: Bool = true
+    private var highContrast: Bool = false
     private var hasLaidOutOnce = false
 
     override init(frame frameRect: NSRect) {
@@ -341,21 +354,30 @@ private final class TabSlidingPillNSView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func update(tabCount: Int, selectedIndex: Int, isDark: Bool, animated: Bool) {
+    func update(tabCount: Int, selectedIndex: Int, isDark: Bool, highContrast: Bool, animated: Bool) {
         let indexChanged = (self.selectedIndex != selectedIndex) || (self.tabCount != tabCount)
-        let darkChanged = (self.isDark != isDark)
+        let styleChanged = (self.isDark != isDark) || (self.highContrast != highContrast)
         self.tabCount = max(1, tabCount)
         self.selectedIndex = min(max(0, selectedIndex), self.tabCount - 1)
         self.isDark = isDark
+        self.highContrast = highContrast
 
-        if darkChanged || !hasLaidOutOnce {
-            var resolved = NSColor.clear.cgColor
+        if styleChanged || !hasLaidOutOnce {
+            var resolvedFill = NSColor.clear.cgColor
+            var resolvedBorder = NSColor.clear.cgColor
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                resolved = NSColor.labelColor.withAlphaComponent(isDark ? 0.17 : 0.11).cgColor
+                let fillAlpha: CGFloat = isDark
+                    ? (highContrast ? 0.26 : 0.18)
+                    : (highContrast ? 0.18 : 0.12)
+                let borderAlpha: CGFloat = highContrast ? 0.48 : (isDark ? 0.14 : 0.12)
+                resolvedFill = NSColor.labelColor.withAlphaComponent(fillAlpha).cgColor
+                resolvedBorder = NSColor.labelColor.withAlphaComponent(borderAlpha).cgColor
             }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            pillLayer.backgroundColor = resolved
+            pillLayer.backgroundColor = resolvedFill
+            pillLayer.borderColor = resolvedBorder
+            pillLayer.borderWidth = highContrast ? 1.0 : 0.6
             CATransaction.commit()
         }
 

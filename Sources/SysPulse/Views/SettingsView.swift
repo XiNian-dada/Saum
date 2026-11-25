@@ -491,9 +491,9 @@ struct SettingsView: View {
 
                     if state.prefs.menuBarUseHideBarrier {
                         HStack(spacing: 6) {
-                            Circle()
-                                .fill(state.hideBarrierPlacedSafely ? Color.green : Color.orange)
-                                .frame(width: 6, height: 6)
+                            Image(systemName: state.hideBarrierPlacedSafely ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(state.hideBarrierPlacedSafely ? Color.green : Color.orange)
                             Text(state.t(state.hideBarrierPlacedSafely ? "settings.shelf.barrier_ready" : "settings.shelf.barrier_place_hint"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(state.hideBarrierPlacedSafely ? Color.readableSecondary : .orange)
@@ -718,9 +718,9 @@ struct SettingsView: View {
         action: @escaping () -> Void
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            Circle()
-                .fill(granted ? Color.green : (optional ? Color.secondary.opacity(0.55) : Color.orange))
-                .frame(width: 6, height: 6)
+            Image(systemName: granted ? "checkmark.circle.fill" : (optional ? "info.circle" : "exclamationmark.circle"))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(granted ? Color.green : (optional ? Color.readableSecondary : Color.orange))
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
                     .font(.system(size: 12, weight: .medium))

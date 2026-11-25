@@ -39,6 +39,7 @@ extension Color {
 
 struct SurfaceCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let padding: CGFloat
     let tint: Color?
     let content: Content
@@ -50,22 +51,24 @@ struct SurfaceCard<Content: View>: View {
     }
 
     var body: some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
+
         let fillColor: Color = {
             if let tint {
-                return tint.opacity(colorScheme == .dark ? 0.11 : 0.08)
+                return tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
             }
             return colorScheme == .dark
-                ? Color.white.opacity(0.065)
-                : Color.white.opacity(0.62)
+                ? Color.white.opacity(isHighContrast ? 0.095 : 0.065)
+                : Color.white.opacity(isHighContrast ? 0.84 : 0.62)
         }()
 
         let strokeColor: Color = {
             if let tint {
-                return tint.opacity(0.42)
+                return tint.opacity(isHighContrast ? 0.72 : 0.42)
             }
             return colorScheme == .dark
-                ? Color.white.opacity(0.13)
-                : Color.black.opacity(0.08)
+                ? Color.white.opacity(isHighContrast ? 0.34 : 0.13)
+                : Color.black.opacity(isHighContrast ? 0.28 : 0.08)
         }()
 
         content
@@ -76,32 +79,35 @@ struct SurfaceCard<Content: View>: View {
                     .fill(fillColor)
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(strokeColor, lineWidth: 0.8)
+                            .strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.15 : 0.8)
                     )
             )
     }
 }
 
 struct StatusBadge: View {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let text: String
     let color: Color
 
     var body: some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
         Text(text)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(color)
             .padding(.horizontal, 8.5)
             .padding(.vertical, 3.5)
-            .background(color.opacity(0.18))
+            .background(color.opacity(isHighContrast ? 0.24 : 0.18))
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(color.opacity(0.32), lineWidth: 0.6)
+                    .stroke(color.opacity(isHighContrast ? 0.68 : 0.32), lineWidth: isHighContrast ? 1.0 : 0.6)
             )
     }
 }
 
 struct HealthPill: View {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let criticalCount: Int
     let warningCount: Int
     let state: AppState
@@ -118,21 +124,22 @@ struct HealthPill: View {
     }
 
     var body: some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
         let content = HStack(spacing: 6) {
             if !hasAlerts {
-                HStack(spacing: 5.5) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 6.5, height: 6.5)
+                HStack(spacing: 4.5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.green)
                     Text(state.t("health.healthy"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.green)
                 }
             } else if criticalCount > 0 && warningCount > 0 {
-                HStack(spacing: 4.5) {
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 6, height: 6)
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.octagon.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.red)
                     Text(state.f("health.critical_short_fmt", criticalCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.red)
@@ -141,30 +148,30 @@ struct HealthPill: View {
                 Text("·")
                     .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(Color.readableSecondary.opacity(0.65))
-                HStack(spacing: 4.5) {
-                    Circle()
-                        .fill(Color.orange)
-                        .frame(width: 6, height: 6)
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.orange)
                     Text(state.f("health.warning_short_fmt", warningCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.orange)
                         .monospacedDigit()
                 }
             } else if criticalCount > 0 {
-                HStack(spacing: 5.5) {
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 6.5, height: 6.5)
+                HStack(spacing: 4.5) {
+                    Image(systemName: "exclamationmark.octagon.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.red)
                     Text(state.f("health.critical_count", criticalCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.red)
                         .monospacedDigit()
                 }
             } else {
-                HStack(spacing: 5.5) {
-                    Circle()
-                        .fill(Color.orange)
-                        .frame(width: 6.5, height: 6.5)
+                HStack(spacing: 4.5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.orange)
                     Text(state.f("health.warning_count", warningCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.orange)
@@ -177,14 +184,14 @@ struct HealthPill: View {
         .background(
             ZStack {
                 Capsule()
-                    .fill(containerColor.opacity(0.14))
+                    .fill(containerColor.opacity(isHighContrast ? 0.22 : 0.14))
                 if hasAlerts && onTap != nil {
                     HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
                 }
             }
             .overlay(
                 Capsule()
-                    .strokeBorder(containerColor.opacity(0.30), lineWidth: 0.7)
+                    .strokeBorder(containerColor.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.7)
             )
         )
         .contentShape(Capsule())
@@ -203,6 +210,7 @@ struct HealthPill: View {
 
 struct AnimatedGaugeBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let progress: Double
     let tint: Color
     var height: CGFloat = 6
@@ -212,9 +220,10 @@ struct AnimatedGaugeBar: View {
     }
 
     var body: some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
         ZStack(alignment: .leading) {
             Capsule()
-                .fill(Color.primary.opacity(0.10))
+                .fill(Color.primary.opacity(isHighContrast ? 0.16 : 0.10))
             if clampedProgress > 0.001 {
                 Rectangle()
                     .fill(
@@ -229,6 +238,10 @@ struct AnimatedGaugeBar: View {
                     .clipShape(Capsule())
             }
         }
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(isHighContrast ? 0.36 : 0.08), lineWidth: isHighContrast ? 1.0 : 0.5)
+        )
         .frame(height: height)
         .clipShape(Capsule())
     }
@@ -256,11 +269,17 @@ struct CompactPillButtonStyle: ButtonStyle {
 
 private struct CompactPillButtonBody: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
 
     let configuration: ButtonStyle.Configuration
     let tone: CompactPillTone
     let fullWidth: Bool
+
+    private var isHighContrast: Bool {
+        colorSchemeContrast == .increased
+    }
 
     var body: some View {
         configuration.label
@@ -283,13 +302,13 @@ private struct CompactPillButtonBody: View {
             .overlay {
                 if let borderColor {
                     Capsule()
-                        .stroke(borderColor, lineWidth: tone == .positive ? 0.9 : 0.75)
+                        .stroke(borderColor, lineWidth: (isHighContrast || tone == .positive) ? 1.0 : 0.75)
                 }
             }
             .contentShape(Capsule())
             .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .animation(.spring(response: 0.18, dampingFraction: 0.80), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.80), value: configuration.isPressed)
     }
 
     private var foregroundColor: Color {
@@ -308,24 +327,24 @@ private struct CompactPillButtonBody: View {
     private var backgroundColor: Color {
         switch tone {
         case .neutral:
-            return Color.primary.opacity(0.10)
+            return Color.primary.opacity(isHighContrast ? 0.14 : 0.10)
         case .prominent:
-            return Color.accentColor.opacity(0.88)
+            return Color.accentColor.opacity(isHighContrast ? 0.96 : 0.88)
         case .destructive:
-            return Color(red: 0.84, green: 0.19, blue: 0.19).opacity(0.90)
+            return Color(red: 0.84, green: 0.19, blue: 0.19).opacity(isHighContrast ? 0.96 : 0.90)
         case .positive:
-            return Color(red: 0.14, green: 0.65, blue: 0.35).opacity(0.25)
+            return Color(red: 0.14, green: 0.65, blue: 0.35).opacity(isHighContrast ? 0.32 : 0.25)
         }
     }
 
     private var borderColor: Color? {
         switch tone {
         case .neutral:
-            return Color.primary.opacity(0.18)
+            return Color.primary.opacity(isHighContrast ? 0.48 : 0.22)
         case .positive:
-            return Color(red: 0.22, green: 0.80, blue: 0.45).opacity(0.65)
+            return Color(red: 0.22, green: 0.80, blue: 0.45).opacity(isHighContrast ? 0.85 : 0.65)
         case .prominent, .destructive:
-            return Color.white.opacity(colorScheme == .dark ? 0.18 : 0.28)
+            return Color.white.opacity(isHighContrast ? 0.45 : (colorScheme == .dark ? 0.18 : 0.28))
         }
     }
 }

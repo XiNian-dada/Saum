@@ -152,10 +152,10 @@ private struct OverviewAnomaliesSection: View {
                 }
             } label: {
                 HStack(alignment: .top, spacing: 8) {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 6.5, height: 6.5)
-                        .padding(.top, 5)
+                    Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(dotColor)
+                        .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(anomaly.title)
                             .font(.system(size: 12.5, weight: .medium))

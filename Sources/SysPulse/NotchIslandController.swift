@@ -1943,10 +1943,10 @@ private struct NotchIslandSurfaceView: View {
 
                 if let topAlert = appState.anomalies.first {
                     Button(action: onOpenMainPopover) {
-                        HStack(spacing: 5.5) {
-                            Circle()
-                                .fill(topAlert.severity == .critical ? Color.red : Color.orange)
-                                .frame(width: 6, height: 6)
+                        HStack(spacing: 4.5) {
+                            Image(systemName: topAlert.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(topAlert.severity == .critical ? Color.red : Color.orange)
                             Text(alertSummaryText)
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.86))
