@@ -528,7 +528,7 @@ public enum SystemActions {
         if !exposedPorts.isEmpty {
             lines.append("\n" + L10n.string("report.section.ports", language: language))
             for port in exposedPorts {
-                lines.append("- \(port.command) (PID \(port.pid)) -> \(port.address):\(port.port) [\(port.protocolVersion)]")
+                lines.append("- \(port.displayName(language: language)) (PID \(port.pid)) -> \(port.address):\(port.port) [\(port.protocolVersion)]")
             }
         }
 

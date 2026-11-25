@@ -167,6 +167,55 @@ final class ParsersAndAuditorsTests: XCTestCase {
         XCTAssertEqual(p9020?.isExposedToNetwork, true)
     }
 
+    func testParseLsofDecodesUTF8EscapesAndFallsBackCleanlyOnMojibake() {
+        let sample = """
+        COMMAND     PID    USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+        \\xe5\\x93\\x94\\xe5\\x93\\xa9  6182 bernard   22u  IPv4 0x46dd4c3c67e62393      0t0  TCP *:63339 (LISTEN)
+        \\x93\\x94       6183 bernard   23u  IPv4 0x46dd4c3c67e62394      0t0  TCP *:63340 (LISTEN)
+        \\xe5\\x93       6184 bernard   24u  IPv4 0x46dd4c3c67e62395      0t0  TCP *:63341 (LISTEN)
+        """
+
+        // Without Darwin PID resolver: valid UTF-8 decodes, truncated/garbled bytes fall back to "进程 <PID>"
+        let fallbackPorts = NetworkLogAuditor.parseLsofListening(sample)
+        XCTAssertEqual(fallbackPorts.count, 3)
+
+        let p63339 = fallbackPorts.first { $0.port == 63339 }
+        XCTAssertEqual(p63339?.hasReliableName, true)
+        XCTAssertEqual(p63339?.displayName(language: .zhHans), "哔哩")
+
+        let p63340 = fallbackPorts.first { $0.port == 63340 }
+        XCTAssertEqual(p63340?.hasReliableName, false)
+        XCTAssertEqual(p63340?.rawCommand, "\\x93\\x94")
+        XCTAssertEqual(p63340?.displayName(language: .zhHans), "进程 6183")
+        XCTAssertEqual(p63340?.displayName(language: .en), "Process 6183")
+        XCTAssertEqual(p63340?.muteIdentifier, "pid-6183")
+
+        let p63341 = fallbackPorts.first { $0.port == 63341 }
+        XCTAssertEqual(p63341?.hasReliableName, false)
+        XCTAssertEqual(p63341?.displayName(language: .zhHans), "进程 6184")
+
+        // With Darwin PID resolver: resolves canonical .app bundle name ("哔哩哔哩") even when lsof truncated bytes!
+        let resolvedPorts = NetworkLogAuditor.parseLsofListening(sample) { pid in
+            pid == 6183 ? "哔哩哔哩" : nil
+        }
+        let resolvedBili = resolvedPorts.first { $0.pid == 6183 }
+        XCTAssertEqual(resolvedBili?.hasReliableName, true)
+        XCTAssertEqual(resolvedBili?.displayName(language: .zhHans), "哔哩哔哩")
+        XCTAssertEqual(resolvedBili?.muteIdentifier, "哔哩哔哩")
+
+        // Anomaly title uses resolved human-readable app name and plain-language warning detail
+        let eval = AnomalyEngine.evaluate(
+            vitals: nil,
+            processes: [],
+            startupItems: [],
+            listeningPorts: [resolvedBili!],
+            largeLogs: [],
+            language: .zhHans
+        )
+        XCTAssertEqual(eval.anomalies.first?.title, "哔哩哔哩 正在监听端口 63339".replacingOccurrences(of: "63339", with: "63340"))
+        XCTAssertTrue(eval.anomalies.first?.detail.contains("局域网") == true)
+    }
+
     func testParsePSOutput() {
         let psSample = """
           415     1     0  46.0 326400 26:29 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer

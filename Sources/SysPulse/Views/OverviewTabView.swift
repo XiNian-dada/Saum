@@ -234,13 +234,13 @@ private struct OverviewAnomaliesSection: View {
 
         case .listeningPort(_, let command, let pid, _, _, let user):
             HStack(spacing: 6) {
+                Button(state.t("alerts.action.view_process")) {
+                    state.inspectProcessTree(pid: pid)
+                }
+                .compactPillButton(.prominent)
                 Button(state.t("alerts.action.trust_port")) {
                     expandedAnomalyID = nil
                     state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.prominent)
-                Button(state.t("alerts.action.view_process")) {
-                    state.inspectProcessTree(pid: pid)
                 }
                 .compactPillButton(.neutral)
                 Spacer(minLength: 0)

@@ -123,6 +123,7 @@
 "ports.badge.local" = "Local";
 "ports.copy_tooltip" = "Copy address:port";
 "ports.copied_fmt" = "Copied %@";
+"ports.unknown_process_fmt" = "Process %d";
 "logs.title" = "Large Logs (~/Library/Logs ≥ 50 MB)";
 "logs.empty" = "No bloated logs found.";
 "logs.reveal" = "Reveal";
@@ -196,8 +197,8 @@
 "anomaly.disk.crit.title" = "Critically low disk space";
 "anomaly.disk.warn.title" = "Low disk space";
 "anomaly.disk.detail_fmt" = "%@ free (%.1f%%)";
-"anomaly.port.title_fmt" = "Exposed listener: %@ (:%d)";
-"anomaly.port.detail_fmt" = "Bound to %@:%d instead of localhost";
+"anomaly.port.title_fmt" = "%@ is listening on port %d";
+"anomaly.port.detail_fmt" = "Other devices on your LAN may reach this port (%@:%d)";
 "anomaly.log.title_fmt" = "Bloated log: %@";
 "anomaly.log.detail_fmt" = "%@ at %@";
 
@@ -425,7 +426,7 @@
 "alerts.action.ignore" = "Ignore";
 "alerts.action.snooze_1h" = "Snooze 1h";
 "alerts.action.trust_port" = "Trust Port";
-"alerts.action.view_process" = "Inspect PID";
+"alerts.action.view_process" = "View Process";
 "alerts.action.view_processes" = "Processes";
 "alerts.action.terminate" = "Terminate";
 "alerts.action.check_memory_procs" = "Top RAM";

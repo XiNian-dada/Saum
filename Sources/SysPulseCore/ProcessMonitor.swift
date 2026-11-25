@@ -2664,6 +2664,19 @@ public actor ProcessMonitor {
         return "\(twoDigit(minutes)):\(twoDigit(seconds))"
     }
 
+    /// Resolves the canonical human-readable display name (preferring `.app` bundle name, otherwise executable name)
+    /// for a live PID using the exact same zero-fork Darwin `proc_pidpath` + identity parser as the Processes tab.
+    public static func resolveDisplayName(forPID pid: Int32) -> String? {
+        guard pid > 0 else { return nil }
+        let path = readProcessPath(pid: pid)
+        guard !path.isEmpty else { return nil }
+        let identity = extractIdentity(fromCommandLine: path, knownExecutablePath: path)
+        let candidate = (identity.appGroupName?.isEmpty == false ? identity.appGroupName : nil) ?? identity.name
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "unknown" else { return nil }
+        return trimmed
+    }
+
     private static func readProcessPath(pid: pid_t) -> String {
         withUnsafeTemporaryAllocation(of: CChar.self, capacity: 4096) { buf in
             guard let base = buf.baseAddress else { return "" }

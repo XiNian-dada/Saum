@@ -52,7 +52,8 @@ struct PortsLogsTabView: View {
             ),
             presenting: portPendingTermination
         ) { port in
-            Button(state.f("processes.confirm_term.action", port.command, port.pid), role: .destructive) {
+            let displayName = port.displayName(language: state.language)
+            Button(state.f("processes.confirm_term.action", displayName, port.pid), role: .destructive) {
                 if let proc = state.topProcesses.first(where: { $0.pid == port.pid }) {
                     state.terminateProcess(proc)
                 } else {
@@ -61,7 +62,7 @@ struct PortsLogsTabView: View {
                         state.actionFeedback = err.localizedDescription
                         state.actionFeedbackIsError = true
                     } else {
-                        state.actionFeedback = state.f("feedback.sigterm_fmt", port.command, port.pid)
+                        state.actionFeedback = state.f("feedback.sigterm_fmt", displayName, port.pid)
                         state.actionFeedbackIsError = false
                         state.refreshAllNow()
                     }
@@ -72,7 +73,7 @@ struct PortsLogsTabView: View {
                 portPendingTermination = nil
             }
         } message: { port in
-            Text(state.f("processes.confirm_term.message", port.command, port.pid))
+            Text(state.f("processes.confirm_term.message", port.displayName(language: state.language), port.pid))
         }
     }
 
@@ -106,7 +107,8 @@ struct PortsLogsTabView: View {
                 } else {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
-                            let portMuteKey = AnomalyEngine.portMuteKey(command: port.command, port: port.port)
+                            let displayName = port.displayName(language: state.language)
+                            let portMuteKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
                             let isTrustedExposed = port.isExposedToNetwork
                                 && !port.isExpectedSystemService
                                 && state.isMuteKeySuppressed(portMuteKey)
@@ -124,7 +126,7 @@ struct PortsLogsTabView: View {
                                     HStack(spacing: 8) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             HStack(spacing: 4) {
-                                                Text(port.command)
+                                                Text(displayName)
                                                     .font(.system(size: 12.5, weight: .medium))
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
@@ -183,7 +185,7 @@ struct PortsLogsTabView: View {
                                             if isTrustedExposed {
                                                 state.unmuteAnomalyKey(portMuteKey)
                                             } else {
-                                                state.muteAnomalyKey(portMuteKey, displayName: "\(port.command) (:\(port.port))")
+                                                state.muteAnomalyKey(portMuteKey, displayName: "\(displayName) (:\(port.port))")
                                             }
                                         }
                                     }

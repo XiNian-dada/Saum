@@ -232,18 +232,19 @@ public enum AnomalyEngine {
         }
 
         for port in listeningPorts where port.isExposedToNetwork && !port.isExpectedSystemService {
+            let displayName = port.displayName(language: language)
             anomalies.append(
                 Anomaly(
                     id: "port-\(port.id)",
-                    muteKey: portMuteKey(command: port.command, port: port.port),
+                    muteKey: portMuteKey(command: port.muteIdentifier, port: port.port),
                     severity: .warning,
-                    title: L10n.format("anomaly.port.title_fmt", language: language, port.command, port.port),
+                    title: L10n.format("anomaly.port.title_fmt", language: language, displayName, port.port),
                     detail: L10n.format("anomaly.port.detail_fmt", language: language, port.address, port.port),
                     advice: L10n.string("anomaly.advice.port", language: language),
                     category: .network,
                     target: .listeningPort(
                         id: port.id,
-                        command: port.command,
+                        command: displayName,
                         pid: port.pid,
                         port: port.port,
                         address: port.address,

@@ -376,10 +376,12 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
     }
 }
 
-/// Active TCP listening socket reported by `lsof`.
+/// Active TCP listening socket reported by `lsof`, enriched with Darwin process display name resolution.
 public struct ListeningPort: Sendable, Identifiable, Equatable {
     public let id: String
     public let command: String
+    public let rawCommand: String
+    public let hasReliableName: Bool
     public let pid: Int32
     public let user: String
     public let protocolVersion: String
@@ -391,6 +393,8 @@ public struct ListeningPort: Sendable, Identifiable, Equatable {
     public init(
         id: String,
         command: String,
+        rawCommand: String? = nil,
+        hasReliableName: Bool = true,
         pid: Int32,
         user: String,
         protocolVersion: String,
@@ -401,6 +405,8 @@ public struct ListeningPort: Sendable, Identifiable, Equatable {
     ) {
         self.id = id
         self.command = command
+        self.rawCommand = rawCommand ?? command
+        self.hasReliableName = hasReliableName
         self.pid = pid
         self.user = user
         self.protocolVersion = protocolVersion
@@ -408,6 +414,25 @@ public struct ListeningPort: Sendable, Identifiable, Equatable {
         self.port = port
         self.isExposedToNetwork = isExposedToNetwork
         self.isExpectedSystemService = isExpectedSystemService
+    }
+
+    /// Human-readable display name aligned with the Processes tab; falls back cleanly to `"进程 <PID>"` / `"Process <PID>"`
+    /// when `lsof` emitted truncated/garbled bytes and Darwin process resolution was unavailable.
+    public func displayName(language: AppLanguage = .system) -> String {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasReliableName && !trimmed.isEmpty {
+            return trimmed
+        }
+        return L10n.format("ports.unknown_process_fmt", language: language, pid)
+    }
+
+    /// Stable identifier token for mute/trust rules (never persists raw garbled escape bytes).
+    public var muteIdentifier: String {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasReliableName && !trimmed.isEmpty {
+            return trimmed
+        }
+        return "pid-\(pid)"
     }
 }
 

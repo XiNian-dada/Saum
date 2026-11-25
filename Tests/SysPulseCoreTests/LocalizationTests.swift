@@ -57,6 +57,7 @@ final class LocalizationTests: XCTestCase {
             language: .zhHans
         )
         XCTAssertEqual(evalZh.level, .warning)
-        XCTAssertTrue(evalZh.anomalies[0].title.contains("端口对外暴露"))
+        XCTAssertTrue(evalZh.anomalies[0].title.contains("Python"))
+        XCTAssertTrue(evalZh.anomalies[0].title.contains("5001"))
     }
 }

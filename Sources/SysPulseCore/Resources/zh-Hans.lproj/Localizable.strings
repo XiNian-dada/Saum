@@ -123,6 +123,7 @@
 "ports.badge.local" = "仅本机";
 "ports.copy_tooltip" = "复制 地址:端口";
 "ports.copied_fmt" = "已复制 %@";
+"ports.unknown_process_fmt" = "进程 %d";
 "logs.title" = "大日志文件 (~/Library/Logs ≥ 50 MB)";
 "logs.empty" = "未发现膨胀日志文件。";
 "logs.reveal" = "定位";
@@ -196,8 +197,8 @@
 "anomaly.disk.crit.title" = "磁盘空间严重不足";
 "anomaly.disk.warn.title" = "磁盘空间偏低";
 "anomaly.disk.detail_fmt" = "剩余 %@ (%.1f%%)";
-"anomaly.port.title_fmt" = "端口对外暴露：%@ (:%d)";
-"anomaly.port.detail_fmt" = "监听在 %@:%d 而非仅限本机";
+"anomaly.port.title_fmt" = "%@ 正在监听端口 %d";
+"anomaly.port.detail_fmt" = "局域网中的其他设备可能连接此端口（%@:%d）";
 "anomaly.log.title_fmt" = "日志体积异常：%@";
 "anomaly.log.detail_fmt" = "占用 %@，位于 %@";
 
@@ -424,8 +425,8 @@
 "alerts.action.inspect" = "查看详情";
 "alerts.action.ignore" = "忽略";
 "alerts.action.snooze_1h" = "暂缓 1h";
-"alerts.action.trust_port" = "信任端口";
-"alerts.action.view_process" = "定位进程";
+"alerts.action.trust_port" = "信任此端口";
+"alerts.action.view_process" = "查看进程";
 "alerts.action.view_processes" = "排查进程";
 "alerts.action.terminate" = "终止";
 "alerts.action.check_memory_procs" = "按内存排查";

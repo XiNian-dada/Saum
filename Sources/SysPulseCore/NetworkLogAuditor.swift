@@ -21,7 +21,9 @@ public enum NetworkLogAuditor {
         guard result.exitCode == 0 || !result.stdout.isEmpty else {
             return []
         }
-        return parseLsofListening(result.stdout)
+        return parseLsofListening(result.stdout, resolvePIDName: { pid in
+            ProcessMonitor.resolveDisplayName(forPID: pid)
+        })
     }
 
     public static func scanUserLargeLogs(minSizeBytes: UInt64 = 50 * 1024 * 1024) -> [LargeLogEntry] {
@@ -189,10 +191,61 @@ public enum NetworkLogAuditor {
         return aborted ? nil : total
     }
 
-    /// Pure parser for `/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN` output.
-    public static func parseLsofListening(_ output: String) -> [ListeningPort] {
+    /// Decodes `lsof` `\xNN` byte escapes into strict UTF-8. Returns `nil` when `lsof` truncated mid-character
+    /// or left replacement/control characters so callers never display garbled mojibake.
+    public static func decodeLsofCommand(_ raw: String) -> String? {
+        guard !raw.isEmpty, !raw.contains("\u{FFFD}") else { return nil }
+        let src = Array(raw.utf8)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(src.count)
+
+        func hexValue(_ b: UInt8) -> UInt8? {
+            switch b {
+            case 0x30...0x39: return b - 0x30       // '0'...'9'
+            case 0x41...0x46: return b - 0x41 + 10  // 'A'...'F'
+            case 0x61...0x66: return b - 0x61 + 10  // 'a'...'f'
+            default: return nil
+            }
+        }
+
+        var i = 0
+        while i < src.count {
+            if src[i] == 0x5C, // '\'
+               i + 3 < src.count,
+               (src[i + 1] == 0x78 || src[i + 1] == 0x58), // 'x' / 'X'
+               let hi = hexValue(src[i + 2]),
+               let lo = hexValue(src[i + 3]) {
+                bytes.append((hi << 4) | lo)
+                i += 4
+            } else {
+                bytes.append(src[i])
+                i += 1
+            }
+        }
+
+        // Strict UTF-8 validation: rejects truncated multi-byte sequences (e.g. half of a CJK character).
+        guard let decoded = String(bytes: bytes, encoding: .utf8) else {
+            return nil
+        }
+        let trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("\u{FFFD}") else {
+            return nil
+        }
+        // Reject lingering control characters or raw invalid escape fragments.
+        if trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Pure parser for `/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN` output, with optional PID display-name resolution.
+    public static func parseLsofListening(
+        _ output: String,
+        resolvePIDName: ((Int32) -> String?)? = nil
+    ) -> [ListeningPort] {
         var ports: [ListeningPort] = []
         var seenIDs = Set<String>()
+        var pidNameCache: [Int32: String?] = [:]
 
         for rawLine in output.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -206,7 +259,6 @@ public enum NetworkLogAuditor {
             }
 
             let rawCommand = tokens[0]
-            let command = rawCommand.replacingOccurrences(of: "\\x20", with: " ")
             guard let pid = Int32(tokens[1]) else { continue }
             let user = tokens[2]
             let protoToken = tokens.first(where: { $0 == "IPv4" || $0 == "IPv6" }) ?? "IPv4"
@@ -217,8 +269,37 @@ public enum NetworkLogAuditor {
             let portString = String(addrPort[addrPort.index(after: colonIdx)...])
             guard let port = Int(portString) else { continue }
 
+            let resolvedFromPID: String?
+            if let resolver = resolvePIDName {
+                if let cached = pidNameCache[pid] {
+                    resolvedFromPID = cached
+                } else {
+                    let lookedUp = resolver(pid)
+                    pidNameCache[pid] = lookedUp
+                    resolvedFromPID = lookedUp
+                }
+            } else {
+                resolvedFromPID = nil
+            }
+
+            let decodedLsof = decodeLsofCommand(rawCommand)
+            let resolvedCommand: String
+            let hasReliableName: Bool
+            if let pidName = resolvedFromPID, !pidName.isEmpty {
+                resolvedCommand = pidName
+                hasReliableName = true
+            } else if let lsofName = decodedLsof, !lsofName.isEmpty {
+                resolvedCommand = lsofName
+                hasReliableName = true
+            } else {
+                resolvedCommand = ""
+                hasReliableName = false
+            }
+
             let isExposed = address == "*" || address == "0.0.0.0" || address == "[::]" || address == "::"
-            let isExpectedSystem = expectedSystemCommands.contains(command)
+            let isExpectedSystem = expectedSystemCommands.contains(resolvedCommand)
+                || expectedSystemCommands.contains(rawCommand)
+                || (decodedLsof.map { expectedSystemCommands.contains($0) } ?? false)
             let id = "\(pid)-\(protoToken)-\(address)-\(port)"
 
             guard !seenIDs.contains(id) else { continue }
@@ -227,7 +308,9 @@ public enum NetworkLogAuditor {
             ports.append(
                 ListeningPort(
                     id: id,
-                    command: command,
+                    command: resolvedCommand,
+                    rawCommand: rawCommand,
+                    hasReliableName: hasReliableName,
                     pid: pid,
                     user: user,
                     protocolVersion: protoToken,
