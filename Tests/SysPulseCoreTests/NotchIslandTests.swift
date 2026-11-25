@@ -269,4 +269,82 @@ final class NotchIslandTests: XCTestCase {
             )
         )
     }
+
+    func testMenuBarNotchFitTrimsTrailingItemsAndHandlesPackedMenuBarReflow() {
+        // Candidate unpadded window widths for 0, 1 (CPU), 2 (CPU+RAM), 3 (CPU+RAM+BAT) items.
+        let candidates: [CGFloat] = [54, 124, 190, 252]
+
+        // 1. No overlap -> full strip kept untouched (zero padding).
+        let clear = NotchSchedulePlanner.planMenuBarNotchFit(
+            candidateWindowWidths: candidates,
+            statusMinX: 1040,
+            statusMaxX: 1292,
+            notchCollapsedRightX: 1018,
+            previousDecision: nil,
+            previousStatusMaxX: nil
+        )
+        XCTAssertEqual(clear, MenuBarNotchFitDecision(keptItemCount: 3, leadingClearancePadding: 0, isAdjustedForNotch: false))
+
+        // 2. Right ear overlaps left edge of full strip (minX=1008 < 1018+6=1024, maxX=1260):
+        // Trims 1 trailing metric (Battery -> kept=2, width=190 fits cleanly in 1260-1024=236).
+        let trimmed = NotchSchedulePlanner.planMenuBarNotchFit(
+            candidateWindowWidths: candidates,
+            statusMinX: 1008,
+            statusMaxX: 1260,
+            notchCollapsedRightX: 1018,
+            previousDecision: nil,
+            previousStatusMaxX: nil
+        )
+        XCTAssertEqual(trimmed, MenuBarNotchFitDecision(keptItemCount: 2, leadingClearancePadding: 0, isAdjustedForNotch: true))
+
+        // 3A. Unpacked menu bar: macOS keeps maxX=1260 anchored -> minX shifts right to 1070 (>= 1024).
+        // Holds steady at kept=2 with 0 padding (no oscillation!).
+        let unpackedSteady = NotchSchedulePlanner.planMenuBarNotchFit(
+            candidateWindowWidths: candidates,
+            statusMinX: 1070,
+            statusMaxX: 1260,
+            notchCollapsedRightX: 1018,
+            previousDecision: trimmed,
+            previousStatusMaxX: 1260
+        )
+        XCTAssertEqual(unpackedSteady, MenuBarNotchFitDecision(keptItemCount: 2, leadingClearancePadding: 0, isAdjustedForNotch: true))
+
+        // 3B. Packed 16-icon menu bar: macOS slides hidden icons in to the right of SysPulse, pulling
+        // maxX left (1260 -> 1157) so minX is STILL under the ear at 967 (< 1024)!
+        // Planner detects reflow, preserves kept=2 (CPU+RAM), and adds transparent leading clearance pad!
+        let packedPadded = NotchSchedulePlanner.planMenuBarNotchFit(
+            candidateWindowWidths: candidates,
+            statusMinX: 967,
+            statusMaxX: 1157,
+            notchCollapsedRightX: 1018,
+            previousDecision: trimmed,
+            previousStatusMaxX: 1260
+        )
+        XCTAssertEqual(packedPadded.keptItemCount, 2)
+        XCTAssertEqual(packedPadded.leadingClearancePadding, 59) // ceil((1018 + 6 + 2) - 967)
+        XCTAssertTrue(packedPadded.isAdjustedForNotch)
+
+        // 3C. Next tick after adding 59pt pad: macOS places 190+59=249pt at minX=978..maxX=1227 -> visibleMinX = 1037 (>= 1024).
+        // Planner holds steady with ZERO flapping!
+        let packedSteady = NotchSchedulePlanner.planMenuBarNotchFit(
+            candidateWindowWidths: candidates,
+            statusMinX: 978,
+            statusMaxX: 1227,
+            notchCollapsedRightX: 1018,
+            previousDecision: packedPadded,
+            previousStatusMaxX: 1157
+        )
+        XCTAssertEqual(packedSteady, packedPadded)
+
+        // 4. Ear retreats (course ends -> rightX drops from 1018 to 957) -> restores full 3 items cleanly.
+        let restored = NotchSchedulePlanner.planMenuBarNotchFit(
+            candidateWindowWidths: candidates,
+            statusMinX: 1070,
+            statusMaxX: 1260,
+            notchCollapsedRightX: 957,
+            previousDecision: unpackedSteady,
+            previousStatusMaxX: 1260
+        )
+        XCTAssertEqual(restored, MenuBarNotchFitDecision(keptItemCount: 3, leadingClearancePadding: 0, isAdjustedForNotch: false))
+    }
 }

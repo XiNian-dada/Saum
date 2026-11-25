@@ -427,4 +427,121 @@ public enum NotchSchedulePlanner {
         )
         return rect.contains(point)
     }
+
+    /// Computes self-collision avoidance between SysPulse's menu bar item and its collapsed Notch Island right ear.
+    ///
+    /// Strategy:
+    /// 1. First trims trailing metric items from the right (e.g. Battery) to make room naturally.
+    /// 2. If macOS's packed menu bar pulls hidden icons in to the right of SysPulse (`statusMaxX` shifts left after trimming),
+    ///    stops trimming metrics (preserving core CPU/RAM visibility) and applies a transparent `leadingClearancePadding`
+    ///    inside SysPulse's own status image so visible alerts and metrics stay cleanly to the right of the Notch Island.
+    /// 3. Uses asymmetric restore hysteresis so small text width jitter never causes flapping.
+    public static func planMenuBarNotchFit(
+        candidateWindowWidths: [CGFloat],
+        statusMinX: CGFloat,
+        statusMaxX: CGFloat,
+        notchCollapsedRightX: CGFloat,
+        previousDecision: MenuBarNotchFitDecision?,
+        previousStatusMaxX: CGFloat?,
+        safeGap: CGFloat = 6,
+        restoreHysteresis: CGFloat = 14,
+        maxLeadingPadding: CGFloat = 84
+    ) -> MenuBarNotchFitDecision {
+        guard candidateWindowWidths.count > 1 else {
+            return MenuBarNotchFitDecision(keptItemCount: 0, leadingClearancePadding: 0, isAdjustedForNotch: false)
+        }
+        let fullCount = candidateWindowWidths.count - 1
+        let currentKept = min(fullCount, previousDecision?.keptItemCount ?? fullCount)
+        let currentPad = previousDecision?.leadingClearancePadding ?? 0
+        let visibleMinX = statusMinX + currentPad
+        let targetMinX = notchCollapsedRightX + safeGap
+
+        // 1. Not adjusted yet and already clear -> keep full strip untouched.
+        if previousDecision == nil && visibleMinX >= targetMinX {
+            return MenuBarNotchFitDecision(keptItemCount: fullCount, leadingClearancePadding: 0, isAdjustedForNotch: false)
+        }
+
+        // 2. Previously adjusted -> check if full untrimmed strip now fits cleanly with hysteresis.
+        if previousDecision != nil {
+            let fullWidth = candidateWindowWidths[fullCount]
+            let availableFromMaxX = statusMaxX - targetMinX
+            let canRestoreFromAnchoredMax = (currentPad == 0) && (fullWidth <= availableFromMaxX - restoreHysteresis)
+            let canRestoreBecauseEarRetreated = (statusMinX >= targetMinX + restoreHysteresis)
+                && (fullWidth - candidateWindowWidths[currentKept] <= max(0, statusMinX - (targetMinX + restoreHysteresis)))
+            if canRestoreFromAnchoredMax || canRestoreBecauseEarRetreated {
+                return MenuBarNotchFitDecision(keptItemCount: fullCount, leadingClearancePadding: 0, isAdjustedForNotch: false)
+            }
+        }
+
+        // 3. Currently colliding (`visibleMinX < targetMinX`): trim from the right first, or pad if macOS reflowed us left.
+        if visibleMinX < targetMinX {
+            let macOSPulledLeft: Bool = {
+                guard let prevMax = previousStatusMaxX, previousDecision != nil else { return false }
+                return (prevMax - statusMaxX) > 10
+            }()
+
+            // Step A: Trim trailing metrics when we haven't already hit packed-bar reflow and have >1 metric left.
+            if !macOSPulledLeft && currentPad == 0 && currentKept > 1 {
+                let availableFromMaxX = statusMaxX - targetMinX
+                // Prefer the largest prefix `>= 1` that fits in `availableFromMaxX`; otherwise step down by 1 metric.
+                for kept in stride(from: currentKept - 1, through: 1, by: -1) {
+                    if candidateWindowWidths[kept] <= availableFromMaxX {
+                        return MenuBarNotchFitDecision(keptItemCount: kept, leadingClearancePadding: 0, isAdjustedForNotch: true)
+                    }
+                }
+                return MenuBarNotchFitDecision(keptItemCount: currentKept - 1, leadingClearancePadding: 0, isAdjustedForNotch: true)
+            }
+
+            // Step B: Packed menu bar keeps pulling statusMinX under the notch ear -> preserve remaining metrics
+            // and shift visible content right via transparent leading clearance padding.
+            let neededPad = min(maxLeadingPadding, max(0, ceil((targetMinX + 2) - statusMinX)))
+            return MenuBarNotchFitDecision(
+                keptItemCount: currentKept,
+                leadingClearancePadding: neededPad,
+                isAdjustedForNotch: (currentKept < fullCount) || (neededPad > 0)
+            )
+        }
+
+        // 4. Currently clear while adjusted: tighten excess leading padding if ear shrank, else hold steady (zero jitter).
+        if currentPad > 0 {
+            if statusMinX >= targetMinX + 4 {
+                return MenuBarNotchFitDecision(
+                    keptItemCount: currentKept,
+                    leadingClearancePadding: 0,
+                    isAdjustedForNotch: currentKept < fullCount
+                )
+            }
+            if visibleMinX > targetMinX + 22 {
+                let tightenedPad = min(maxLeadingPadding, max(0, ceil((targetMinX + 2) - statusMinX)))
+                return MenuBarNotchFitDecision(
+                    keptItemCount: currentKept,
+                    leadingClearancePadding: tightenedPad,
+                    isAdjustedForNotch: (currentKept < fullCount) || (tightenedPad > 0)
+                )
+            }
+        }
+
+        return MenuBarNotchFitDecision(
+            keptItemCount: currentKept,
+            leadingClearancePadding: currentPad,
+            isAdjustedForNotch: (currentKept < fullCount) || (currentPad > 0)
+        )
+    }
+}
+
+/// Decision for self-collision avoidance between SysPulse's menu bar strip and its collapsed Notch Island right ear.
+public struct MenuBarNotchFitDecision: Sendable, Equatable {
+    /// Number of leading metric items to keep (trimming overflow items from the right).
+    public let keptItemCount: Int
+    /// Transparent leading clearance padding (in points) inside SysPulse's status image when macOS's packed menu bar
+    /// keeps the status item window anchored close to the hardware notch.
+    public let leadingClearancePadding: CGFloat
+    /// Whether trimming or leading clearance padding is currently active to avoid colliding with the Notch Island.
+    public let isAdjustedForNotch: Bool
+
+    public init(keptItemCount: Int, leadingClearancePadding: CGFloat = 0, isAdjustedForNotch: Bool) {
+        self.keptItemCount = keptItemCount
+        self.leadingClearancePadding = leadingClearancePadding
+        self.isAdjustedForNotch = isAdjustedForNotch
+    }
 }

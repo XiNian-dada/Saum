@@ -64,6 +64,7 @@ final class UIBenchmarkRunner {
         let previewNotchFocusHUD: () -> Void
         let previewNotchSchedulePeek: () -> Void
         let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
+        let notchMenuBarClearanceProvider: () -> (notchRightX: CGFloat, statusMinX: CGFloat, visibleMinX: CGFloat, statusMaxX: CGFloat, trimmed: Bool, leadingPad: CGFloat)?
     }
 
     private let appState: AppState
@@ -543,11 +544,13 @@ final class UIBenchmarkRunner {
             let savedPrefs = appState.prefs
             var yieldVerified = false
             await measure("10_menubar_shelf_yield_and_bar") {
+                appState.prefs.notchIslandEnabled = false
+                hooks.syncNotchState()
                 appState.prefs.menuBarDotOnly = false
                 appState.prefs.showMenuBarCPU = true
                 appState.prefs.showMenuBarMemory = true
                 appState.prefs.menuBarShelfMode = .yieldSpace
-                try? await Task.sleep(for: .milliseconds(180))
+                try? await Task.sleep(for: .milliseconds(220))
                 let normalWidth = hooks.statusBarWidthProvider()
 
                 var minYieldWidth = normalWidth
@@ -649,7 +652,21 @@ final class UIBenchmarkRunner {
                     )
                 ]
                 hooks.injectNotchSample(true, sampleEvents)
-                try? await Task.sleep(for: .milliseconds(260))
+                // Allow two quick layout settle passes (trim trailing metric -> macOS reflow -> leading clearance pad if needed)
+                try? await Task.sleep(for: .milliseconds(450))
+                if let clearance = hooks.notchMenuBarClearanceProvider() {
+                    let visibleGap = clearance.visibleMinX - clearance.notchRightX
+                    log(String(
+                        format: "NOTCH_MENUBAR_FIT notchRightX=%.0f statusMinX=%.0f visibleMinX=%.0f statusMaxX=%.0f pad=%.0f gap=%.0f trimmed=%@",
+                        clearance.notchRightX, clearance.statusMinX, clearance.visibleMinX,
+                        clearance.statusMaxX, clearance.leadingPad, visibleGap,
+                        clearance.trimmed ? "true" : "false"
+                    ))
+                    if visibleGap < 0 {
+                        log("UI_BENCH_ASSERT_FAIL notch_island collided with SysPulse status item (visibleGap=\(visibleGap))")
+                        exitStatus = 2
+                    }
+                }
                 if let notchView = hooks.notchPanelViewProvider() {
                     notchView.window?.layoutIfNeeded()
                     notchView.window?.displayIfNeeded()

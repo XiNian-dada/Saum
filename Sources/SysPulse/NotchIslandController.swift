@@ -70,13 +70,14 @@ final class NotchIslandModel {
         }
     }
 
-    private var collapsedLogicalWidth: CGFloat {
+    var collapsedLogicalWidth: CGFloat {
         if hasLeftEarBadge || hasRightEarBadge {
             let rightNeedsWideRing: Bool = {
                 guard let ev = scheduleDigest.urgentEvent else { return false }
                 return ev.isInProgress(at: clockTick)
             }()
-            let extraPerSide: CGFloat = rightNeedsWideRing ? 68 : (hasRightEarBadge ? 54 : 38)
+            // Tight, balanced ear width that stays crisp around `[ring] 1h12` without hogging right menu bar space.
+            let extraPerSide: CGFloat = rightNeedsWideRing ? 62 : (hasRightEarBadge ? 50 : 34)
             return notchWidth + extraPerSide * 2
         }
         return notchWidth
@@ -129,6 +130,9 @@ final class NotchIslandController {
     var onOpenMainPopover: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onTriggerMenuBarShelf: (() -> Void)?
+    /// Invoked whenever the steady-state collapsed island right edge changes so SysPulse's own menu bar item
+    /// can auto-trim trailing metrics and never collide with the Notch Island.
+    var onCollapsedFootprintChanged: (() -> Void)?
 
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
@@ -154,6 +158,7 @@ final class NotchIslandController {
     private var suppressHoverUntil: CFAbsoluteTime = 0
     private var cachedPanelMidX: CGFloat = 0
     private var cachedPanelTopY: CGFloat = 0
+    private var lastNotifiedCollapsedRightX: CGFloat?
 
     var isPanelAlive: Bool {
         panel != nil
@@ -161,6 +166,14 @@ final class NotchIslandController {
 
     var isPanelIgnoringMouseEvents: Bool {
         panel?.ignoresMouseEvents ?? true
+    }
+
+    /// Steady-state collapsed right edge of the Notch Island when it extends past the physical hardware notch
+    /// (i.e., when right/left collapsed ear badges are active), or `nil` when disabled or flush with the notch.
+    var collapsedRightEdgeOnScreen: (screen: NSScreen, rightX: CGFloat)? {
+        guard isStarted, panel != nil, let screen = targetNotchScreen() else { return nil }
+        guard model.collapsedLogicalWidth > model.notchWidth + 2 else { return nil }
+        return (screen, cachedPanelMidX + model.collapsedLogicalWidth * 0.5)
     }
 
     var panelContentViewForBench: NSView? {
@@ -181,6 +194,7 @@ final class NotchIslandController {
             guard let self else { return }
             self.model.focusState = newState
             self.syncPanelMousePassThrough()
+            self.notifyCollapsedFootprintIfNeeded()
             if isTransition && self.appState.prefs.notchShowFocusPrompts {
                 self.presentFocusHUD(for: newState)
             }
@@ -221,6 +235,7 @@ final class NotchIslandController {
                         model.visibleEventCount = 0
                     }
                     syncPanelMousePassThrough()
+                    notifyCollapsedFootprintIfNeeded()
                 }
             }
         } else if isStarted {
@@ -334,6 +349,7 @@ final class NotchIslandController {
         model.scheduleDigest = digest
         model.visibleEventCount = min(2, digest.displayEvents.count)
         syncPanelMousePassThrough()
+        notifyCollapsedFootprintIfNeeded()
     }
 
     func stop() {
@@ -361,6 +377,7 @@ final class NotchIslandController {
         model.scheduleDigest = .empty
         model.visibleEventCount = 0
         lastObservedExternalPower = nil
+        notifyCollapsedFootprintIfNeeded()
         CATransaction.flush()
     }
 
@@ -397,6 +414,7 @@ final class NotchIslandController {
         installPointerMonitors()
         syncPanelMousePassThrough()
         panel?.orderFrontRegardless()
+        notifyCollapsedFootprintIfNeeded()
     }
 
     private func ensurePanel() {
@@ -487,6 +505,17 @@ final class NotchIslandController {
         // Read back actual frame coordinates (constrainFrameRect is bypassed by NotchGesturePanel)
         cachedPanelMidX = p.frame.midX
         cachedPanelTopY = p.frame.maxY
+        notifyCollapsedFootprintIfNeeded()
+    }
+
+    private func notifyCollapsedFootprintIfNeeded() {
+        let currentRightX: CGFloat? = (isStarted && panel != nil && model.collapsedLogicalWidth > model.notchWidth + 2)
+            ? (cachedPanelMidX + model.collapsedLogicalWidth * 0.5)
+            : nil
+        if currentRightX != lastNotifiedCollapsedRightX {
+            lastNotifiedCollapsedRightX = currentRightX
+            onCollapsedFootprintChanged?()
+        }
     }
 
     private func targetNotchScreen() -> NSScreen? {
@@ -834,6 +863,7 @@ final class NotchIslandController {
         model.scheduleDigest = digest
         model.visibleEventCount = min(2, digest.displayEvents.count)
         syncPanelMousePassThrough()
+        notifyCollapsedFootprintIfNeeded()
 
         if let reminder = digest.reminderEvent {
             remindedEventIDs.insert(reminder.id)

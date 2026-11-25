@@ -46,6 +46,7 @@ enum MenuBarRenderer {
         let tone: StatusTone
         let alertSummary: AlertSummary?
         let items: [MetricItem]
+        let leadingPadding: CGFloat
         let isDarkAppearance: Bool
         let scale: CGFloat
     }
@@ -72,14 +73,146 @@ enum MenuBarRenderer {
     private static var lastKey: RenderKey?
     private static var lastImage: NSImage?
 
+    /// Computes exact rendered image widths for every prefix `0...items.count` (`result[k]` is the width keeping `items.prefix(k)`)
+    /// using cached symbol metrics and CoreText typographic bounds without allocating any `CGContext` or `CGImage`.
+    static func measurePrefixWidths(
+        statusSymbol: String?,
+        fallbackEmptyStatusSymbol: String?,
+        tone: StatusTone,
+        alertSummary: AlertSummary? = nil,
+        items: [MetricItem],
+        appearance: NSAppearance? = nil
+    ) -> [CGFloat] {
+        let scale = max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
+        let activeAlerts = (alertSummary?.isEmpty == false) ? alertSummary : nil
+        let hasSemanticTint = (activeAlerts != nil) || (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
+        let isDark: Bool = {
+            guard hasSemanticTint else { return false }
+            let effective = appearance ?? NSApp.effectiveAppearance
+            let match = effective.bestMatch(from: [.darkAqua, .aqua])
+            return match == .darkAqua
+        }()
+
+        let horizontalMargin: CGFloat = 2.5
+        let symbolToTextGap: CGFloat = 3.5
+        let itemGap: CGFloat = 9.5
+        let statusToItemsGap: CGFloat = 7.5
+        let overlayOverhang: CGFloat = 3.0
+
+        let primaryColorKey: Int = hasSemanticTint ? (isDark ? 1 : 0) : 0
+        let primaryColor: NSColor = (primaryColorKey == 1) ? .white : .black
+
+        func resolveColor(for itemTone: StatusTone) -> (key: Int, color: NSColor) {
+            switch itemTone {
+            case .monochrome:
+                return (primaryColorKey, primaryColor)
+            case .green:
+                return (2, isDark ? NSColor(red: 0.24, green: 0.86, blue: 0.46, alpha: 1.0) : .systemGreen)
+            case .cyan:
+                return (3, isDark ? NSColor(red: 0.34, green: 0.78, blue: 0.98, alpha: 1.0) : .systemBlue)
+            case .orange:
+                return (4, isDark ? NSColor(red: 1.0, green: 0.67, blue: 0.20, alpha: 1.0) : NSColor(red: 0.82, green: 0.44, blue: 0.0, alpha: 1.0))
+            case .red:
+                return (5, isDark ? NSColor(red: 1.0, green: 0.38, blue: 0.36, alpha: 1.0) : NSColor(red: 0.84, green: 0.14, blue: 0.14, alpha: 1.0))
+            }
+        }
+
+        let statusTint = resolveColor(for: tone)
+        let textAttrs: [NSAttributedString.Key: Any] = [
+            .font: textFont,
+            .foregroundColor: primaryColor
+        ]
+
+        var alertPillWidth: CGFloat = 0
+        if let alerts = activeAlerts {
+            let alertPillPadX: CGFloat = 5.5
+            let alertIconToCountGap: CGFloat = 2.5
+            let alertSegmentGap: CGFloat = 6.0
+            var segWidths: [CGFloat] = []
+            if alerts.criticalCount > 0 {
+                let tint = resolveColor(for: .red)
+                let sym = cachedSymbol(name: "exclamationmark.octagon.fill", role: 4, colorKey: tint.key, color: tint.color, scale: scale)
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.criticalCount)", attributes: [.font: badgeFont, .foregroundColor: tint.color]))
+                var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+                let w = CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l))
+                segWidths.append((sym.map { $0.size.width + alertIconToCountGap } ?? 0) + w)
+            }
+            if alerts.warningCount > 0 {
+                let tint = resolveColor(for: .orange)
+                let sym = cachedSymbol(name: "exclamationmark.triangle.fill", role: 4, colorKey: tint.key, color: tint.color, scale: scale)
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.warningCount)", attributes: [.font: badgeFont, .foregroundColor: tint.color]))
+                var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+                let w = CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l))
+                segWidths.append((sym.map { $0.size.width + alertIconToCountGap } ?? 0) + w)
+            }
+            if !segWidths.isEmpty {
+                let inner = segWidths.reduce(0, +) + CGFloat(max(0, segWidths.count - 1)) * alertSegmentGap
+                alertPillWidth = alertPillPadX * 2 + inner
+            }
+        }
+
+        let statusWidthWithItems: CGFloat = {
+            if alertPillWidth > 0 { return alertPillWidth }
+            guard let sym = statusSymbol,
+                  let resolved = cachedSymbol(name: sym, role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale) else {
+                return 0
+            }
+            return resolved.size.width
+        }()
+
+        let statusWidthWhenEmpty: CGFloat = {
+            if alertPillWidth > 0 { return alertPillWidth }
+            guard let sym = statusSymbol ?? fallbackEmptyStatusSymbol,
+                  let resolved = cachedSymbol(name: sym, role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale) else {
+                return 0
+            }
+            return resolved.size.width
+        }()
+
+        var itemWidths: [CGFloat] = []
+        itemWidths.reserveCapacity(items.count)
+        for item in items {
+            let itemTint = resolveColor(for: item.symbolTone)
+            let symRole = item.symbolName.hasPrefix("battery.") ? 3 : 0
+            let sym = cachedSymbol(name: item.symbolName, role: symRole, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            let baseW = sym?.size.width ?? 16
+            let slotW = baseW + (item.overlaySymbol != nil ? overlayOverhang : 0)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: item.text, attributes: textAttrs))
+            var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+            let textW = CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l))
+            itemWidths.append(slotW + symbolToTextGap + textW)
+        }
+
+        var result: [CGFloat] = []
+        result.reserveCapacity(items.count + 1)
+        result.append(max(22, ceil(horizontalMargin + statusWidthWhenEmpty + horizontalMargin)))
+
+        var runningItemsWidth: CGFloat = 0
+        for idx in 0..<itemWidths.count {
+            if idx > 0 {
+                runningItemsWidth += itemGap
+            }
+            runningItemsWidth += itemWidths[idx]
+            var total = horizontalMargin + statusWidthWithItems
+            if statusWidthWithItems > 0 {
+                total += statusToItemsGap
+            }
+            total += runningItemsWidth
+            result.append(max(22, ceil(total + horizontalMargin)))
+        }
+        return result
+    }
+
     static func render(
         statusSymbol: String?,
         tone: StatusTone,
         alertSummary: AlertSummary? = nil,
         items: [MetricItem],
+        leadingPadding: CGFloat = 0,
         appearance: NSAppearance? = nil
     ) -> NSImage {
         let scale = max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
+        let resolvedLeadingPad = max(0, ceil(leadingPadding))
         let activeAlerts = (alertSummary?.isEmpty == false) ? alertSummary : nil
         let hasSemanticTint = (activeAlerts != nil) || (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
         let isDark: Bool = {
@@ -94,6 +227,7 @@ enum MenuBarRenderer {
             tone: activeAlerts == nil ? tone : .monochrome,
             alertSummary: activeAlerts,
             items: items,
+            leadingPadding: resolvedLeadingPad,
             isDarkAppearance: isDark,
             scale: scale
         )
@@ -243,7 +377,7 @@ enum MenuBarRenderer {
             }
         }
 
-        totalWidth = max(22, ceil(totalWidth + horizontalMargin))
+        totalWidth = max(22, ceil(resolvedLeadingPad + totalWidth + horizontalMargin))
         let pixelWidth = max(1, Int(ceil(totalWidth * scale)))
         let pixelHeight = max(1, Int(ceil(canvasHeight * scale)))
 
@@ -264,7 +398,7 @@ enum MenuBarRenderer {
         ctx.setShouldAntialias(true)
         ctx.setShouldSmoothFonts(false)
 
-        var x = horizontalMargin
+        var x = horizontalMargin + resolvedLeadingPad
 
         if alertPillWidth > 0, let alerts = activeAlerts {
             let pillHeight: CGFloat = 17.0
