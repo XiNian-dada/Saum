@@ -64,8 +64,12 @@
 "processes.search_placeholder" = "搜索应用、进程、命令行或 PID";
 "processes.mode.tree" = "树状";
 "processes.mode.flat" = "平铺";
+"processes.mode.a11y" = "进程视图模式";
 "processes.sort.cpu" = "CPU";
 "processes.sort.ram" = "内存";
+"processes.a11y.sort_by_fmt" = "按 %@ 排序";
+"processes.a11y.expand_children_fmt" = "展开 %@ 的子进程";
+"processes.a11y.inspect_detail_fmt" = "查看 %@ 的进程详情";
 "processes.col.name" = "进程";
 "processes.empty" = "没有匹配的进程。";
 "processes.count_summary_fmt" = "%d 个应用/根组 · 共 %d 个进程";

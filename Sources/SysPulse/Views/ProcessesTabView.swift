@@ -79,30 +79,22 @@ struct ProcessesTabView: View {
                 )
 
                 HStack(spacing: 8) {
-                    Picker("", selection: $state.processViewMode) {
+                    Picker(state.t("processes.mode.a11y"), selection: $state.processViewMode) {
                         Text(state.t("processes.mode.tree")).tag(AppState.ProcessViewMode.tree)
                         Text(state.t("processes.mode.flat")).tag(AppState.ProcessViewMode.flat)
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
                     .frame(width: 118)
 
-                    Spacer()
+                    Spacer(minLength: 6)
 
-                    Picker("", selection: $state.processSortMode) {
-                        Text(state.t("processes.sort.cpu")).tag(AppState.ProcessSortMode.cpu)
-                        Text(state.t("processes.sort.ram")).tag(AppState.ProcessSortMode.ram)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 118)
-                }
-
-                HStack {
                     Text(state.f("processes.count_summary_fmt", matchedCount, totalProcessCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                         .lineLimit(1)
-                    Spacer()
+                        .minimumScaleFactor(0.85)
                 }
             }
         }
@@ -114,7 +106,7 @@ struct ProcessesTabView: View {
 
         return SurfaceCard(padding: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                // Activity Monitor-style column header anchoring Name | CPU | RAM comparison columns.
+                // Activity Monitor-style sortable column header: sole sort control for CPU / RAM.
                 HStack(spacing: 6) {
                     Text(state.t("processes.col.name"))
                         .font(.system(size: 11, weight: .semibold))
@@ -136,8 +128,11 @@ struct ProcessesTabView: View {
                         .font(.system(size: 11, weight: state.processSortMode == .cpu ? .semibold : .medium))
                         .foregroundStyle(state.processSortMode == .cpu ? .primary : Color.readableSecondary)
                         .frame(width: 54, alignment: .trailing)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(state.f("processes.a11y.sort_by_fmt", state.t("processes.sort.cpu")))
+                    .accessibilityAddTraits(state.processSortMode == .cpu ? .isSelected : [])
 
                     Button {
                         state.processSortMode = .ram
@@ -152,8 +147,11 @@ struct ProcessesTabView: View {
                         .font(.system(size: 11, weight: state.processSortMode == .ram ? .semibold : .medium))
                         .foregroundStyle(state.processSortMode == .ram ? .primary : Color.readableSecondary)
                         .frame(width: 64, alignment: .trailing)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(state.f("processes.a11y.sort_by_fmt", state.t("processes.sort.ram")))
+                    .accessibilityAddTraits(state.processSortMode == .ram ? .isSelected : [])
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 2)
@@ -165,12 +163,16 @@ struct ProcessesTabView: View {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     let expandedLabel = state.t("common.expanded")
                     let collapsedLabel = state.t("common.collapsed")
+                    let expandChildrenFormat = state.t("processes.a11y.expand_children_fmt")
+                    let inspectDetailFormat = state.t("processes.a11y.inspect_detail_fmt")
                     ForEach(display.rows) { row in
                         ProcessRowCell(
                             row: row,
                             inspectTooltip: inspectTooltip,
                             expandedLabel: expandedLabel,
                             collapsedLabel: collapsedLabel,
+                            expandChildrenFormat: expandChildrenFormat,
+                            inspectDetailFormat: inspectDetailFormat,
                             onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
                             onToggleInspect: { state.toggleProcessInspected(pid: row.id) }
                         )
@@ -216,6 +218,8 @@ private struct ProcessRowCell: View, Equatable {
     let inspectTooltip: String
     let expandedLabel: String
     let collapsedLabel: String
+    let expandChildrenFormat: String
+    let inspectDetailFormat: String
     let onToggleExpand: () -> Void
     let onToggleInspect: () -> Void
 
@@ -224,6 +228,8 @@ private struct ProcessRowCell: View, Equatable {
             && lhs.inspectTooltip == rhs.inspectTooltip
             && lhs.expandedLabel == rhs.expandedLabel
             && lhs.collapsedLabel == rhs.collapsedLabel
+            && lhs.expandChildrenFormat == rhs.expandChildrenFormat
+            && lhs.inspectDetailFormat == rhs.inspectDetailFormat
     }
 
     var body: some View {
@@ -239,7 +245,7 @@ private struct ProcessRowCell: View, Equatable {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(row.title)
+                .accessibilityLabel(String(format: expandChildrenFormat, row.title))
                 .accessibilityValue(row.isExpanded ? expandedLabel : collapsedLabel)
             } else {
                 Color.clear.frame(width: 22, height: 22)
@@ -298,8 +304,9 @@ private struct ProcessRowCell: View, Equatable {
             }
             .buttonStyle(.plain)
             .help(inspectTooltip)
+            .accessibilityLabel(String(format: inspectDetailFormat, row.title))
             .accessibilityHint(inspectTooltip)
-            .accessibilityValue(row.isInspected ? expandedLabel : collapsedLabel)
+            .accessibilityValue("\(row.isInspected ? expandedLabel : collapsedLabel), \(row.cpuText), \(row.rssText)")
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 6)

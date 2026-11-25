@@ -64,8 +64,12 @@
 "processes.search_placeholder" = "Filter by app, process, command or PID";
 "processes.mode.tree" = "Tree";
 "processes.mode.flat" = "Flat";
+"processes.mode.a11y" = "Process View Mode";
 "processes.sort.cpu" = "CPU";
 "processes.sort.ram" = "RAM";
+"processes.a11y.sort_by_fmt" = "Sort by %@";
+"processes.a11y.expand_children_fmt" = "Expand %@ child processes";
+"processes.a11y.inspect_detail_fmt" = "Inspect %@ process details";
 "processes.col.name" = "Process";
 "processes.empty" = "No matching processes.";
 "processes.count_summary_fmt" = "%d groups · %d processes";
