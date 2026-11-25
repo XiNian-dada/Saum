@@ -106,7 +106,7 @@
 "startup.missing_binary_fmt" = "Missing binary: %@";
 "startup.pid_fmt" = "PID %d";
 "startup.runs_fmt" = "runs=%d";
-"startup.reveal_plist" = "Reveal Plist";
+"startup.reveal_plist" = "Show Config File in Finder";
 "startup.enable" = "Enable";
 "startup.disable" = "Disable";
 "startup.confirm.enable_title" = "Enable LaunchAgent?";
@@ -489,10 +489,10 @@
 "settings.shelf.restore.15s" = "15s";
 "settings.shelf.restore.manual" = "Manual";
 "settings.shelf.hide_barrier" = "Hide Divider";
-"settings.shelf.hide_barrier.subtitle" = "⌘-drag left of SysPulse to hide left-side icons until yielded";
+"settings.shelf.hide_barrier.subtitle" = "Hide left-side menu bar icons to avoid notch overlap";
 "settings.shelf.hide_barrier.help" = "Zero permissions required. Prevents left-side menu bar icons from overlapping the notch or tools like Atoll.";
-"settings.shelf.barrier_ready" = "Divider active (placed left of SysPulse); left-side icons auto-hidden";
-"settings.shelf.barrier_place_hint" = "Hold ⌘ and drag the ⇤ icon to the left of SysPulse to activate (safe-guarded while on the right)";
+"settings.shelf.barrier_ready" = "⇤ divider active (left of SysPulse); left-side icons auto-hidden";
+"settings.shelf.barrier_place_hint" = "Hold ⌘ and drag the ⇤ divider icon in the menu bar to the left of SysPulse to activate";
 "settings.shelf.right_zone_fmt" = "Right Safe Zone Cutoff: %d pt";
 "settings.shelf.notch_ref_fmt" = "Right of notch %d pt";
 "settings.shelf.auto_fit" = "Auto Fit";

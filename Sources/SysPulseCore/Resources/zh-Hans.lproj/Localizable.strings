@@ -106,7 +106,7 @@
 "startup.missing_binary_fmt" = "缺失目标文件：%@";
 "startup.pid_fmt" = "PID %d";
 "startup.runs_fmt" = "启动次数=%d";
-"startup.reveal_plist" = "定位 Plist";
+"startup.reveal_plist" = "在访达中显示配置文件";
 "startup.enable" = "启用";
 "startup.disable" = "禁用";
 "startup.confirm.enable_title" = "启用自启项？";
@@ -489,10 +489,10 @@
 "settings.shelf.restore.15s" = "15 秒";
 "settings.shelf.restore.manual" = "手动";
 "settings.shelf.hide_barrier" = "启用隐藏推杆";
-"settings.shelf.hide_barrier.subtitle" = "按住 ⌘ 拖到 SysPulse 左侧，平时收起左侧图标，让位时一键释放";
+"settings.shelf.hide_barrier.subtitle" = "隐藏左侧菜单栏图标，避免与刘海重叠";
 "settings.shelf.hide_barrier.help" = "零系统权限。可防止左侧菜单栏图标与刘海或 Atoll 等工具重叠。";
-"settings.shelf.barrier_ready" = "推杆已就绪（位于 SysPulse 左侧），常态自动隐藏左侧图标";
-"settings.shelf.barrier_place_hint" = "请按住 ⌘ 将顶栏中的 ⇤ 图标拖到 SysPulse 左侧即可生效（放右侧不会误隐藏）";
+"settings.shelf.barrier_ready" = "⇤ 推杆已就绪（位于 SysPulse 左侧），常态自动隐藏左侧图标";
+"settings.shelf.barrier_place_hint" = "请按住 ⌘ 将顶栏中的 ⇤ 推杆图标拖到 SysPulse 左侧即可生效（放右侧不会误隐藏）";
 "settings.shelf.right_zone_fmt" = "距右边界收纳阈值：%d pt";
 "settings.shelf.notch_ref_fmt" = "刘海右侧 %d pt";
 "settings.shelf.auto_fit" = "自动避让";

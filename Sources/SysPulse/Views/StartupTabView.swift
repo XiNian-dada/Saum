@@ -10,6 +10,7 @@ struct StartupTabView: View {
     var body: some View {
         let items = state.filteredStartupItems
         let issueCount = items.filter(\.issue.hasProblem).count
+        let identities = StartupItem.resolvedDisplayIdentities(for: items)
 
         VStack(spacing: 14) {
             SurfaceCard(padding: 12) {
@@ -43,7 +44,7 @@ struct StartupTabView: View {
                 SurfaceCard(padding: 10) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            startupRow(item)
+                            startupRow(item, identity: identities[item.id])
                             if index < items.count - 1 {
                                 Rectangle()
                                     .fill(Color.primary.opacity(0.06))
@@ -89,11 +90,15 @@ struct StartupTabView: View {
         }
     }
 
-    private func startupRow(_ item: StartupItem) -> some View {
+    private func startupRow(_ item: StartupItem, identity: StartupItem.DisplayIdentity?) -> some View {
         let isExpanded = expandedItemIDs.contains(item.id)
-        let titleInfo = displayNameAndIdentifier(for: item)
+        let titleInfo = identity ?? {
+            let base = item.baseDisplayIdentity
+            return StartupItem.DisplayIdentity(title: base.title, identifier: base.identifier, disambiguator: nil)
+        }()
         let scopeText = item.scope.localizedDisplayName(language: state.language)
         let normalStatus = normalStatusLabel(for: item)
+        let subtitleParts = [scopeText, normalStatus, titleInfo.disambiguator].compactMap { $0 }
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
@@ -119,10 +124,11 @@ struct StartupTabView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
 
-                            Text("\(scopeText) · \(normalStatus)")
+                            Text(subtitleParts.joined(separator: " · "))
                                 .font(.system(size: 11))
                                 .foregroundStyle(Color.readableSecondary)
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,21 +204,29 @@ struct StartupTabView: View {
                             .textSelection(.enabled)
                     }
 
-                    HStack(spacing: 8) {
-                        if let pid = item.pid {
-                            Text(state.f("startup.pid_fmt", pid))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
+                    if item.pid != nil || item.runs != nil {
+                        HStack(spacing: 10) {
+                            if let pid = item.pid {
+                                Text(state.f("startup.pid_fmt", pid))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .monospacedDigit()
+                            }
+                            if let runs = item.runs {
+                                Text(state.f("startup.runs_fmt", runs))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .monospacedDigit()
+                            }
+                            Spacer()
                         }
-                        if let runs = item.runs {
-                            Text(state.f("startup.runs_fmt", runs))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                        }
+                    }
 
-                        Spacer()
+                    HStack(spacing: 8) {
+                        Button(state.t("startup.reveal_plist")) {
+                            SystemActions.revealInFinder(path: item.plistPath)
+                        }
+                        .compactPillButton(.neutral)
 
                         if item.issue.hasProblem {
                             let muteKey = AnomalyEngine.startupMuteKey(label: item.label)
@@ -229,10 +243,7 @@ struct StartupTabView: View {
                             }
                         }
 
-                        Button(state.t("startup.reveal_plist")) {
-                            SystemActions.revealInFinder(path: item.plistPath)
-                        }
-                        .compactPillButton(.neutral)
+                        Spacer()
 
                         if item.canToggleInUserDomain {
                             if item.isDisabled {
@@ -259,19 +270,6 @@ struct StartupTabView: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 6)
         .interactiveRow(cornerRadius: 10)
-    }
-
-    private func displayNameAndIdentifier(for item: StartupItem) -> (title: String, identifier: String?) {
-        if let exec = item.executablePath {
-            let parts = exec.split(separator: "/")
-            if let appPart = parts.first(where: { $0.hasSuffix(".app") }) {
-                let appName = String(appPart.dropLast(4))
-                if !appName.isEmpty && appName.caseInsensitiveCompare(item.label) != .orderedSame {
-                    return (appName, item.label)
-                }
-            }
-        }
-        return (item.label, nil)
     }
 
     private func normalStatusLabel(for item: StartupItem) -> String {

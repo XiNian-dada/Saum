@@ -302,4 +302,109 @@ final class ParsersAndAuditorsTests: XCTestCase {
         )
         XCTAssertEqual(repeatedError, .crashLoop(runs: 6, exitCode: 1))
     }
+
+    func testStartupDisplayIdentityDisambiguatesDuplicateAppNamesOnlyWhenNeeded() {
+        let items = [
+            StartupItem(
+                id: "awesun-agent",
+                label: "com.oray.sunlogin.desktopagent",
+                scope: .globalAgent,
+                plistPath: "/Library/LaunchAgents/com.oray.sunlogin.desktopagent.plist",
+                executablePath: "/Applications/AweSun.app/Contents/MacOS/AweSun",
+                isLoaded: true,
+                isRunning: true,
+                pid: 100,
+                isDisabled: false,
+                lastExitCode: 0,
+                runs: 1,
+                keepAlive: true,
+                runAtLoad: true,
+                issue: .none,
+                isThirdParty: true
+            ),
+            StartupItem(
+                id: "awesun-service",
+                label: "com.oray.sunlogin.service",
+                scope: .globalDaemon,
+                plistPath: "/Library/LaunchDaemons/com.oray.sunlogin.service.plist",
+                executablePath: "/Applications/AweSun.app/Contents/Helpers/SunloginService",
+                isLoaded: true,
+                isRunning: true,
+                pid: 101,
+                isDisabled: false,
+                lastExitCode: 0,
+                runs: 1,
+                keepAlive: true,
+                runAtLoad: true,
+                issue: .none,
+                isThirdParty: true
+            ),
+            StartupItem(
+                id: "single-app",
+                label: "com.openai.codex.agent",
+                scope: .userAgent,
+                plistPath: "~/Library/LaunchAgents/com.openai.codex.agent.plist",
+                executablePath: "/Applications/Codex.app/Contents/MacOS/Codex",
+                isLoaded: false,
+                isRunning: false,
+                pid: nil,
+                isDisabled: false,
+                lastExitCode: 0,
+                runs: 1,
+                keepAlive: false,
+                runAtLoad: true,
+                issue: .none,
+                isThirdParty: true
+            ),
+            StartupItem(
+                id: "same-label-user",
+                label: "com.vendor.same",
+                scope: .userAgent,
+                plistPath: "~/Library/LaunchAgents/com.vendor.same.plist",
+                executablePath: "/Applications/SameApp.app/Contents/MacOS/SameApp",
+                isLoaded: true,
+                isRunning: false,
+                pid: nil,
+                isDisabled: false,
+                lastExitCode: 0,
+                runs: 1,
+                keepAlive: false,
+                runAtLoad: true,
+                issue: .none,
+                isThirdParty: true
+            ),
+            StartupItem(
+                id: "same-label-daemon",
+                label: "com.vendor.same",
+                scope: .globalDaemon,
+                plistPath: "/Library/LaunchDaemons/com.vendor.same.plist",
+                executablePath: "/Applications/SameApp.app/Contents/MacOS/SameApp",
+                isLoaded: true,
+                isRunning: false,
+                pid: nil,
+                isDisabled: false,
+                lastExitCode: 0,
+                runs: 1,
+                keepAlive: false,
+                runAtLoad: true,
+                issue: .none,
+                isThirdParty: true
+            )
+        ]
+
+        let resolved = StartupItem.resolvedDisplayIdentities(for: items)
+        XCTAssertEqual(resolved["awesun-agent"]?.title, "AweSun")
+        XCTAssertEqual(resolved["awesun-agent"]?.disambiguator, "desktopagent")
+        XCTAssertEqual(resolved["awesun-service"]?.title, "AweSun")
+        XCTAssertEqual(resolved["awesun-service"]?.disambiguator, "service")
+
+        // Single-instance app gets no redundant disambiguator
+        XCTAssertEqual(resolved["single-app"]?.title, "Codex")
+        XCTAssertNil(resolved["single-app"]?.disambiguator)
+
+        // Identical labels across different scopes rely on scope text rather than repeating the label
+        XCTAssertEqual(resolved["same-label-user"]?.title, "SameApp")
+        XCTAssertNil(resolved["same-label-user"]?.disambiguator)
+        XCTAssertNil(resolved["same-label-daemon"]?.disambiguator)
+    }
 }

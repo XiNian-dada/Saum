@@ -374,6 +374,115 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
     public var canToggleInUserDomain: Bool {
         scope == .userAgent || scope == .globalAgent
     }
+
+    public struct DisplayIdentity: Sendable, Equatable {
+        public let title: String
+        public let identifier: String?
+        public let disambiguator: String?
+
+        public init(title: String, identifier: String?, disambiguator: String?) {
+            self.title = title
+            self.identifier = identifier
+            self.disambiguator = disambiguator
+        }
+    }
+
+    /// Resolves the friendly app title (if inside an `.app` bundle) plus the underlying launchd label.
+    public var baseDisplayIdentity: (title: String, identifier: String?) {
+        if let exec = executablePath {
+            let parts = exec.split(separator: "/")
+            if let appPart = parts.first(where: { $0.hasSuffix(".app") }) {
+                let appName = String(appPart.dropLast(4))
+                if !appName.isEmpty && appName.caseInsensitiveCompare(label) != .orderedSame {
+                    return (appName, label)
+                }
+            }
+        }
+        return (label, nil)
+    }
+
+    /// Resolves display identities for a list of startup items, adding a compact suffix from `label`
+    /// ONLY when multiple items share the same display title with distinct launchd labels.
+    public static func resolvedDisplayIdentities(for items: [StartupItem]) -> [String: DisplayIdentity] {
+        var bases: [String: (title: String, identifier: String?)] = [:]
+        bases.reserveCapacity(items.count)
+        var groupsByTitle: [String: [StartupItem]] = [:]
+
+        for item in items {
+            let base = item.baseDisplayIdentity
+            bases[item.id] = base
+            groupsByTitle[base.title.lowercased(), default: []].append(item)
+        }
+
+        var result: [String: DisplayIdentity] = [:]
+        result.reserveCapacity(items.count)
+
+        for (_, group) in groupsByTitle {
+            let uniqueLabels = Set(group.map { $0.label.lowercased() })
+            guard group.count > 1, uniqueLabels.count > 1 else {
+                for item in group {
+                    let base = bases[item.id] ?? (item.label, nil)
+                    result[item.id] = DisplayIdentity(title: base.title, identifier: base.identifier, disambiguator: nil)
+                }
+                continue
+            }
+
+            let tokenized: [(item: StartupItem, segments: [String])] = group.map { item in
+                let stripped = item.label.hasSuffix(".plist") ? String(item.label.dropLast(6)) : item.label
+                let segs = stripped.split(separator: ".").map(String.init)
+                return (item, segs)
+            }
+
+            var commonPrefixCount = 0
+            if let first = tokenized.first?.segments {
+                let minLen = tokenized.map(\.segments.count).min() ?? 0
+                while commonPrefixCount < minLen {
+                    let candidate = first[commonPrefixCount].lowercased()
+                    if tokenized.allSatisfy({ $0.segments[commonPrefixCount].lowercased() == candidate }) {
+                        commonPrefixCount += 1
+                    } else {
+                        break
+                    }
+                }
+            }
+
+            let lastSegCounts: [String: Int] = tokenized.reduce(into: [:]) { acc, entry in
+                if let last = entry.segments.last?.lowercased() {
+                    acc[last, default: 0] += 1
+                }
+            }
+
+            for (item, segs) in tokenized {
+                let base = bases[item.id] ?? (item.label, nil)
+                let suffix: String
+                if commonPrefixCount > 0 {
+                    let tail = segs.dropFirst(commonPrefixCount).joined(separator: ".")
+                    if !tail.isEmpty {
+                        suffix = tail
+                    } else if let last = segs.last, !last.isEmpty {
+                        suffix = last
+                    } else {
+                        suffix = item.label
+                    }
+                } else if let last = segs.last,
+                          !last.isEmpty,
+                          (lastSegCounts[last.lowercased()] ?? 0) == 1,
+                          last.caseInsensitiveCompare(base.title) != .orderedSame {
+                    suffix = last
+                } else {
+                    suffix = item.label
+                }
+
+                result[item.id] = DisplayIdentity(
+                    title: base.title,
+                    identifier: base.identifier,
+                    disambiguator: suffix.isEmpty ? nil : suffix
+                )
+            }
+        }
+
+        return result
+    }
 }
 
 /// Active TCP listening socket reported by `lsof`, enriched with Darwin process display name resolution.
