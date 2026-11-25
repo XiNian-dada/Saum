@@ -110,6 +110,9 @@
 "startup.confirm.disable_msg" = "将在用户 GUI 域中执行 `launchctl disable` 与 `bootout` 停用 %@（保留 plist，可随时恢复）。";
 
 "ports.title" = "TCP 监听端口";
+"ports.segment.ports" = "监听端口";
+"ports.segment.logs" = "大日志";
+"ports.segment.caches" = "开发缓存";
 "ports.hide_system" = "隐藏系统服务";
 "ports.empty" = "没有匹配的 TCP 监听端口。";
 "ports.badge.exposed" = "对外暴露";

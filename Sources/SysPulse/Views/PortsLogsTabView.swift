@@ -7,11 +7,38 @@ struct PortsLogsTabView: View {
     @State private var portPendingTermination: ListeningPort?
 
     var body: some View {
-        VStack(spacing: 14) {
-            portsSection
-            logsSection
-            if state.prefs.showCacheScannerInPorts {
-                cachesSection
+        let activeSection: AppState.PortsSubSection = (!state.prefs.showCacheScannerInPorts && state.selectedPortsSection == .caches)
+            ? .ports
+            : state.selectedPortsSection
+
+        VStack(spacing: 12) {
+            Picker("", selection: Binding(
+                get: { activeSection },
+                set: { state.selectedPortsSection = $0 }
+            )) {
+                Text(verbatim: "\(state.t("ports.segment.ports")) (\(state.filteredListeningPorts.count))")
+                    .tag(AppState.PortsSubSection.ports)
+                Text(verbatim: "\(state.t("ports.segment.logs")) (\(state.largeLogs.count))")
+                    .tag(AppState.PortsSubSection.logs)
+                if state.prefs.showCacheScannerInPorts {
+                    Text(state.t("ports.segment.caches"))
+                        .tag(AppState.PortsSubSection.caches)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            switch activeSection {
+            case .ports:
+                portsSection
+            case .logs:
+                logsSection
+            case .caches:
+                if state.prefs.showCacheScannerInPorts {
+                    cachesSection
+                } else {
+                    portsSection
+                }
             }
         }
         .animation(SysPulseMotion.smooth, value: state.hideExpectedSystemPorts)
@@ -80,11 +107,12 @@ struct PortsLogsTabView: View {
                             let isFocused = state.focusedPortID == port.id
 
                             HStack(spacing: 8) {
+                                let endpoint = SysPulseFormat.endpoint(address: port.address, port: port.port)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    let endpoint = SysPulseFormat.endpoint(address: port.address, port: port.port)
                                     HStack(spacing: 4) {
                                         Text(port.command)
                                             .font(.system(size: 12.5, weight: .medium))
+                                            .lineLimit(1)
                                         Text(verbatim: "(\(SysPulseFormat.pid(port.pid)))")
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(Color.readableSecondary)
@@ -94,78 +122,64 @@ struct PortsLogsTabView: View {
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(Color.readableSecondary)
                                         .monospacedDigit()
+                                        .lineLimit(1)
+                                        .textSelection(.enabled)
                                 }
 
-                                Spacer()
+                                Spacer(minLength: 4)
 
                                 if isTrustedExposed {
-                                    StatusBadge(text: state.t("ports.badge.trusted"), color: .secondary)
+                                    Text(state.t("ports.badge.trusted"))
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Color.readableSecondary)
                                 } else if port.isExposedToNetwork && !port.isExpectedSystemService {
                                     StatusBadge(text: state.t("ports.badge.exposed"), color: .orange)
                                 } else if port.isExposedToNetwork {
-                                    StatusBadge(text: state.t("ports.badge.system"), color: .secondary)
+                                    Text(state.t("ports.badge.system"))
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Color.readableSecondary)
                                 } else {
-                                    StatusBadge(text: state.t("ports.badge.local"), color: .green)
+                                    Text(state.t("ports.badge.local"))
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Color.readableSecondary)
                                 }
 
-                                if port.isExposedToNetwork && !port.isExpectedSystemService {
-                                    Button {
-                                        if isTrustedExposed {
-                                            state.unmuteAnomalyKey(portMuteKey)
-                                        } else {
-                                            state.muteAnomalyKey(portMuteKey, displayName: "\(port.command) (:\(port.port))")
+                                Menu {
+                                    Button(state.t("ports.copy_tooltip")) {
+                                        SystemActions.copyToClipboard(endpoint)
+                                        state.actionFeedback = state.f("ports.copied_fmt", endpoint)
+                                        state.actionFeedbackIsError = false
+                                    }
+                                    Button(state.t("ports.inspect_process")) {
+                                        state.inspectProcessTree(pid: port.pid)
+                                    }
+                                    if port.isExposedToNetwork && !port.isExpectedSystemService {
+                                        Divider()
+                                        Button(state.t(isTrustedExposed ? "ports.untrust_tooltip" : "ports.trust_tooltip")) {
+                                            if isTrustedExposed {
+                                                state.unmuteAnomalyKey(portMuteKey)
+                                            } else {
+                                                state.muteAnomalyKey(portMuteKey, displayName: "\(port.command) (:\(port.port))")
+                                            }
                                         }
-                                    } label: {
-                                        Image(systemName: isTrustedExposed ? "bell" : "checkmark.shield")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(isTrustedExposed ? Color.readableSecondary : Color.accentColor)
-                                            .frame(width: 26, height: 26)
-                                            .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
-                                    .help(state.t(isTrustedExposed ? "ports.untrust_tooltip" : "ports.trust_tooltip"))
-                                }
-
-                                Button {
-                                    state.inspectProcessTree(pid: port.pid)
+                                    if !port.isExpectedSystemService && port.user == currentUser {
+                                        Divider()
+                                        Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
+                                            portPendingTermination = port
+                                        }
+                                    }
                                 } label: {
-                                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                                        .font(.system(size: 13))
+                                    Image(systemName: "ellipsis")
+                                        .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(Color.readableSecondary)
-                                        .frame(width: 26, height: 26)
+                                        .frame(width: 24, height: 24)
                                         .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
-                                .help(state.t("ports.inspect_process"))
-
-                                Button {
-                                    let addr = SysPulseFormat.endpoint(address: port.address, port: port.port)
-                                    SystemActions.copyToClipboard(addr)
-                                    state.actionFeedback = state.f("ports.copied_fmt", addr)
-                                    state.actionFeedbackIsError = false
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Color.readableSecondary)
-                                        .frame(width: 26, height: 26)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help(state.t("ports.copy_tooltip"))
-
-                                if !port.isExpectedSystemService && port.user == currentUser {
-                                    Button {
-                                        portPendingTermination = port
-                                    } label: {
-                                        Image(systemName: "xmark.circle")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(.red)
-                                            .frame(width: 26, height: 26)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(state.t("ports.terminate_process"))
-                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .accessibilityLabel(state.t("footer.more"))
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
@@ -203,7 +217,7 @@ struct PortsLogsTabView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Text("\(state.largeLogs.count)")
+                    Text(verbatim: "\(state.largeLogs.count)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()

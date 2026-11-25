@@ -110,6 +110,9 @@
 "startup.confirm.disable_msg" = "Runs `launchctl disable` and `bootout` for %@ in your user GUI domain (reversible, plist preserved).";
 
 "ports.title" = "Listening TCP Ports";
+"ports.segment.ports" = "Ports";
+"ports.segment.logs" = "Large Logs";
+"ports.segment.caches" = "Dev Caches";
 "ports.hide_system" = "Hide Apple Daemons";
 "ports.empty" = "No active TCP listeners matched.";
 "ports.badge.exposed" = "Exposed";

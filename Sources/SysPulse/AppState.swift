@@ -163,9 +163,16 @@ public final class AppState {
     @ObservationIgnored public private(set) var expandedProcessPIDs: Set<Int32> = []
     @ObservationIgnored public private(set) var inspectedProcessPID: Int32?
 
+    public enum PortsSubSection: String, Sendable {
+        case ports
+        case logs
+        case caches
+    }
+
     public var showOnlyStartupIssues = false
     public var focusedStartupItemID: String?
     public var focusedPortID: String?
+    public var selectedPortsSection: PortsSubSection = .ports
     public var hideExpectedSystemPorts = true
     public var showSettings = false {
         didSet {
@@ -544,6 +551,7 @@ public final class AppState {
             inspectListeningPort(id: id)
         case .largeLog:
             if prefs.showPortsTab {
+                selectedPortsSection = .logs
                 selectedTab = .ports
             }
         case .none:
@@ -562,8 +570,14 @@ public final class AppState {
                     selectedTab = .startup
                     showOnlyStartupIssues = true
                 }
-            case .network, .logs:
+            case .network:
                 if prefs.showPortsTab {
+                    selectedPortsSection = .ports
+                    selectedTab = .ports
+                }
+            case .logs:
+                if prefs.showPortsTab {
+                    selectedPortsSection = .logs
                     selectedTab = .ports
                 }
             case .fans:
@@ -592,6 +606,7 @@ public final class AppState {
     public func inspectDiskCaches() {
         prefs.showPortsTab = true
         prefs.showCacheScannerInPorts = true
+        selectedPortsSection = .caches
         selectedTab = .ports
         if !isScanningCaches && !hasScannedCaches {
             scanDevCachesNow()
@@ -613,6 +628,7 @@ public final class AppState {
             hideExpectedSystemPorts = false
         }
         focusedPortID = id
+        selectedPortsSection = .ports
         selectedTab = .ports
     }
 
