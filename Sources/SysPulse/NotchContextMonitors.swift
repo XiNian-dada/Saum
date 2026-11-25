@@ -338,7 +338,7 @@ final class CalendarEventMonitor {
         if eventStore == nil {
             attachStoreAndFetch()
         } else {
-            fetchTodayEvents()
+            fetchRecentEvents()
         }
     }
 
@@ -360,32 +360,39 @@ final class CalendarEventMonitor {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.fetchTodayEvents()
+                    self?.fetchRecentEvents()
                 }
             }
         }
-        fetchTodayEvents()
+        fetchRecentEvents()
     }
 
-    private func fetchTodayEvents() {
+    private func fetchRecentEvents() {
         guard let store = eventStore else { return }
         let now = Date()
         let cal = Calendar.current
-        let startOfDay = cal.startOfDay(for: now)
-        let endOfWindow = cal.date(byAdding: .hour, value: 30, to: startOfDay) ?? now.addingTimeInterval(86400)
+        let startOfToday = cal.startOfDay(for: now)
+        let dayRange = NotchSchedulePlanner.defaultDayOffsetRange
+        let startOfWindow = cal.date(byAdding: .day, value: dayRange.lowerBound, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(TimeInterval(dayRange.lowerBound) * 86_400)
+        let endOfWindow = cal.date(byAdding: .day, value: dayRange.upperBound + 1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(TimeInterval(dayRange.upperBound + 1) * 86_400)
 
-        let predicate = store.predicateForEvents(withStart: startOfDay, end: endOfWindow, calendars: nil)
+        let predicate = store.predicateForEvents(withStart: startOfWindow, end: endOfWindow, calendars: nil)
         let rawEvents = store.events(matching: predicate)
 
         var summaries: [CalendarEventSummary] = []
-        summaries.reserveCapacity(min(rawEvents.count, 16))
+        summaries.reserveCapacity(min(rawEvents.count, 48))
+        var seenIDs: Set<String> = []
 
         for ev in rawEvents {
-            guard ev.endDate > now else { continue }
             guard ev.status != .canceled else { continue }
 
             let title = ev.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !title.isEmpty else { continue }
+
+            let stableID = "\(ev.eventIdentifier ?? title)-\(Int(ev.startDate.timeIntervalSince1970))"
+            guard seenIDs.insert(stableID).inserted else { continue }
 
             let (r, g, b) = extractRGB(from: ev.calendar.cgColor)
             let meeting = NotchSchedulePlanner.extractMeetingURL(
@@ -393,7 +400,6 @@ final class CalendarEventMonitor {
                 location: ev.location,
                 notes: ev.notes
             )
-            let stableID = "\(ev.eventIdentifier ?? title)-\(Int(ev.startDate.timeIntervalSince1970))"
             let alarmDates = Self.resolveAlarmDates(for: ev)
 
             summaries.append(
