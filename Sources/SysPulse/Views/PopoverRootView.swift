@@ -89,9 +89,11 @@ private struct PopoverHeaderBar: View {
                         state.refreshAllNow()
                     } label: {
                         Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary)
                             .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
                     }
-                    .sysPulseGlassButton()
+                    .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
                     .keyboardShortcut("r", modifiers: .command)
@@ -104,8 +106,10 @@ private struct PopoverHeaderBar: View {
                         }
                     } label: {
                         Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary)
                     }
-                    .sysPulseGlassButton()
+                    .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
                     .keyboardShortcut(",", modifiers: .command)
@@ -271,10 +275,17 @@ private struct PopoverTabBar: View {
             .allowsHitTesting(false)
         )
         .padding(4)
-        .liquidGlassSurface(in: Capsule(), tint: nil, interactive: true)
+        .background(
+            Color.clear
+                .liquidGlassSurface(in: Capsule(), tint: nil, interactive: true)
+                .allowsHitTesting(false)
+        )
         .overlay(
             Capsule()
-                .strokeBorder(Color.primary.opacity(isHighContrast ? 0.34 : 0.0), lineWidth: 1.0)
+                .strokeBorder(
+                    Color.primary.opacity(isHighContrast ? 0.34 : (colorScheme == .dark ? 0.12 : 0.10)),
+                    lineWidth: isHighContrast ? 1.0 : 0.6
+                )
                 .allowsHitTesting(false)
         )
     }
@@ -602,8 +613,9 @@ private struct PopoverFooterBar: View {
                             Text(copiedRecently ? state.t("footer.copied") : state.t("footer.copy_report"))
                         }
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
                     }
-                    .sysPulseGlassButton()
+                    .buttonStyle(.bordered)
                     .controlSize(.regular)
 
                     Menu {

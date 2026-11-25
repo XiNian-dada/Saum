@@ -9,6 +9,7 @@ struct StartupTabView: View {
 
     var body: some View {
         let items = state.filteredStartupItems
+        let issueCount = items.filter(\.issue.hasProblem).count
 
         VStack(spacing: 14) {
             SurfaceCard(padding: 12) {
@@ -18,7 +19,7 @@ struct StartupTabView: View {
                         .controlSize(.small)
                         .font(.system(size: 12.5))
                     Spacer()
-                    Text(state.f("startup.count_summary_fmt", items.count, state.startupWarningCount))
+                    Text(state.f("startup.count_summary_fmt", items.count, issueCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()

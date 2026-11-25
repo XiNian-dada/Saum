@@ -13,6 +13,7 @@ struct PowerFlowView: View {
     let systemTitle: String
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isDischargingMode: Bool {
@@ -138,7 +139,7 @@ struct PowerFlowView: View {
                     share: min(1.0, max(0.0, systemW / totalW))
                 )
             }
-            .frame(width: 152)
+            .frame(width: 164)
         }
     }
 
@@ -182,7 +183,7 @@ struct PowerFlowView: View {
                 title: systemTitle,
                 watts: systemWatts
             )
-            .frame(width: 152)
+            .frame(width: 164)
         }
     }
 
@@ -225,31 +226,34 @@ struct PowerFlowView: View {
         share: Double
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(accentColor)
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
-                Text(String(format: "%.1f W", watts))
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                Text(String(format: "%.1f\u{00A0}W", watts))
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
                     .appleNumericRoll(value: (watts * 10).rounded() / 10)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
 
             AnimatedGaugeBar(progress: share, tint: accentColor, height: 3.5)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 9)
         .frame(height: 49)
         .frame(maxWidth: .infinity)
         .background(tileFill)
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(tileStroke, lineWidth: 0.8)
+                .stroke(tileStroke, lineWidth: colorSchemeContrast == .increased ? 1.1 : 0.8)
         )
     }
 
@@ -269,10 +273,12 @@ struct PowerFlowView: View {
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
             }
-            Text(String(format: "%.1f W", watts))
+            Text(String(format: "%.1f\u{00A0}W", watts))
                 .font(.system(size: 16, weight: .bold, design: .rounded))
                 .appleNumericRoll(value: (watts * 10).rounded() / 10)
                 .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize()
         }
         .padding(.horizontal, 12)
         .frame(height: 66)
@@ -281,16 +287,22 @@ struct PowerFlowView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(tileStroke, lineWidth: 0.8)
+                .stroke(tileStroke, lineWidth: colorSchemeContrast == .increased ? 1.1 : 0.8)
         )
     }
 
     private var tileFill: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.065 : 0.48)
+        let isHighContrast = (colorSchemeContrast == .increased)
+        return colorScheme == .dark
+            ? Color.white.opacity(isHighContrast ? 0.095 : 0.065)
+            : Color.white.opacity(isHighContrast ? 0.88 : 0.62)
     }
 
     private var tileStroke: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.15 : 0.62)
+        let isHighContrast = (colorSchemeContrast == .increased)
+        return colorScheme == .dark
+            ? Color.white.opacity(isHighContrast ? 0.34 : 0.15)
+            : Color.black.opacity(isHighContrast ? 0.28 : 0.09)
     }
 }
 
