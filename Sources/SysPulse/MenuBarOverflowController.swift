@@ -398,10 +398,38 @@ final class MenuBarOverflowController {
     // MARK: - Panel Layout & Presentation
 
     private func presentOrUpdatePanel() {
+        let wasVisible = panel?.isVisible ?? false
         let p = ensurePanel()
         updatePanelContent()
         positionPanel(p)
-        p.orderFrontRegardless()
+        if !wasVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            p.alphaValue = 0.0
+            p.orderFrontRegardless()
+            if let layer = p.contentView?.layer {
+                layer.removeAnimation(forKey: "bartenderEntrance")
+                let cx = layer.bounds.width * 0.5
+                let topY = layer.bounds.height
+                var from = CATransform3DIdentity
+                from = CATransform3DTranslate(from, cx, topY, 0)
+                from = CATransform3DScale(from, 0.965, 0.965, 1.0)
+                from = CATransform3DTranslate(from, -cx, -topY + 8.0, 0)
+
+                let anim = CABasicAnimation(keyPath: "transform")
+                anim.fromValue = NSValue(caTransform3D: from)
+                anim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                anim.duration = 0.24
+                anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
+                layer.add(anim, forKey: "bartenderEntrance")
+            }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
+                p.animator().alphaValue = 1.0
+            }
+        } else {
+            p.alphaValue = 1.0
+            p.orderFrontRegardless()
+        }
     }
 
     private func ensurePanel() -> NSPanel {
