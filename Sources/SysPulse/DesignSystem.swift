@@ -81,44 +81,102 @@ struct StatusBadge: View {
 }
 
 struct HealthPill: View {
-    let level: HealthLevel
-    let anomalyCount: Int
+    let criticalCount: Int
+    let warningCount: Int
     let state: AppState
+    var onTap: (() -> Void)? = nil
+
+    private var hasAlerts: Bool {
+        criticalCount > 0 || warningCount > 0
+    }
+
+    private var containerColor: Color {
+        if criticalCount > 0 { return .red }
+        if warningCount > 0 { return .orange }
+        return .green
+    }
 
     var body: some View {
-        let color: Color = switch level {
-        case .healthy: .green
-        case .warning: .orange
-        case .critical: .red
-        }
-        let text: String = {
-            if anomalyCount == 0 {
-                return state.t("health.healthy")
-            } else if level == .critical {
-                return state.f("health.critical_count", anomalyCount)
+        let content = HStack(spacing: 6) {
+            if !hasAlerts {
+                HStack(spacing: 5.5) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(state.t("health.healthy"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.green)
+                }
+            } else if criticalCount > 0 && warningCount > 0 {
+                HStack(spacing: 4.5) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 6, height: 6)
+                    Text(state.f("health.critical_short_fmt", criticalCount))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .monospacedDigit()
+                }
+                Text("·")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Color.readableSecondary.opacity(0.65))
+                HStack(spacing: 4.5) {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 6, height: 6)
+                    Text(state.f("health.warning_short_fmt", warningCount))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .monospacedDigit()
+                }
+            } else if criticalCount > 0 {
+                HStack(spacing: 5.5) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(state.f("health.critical_count", criticalCount))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .monospacedDigit()
+                }
             } else {
-                return state.f("health.warning_count", anomalyCount)
+                HStack(spacing: 5.5) {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(state.f("health.warning_count", warningCount))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .monospacedDigit()
+                }
             }
-        }()
-
-        HStack(spacing: 5.5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6.5, height: 6.5)
-            Text(text)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(color)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4.5)
         .background(
-            Capsule()
-                .fill(color.opacity(0.14))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(color.opacity(0.28), lineWidth: 0.7)
-                )
+            ZStack {
+                Capsule()
+                    .fill(containerColor.opacity(0.14))
+                if hasAlerts && onTap != nil {
+                    HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
+                }
+            }
+            .overlay(
+                Capsule()
+                    .strokeBorder(containerColor.opacity(0.30), lineWidth: 0.7)
+            )
         )
+        .contentShape(Capsule())
+
+        if hasAlerts, let onTap {
+            Button(action: onTap) {
+                content
+            }
+            .buttonStyle(.plain)
+            .help(state.t("header.alerts_pill.help"))
+        } else {
+            content
+        }
     }
 }
 

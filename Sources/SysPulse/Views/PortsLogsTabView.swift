@@ -73,6 +73,12 @@ struct PortsLogsTabView: View {
                 } else {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
+                            let portMuteKey = AnomalyEngine.portMuteKey(command: port.command, port: port.port)
+                            let isTrustedExposed = port.isExposedToNetwork
+                                && !port.isExpectedSystemService
+                                && state.isMuteKeySuppressed(portMuteKey)
+                            let isFocused = state.focusedPortID == port.id
+
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 4) {
@@ -91,12 +97,32 @@ struct PortsLogsTabView: View {
 
                                 Spacer()
 
-                                if port.isExposedToNetwork && !port.isExpectedSystemService {
+                                if isTrustedExposed {
+                                    StatusBadge(text: state.t("ports.badge.trusted"), color: .secondary)
+                                } else if port.isExposedToNetwork && !port.isExpectedSystemService {
                                     StatusBadge(text: state.t("ports.badge.exposed"), color: .orange)
                                 } else if port.isExposedToNetwork {
                                     StatusBadge(text: state.t("ports.badge.system"), color: .secondary)
                                 } else {
                                     StatusBadge(text: state.t("ports.badge.local"), color: .green)
+                                }
+
+                                if port.isExposedToNetwork && !port.isExpectedSystemService {
+                                    Button {
+                                        if isTrustedExposed {
+                                            state.unmuteAnomalyKey(portMuteKey)
+                                        } else {
+                                            state.muteAnomalyKey(portMuteKey, displayName: "\(port.command) (:\(port.port))")
+                                        }
+                                    } label: {
+                                        Image(systemName: isTrustedExposed ? "bell" : "checkmark.shield")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(isTrustedExposed ? Color.readableSecondary : Color.accentColor)
+                                            .frame(width: 26, height: 26)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(state.t(isTrustedExposed ? "ports.untrust_tooltip" : "ports.trust_tooltip"))
                                 }
 
                                 Button {
@@ -142,7 +168,18 @@ struct PortsLogsTabView: View {
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
+                            .background(
+                                isFocused
+                                    ? RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color.accentColor.opacity(0.10))
+                                    : nil
+                            )
                             .interactiveRow(cornerRadius: 10)
+                            .onTapGesture {
+                                if isFocused {
+                                    state.focusedPortID = nil
+                                }
+                            }
 
                             if index < ports.count - 1 {
                                 Rectangle()

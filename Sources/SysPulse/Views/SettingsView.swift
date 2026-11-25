@@ -28,6 +28,9 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     generalCard
+                    if state.totalSavedSuppressionRulesCount > 0 {
+                        suppressedAlertsCard
+                    }
                     menuBarCard
                     tabsCard
                     overviewCard
@@ -135,6 +138,99 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
+    }
+
+    private var suppressedAlertsCard: some View {
+        let now = Date()
+        let activeSnoozes = state.prefs.snoozedAnomalyUntil
+            .filter { $0.value > now }
+            .sorted { $0.key < $1.key }
+        let mutedKeys = state.prefs.mutedAnomalyKeys
+
+        return SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(state.t("settings.section.suppressed_alerts"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                    Spacer()
+                    Button(state.t("alerts.restore_all")) {
+                        state.restoreAllSuppressedAnomalies()
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
+                }
+
+                VStack(spacing: 6) {
+                    ForEach(mutedKeys, id: \.self) { key in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(readableLabel(forMuteKey: key))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(state.t("alerts.muted_permanently"))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.readableSecondary)
+                            }
+                            Spacer()
+                            Button(state.t("alerts.restore")) {
+                                state.unmuteAnomalyKey(key)
+                            }
+                            .compactPillButton(.neutral)
+                        }
+                    }
+
+                    ForEach(activeSnoozes, id: \.key) { entry in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(readableLabel(forMuteKey: entry.key))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(state.f("alerts.snoozed_remaining_fmt", SysPulseFormat.duration(entry.value.timeIntervalSince(now), language: state.language)))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.readableSecondary)
+                            }
+                            Spacer()
+                            Button(state.t("alerts.restore")) {
+                                state.unmuteAnomalyKey(entry.key)
+                            }
+                            .compactPillButton(.neutral)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func readableLabel(forMuteKey key: String) -> String {
+        if let active = state.suppressedAnomalies.first(where: { $0.muteKey == key }) {
+            return active.title
+        }
+        if key == AnomalyEngine.memoryMuteKey {
+            return state.t("anomaly.mem.warn.title")
+        }
+        if key == AnomalyEngine.diskSpaceMuteKey {
+            return state.t("anomaly.disk.warn.title")
+        }
+        if key == AnomalyEngine.diskWriteMuteKey {
+            return state.t("anomaly.disk_write.title")
+        }
+        if key.hasPrefix("port:") {
+            return state.f("alerts.rule.port_fmt", String(key.dropFirst("port:".count)))
+        }
+        if key.hasPrefix("startup:") {
+            return state.f("alerts.rule.startup_fmt", String(key.dropFirst("startup:".count)))
+        }
+        if key.hasPrefix("cpu:") {
+            return state.f("alerts.rule.cpu_fmt", String(key.dropFirst("cpu:".count)))
+        }
+        if key.hasPrefix("log:") {
+            return state.f("alerts.rule.log_fmt", String(key.dropFirst("log:".count)))
+        }
+        return key
     }
 
     private var menuBarCard: some View {

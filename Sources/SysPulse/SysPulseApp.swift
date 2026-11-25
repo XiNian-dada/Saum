@@ -348,41 +348,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
+        let alertSummary = MenuBarRenderer.AlertSummary(
+            criticalCount: state.criticalAnomalyCount,
+            warningCount: state.warningAnomalyCount
+        )
+
         let showLeadingStatus = state.prefs.menuBarDotOnly
             || items.isEmpty
-            || state.healthLevel != .healthy
             || state.hasManualFans
             || state.hasActiveBatteryOverride
 
-        let symbolName: String = switch state.healthLevel {
-        case .healthy:
-            if state.hasManualFans {
-                "fan.fill"
-            } else if state.hasActiveBatteryOverride {
-                "bolt.slash.fill"
-            } else {
-                Self.gaugeNeedleSymbol(vitals: state.vitals)
-            }
-        case .warning:
-            "exclamationmark.triangle.fill"
-        case .critical:
-            "exclamationmark.octagon.fill"
+        let symbolName: String = if state.hasManualFans {
+            "fan.fill"
+        } else if state.hasActiveBatteryOverride {
+            "bolt.slash.fill"
+        } else {
+            Self.gaugeNeedleSymbol(vitals: state.vitals)
         }
 
-        let tone: MenuBarRenderer.StatusTone = switch state.healthLevel {
-        case .healthy:
-            (state.hasManualFans || state.hasActiveBatteryOverride) ? .orange : .monochrome
-        case .warning:
-            .orange
-        case .critical:
-            .red
-        }
+        let tone: MenuBarRenderer.StatusTone = (state.hasManualFans || state.hasActiveBatteryOverride)
+            ? .orange
+            : .monochrome
 
         let rendered = MenuBarRenderer.render(
-            statusSymbol: showLeadingStatus ? symbolName : nil,
+            statusSymbol: (alertSummary.isEmpty && showLeadingStatus) ? symbolName : nil,
             tone: tone,
+            alertSummary: alertSummary.isEmpty ? nil : alertSummary,
             items: items,
-            badgeCount: (state.prefs.menuBarDotOnly && !state.anomalies.isEmpty) ? state.anomalies.count : nil,
             appearance: button.effectiveAppearance
         )
 
@@ -390,6 +382,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             lastRenderedImage = rendered
             button.image = rendered
         }
+
+        let nextToolTip = Self.buildMenuBarToolTip(from: state)
+        if button.toolTip != nextToolTip {
+            button.toolTip = nextToolTip
+        }
+    }
+
+    private static func buildMenuBarToolTip(from state: AppState) -> String {
+        let appTitle = state.t("app.title")
+        let anomalies = state.anomalies
+        guard !anomalies.isEmpty else {
+            return "\(appTitle) · \(state.t("health.healthy"))"
+        }
+
+        var parts: [String] = []
+        if state.criticalAnomalyCount > 0 {
+            parts.append(state.f("health.critical_count", state.criticalAnomalyCount))
+        }
+        if state.warningAnomalyCount > 0 {
+            parts.append(state.f("health.warning_count", state.warningAnomalyCount))
+        }
+        var lines: [String] = ["\(appTitle) · \(parts.joined(separator: " · "))"]
+        for anomaly in anomalies.prefix(5) {
+            let sev = anomaly.severity.localizedLabel(language: state.language)
+            lines.append("• [\(sev)] \(anomaly.title)")
+        }
+        if anomalies.count > 5 {
+            lines.append(state.f("menubar.tooltip.more_fmt", anomalies.count - 5))
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func batteryLevelSymbol(for percent: Int) -> String {

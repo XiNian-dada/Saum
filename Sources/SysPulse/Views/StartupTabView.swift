@@ -53,6 +53,12 @@ struct StartupTabView: View {
                 }
             }
         }
+        .onAppear {
+            consumeFocusedItemIfNeeded()
+        }
+        .onChange(of: state.focusedStartupItemID) { _, _ in
+            consumeFocusedItemIfNeeded()
+        }
         .confirmationDialog(
             itemPendingToggle?.isDisabled == true ? state.t("startup.confirm.enable_title") : state.t("startup.confirm.disable_title"),
             isPresented: Binding(
@@ -170,6 +176,21 @@ struct StartupTabView: View {
 
                         Spacer()
 
+                        if item.issue.hasProblem {
+                            let muteKey = AnomalyEngine.startupMuteKey(label: item.label)
+                            if state.isMuteKeySuppressed(muteKey) {
+                                Button(state.t("alerts.restore")) {
+                                    state.unmuteAnomalyKey(muteKey)
+                                }
+                                .compactPillButton(.neutral)
+                            } else {
+                                Button(state.t("alerts.action.ignore")) {
+                                    state.muteAnomalyKey(muteKey, displayName: item.label)
+                                }
+                                .compactPillButton(.neutral)
+                            }
+                        }
+
                         Button(state.t("startup.reveal_plist")) {
                             SystemActions.revealInFinder(path: item.plistPath)
                         }
@@ -210,5 +231,11 @@ struct StartupTabView: View {
                 StatusBadge(text: state.t("startup.badge.idle"), color: .secondary)
             }
         }
+    }
+
+    private func consumeFocusedItemIfNeeded() {
+        guard let focused = state.focusedStartupItemID else { return }
+        expandedItemIDs.insert(focused)
+        state.focusedStartupItemID = nil
     }
 }

@@ -33,18 +33,26 @@ enum MenuBarRenderer {
         }
     }
 
+    struct AlertSummary: Equatable, Hashable, Sendable {
+        let criticalCount: Int
+        let warningCount: Int
+
+        var isEmpty: Bool { criticalCount == 0 && warningCount == 0 }
+        var totalCount: Int { criticalCount + warningCount }
+    }
+
     private struct RenderKey: Equatable {
         let statusSymbol: String?
         let tone: StatusTone
+        let alertSummary: AlertSummary?
         let items: [MetricItem]
-        let badgeCount: Int?
         let isDarkAppearance: Bool
         let scale: CGFloat
     }
 
     private struct SymbolCacheKey: Hashable {
         let name: String
-        let role: Int // 0 = metric, 1 = leading status, 2 = micro overlay, 3 = battery metric
+        let role: Int // 0 = metric, 1 = leading status, 2 = micro overlay, 3 = battery metric, 4 = alert pill symbol
         let colorKey: Int // 0 = black, 1 = white, 2 = green, 3 = cyan, 4 = orange, 5 = red
         let scale: Int
     }
@@ -56,7 +64,7 @@ enum MenuBarRenderer {
 
     /// Matches macOS `NSFont.menuBarFont(ofSize: 0)` (`13pt`, `capHeight = 9.16`) with tabular digits.
     private static let textFont = NSFont.monospacedDigitSystemFont(ofSize: 13.0, weight: .medium)
-    private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .semibold)
+    private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
     private static let colorSpace = CGColorSpaceCreateDeviceRGB()
     private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
@@ -67,12 +75,13 @@ enum MenuBarRenderer {
     static func render(
         statusSymbol: String?,
         tone: StatusTone,
+        alertSummary: AlertSummary? = nil,
         items: [MetricItem],
-        badgeCount: Int?,
         appearance: NSAppearance? = nil
     ) -> NSImage {
         let scale = max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
-        let hasSemanticTint = (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
+        let activeAlerts = (alertSummary?.isEmpty == false) ? alertSummary : nil
+        let hasSemanticTint = (activeAlerts != nil) || (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
         let isDark: Bool = {
             guard hasSemanticTint else { return false }
             let effective = appearance ?? NSApp.effectiveAppearance
@@ -81,10 +90,10 @@ enum MenuBarRenderer {
         }()
 
         let key = RenderKey(
-            statusSymbol: statusSymbol,
-            tone: tone,
+            statusSymbol: activeAlerts == nil ? statusSymbol : nil,
+            tone: activeAlerts == nil ? tone : .monochrome,
+            alertSummary: activeAlerts,
             items: items,
-            badgeCount: badgeCount,
             isDarkAppearance: isDark,
             scale: scale
         )
@@ -111,9 +120,9 @@ enum MenuBarRenderer {
             case .cyan:
                 return (3, isDark ? NSColor(red: 0.34, green: 0.78, blue: 0.98, alpha: 1.0) : .systemBlue)
             case .orange:
-                return (4, .systemOrange)
+                return (4, isDark ? NSColor(red: 1.0, green: 0.67, blue: 0.20, alpha: 1.0) : NSColor(red: 0.82, green: 0.44, blue: 0.0, alpha: 1.0))
             case .red:
-                return (5, .systemRed)
+                return (5, isDark ? NSColor(red: 1.0, green: 0.38, blue: 0.36, alpha: 1.0) : NSColor(red: 0.84, green: 0.14, blue: 0.14, alpha: 1.0))
             }
         }
 
@@ -122,32 +131,63 @@ enum MenuBarRenderer {
             .font: textFont,
             .foregroundColor: primaryColor
         ]
-        let badgeAttrs: [NSAttributedString.Key: Any] = [
-            .font: badgeFont,
-            .foregroundColor: statusTint.color
-        ]
+
+        struct PreparedAlertSegment {
+            let symbol: CachedSymbol?
+            let line: CTLine
+            let textWidth: CGFloat
+        }
+
+        let alertPillPadX: CGFloat = 5.5
+        let alertIconToCountGap: CGFloat = 2.5
+        let alertSegmentGap: CGFloat = 6.0
+        var preparedAlertSegments: [PreparedAlertSegment] = []
+        var alertPillWidth: CGFloat = 0
+
+        if let alerts = activeAlerts {
+            if alerts.criticalCount > 0 {
+                let tint = resolveColor(for: .red)
+                let sym = cachedSymbol(name: "exclamationmark.octagon.fill", role: 4, colorKey: tint.key, color: tint.color, scale: scale)
+                let attrs: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.criticalCount)", attributes: attrs))
+                var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+                let w = CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l))
+                preparedAlertSegments.append(PreparedAlertSegment(symbol: sym, line: line, textWidth: w))
+            }
+            if alerts.warningCount > 0 {
+                let tint = resolveColor(for: .orange)
+                let sym = cachedSymbol(name: "exclamationmark.triangle.fill", role: 4, colorKey: tint.key, color: tint.color, scale: scale)
+                let attrs: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.warningCount)", attributes: attrs))
+                var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+                let w = CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l))
+                preparedAlertSegments.append(PreparedAlertSegment(symbol: sym, line: line, textWidth: w))
+            }
+            if !preparedAlertSegments.isEmpty {
+                var innerW: CGFloat = 0
+                for (idx, seg) in preparedAlertSegments.enumerated() {
+                    if let sym = seg.symbol {
+                        innerW += sym.size.width + alertIconToCountGap
+                    }
+                    innerW += seg.textWidth
+                    if idx < preparedAlertSegments.count - 1 {
+                        innerW += alertSegmentGap
+                    }
+                }
+                alertPillWidth = alertPillPadX * 2 + innerW
+            }
+        }
 
         var totalWidth: CGFloat = horizontalMargin
 
-        let resolvedStatus = statusSymbol.flatMap {
-            cachedSymbol(name: $0, role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale)
-        }
-        if let resolvedStatus {
-            totalWidth += resolvedStatus.size.width
-        }
+        let resolvedStatus: CachedSymbol? = (activeAlerts == nil)
+            ? statusSymbol.flatMap { cachedSymbol(name: $0, role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale) }
+            : nil
 
-        var badgeLine: (line: CTLine, width: CGFloat, ascent: CGFloat, descent: CGFloat)?
-        if let badgeCount, badgeCount > 0 {
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(badgeCount)", attributes: badgeAttrs))
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            var leading: CGFloat = 0
-            let w = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-            badgeLine = (line, w, ascent, descent)
-            if resolvedStatus != nil {
-                totalWidth += 3
-            }
-            totalWidth += w
+        if alertPillWidth > 0 {
+            totalWidth += alertPillWidth
+        } else if let resolvedStatus {
+            totalWidth += resolvedStatus.size.width
         }
 
         struct PreparedMetric {
@@ -190,8 +230,9 @@ enum MenuBarRenderer {
             )
         }
 
+        let hasLeadingChrome = alertPillWidth > 0 || resolvedStatus != nil
         if !preparedItems.isEmpty {
-            if resolvedStatus != nil || badgeLine != nil {
+            if hasLeadingChrome {
                 totalWidth += statusToItemsGap
             }
             for (idx, metric) in preparedItems.enumerated() {
@@ -225,23 +266,50 @@ enum MenuBarRenderer {
 
         var x = horizontalMargin
 
-        if let sym = resolvedStatus {
+        if alertPillWidth > 0, let alerts = activeAlerts {
+            let pillHeight: CGFloat = 17.0
+            let pillY = (canvasHeight - pillHeight) / 2.0
+            let pillRect = CGRect(x: x, y: pillY, width: alertPillWidth, height: pillHeight)
+            let pillPath = CGPath(
+                roundedRect: pillRect,
+                cornerWidth: pillHeight / 2.0,
+                cornerHeight: pillHeight / 2.0,
+                transform: nil
+            )
+            let pillTone = resolveColor(for: alerts.criticalCount > 0 ? .red : .orange).color
+            ctx.saveGState()
+            ctx.addPath(pillPath)
+            ctx.setFillColor(pillTone.withAlphaComponent(isDark ? 0.20 : 0.13).cgColor)
+            ctx.fillPath()
+            ctx.addPath(pillPath)
+            ctx.setStrokeColor(pillTone.withAlphaComponent(isDark ? 0.42 : 0.34).cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            var segX = x + alertPillPadX
+            let badgeBaselineY = (canvasHeight - badgeFont.capHeight) / 2.0
+            for (idx, seg) in preparedAlertSegments.enumerated() {
+                if let sym = seg.symbol {
+                    let symY = (canvasHeight - sym.size.height) / 2.0
+                    ctx.draw(sym.cgImage, in: CGRect(x: segX, y: symY, width: sym.size.width, height: sym.size.height))
+                    segX += sym.size.width + alertIconToCountGap
+                }
+                ctx.textPosition = CGPoint(x: segX, y: badgeBaselineY)
+                CTLineDraw(seg.line, ctx)
+                segX += seg.textWidth
+                if idx < preparedAlertSegments.count - 1 {
+                    segX += alertSegmentGap
+                }
+            }
+            x += alertPillWidth
+        } else if let sym = resolvedStatus {
             let y = (canvasHeight - sym.size.height) / 2
             ctx.draw(sym.cgImage, in: CGRect(x: x, y: y, width: sym.size.width, height: sym.size.height))
             x += sym.size.width
         }
 
-        if let badge = badgeLine {
-            if resolvedStatus != nil {
-                x += 3.5
-            }
-            let y = (canvasHeight - badgeFont.capHeight) / 2
-            ctx.textPosition = CGPoint(x: x, y: y)
-            CTLineDraw(badge.line, ctx)
-            x += badge.width
-        }
-
-        if !preparedItems.isEmpty && (resolvedStatus != nil || badgeLine != nil) {
+        if !preparedItems.isEmpty && hasLeadingChrome {
             x += statusToItemsGap
         }
 
@@ -303,10 +371,11 @@ enum MenuBarRenderer {
         case 1: 15.0 // leading status icon (matches native macOS menu bar icon scale)
         case 2: 9.5  // bottom-right micro-badge (crisp legible cutout)
         case 3: 15.0 // landscape battery symbol
+        case 4: 11.5 // alert pill leading icon (balanced with 11.5pt tabular count)
         default: 14.5 // standard metric symbol (cpu, memorychip, temp, bolt, fan)
         }
         let weight: NSFont.Weight = switch role {
-        case 1: .semibold
+        case 1, 4: .semibold
         case 2: .bold
         default: .medium
         }

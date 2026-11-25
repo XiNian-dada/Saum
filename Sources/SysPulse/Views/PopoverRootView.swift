@@ -60,7 +60,14 @@ private struct PopoverHeaderBar: View {
                     .font(.system(size: 14.5, weight: .semibold))
             }
 
-            HealthPill(level: state.healthLevel, anomalyCount: state.anomalies.count, state: state)
+            HealthPill(
+                criticalCount: state.criticalAnomalyCount,
+                warningCount: state.warningAnomalyCount,
+                state: state,
+                onTap: {
+                    state.jumpToAlertsOverview()
+                }
+            )
 
             Spacer()
 
@@ -268,16 +275,26 @@ private struct PopoverTabBar: View {
 
     private func tabIndicatorColor(for tab: AppState.Tab) -> Color? {
         switch tab {
-        case .overview, .processes:
+        case .overview:
             return nil
+        case .processes:
+            return indicatorColor(for: state.processesAlertLevel)
         case .battery:
             return state.hasActiveBatteryOverride ? .orange : nil
         case .fans:
             return state.hasManualFans ? .orange : nil
         case .startup:
-            return state.startupWarningCount > 0 ? .orange : nil
+            return indicatorColor(for: state.startupAlertLevel)
         case .ports:
-            return state.portsLogsWarningCount > 0 ? .orange : nil
+            return indicatorColor(for: state.portsLogsAlertLevel)
+        }
+    }
+
+    private func indicatorColor(for level: HealthLevel?) -> Color? {
+        switch level {
+        case .critical: return .red
+        case .warning: return .orange
+        case .healthy, .none: return nil
         }
     }
 }

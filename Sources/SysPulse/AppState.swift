@@ -69,6 +69,10 @@ public final class AppState {
                 || prefs.highDiskWriteAlertMBPerSec != oldValue.highDiskWriteAlertMBPerSec {
                 recomputeTelemetryAnomalies()
             }
+            if prefs.mutedAnomalyKeys != oldValue.mutedAnomalyKeys
+                || prefs.snoozedAnomalyUntil != oldValue.snoozedAnomalyUntil {
+                publishMergedAnomalies()
+            }
             if prefs.runawayThresholdSeconds != oldValue.runawayThresholdSeconds {
                 commitGuard.noteDisplayInputChanged()
                 scheduleProcessDisplayDerivation(debounceMs: 0)
@@ -95,9 +99,15 @@ public final class AppState {
     public var cacheScanProgress: String?
     public var fans: [FanInfo] = []
     public var anomalies: [Anomaly] = []
+    public private(set) var suppressedAnomalies: [Anomaly] = []
     public var healthLevel: HealthLevel = .healthy
+    public private(set) var criticalAnomalyCount = 0
+    public private(set) var warningAnomalyCount = 0
     public private(set) var startupWarningCount = 0
     public private(set) var portsLogsWarningCount = 0
+    public private(set) var processesAlertLevel: HealthLevel?
+    public private(set) var startupAlertLevel: HealthLevel?
+    public private(set) var portsLogsAlertLevel: HealthLevel?
 
     public var isPopoverOpen = false
     public var lastUpdated: Date?
@@ -152,6 +162,8 @@ public final class AppState {
     @ObservationIgnored public private(set) var inspectedProcessPID: Int32?
 
     public var showOnlyStartupIssues = false
+    public var focusedStartupItemID: String?
+    public var focusedPortID: String?
     public var hideExpectedSystemPorts = true
     public var showSettings = false {
         didSet {
@@ -480,32 +492,197 @@ public final class AppState {
     }
 
     public func routeToAnomaly(_ anomaly: Anomaly) {
-        switch anomaly.category {
-        case .cpu:
+        switch anomaly.target {
+        case .process(let pid, _, _):
+            inspectProcessTree(pid: pid)
+        case .memory:
+            inspectMemoryConsumers()
+        case .diskSpace:
+            inspectDiskCaches()
+        case .diskWrite:
             if prefs.showProcessesTab {
-                selectedTab = .processes
                 processSortMode = .cpu
+                selectedTab = .processes
             }
-        case .memory, .disk:
-            selectedTab = .overview
-        case .startup:
-            if prefs.showStartupTab {
-                selectedTab = .startup
-                showOnlyStartupIssues = true
-            }
-        case .network, .logs:
+        case .startupItem(let id, _, _, _):
+            inspectStartupItem(id: id)
+        case .listeningPort(let id, _, _, _, _, _):
+            inspectListeningPort(id: id)
+        case .largeLog:
             if prefs.showPortsTab {
                 selectedTab = .ports
             }
-        case .fans:
-            if prefs.showFansTab {
-                selectedTab = .fans
-            }
-        case .battery:
-            if prefs.showBatteryTab {
-                selectedTab = .battery
+        case .none:
+            switch anomaly.category {
+            case .cpu:
+                if prefs.showProcessesTab {
+                    selectedTab = .processes
+                    processSortMode = .cpu
+                }
+            case .memory:
+                inspectMemoryConsumers()
+            case .disk:
+                inspectDiskCaches()
+            case .startup:
+                if prefs.showStartupTab {
+                    selectedTab = .startup
+                    showOnlyStartupIssues = true
+                }
+            case .network, .logs:
+                if prefs.showPortsTab {
+                    selectedTab = .ports
+                }
+            case .fans:
+                if prefs.showFansTab {
+                    selectedTab = .fans
+                }
+            case .battery:
+                if prefs.showBatteryTab {
+                    selectedTab = .battery
+                }
             }
         }
+    }
+
+    public func jumpToAlertsOverview() {
+        showSettings = false
+        selectedTab = .overview
+    }
+
+    public func inspectMemoryConsumers() {
+        prefs.showProcessesTab = true
+        processSortMode = .ram
+        selectedTab = .processes
+    }
+
+    public func inspectDiskCaches() {
+        prefs.showPortsTab = true
+        prefs.showCacheScannerInPorts = true
+        selectedTab = .ports
+        if !isScanningCaches && !hasScannedCaches {
+            scanDevCachesNow()
+        }
+    }
+
+    public func inspectStartupItem(id: String) {
+        prefs.showStartupTab = true
+        if let item = startupItems.first(where: { $0.id == id }) {
+            showOnlyStartupIssues = item.issue.hasProblem
+        }
+        focusedStartupItemID = id
+        selectedTab = .startup
+    }
+
+    public func inspectListeningPort(id: String) {
+        prefs.showPortsTab = true
+        if let port = listeningPorts.first(where: { $0.id == id }), port.isExpectedSystemService {
+            hideExpectedSystemPorts = false
+        }
+        focusedPortID = id
+        selectedTab = .ports
+    }
+
+    // MARK: - Alert Suppression (Mute / Snooze)
+
+    public func isMuteKeyPermanentlyMuted(_ muteKey: String) -> Bool {
+        prefs.mutedAnomalyKeys.contains(muteKey)
+    }
+
+    public func isMuteKeySuppressed(_ muteKey: String, now: Date = Date()) -> Bool {
+        if prefs.mutedAnomalyKeys.contains(muteKey) {
+            return true
+        }
+        if let until = prefs.snoozedAnomalyUntil[muteKey], until > now {
+            return true
+        }
+        return false
+    }
+
+    public func snoozeRemaining(for muteKey: String, now: Date = Date()) -> TimeInterval? {
+        guard let until = prefs.snoozedAnomalyUntil[muteKey] else { return nil }
+        let remaining = until.timeIntervalSince(now)
+        return remaining > 0 ? remaining : nil
+    }
+
+    public var totalSavedSuppressionRulesCount: Int {
+        let now = Date()
+        let activeSnoozes = prefs.snoozedAnomalyUntil.values.filter { $0 > now }.count
+        return prefs.mutedAnomalyKeys.count + activeSnoozes
+    }
+
+    public func muteAnomaly(_ anomaly: Anomaly) {
+        muteAnomalyKey(anomaly.muteKey, displayName: anomaly.title)
+    }
+
+    public func muteAnomalyKey(_ muteKey: String, displayName: String) {
+        var nextMuted = prefs.mutedAnomalyKeys
+        if !nextMuted.contains(muteKey) {
+            nextMuted.append(muteKey)
+            nextMuted.sort()
+        }
+        prefs.mutedAnomalyKeys = nextMuted
+        if prefs.snoozedAnomalyUntil[muteKey] != nil {
+            var nextSnooze = prefs.snoozedAnomalyUntil
+            nextSnooze.removeValue(forKey: muteKey)
+            prefs.snoozedAnomalyUntil = nextSnooze
+        }
+        setActionFeedback(f("feedback.alert_muted_fmt", displayName), isError: false)
+    }
+
+    public func snoozeAnomaly(_ anomaly: Anomaly, duration: TimeInterval = 3600) {
+        var nextSnooze = prefs.snoozedAnomalyUntil
+        nextSnooze[anomaly.muteKey] = Date().addingTimeInterval(duration)
+        prefs.snoozedAnomalyUntil = nextSnooze
+        let durText = SysPulseFormat.duration(duration, language: language)
+        setActionFeedback(f("feedback.alert_snoozed_fmt", anomaly.title, durText), isError: false)
+    }
+
+    public func unmuteAnomalyKey(_ muteKey: String) {
+        var changed = false
+        if prefs.mutedAnomalyKeys.contains(muteKey) {
+            prefs.mutedAnomalyKeys.removeAll { $0 == muteKey }
+            changed = true
+        }
+        if prefs.snoozedAnomalyUntil[muteKey] != nil {
+            var nextSnooze = prefs.snoozedAnomalyUntil
+            nextSnooze.removeValue(forKey: muteKey)
+            prefs.snoozedAnomalyUntil = nextSnooze
+            changed = true
+        }
+        if changed {
+            setActionFeedback(t("feedback.alert_restored"), isError: false)
+        }
+    }
+
+    public func restoreAllSuppressedAnomalies() {
+        guard !prefs.mutedAnomalyKeys.isEmpty || !prefs.snoozedAnomalyUntil.isEmpty else { return }
+        prefs.mutedAnomalyKeys = []
+        prefs.snoozedAnomalyUntil = [:]
+        setActionFeedback(t("feedback.alert_restored_all"), isError: false)
+    }
+
+    public func terminateUserProcessByPID(pid: Int32, name: String) {
+        if let proc = topProcesses.first(where: { $0.pid == pid }) {
+            terminateProcess(proc)
+            return
+        }
+        let result = SystemActions.terminateUserProcess(pid: pid, uid: getuid(), language: language)
+        switch result {
+        case .success:
+            setActionFeedback(f("feedback.sigterm_fmt", name, pid), isError: false)
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                await requestFullProcessRefresh(force: true)
+                await refreshAuditsOnce()
+            }
+        case .failure(let error):
+            setActionFeedback(error.localizedDescription, isError: true)
+        }
+    }
+
+    public func disableStartupItemByID(_ id: String) {
+        guard let item = startupItems.first(where: { $0.id == id }), !item.isDisabled else { return }
+        toggleStartupItem(item)
     }
 
     public func inspectProcessTree(pid: Int32) {
@@ -1729,19 +1906,64 @@ public final class AppState {
     }
 
     private func publishMergedAnomalies() {
+        let now = Date()
+        if prefs.snoozedAnomalyUntil.values.contains(where: { $0 <= now }) {
+            prefs.snoozedAnomalyUntil = prefs.snoozedAnomalyUntil.filter { $0.value > now }
+            return
+        }
+
         let evaluation = AnomalyEngine.merge(
             telemetry: cachedTelemetryAnomalies,
             audit: cachedAuditAnomalies
         )
-        if self.healthLevel != evaluation.level {
-            self.healthLevel = evaluation.level
+        let filtered = AnomalyEngine.filter(
+            anomalies: evaluation.anomalies,
+            mutedKeys: Set(prefs.mutedAnomalyKeys),
+            snoozedUntil: prefs.snoozedAnomalyUntil,
+            now: now
+        )
+
+        if self.healthLevel != filtered.level {
+            self.healthLevel = filtered.level
         }
-        if self.anomalies != evaluation.anomalies {
-            self.anomalies = evaluation.anomalies
+        if self.criticalAnomalyCount != filtered.criticalCount {
+            self.criticalAnomalyCount = filtered.criticalCount
+        }
+        if self.warningAnomalyCount != filtered.warningCount {
+            self.warningAnomalyCount = filtered.warningCount
+        }
+        if self.anomalies != filtered.active {
+            self.anomalies = filtered.active
+        }
+        if self.suppressedAnomalies != filtered.suppressed {
+            self.suppressedAnomalies = filtered.suppressed
+        }
+
+        let nextProcessesLevel = filtered.active
+            .filter { $0.category == .cpu }
+            .map(\.severity)
+            .max()
+        let nextStartupLevel = filtered.active
+            .filter { $0.category == .startup }
+            .map(\.severity)
+            .max()
+        let nextPortsLogsLevel = filtered.active
+            .filter { $0.category == .network || $0.category == .logs }
+            .map(\.severity)
+            .max()
+
+        if self.processesAlertLevel != nextProcessesLevel {
+            self.processesAlertLevel = nextProcessesLevel
+        }
+        if self.startupAlertLevel != nextStartupLevel {
+            self.startupAlertLevel = nextStartupLevel
+        }
+        if self.portsLogsAlertLevel != nextPortsLogsLevel {
+            self.portsLogsAlertLevel = nextPortsLogsLevel
         }
 
         if prefs.notificationsEnabled {
-            NotificationManager.shared.notifyIfNeeded(anomalies: evaluation.anomalies)
+            NotificationManager.shared.notifyIfNeeded(anomalies: filtered.active)
         }
     }
 
