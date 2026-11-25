@@ -39,7 +39,8 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ApplicationServices"),
-                .linkedFramework("EventKit")
+                .linkedFramework("EventKit"),
+                .linkedLibrary("sqlite3")
             ]
         ),
         .executableTarget(
