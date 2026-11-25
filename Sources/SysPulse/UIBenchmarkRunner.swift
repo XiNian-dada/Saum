@@ -654,8 +654,8 @@ final class UIBenchmarkRunner {
                     )
                 ]
                 hooks.injectNotchSample(true, sampleEvents)
-                // Allow two quick layout settle passes (trim trailing metric -> macOS reflow -> leading clearance pad if needed)
-                try? await Task.sleep(for: .milliseconds(450))
+                // Allow up to 2 debounced settle passes (180ms each) for monotonic lock-once convergence
+                try? await Task.sleep(for: .milliseconds(550))
                 if let clearance = hooks.notchMenuBarClearanceProvider() {
                     let visibleGap = clearance.visibleMinX - clearance.notchRightX
                     log(String(

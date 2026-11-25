@@ -72,12 +72,8 @@ final class NotchIslandModel {
 
     var collapsedLogicalWidth: CGFloat {
         if hasLeftEarBadge || hasRightEarBadge {
-            let rightNeedsWideRing: Bool = {
-                guard let ev = scheduleDigest.urgentEvent else { return false }
-                return ev.isInProgress(at: clockTick)
-            }()
-            // Tight, balanced ear width that stays crisp around `[ring] 1h12` without hogging right menu bar space.
-            let extraPerSide: CGFloat = rightNeedsWideRing ? 62 : (hasRightEarBadge ? 50 : 34)
+            // Consistent right-ear width across both `[● 2m]` and `[○ 42m]` prevents secondary menu-bar reflow when a class starts.
+            let extraPerSide: CGFloat = hasRightEarBadge ? 60 : 34
             return notchWidth + extraPerSide * 2
         }
         return notchWidth
