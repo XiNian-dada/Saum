@@ -210,6 +210,7 @@ public final class AppState {
 
     // Minimalist Notch Island live state
     public var isAtollRunning = false
+    public var hasHardwareNotchScreen = true
     public var calendarAccessStatus: CalendarAccessStatus = .notDetermined
     public var hasDetailedFocusAccess = false
 

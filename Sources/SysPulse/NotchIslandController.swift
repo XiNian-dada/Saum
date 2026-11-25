@@ -38,34 +38,51 @@ final class NotchIslandModel {
     var hardwareNotchCenterOffset: CGFloat = 0
     var phase: NotchIslandPhase = .collapsed
     var focusState: FocusModeState = .inactive
+    var isCapsLockActive: Bool = false
     var scheduleDigest: NotchScheduleDigest = .empty
     var calendarAccess: CalendarAccessStatus = .notDetermined
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
+    /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
+    var isPersistentSchedulePeek: Bool = false
     var showCalendarSection: Bool = true
     var visibleEventCount: Int = 0
-    /// Updated on 60s schedule ticks and expansion so countdown rings stay fresh without per-second SwiftUI churn.
+    /// Updated on 60s schedule ticks, expansion, and 1s ticks ONLY while the persistent 3-minute countdown strip is visible.
     var clockTick: Date = Date()
 
-    var hasLeftEarBadge: Bool {
-        focusState.isActive
-    }
-
-    var hasRightEarBadge: Bool {
+    /// Strict semantic dual-ear split:
+    /// - Left ear (spacious, `40pt`): Schedule / Time events with a bold `23pt` circular countdown ring.
+    /// - Right ear (compact, capped at `22pt` to preserve menu bar clearance): System / Input modes
+    ///   (Caps Lock green LED takes priority when active; Focus mode glyph otherwise; never teleports across ears).
+    var hasScheduleBadge: Bool {
         scheduleDigest.urgentEvent != nil
     }
 
-    /// Ultra-compact extension added exclusively to the LEFT of the hardware notch in collapsed/hoverPeek states.
-    /// Uses a `22pt` Apple-Watch-style circular complication (number centered inside the ring) so the ear stays
-    /// razor-slim (`32pt` Focus only, `38pt` Ring only, `60pt` both) and keeps the right bezel 100% flush with
-    /// the physical hardware notch — zero overlap with right-side menu bar icons.
+    var showsCapsLockOnRightEar: Bool {
+        isCapsLockActive
+    }
+
+    var showsFocusOnRightEar: Bool {
+        focusState.isActive && !isCapsLockActive
+    }
+
+    var hasLeftEarContent: Bool {
+        hasScheduleBadge
+    }
+
+    var hasRightEarContent: Bool {
+        showsCapsLockOnRightEar || showsFocusOnRightEar
+    }
+
+    /// Spacious left ear extension beyond the physical hardware notch (`auxLeft.maxX`) for the `23pt` schedule ring.
     var collapsedLeftEarExtension: CGFloat {
-        switch (hasLeftEarBadge, hasRightEarBadge) {
-        case (false, false): return 0
-        case (true, false): return 32
-        case (false, true): return 40
-        case (true, true): return 62
-        }
+        hasLeftEarContent ? 40 : 0
+    }
+
+    /// Slim right ear extension beyond the physical hardware notch (`auxRight.minX`), strictly capped at `22pt`
+    /// (`956 + 22 = 978 < 980`) to preserve clean separation from right-side menu bar icons.
+    var collapsedRightEarExtension: CGFloat {
+        hasRightEarContent ? 22 : 0
     }
 
     /// Symmetrical per-side horizontal breathing expansion applied during `hoverPeek` (`+6pt` left and `+6pt` right).
@@ -73,7 +90,7 @@ final class NotchIslandModel {
 
     /// Top concave ear flare radius for the current presentation phase.
     /// `NotchPeninsulaShape` insets both vertical body walls inward by `earRadius`, so collapsed/hoverPeek
-    /// widths explicitly add `2 * earRadius` to keep the collapsed right vertical body wall flush with the hardware notch bezel.
+    /// widths explicitly add `2 * earRadius` so vertical walls align exactly to `[auxLeft.maxX - leftExt .. auxRight.minX + rightExt]`.
     var currentEarRadius: CGFloat {
         switch phase {
         case .expanded: return 13
@@ -85,9 +102,8 @@ final class NotchIslandModel {
     }
 
     var collapsedLogicalWidth: CGFloat {
-        // Add 2 * collapsedEarRadius (12pt) so the solid inner body spans exactly `[auxLeft.maxX - leftExt .. auxRight.minX]`.
         let collapsedEar: CGFloat = 6
-        return notchWidth + collapsedLeftEarExtension + (hasHardwareNotch ? collapsedEar * 2 : 0)
+        return notchWidth + collapsedLeftEarExtension + collapsedRightEarExtension + (hasHardwareNotch ? collapsedEar * 2 : 0)
     }
 
     /// Logical island width in points for the current presentation phase.
@@ -97,27 +113,27 @@ final class NotchIslandModel {
             // Wide enough to flank the hardware notch with symmetrical ~118pt ears + 10pt bezel clearance even at 100%.
             return max(492, notchWidth + 298)
         case .schedulePeek:
-            return max(342, notchWidth + 148)
+            return max(336, notchWidth + 144)
         case .focusHUD:
             // Compact Focus HUD wings with comfortable room for 4-char CJK / English Focus names without truncation.
             return max(notchWidth + 172, 358)
         case .hoverPeek:
             let hoverEar: CGFloat = 7
-            return notchWidth + collapsedLeftEarExtension + Self.hoverHorizontalExpandPerSide * 2 + (hasHardwareNotch ? hoverEar * 2 : 0)
+            return notchWidth + collapsedLeftEarExtension + collapsedRightEarExtension + Self.hoverHorizontalExpandPerSide * 2 + (hasHardwareNotch ? hoverEar * 2 : 0)
         case .collapsed:
             return collapsedLogicalWidth
         }
     }
 
     /// Horizontal offset relative to the panel center (`canvasWidth / 2`).
-    /// Aligns the physical hardware notch center accurately (`hardwareNotchCenterOffset`), pins the collapsed right
-    /// vertical wall at `auxRight.minX`, and keeps `hoverPeek` locked to the exact same horizontal center so left
-    /// and right walls breathe outward symmetrically.
+    /// Aligns the physical hardware notch center accurately (`hardwareNotchCenterOffset`), positions collapsed
+    /// body walls at `[auxLeft.maxX - leftExt .. auxRight.minX + rightExt]`, and keeps `hoverPeek` locked to
+    /// the exact same horizontal center so left and right walls breathe outward symmetrically.
     var currentHorizontalOffset: CGFloat {
         guard hasHardwareNotch else { return 0 }
         switch phase {
         case .collapsed, .hoverPeek:
-            return hardwareNotchCenterOffset - collapsedLeftEarExtension * 0.5
+            return hardwareNotchCenterOffset + (collapsedRightEarExtension - collapsedLeftEarExtension) * 0.5
         case .expanded, .schedulePeek, .focusHUD:
             return hardwareNotchCenterOffset
         }
@@ -138,9 +154,8 @@ final class NotchIslandModel {
             }()
             return topBarHeight + footerAndChrome + calendarHeight
         case .schedulePeek:
-            let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 32) : 10
-            let hasLocationLine = (previewEvent?.displayLocation != nil)
-            return topPad + (hasLocationLine ? 70 : 56)
+            let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
+            return topPad + 48
         case .focusHUD:
             return max(notchHeight + 2, 36)
         case .hoverPeek:
@@ -156,14 +171,14 @@ final class NotchIslandModel {
 /// the pointer is outside the active notch bounds so Force Touch on the menu bar is never intercepted).
 @MainActor
 final class NotchIslandController {
-    static let canvasWidth: CGFloat = 524
-    static let canvasHeight: CGFloat = 240
+    static let canvasWidth: CGFloat = 544
+    static let canvasHeight: CGFloat = 248
 
-    // Apple-inspired fluid spring curves (calm, organic, interruptible).
-    private static let hoverPeekSpring: Animation = .spring(response: 0.34, dampingFraction: 0.78)
-    private static let expandSpring: Animation = .spring(response: 0.44, dampingFraction: 0.80)
-    private static let collapseSpring: Animation = .spring(response: 0.38, dampingFraction: 0.86)
-    private static let hudSpring: Animation = .spring(response: 0.42, dampingFraction: 0.82)
+    // Apple-inspired fluid spring curves (crisp 280-340ms Dynamic Island physics, zero wobble, interruptible).
+    private static let hoverPeekSpring: Animation = .spring(response: 0.28, dampingFraction: 0.82)
+    private static let expandSpring: Animation = .spring(response: 0.34, dampingFraction: 0.82)
+    private static let collapseSpring: Animation = .spring(response: 0.28, dampingFraction: 0.88)
+    private static let hudSpring: Animation = .spring(response: 0.32, dampingFraction: 0.84)
 
     private let appState: AppState
     let model = NotchIslandModel()
@@ -180,22 +195,31 @@ final class NotchIslandController {
     private var globalMouseMoveMonitor: Any?
     private var localMouseMoveMonitor: Any?
     private var globalNotchClickMonitor: Any?
+    private var globalFlagsMonitor: Any?
+    private var localFlagsMonitor: Any?
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var hoverEnterTask: Task<Void, Never>?
     private var hoverAutoExpandTask: Task<Void, Never>?
     private var hoverLeaveTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
+    private var countdownTickTask: Task<Void, Never>?
     private var remindedEventIDs: Set<String> = []
+    private var dismissedCountdownEventIDs: Set<String> = []
+    /// True while the user has enabled Notch Island (keeps `screenObserver` alive across clamshell / hot-plug).
     private var isStarted = false
+    /// True ONLY while an active hardware-notched display is connected and the floating panel & monitors are live.
+    private var isSurfaceActive = false
     private var isPointerInsideIsland = false
     private var lastSyncedShowCalendar: Bool?
     private var lastSyncedLanguage: AppLanguage?
     private var lastObservedExternalPower: Bool?
+    private var lastObservedCapsLock: Bool?
     private var lastScrollGestureAt: CFAbsoluteTime = 0
     private var suppressHoverUntil: CFAbsoluteTime = 0
     private var cachedPanelMidX: CGFloat = 0
     private var cachedPanelTopY: CGFloat = 0
+    private var cachedOtherScreenFrames: [CGRect] = []
 
     var isPanelAlive: Bool {
         panel != nil
@@ -205,12 +229,15 @@ final class NotchIslandController {
         panel?.ignoresMouseEvents ?? true
     }
 
-    /// Steady-state collapsed right edge of the Notch Island on its target display, or `nil` when disabled.
-    /// On notched Macs this equals the physical hardware notch right bezel (`auxRight.minX`, plus the tiny 6pt top flare).
+    /// Steady-state collapsed right vertical wall of the Notch Island on its target display, or `nil` when disabled/sleeping.
+    /// Measures the solid body wall at menu-bar glyph height (`auxRight.minX + collapsedRightEarExtension`).
     var collapsedRightEdgeOnScreen: (screen: NSScreen, rightX: CGFloat)? {
-        guard isStarted, panel != nil, let screen = targetNotchScreen() else { return nil }
-        let collapsedOffset = model.hasHardwareNotch ? (model.hardwareNotchCenterOffset - model.collapsedLeftEarExtension * 0.5) : 0
-        let rightEdge = cachedPanelMidX + collapsedOffset + model.collapsedLogicalWidth * 0.5
+        guard isSurfaceActive, panel != nil, let screen = targetNotchScreen() else { return nil }
+        let collapsedOffset = model.hasHardwareNotch
+            ? (model.hardwareNotchCenterOffset + (model.collapsedRightEarExtension - model.collapsedLeftEarExtension) * 0.5)
+            : 0
+        let bodyHalfWidth = (model.notchWidth + model.collapsedLeftEarExtension + model.collapsedRightEarExtension) * 0.5
+        let rightEdge = cachedPanelMidX + collapsedOffset + bodyHalfWidth
         return (screen, rightEdge)
     }
 
@@ -221,6 +248,7 @@ final class NotchIslandController {
     init(appState: AppState) {
         self.appState = appState
         self.focusMonitor = FocusModeMonitor(language: appState.language)
+        appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
         focusMonitor.onDetailedAccessChanged = { [weak self] granted in
             guard let self else { return }
@@ -230,7 +258,15 @@ final class NotchIslandController {
         }
         focusMonitor.onStateChange = { [weak self] newState, isTransition in
             guard let self else { return }
-            self.model.focusState = newState
+            let changedEarPresence = (self.model.focusState.isActive != newState.isActive)
+            if changedEarPresence {
+                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+                    self.model.focusState = newState
+                }
+            } else {
+                self.model.focusState = newState
+            }
             self.syncPanelMousePassThrough()
             if isTransition && self.appState.prefs.notchShowFocusPrompts {
                 self.presentFocusHUD(for: newState)
@@ -248,6 +284,11 @@ final class NotchIslandController {
     }
 
     func syncEnabledState() {
+        let hasNotch = (Self.selectPhysicalNotchScreen() != nil)
+        if appState.hasHardwareNotchScreen != hasNotch {
+            appState.hasHardwareNotchScreen = hasNotch
+        }
+
         let shouldRun = appState.prefs.notchIslandEnabled
         if shouldRun {
             let showCal = appState.prefs.notchShowCalendar
@@ -264,14 +305,21 @@ final class NotchIslandController {
                 if lastSyncedShowCalendar != showCal {
                     lastSyncedShowCalendar = showCal
                     model.showCalendarSection = showCal
-                    if showCal {
-                        calendarMonitor.start()
-                    } else {
-                        calendarMonitor.stop()
-                        model.scheduleDigest = .empty
-                        model.visibleEventCount = 0
+                    if isSurfaceActive {
+                        if showCal {
+                            calendarMonitor.start()
+                        } else {
+                            calendarMonitor.stop()
+                            countdownTickTask?.cancel()
+                            countdownTickTask = nil
+                            if model.phase == .schedulePeek {
+                                collapse()
+                            }
+                            model.scheduleDigest = .empty
+                            model.visibleEventCount = 0
+                        }
+                        syncPanelMousePassThrough()
                     }
-                    syncPanelMousePassThrough()
                 }
             }
         } else if isStarted {
@@ -282,7 +330,7 @@ final class NotchIslandController {
     }
 
     func syncDynamicTelemetryHints() {
-        guard isStarted else { return }
+        guard isSurfaceActive else { return }
         if let bat = appState.battery {
             if let prevAC = lastObservedExternalPower, prevAC != bat.isExternalConnected {
                 lastObservedExternalPower = bat.isExternalConnected
@@ -294,6 +342,10 @@ final class NotchIslandController {
     }
 
     func refreshPermissions() {
+        let hasNotch = (Self.selectPhysicalNotchScreen() != nil)
+        if appState.hasHardwareNotchScreen != hasNotch {
+            appState.hasHardwareNotchScreen = hasNotch
+        }
         guard appState.prefs.notchIslandEnabled else { return }
         if appState.prefs.notchShowCalendar {
             let calStatus = CalendarEventMonitor.currentAccessStatus()
@@ -303,9 +355,12 @@ final class NotchIslandController {
             model.calendarAccess = calStatus
         }
         if isStarted {
-            focusMonitor.refreshNow()
-            if appState.prefs.notchShowCalendar {
-                calendarMonitor.refreshIfAuthorized()
+            refreshDisplayBinding()
+            if isSurfaceActive {
+                focusMonitor.refreshNow()
+                if appState.prefs.notchShowCalendar {
+                    calendarMonitor.refreshIfAuthorized()
+                }
             }
         }
     }
@@ -315,22 +370,22 @@ final class NotchIslandController {
     }
 
     func previewExpand() {
-        guard isStarted else { return }
+        guard isSurfaceActive else { return }
         expand()
     }
 
     func previewCollapse() {
-        guard isStarted else { return }
+        guard isSurfaceActive else { return }
         collapse()
     }
 
     func previewHoverPeek() {
-        guard isStarted else { return }
+        guard isSurfaceActive else { return }
         enterHoverPeek()
     }
 
     func previewFocusHUD() {
-        guard isStarted else { return }
+        guard isSurfaceActive else { return }
         let sample = model.focusState.isActive
             ? model.focusState
             : FocusModeState(
@@ -344,7 +399,7 @@ final class NotchIslandController {
     }
 
     func previewSchedulePeek() {
-        guard isStarted else { return }
+        guard isSurfaceActive else { return }
         let now = Date()
         let event = model.scheduleDigest.displayEvents.first ?? CalendarEventSummary(
             id: "preview-upcoming",
@@ -358,11 +413,11 @@ final class NotchIslandController {
             colorBlue: 0.98,
             location: appState.t("notch.preview.sample_location")
         )
-        presentSchedulePeek(for: event, now: now)
+        presentSchedulePeek(for: event, now: now, persistent: false)
     }
 
     func injectBenchSampleData(focusActive: Bool, sampleEvents: [CalendarEventSummary]) {
-        guard isStarted else { return }
+        guard isSurfaceActive else { return }
         let now = Date()
         model.clockTick = now
         if focusActive {
@@ -391,36 +446,66 @@ final class NotchIslandController {
     func stop() {
         guard isStarted else { return }
         isStarted = false
-        isPointerInsideIsland = false
-        cancelPendingTimers()
-        removePointerMonitors()
-        removeDismissMonitors()
-        focusMonitor.stop()
-        calendarMonitor.stop()
-
         if let obs = screenObserver {
             NotificationCenter.default.removeObserver(obs)
             screenObserver = nil
         }
-        panel?.orderOut(nil)
-        panel?.contentViewController = nil
-        panel?.contentView = nil
-        panel = nil
+        deactivateSurface()
         remindedEventIDs.removeAll(keepingCapacity: false)
-        model.phase = .collapsed
-        model.focusHUD = nil
-        model.previewEvent = nil
-        model.scheduleDigest = .empty
-        model.visibleEventCount = 0
-        lastObservedExternalPower = nil
-        CATransaction.flush()
+        dismissedCountdownEventIDs.removeAll(keepingCapacity: false)
     }
 
-    // MARK: - Lifecycle & Zero-Interference Window Setup
+    // MARK: - Lifecycle & Multi-Screen Notched-Only Display Binding
 
     private func start() {
         isStarted = true
-        updateScreenGeometry()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshDisplayBinding()
+            }
+        }
+        refreshDisplayBinding()
+    }
+
+    /// Binds Notch Island strictly to an active hardware-notched display.
+    /// Automatically sleeps and releases all windows/monitors in clamshell or external-only mode,
+    /// and resumes seamlessly the moment a notched display becomes active again.
+    private func refreshDisplayBinding() {
+        guard isStarted else { return }
+        let notchedScreen = targetNotchScreen()
+        let hasNotch = (notchedScreen != nil)
+        if appState.hasHardwareNotchScreen != hasNotch {
+            appState.hasHardwareNotchScreen = hasNotch
+        }
+
+        guard let screen = notchedScreen else {
+            if isSurfaceActive {
+                deactivateSurface()
+            }
+            return
+        }
+
+        cachedOtherScreenFrames = NSScreen.screens
+            .filter { $0 !== screen }
+            .map(\.frame)
+
+        if !isSurfaceActive {
+            activateSurface(on: screen)
+        } else {
+            updateScreenGeometry(for: screen)
+            positionPanel(on: screen)
+            panel?.orderFrontRegardless()
+            syncPanelMousePassThrough()
+        }
+    }
+
+    private func activateSurface(on screen: NSScreen) {
+        isSurfaceActive = true
+        updateScreenGeometry(for: screen)
         ensurePanel()
         focusMonitor.setLanguage(appState.language)
         focusMonitor.start()
@@ -432,23 +517,39 @@ final class NotchIslandController {
             model.scheduleDigest = .empty
             model.visibleEventCount = 0
         }
-
-        screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.updateScreenGeometry()
-                self?.positionPanel()
-                self?.syncPanelMousePassThrough()
-            }
-        }
-
-        positionPanel()
+        let initialCaps = CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
+        lastObservedCapsLock = initialCaps
+        model.isCapsLockActive = initialCaps
+        positionPanel(on: screen)
         installPointerMonitors()
         syncPanelMousePassThrough()
         panel?.orderFrontRegardless()
+    }
+
+    private func deactivateSurface() {
+        isSurfaceActive = false
+        isPointerInsideIsland = false
+        cachedOtherScreenFrames = []
+        cancelPendingTimers()
+        removePointerMonitors()
+        removeDismissMonitors()
+        focusMonitor.stop()
+        calendarMonitor.stop()
+
+        panel?.orderOut(nil)
+        panel?.contentViewController = nil
+        panel?.contentView = nil
+        panel = nil
+        model.phase = .collapsed
+        model.focusHUD = nil
+        model.previewEvent = nil
+        model.isPersistentSchedulePeek = false
+        model.isCapsLockActive = false
+        model.scheduleDigest = .empty
+        model.visibleEventCount = 0
+        lastObservedExternalPower = nil
+        lastObservedCapsLock = nil
+        CATransaction.flush()
     }
 
     private func ensurePanel() {
@@ -465,9 +566,15 @@ final class NotchIslandController {
             self?.handleScrollGesture(deltaY: deltaY)
         }
         p.onDirectNotchClick = { [weak self] in
-            guard let self, self.isStarted, self.model.phase != .expanded else { return }
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            self.expand()
+            guard let self, self.isSurfaceActive else { return }
+            // Never hijack clicks inside `.expanded` or `.schedulePeek` (which host interactive Join / Dismiss buttons).
+            switch self.model.phase {
+            case .collapsed, .hoverPeek, .focusHUD:
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                self.expand()
+            case .schedulePeek, .expanded:
+                break
+            }
         }
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -484,9 +591,12 @@ final class NotchIslandController {
             model: model,
             onTapNotch: { [weak self] in
                 guard let self else { return }
-                if self.model.phase != .expanded {
+                switch self.model.phase {
+                case .collapsed, .hoverPeek, .focusHUD:
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     self.expand()
+                case .schedulePeek, .expanded:
+                    break
                 }
             },
             onOpenMainPopover: { [weak self] in
@@ -504,6 +614,9 @@ final class NotchIslandController {
             onRequestCalendarAccess: { [weak self] in
                 self?.requestCalendarAccess()
             },
+            onDismissSchedulePeek: { [weak self] in
+                self?.dismissSchedulePeek(suppressPersistent: true)
+            },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
             }
@@ -516,8 +629,7 @@ final class NotchIslandController {
         self.panel = p
     }
 
-    private func updateScreenGeometry() {
-        guard let screen = targetNotchScreen() else { return }
+    private func updateScreenGeometry(for screen: NSScreen) {
         let geo = NotchSchedulePlanner.notchGeometry(
             screenFrame: screen.frame,
             auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
@@ -530,8 +642,8 @@ final class NotchIslandController {
         model.notchHeight = (geo.hasHardwareNotch && safeTop >= 22 && safeTop <= 50) ? safeTop : geo.notchHeight
     }
 
-    private func positionPanel() {
-        guard let p = panel, let screen = targetNotchScreen() else { return }
+    private func positionPanel(on screen: NSScreen) {
+        guard let p = panel else { return }
         let trueNotchCenterX = NotchSchedulePlanner.notchCenterX(
             screenFrame: screen.frame,
             auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
@@ -550,10 +662,38 @@ final class NotchIslandController {
     }
 
     private func targetNotchScreen() -> NSScreen? {
-        if let notched = NSScreen.screens.first(where: { $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil }) {
-            return notched
+        Self.selectPhysicalNotchScreen()
+    }
+
+    private static func selectPhysicalNotchScreen() -> NSScreen? {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return nil }
+        var byID: [String: NSScreen] = [:]
+        var descriptors: [DisplayScreenDescriptor] = []
+        descriptors.reserveCapacity(screens.count)
+
+        for (index, screen) in screens.enumerated() {
+            let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            let displayID = num.map { CGDirectDisplayID($0.uint32Value) }
+            let id = displayID.map { String($0) } ?? "screen-\(index)"
+            let isBuiltIn = displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false
+            byID[id] = screen
+            descriptors.append(
+                DisplayScreenDescriptor(
+                    id: id,
+                    frame: screen.frame,
+                    auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
+                    auxiliaryTopRight: screen.auxiliaryTopRightArea,
+                    safeAreaTop: screen.safeAreaInsets.top,
+                    isBuiltIn: isBuiltIn
+                )
+            )
         }
-        return NSScreen.main ?? NSScreen.screens.first
+
+        guard let selected = NotchSchedulePlanner.selectNotchedScreen(from: descriptors) else {
+            return nil
+        }
+        return byID[selected.id]
     }
 
     // MARK: - Pointer Tracking (Top-Bezel Safe, Zero Jitter, Zero Menu Bar Interference)
@@ -573,14 +713,29 @@ final class NotchIslandController {
         // Fallback for clicks pinned at the absolute top bezel row (y == screen.maxY) if WindowServer routes to menu bar.
         globalNotchClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isStarted, self.model.phase != .expanded else { return }
-                let mouse = NSEvent.mouseLocation
-                guard mouse.y >= self.cachedPanelTopY - Self.canvasHeight - 24 else { return }
-                if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    self.expand()
+                guard let self, self.isSurfaceActive else { return }
+                switch self.model.phase {
+                case .collapsed, .hoverPeek, .focusHUD:
+                    let mouse = NSEvent.mouseLocation
+                    guard mouse.y >= self.cachedPanelTopY - Self.canvasHeight - 24 else { return }
+                    if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        self.expand()
+                    }
+                case .schedulePeek, .expanded:
+                    break
                 }
             }
+        }
+        // Zero-permission Caps Lock modifier flag observer (instant ear HUD + green left-ear glyph matching keyboard LED).
+        globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.handleModifierFlagsChanged(event.modifierFlags)
+            }
+        }
+        localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            self?.handleModifierFlagsChanged(event.modifierFlags)
+            return event
         }
     }
 
@@ -597,11 +752,62 @@ final class NotchIslandController {
             NSEvent.removeMonitor(c)
             globalNotchClickMonitor = nil
         }
+        if let gf = globalFlagsMonitor {
+            NSEvent.removeMonitor(gf)
+            globalFlagsMonitor = nil
+        }
+        if let lf = localFlagsMonitor {
+            NSEvent.removeMonitor(lf)
+            localFlagsMonitor = nil
+        }
     }
 
-    /// Evaluates hit geometry with +16pt top overhang so cursor pinned at `screen.frame.maxY` is ALWAYS inside.
+    private func handleModifierFlagsChanged(_ flags: NSEvent.ModifierFlags) {
+        guard isSurfaceActive else { return }
+        let isCapsOn = flags.contains(.capsLock)
+        guard lastObservedCapsLock != isCapsOn else { return }
+        lastObservedCapsLock = isCapsOn
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.isCapsLockActive = isCapsOn
+        }
+        syncPanelMousePassThrough()
+        presentCapsLockHUD(enabled: isCapsOn)
+    }
+
+    private func presentCapsLockHUD(enabled: Bool) {
+        guard isSurfaceActive, model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
+        hudDismissTask?.cancel()
+
+        let hud = NotchFocusHUD(
+            id: UUID(),
+            symbolName: enabled ? "capslock.fill" : "capslock",
+            tint: enabled ? Color(red: 0.30, green: 0.88, blue: 0.50) : .secondary,
+            title: appState.t("notch.capslock.title"),
+            subtitle: appState.t(enabled ? "notch.hud.enabled" : "notch.hud.disabled")
+        )
+        model.previewEvent = nil
+        model.isPersistentSchedulePeek = false
+        model.focusHUD = hud
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.phase = .focusHUD
+        }
+        syncPanelMousePassThrough()
+
+        let hudID = hud.id
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(enabled ? 1400 : 1200))
+            guard !Task.isCancelled, let self, self.model.focusHUD?.id == hudID else { return }
+            if self.model.phase == .focusHUD {
+                self.collapse()
+            }
+        }
+    }
+
+    /// Evaluates hit geometry with +16pt top overhang (guarded by `cachedOtherScreenFrames` for stacked multi-display setups).
     private func isPointInsideIsland(_ point: CGPoint, currentlyInside: Bool) -> Bool {
-        guard panel != nil else { return false }
+        guard isSurfaceActive, panel != nil else { return false }
         return NotchSchedulePlanner.isPointerInsideIsland(
             point: point,
             panelMidX: cachedPanelMidX + model.currentHorizontalOffset,
@@ -609,16 +815,21 @@ final class NotchIslandController {
             islandWidth: model.currentWidth,
             islandHeight: model.currentHeight,
             currentlyInside: currentlyInside,
-            isCollapsed: model.phase == .collapsed
+            isCollapsed: model.phase == .collapsed,
+            otherScreenFrames: cachedOtherScreenFrames
         )
     }
 
     private func evaluatePointerLocation() {
-        guard isStarted, let p = panel else { return }
+        guard isSurfaceActive, let p = panel else { return }
         let mouse = NSEvent.mouseLocation
 
-        // Fast-path rejection: pure scalar check when cursor isn't anywhere near the top strip of the display.
-        if mouse.y < cachedPanelTopY - Self.canvasHeight - 24 {
+        // Fast-path 4-bound scalar rejection: moving the cursor across external monitors or main workspace costs ~2ns.
+        let halfCanvas = Self.canvasWidth * 0.5 + 24
+        if mouse.y < cachedPanelTopY - Self.canvasHeight - 24
+            || mouse.y > cachedPanelTopY + 24
+            || mouse.x < cachedPanelMidX - halfCanvas
+            || mouse.x > cachedPanelMidX + halfCanvas {
             if isPointerInsideIsland {
                 isPointerInsideIsland = false
                 handlePointerExitedIsland()
@@ -649,7 +860,7 @@ final class NotchIslandController {
 
     private func syncPanelMousePassThrough() {
         guard let p = panel else { return }
-        if !isStarted {
+        if !isSurfaceActive {
             p.ignoresMouseEvents = true
             return
         }
@@ -677,7 +888,7 @@ final class NotchIslandController {
             hoverEnterTask?.cancel()
             hoverEnterTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(70))
-                guard !Task.isCancelled, let self, self.isStarted, self.isPointerInsideIsland, self.model.phase == .collapsed else { return }
+                guard !Task.isCancelled, let self, self.isSurfaceActive, self.isPointerInsideIsland, self.model.phase == .collapsed else { return }
                 self.enterHoverPeek()
 
                 // Stage 2 (opt-in only): If user explicitly enabled hover-to-expand, wait gracefully before opening fully.
@@ -685,15 +896,17 @@ final class NotchIslandController {
                     self.hoverAutoExpandTask?.cancel()
                     self.hoverAutoExpandTask = Task { [weak self] in
                         try? await Task.sleep(for: .milliseconds(300))
-                        guard !Task.isCancelled, let self, self.isStarted, self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
+                        guard !Task.isCancelled, let self, self.isSurfaceActive, self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
                         self.expand()
                     }
                 }
             }
         case .schedulePeek:
-            // Pause auto-dismiss while reading or clicking Join on the sub-notch schedule card.
-            hudDismissTask?.cancel()
-            hudDismissTask = nil
+            // Pause auto-dismiss while reading or clicking Join/Dismiss on a transient milestone strip.
+            if !model.isPersistentSchedulePeek {
+                hudDismissTask?.cancel()
+                hudDismissTask = nil
+            }
         case .hoverPeek, .focusHUD, .expanded:
             break
         }
@@ -710,17 +923,20 @@ final class NotchIslandController {
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(220))
-                guard !Task.isCancelled, let self, self.isStarted, !self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
+                guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
                 self.collapse()
             }
         case .schedulePeek:
-            // Resume gentle dismissal after cursor leaves the preview card.
-            schedulePreviewAutoDismiss(afterSeconds: 1.6)
+            // Persistent final-3-minute countdown stays visible until start or explicit dismissal;
+            // transient milestone toasts gently auto-dismiss after cursor leaves.
+            if !model.isPersistentSchedulePeek {
+                schedulePreviewAutoDismiss(afterSeconds: 1.6)
+            }
         case .expanded:
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(360))
-                guard !Task.isCancelled, let self, self.isStarted, !self.isPointerInsideIsland, self.model.phase == .expanded else { return }
+                guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == .expanded else { return }
                 self.collapse()
             }
         case .collapsed, .focusHUD:
@@ -729,6 +945,7 @@ final class NotchIslandController {
     }
 
     private func enterHoverPeek() {
+        guard isSurfaceActive else { return }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hoverPeekSpring) {
             model.phase = .hoverPeek
@@ -737,12 +954,16 @@ final class NotchIslandController {
     }
 
     private func expand() {
+        guard isSurfaceActive else { return }
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
+        countdownTickTask?.cancel()
+        countdownTickTask = nil
         model.focusHUD = nil
         model.previewEvent = nil
+        model.isPersistentSchedulePeek = false
         model.clockTick = Date()
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -753,11 +974,23 @@ final class NotchIslandController {
         installDismissMonitors()
     }
 
+    private func dismissSchedulePeek(suppressPersistent: Bool) {
+        if suppressPersistent, model.isPersistentSchedulePeek, let evtID = model.previewEvent?.id {
+            dismissedCountdownEventIDs.insert(evtID)
+            if dismissedCountdownEventIDs.count > 64 {
+                dismissedCountdownEventIDs.removeFirst()
+            }
+        }
+        collapse(userInitiated: true)
+    }
+
     private func collapse(userInitiated: Bool = false) {
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
+        countdownTickTask?.cancel()
+        countdownTickTask = nil
         removeDismissMonitors()
 
         if userInitiated {
@@ -771,27 +1004,32 @@ final class NotchIslandController {
         }
         model.focusHUD = nil
         model.previewEvent = nil
+        model.isPersistentSchedulePeek = false
         syncPanelMousePassThrough()
     }
 
     private func handleScrollGesture(deltaY: CGFloat) {
-        guard isStarted, isPointerInsideIsland else { return }
+        guard isSurfaceActive, isPointerInsideIsland else { return }
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastScrollGestureAt > 0.35 else { return }
 
-        // Two-finger swipe down expands from hover/peek; swipe up collapses cleanly (Atoll / Alcove convention).
+        // Two-finger swipe down expands; swipe up collapses (and dismisses persistent 3-minute countdown if active).
         if deltaY < -14 && model.phase != .expanded {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
-        } else if deltaY > 14 && model.phase == .expanded {
+        } else if deltaY > 14 && (model.phase == .expanded || model.phase == .schedulePeek) {
             lastScrollGestureAt = now
-            collapse(userInitiated: true)
+            if model.phase == .schedulePeek {
+                dismissSchedulePeek(suppressPersistent: true)
+            } else {
+                collapse(userInitiated: true)
+            }
         }
     }
 
     private func presentPowerChangeHUD(connected: Bool, percent: Int) {
-        guard isStarted, model.phase != .expanded else { return }
+        guard isSurfaceActive, model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -802,6 +1040,7 @@ final class NotchIslandController {
             subtitle: "\(percent)%"
         )
         model.previewEvent = nil
+        model.isPersistentSchedulePeek = false
         model.focusHUD = hud
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
@@ -820,7 +1059,7 @@ final class NotchIslandController {
     }
 
     private func presentFocusHUD(for focus: FocusModeState) {
-        guard isStarted, model.phase != .expanded else { return }
+        guard isSurfaceActive, model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -831,6 +1070,7 @@ final class NotchIslandController {
             subtitle: appState.t(focus.isActive ? "notch.hud.enabled" : "notch.hud.disabled")
         )
         model.previewEvent = nil
+        model.isPersistentSchedulePeek = false
         model.focusHUD = hud
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
@@ -848,19 +1088,66 @@ final class NotchIslandController {
         }
     }
 
-    private func presentSchedulePeek(for event: CalendarEventSummary, now: Date) {
-        guard isStarted, model.phase != .expanded else { return }
+    private func presentSchedulePeek(for event: CalendarEventSummary, now: Date, persistent: Bool) {
+        guard isSurfaceActive, model.phase != .expanded else { return }
+
+        // If the exact same persistent 3-minute countdown strip is already visible, update silently without re-animating.
+        if persistent && model.phase == .schedulePeek && model.isPersistentSchedulePeek && model.previewEvent?.id == event.id {
+            model.clockTick = now
+            model.previewEvent = event
+            startPersistentCountdownTicker(for: event)
+            return
+        }
+
         hudDismissTask?.cancel()
+        hudDismissTask = nil
+        countdownTickTask?.cancel()
+        countdownTickTask = nil
+
         model.clockTick = now
         model.focusHUD = nil
         model.previewEvent = event
+        model.isPersistentSchedulePeek = persistent
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
             model.phase = .schedulePeek
         }
         syncPanelMousePassThrough()
-        schedulePreviewAutoDismiss(afterSeconds: 6.5)
+
+        if persistent {
+            startPersistentCountdownTicker(for: event)
+        } else {
+            schedulePreviewAutoDismiss(afterSeconds: 6.5)
+        }
+    }
+
+    /// Runs a lightweight 1Hz tick ONLY while the continuous final-3-minute sub-notch banner is on screen,
+    /// driving smooth native rolling `m:ss` digits and collapsing cleanly the moment the event begins.
+    private func startPersistentCountdownTicker(for event: CalendarEventSummary) {
+        countdownTickTask?.cancel()
+        let eventID = event.id
+        let startDate = event.startDate
+        countdownTickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled,
+                      let self,
+                      self.isSurfaceActive,
+                      self.model.phase == .schedulePeek,
+                      self.model.isPersistentSchedulePeek,
+                      self.model.previewEvent?.id == eventID else {
+                    return
+                }
+                let tickNow = Date()
+                self.model.clockTick = tickNow
+                if tickNow >= startDate {
+                    self.collapse()
+                    self.calendarMonitor.refreshIfAuthorized()
+                    return
+                }
+            }
+        }
     }
 
     private func schedulePreviewAutoDismiss(afterSeconds seconds: Double) {
@@ -868,7 +1155,11 @@ final class NotchIslandController {
         let eventID = model.previewEvent?.id
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let self, self.model.phase == .schedulePeek, self.model.previewEvent?.id == eventID else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.model.phase == .schedulePeek,
+                  !self.model.isPersistentSchedulePeek,
+                  self.model.previewEvent?.id == eventID else { return }
             if !self.isPointerInsideIsland {
                 self.collapse()
             }
@@ -876,9 +1167,12 @@ final class NotchIslandController {
     }
 
     private func updateScheduleDigest(from events: [CalendarEventSummary]) {
-        guard appState.prefs.notchShowCalendar else {
+        guard isSurfaceActive, appState.prefs.notchShowCalendar else {
             model.scheduleDigest = .empty
             model.visibleEventCount = 0
+            if model.phase == .schedulePeek {
+                collapse()
+            }
             syncPanelMousePassThrough()
             return
         }
@@ -889,19 +1183,42 @@ final class NotchIslandController {
             now: now,
             imminentLeadMinutes: 15,
             reminderLeadMinutes: 10,
-            alreadyRemindedIDs: remindedEventIDs
+            alreadyRemindedIDs: remindedEventIDs,
+            dismissedCountdownEventIDs: dismissedCountdownEventIDs
         )
-        model.scheduleDigest = digest
+
+        let prevHasUrgent = model.hasScheduleBadge
+        let nextHasUrgent = (digest.urgentEvent != nil)
+        if prevHasUrgent != nextHasUrgent {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+                model.scheduleDigest = digest
+            }
+        } else {
+            model.scheduleDigest = digest
+        }
         model.visibleEventCount = min(2, digest.displayEvents.count)
         calendarMonitor.scheduleExactWake(at: digest.nextWakeDate)
         syncPanelMousePassThrough()
 
+        // 1. Continuous final-3-minute pre-start countdown strip owns `.schedulePeek` until event start or dismissal.
+        if let countdownEvent = digest.continuousCountdownEvent {
+            presentSchedulePeek(for: countdownEvent, now: now, persistent: true)
+            return
+        }
+
+        // If the final 3-minute countdown window just ended (event started / rescheduled), tuck back up smoothly.
+        if model.phase == .schedulePeek && model.isPersistentSchedulePeek {
+            collapse()
+        }
+
+        // 2. Discrete pre-start milestones (1h / 30m / 15m / 10m / 5m) and synced iCalendar EKAlarms.
         if let due = digest.dueReminder {
             remindedEventIDs.insert(due.triggerKey)
             if remindedEventIDs.count > 96 {
                 remindedEventIDs.removeFirst()
             }
-            presentSchedulePeek(for: due.event, now: now)
+            presentSchedulePeek(for: due.event, now: now, persistent: false)
         }
     }
 
@@ -945,6 +1262,8 @@ final class NotchIslandController {
         hoverLeaveTask = nil
         hudDismissTask?.cancel()
         hudDismissTask = nil
+        countdownTickTask?.cancel()
+        countdownTickTask = nil
     }
 
     static func color(for token: FocusTintToken) -> Color {
@@ -1062,6 +1381,7 @@ private struct NotchIslandSurfaceView: View {
     let onOpenSettings: () -> Void
     let onTriggerMenuBarShelf: () -> Void
     let onRequestCalendarAccess: () -> Void
+    let onDismissSchedulePeek: () -> Void
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
@@ -1071,7 +1391,7 @@ private struct NotchIslandSurfaceView: View {
     private var bottomRadius: CGFloat {
         switch model.phase {
         case .expanded: return 24
-        case .schedulePeek: return 18
+        case .schedulePeek: return 17
         case .hoverPeek: return 13
         case .focusHUD: return 14
         case .collapsed: return 10
@@ -1107,12 +1427,6 @@ private struct NotchIslandSurfaceView: View {
                                 lineWidth: 0.7
                             )
                     )
-                    .shadow(
-                        color: .black.opacity(model.phase == .collapsed ? 0.0 : 0.42),
-                        radius: model.phase == .expanded ? 20 : (model.phase == .schedulePeek ? 14 : 8),
-                        x: 0,
-                        y: model.phase == .expanded ? 7 : 4
-                    )
 
                 switch model.phase {
                 case .collapsed, .hoverPeek:
@@ -1133,10 +1447,19 @@ private struct NotchIslandSurfaceView: View {
             }
             .frame(width: width, height: height)
             .clipShape(shape)
+            .shadow(
+                color: .black.opacity(model.phase == .collapsed ? 0.0 : (model.phase == .hoverPeek ? 0.48 : 0.45)),
+                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded ? 18 : (model.phase == .schedulePeek ? 13 : 10)),
+                x: 0,
+                y: model.phase == .collapsed ? 0 : (model.phase == .expanded ? 6 : 4)
+            )
             .contentShape(Rectangle())
             .onTapGesture {
-                if model.phase != .expanded {
+                switch model.phase {
+                case .collapsed, .hoverPeek, .focusHUD:
                     onTapNotch()
+                case .schedulePeek, .expanded:
+                    break
                 }
             }
             .offset(x: model.currentHorizontalOffset)
@@ -1147,72 +1470,89 @@ private struct NotchIslandSurfaceView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    // MARK: - Collapsed Ultra-Slim Left Ear Wing (22pt Ring Complication + Flush Right Edge)
+    // MARK: - Collapsed Semantic Dual-Ear Wings (Left: Larger 23pt Schedule Ring | Right: Slim 22pt Focus / Caps Lock)
 
     @ViewBuilder
     private var collapsedWingStrip: some View {
-        if model.hasLeftEarBadge || model.hasRightEarBadge {
+        let isHovering = (model.phase == .hoverPeek)
+        let hoverPad: CGFloat = isHovering ? NotchIslandModel.hoverHorizontalExpandPerSide : 0
+
+        if model.hasLeftEarContent || model.hasRightEarContent {
             HStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    if model.focusState.isActive {
-                        Image(systemName: model.focusState.symbolName)
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
-                    }
+                // Left Ear Zone (Schedule / Time): spans `[auxLeft.maxX - leftExt - hoverPad .. auxLeft.maxX]`
+                Group {
                     if let urgent = model.scheduleDigest.urgentEvent {
                         let now = model.clockTick
                         let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
                         if urgent.isInProgress(at: now) {
-                            // Larger 22pt circular countdown ring with crisp number centered inside (Apple Watch complication style)
+                            // Spacious 23pt Apple-Watch-style circular countdown ring with crisp centered number
                             ZStack {
                                 ScheduleCountdownRing(
                                     remainingFraction: urgent.remainingFraction(at: now),
                                     color: color,
-                                    size: 22,
-                                    lineWidth: 2.2
+                                    size: 23,
+                                    lineWidth: 2.3
                                 )
                                 Text(urgent.ringInsideRemainingLabel(at: now))
-                                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.95))
+                                    .font(.system(size: 8.8, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.96))
                                     .monospacedDigit()
                                     .lineLimit(1)
                                     .fixedSize()
                             }
-                            .frame(width: 22, height: 22)
+                            .frame(width: 23, height: 23)
                         } else {
-                            // Imminent upcoming event: matching 22pt tinted circular countdown badge
+                            // Imminent upcoming event: matching 23pt tinted circular countdown badge
                             ZStack {
                                 Circle()
                                     .fill(color.opacity(0.20))
                                     .overlay(
                                         Circle()
-                                            .stroke(color.opacity(0.75), lineWidth: 1.5)
+                                            .stroke(color.opacity(0.78), lineWidth: 1.6)
                                     )
                                 Text(urgent.ringInsideUpcomingLabel(at: now))
-                                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.95))
+                                    .font(.system(size: 8.8, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.96))
                                     .monospacedDigit()
                                     .lineLimit(1)
                                     .fixedSize()
                             }
-                            .frame(width: 22, height: 22)
+                            .frame(width: 23, height: 23)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
+                .scaleEffect(isHovering ? 1.10 : 1.0)
+                .frame(width: model.collapsedLeftEarExtension + hoverPad, alignment: .center)
                 .padding(.leading, earRadius)
 
+                // Hardware Notch Cutout Spacer (keeps both left & right badges 100% clear of the physical camera housing)
                 if model.hasHardwareNotch {
-                    let rightHoverPad: CGFloat = model.phase == .hoverPeek ? NotchIslandModel.hoverHorizontalExpandPerSide : 0
                     Spacer()
-                        .frame(width: model.notchWidth + rightHoverPad + earRadius)
+                        .frame(width: model.notchWidth)
                 }
+
+                // Right Ear Zone (System / Input Modes): spans `[auxRight.minX .. auxRight.minX + rightExt + hoverPad]`
+                Group {
+                    if model.showsCapsLockOnRightEar {
+                        Image(systemName: "capslock.fill")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.30, green: 0.88, blue: 0.50))
+                    } else if model.showsFocusOnRightEar {
+                        Image(systemName: model.focusState.symbolName)
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
+                    }
+                }
+                .scaleEffect(isHovering ? 1.10 : 1.0)
+                .frame(width: model.collapsedRightEarExtension + hoverPad, alignment: .center)
+                .padding(.trailing, earRadius)
             }
-            .frame(height: model.notchHeight)
+            .frame(height: model.currentHeight)
         } else {
             Color.clear
-                .frame(height: model.notchHeight)
+                .frame(height: model.currentHeight)
         }
     }
 
@@ -1267,24 +1607,31 @@ private struct NotchIslandSurfaceView: View {
         .frame(height: model.currentHeight)
     }
 
-    // MARK: - Sub-Notch Synced iCalendar Alert Card (Drops Just Below the Notch)
+    // MARK: - Sub-Notch Compact Schedule Strip (Milestones 1h/30m/15m/10m/5m & Persistent Final-3m Countdown)
 
     private func subNotchSchedulePeek(_ event: CalendarEventSummary) -> some View {
         let now = model.clockTick
         let color = Color(red: event.colorRed, green: event.colorGreen, blue: event.colorBlue)
         let secondsUntilStart = event.startDate.timeIntervalSince(now)
+        let remainingSeconds = max(0, Int(ceil(secondsUntilStart)))
+        let isFinalCountdown = !event.isAllDay && secondsUntilStart > 0 && secondsUntilStart <= NotchSchedulePlanner.defaultContinuousCountdownSeconds
         let mins = max(0, event.minutesUntilStart(at: now))
         let displayLoc = event.displayLocation
 
-        let subtitleLine: String = {
+        let startStr = Self.cachedTimeFormatter.string(from: event.startDate)
+        let timeRange = "\(startStr)–\(Self.cachedTimeFormatter.string(from: event.endDate))"
+
+        let compactSubtitle: String = {
             if event.isAllDay {
                 return "\(appState.t("notch.calendar.all_day")) · \(appState.t("notch.calendar.alarm_badge"))"
             }
-            let timeRange = "\(Self.cachedTimeFormatter.string(from: event.startDate))–\(Self.cachedTimeFormatter.string(from: event.endDate))"
+            if let loc = displayLoc {
+                return "\(startStr) · \(loc)"
+            }
             if event.isInProgress(at: now) {
                 return "\(timeRange) · \(appState.t("notch.calendar.in_progress"))"
             }
-            if mins <= 1 {
+            if isFinalCountdown || mins <= 1 {
                 return "\(timeRange) · \(appState.t("notch.calendar.starting_now"))"
             }
             let lead = SysPulseFormat.remainingMinutes(secondsUntilStart, language: appState.language)
@@ -1294,6 +1641,11 @@ private struct NotchIslandSurfaceView: View {
         let badgeText: String = {
             if event.isAllDay {
                 return appState.t("notch.calendar.alarm_badge")
+            }
+            if isFinalCountdown {
+                let m = remainingSeconds / 60
+                let s = remainingSeconds % 60
+                return String(format: "%d:%02d", m, s)
             }
             if event.isInProgress(at: now) || mins <= 1 {
                 return appState.t("notch.calendar.now_short")
@@ -1306,71 +1658,124 @@ private struct NotchIslandSurfaceView: View {
             return "\(mins)m"
         }()
 
-        return HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(color)
-                .frame(width: 3.5, height: displayLoc != nil ? 42 : 30)
+        let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
 
-            VStack(alignment: .leading, spacing: 2.5) {
-                Text(event.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.96))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text(subtitleLine)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.64))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                if let loc = displayLoc {
+        return VStack(spacing: 0) {
+            if model.hasHardwareNotch {
+                // Utilize the flanking hardware-notch ears quietly: status glyph on left, polite dismiss on right.
+                HStack(spacing: 0) {
+                    Image(systemName: isFinalCountdown ? "timer" : "bell.badge.fill")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(color.opacity(0.92))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, earRadius + 11)
+
+                    Spacer()
+                        .frame(width: model.notchWidth)
+
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Button {
+                            onDismissSchedulePeek()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.62))
+                                .frame(width: 18, height: 18)
+                                .background(Color.white.opacity(0.11))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(appState.t("notch.collapse"))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, earRadius + 10)
+                }
+                .frame(height: topBarHeight)
+            }
+
+            HStack(spacing: 9) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(color)
+                    .frame(width: 3, height: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.96))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     HStack(spacing: 4) {
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(color.opacity(0.88))
-                        Text(loc)
+                        if displayLoc != nil && !event.isAllDay {
+                            Image(systemName: "mappin.and.ellipse")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(color.opacity(0.85))
+                        }
+                        Text(compactSubtitle)
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.56))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .monospacedDigit()
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                 }
-            }
 
-            Spacer(minLength: 4)
+                Spacer(minLength: 4)
 
-            if let url = event.meetingURL {
-                Button(appState.t("notch.calendar.join")) {
-                    SystemActions.openURLString(url)
-                    onCollapse()
+                HStack(spacing: 6) {
+                    if isFinalCountdown {
+                        Text(badgeText)
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(color)
+                            .appleNumericRoll(value: Double(remainingSeconds))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(color.opacity(0.20))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(color.opacity(0.38), lineWidth: 0.6)
+                            )
+                            .clipShape(Capsule())
+                    }
+
+                    if let url = event.meetingURL {
+                        Button(appState.t("notch.calendar.join")) {
+                            SystemActions.openURLString(url)
+                            onDismissSchedulePeek()
+                        }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.92))
+                        .clipShape(Capsule())
+                        .buttonStyle(.plain)
+                    } else if !isFinalCountdown {
+                        Text(badgeText)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(color)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(color.opacity(0.18))
+                            .clipShape(Capsule())
+                    }
                 }
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
-                .background(Color.accentColor.opacity(0.92))
-                .clipShape(Capsule())
-                .buttonStyle(.plain)
-            } else {
-                Text(badgeText)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(color)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(color.opacity(0.18))
-                    .clipShape(Capsule())
             }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                SystemActions.openCalendarApp()
+                onDismissSchedulePeek()
+            }
+            .padding(.top, model.hasHardwareNotch ? 2 : 10)
+            .padding(.horizontal, earRadius + 13)
+            .padding(.bottom, 10)
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            SystemActions.openCalendarApp()
-            onCollapse()
-        }
-        .padding(.top, model.hasHardwareNotch ? max(model.notchHeight + 4, 34) : 10)
-        .padding(.horizontal, earRadius + 15)
-        .padding(.bottom, 12)
     }
 
     // MARK: - Expanded Minimalist Peninsula (Hardware-Notch Flanking Header + Airy Content)

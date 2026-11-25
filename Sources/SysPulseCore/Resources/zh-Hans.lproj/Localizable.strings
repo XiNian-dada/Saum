@@ -479,6 +479,7 @@
 "notch.hud.disabled" = "已关闭";
 "notch.power.connected" = "已接通电源";
 "notch.power.battery" = "电池供电";
+"notch.capslock.title" = "大写锁定";
 "notch.calendar.starting_now" = "即将开始";
 "notch.calendar.in_minutes_fmt" = "%d 分钟后";
 "notch.calendar.starts_in_fmt" = "%d 分钟后开始";
@@ -505,6 +506,7 @@
 "settings.notch.enable" = "启用灵动半岛";
 "settings.notch.enable.subtitle" = "默认悬停先微放大、点击再展开防误触 · 支持日程环形倒计时与刘海下方预告";
 "settings.notch.atoll_conflict" = "检测到 Atoll 正在运行：为避免刘海区域重叠显示，建议先退出 Atoll 再启用 SysPulse 灵动半岛。";
+"settings.notch.no_hardware_notch" = "当前未检测到带物理刘海的显示器，灵动半岛已自动休眠隐藏；接入带刘海屏幕或打开笔记本屏幕时将自动恢复。";
 "settings.notch.hover_expand" = "悬停自动展开";
 "settings.notch.focus_prompts" = "专注模式提示";
 "settings.notch.calendar" = "日程与日历提醒同步";

@@ -262,6 +262,22 @@ struct SettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
+                if !state.hasHardwareNotchScreen {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "macbook")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
+                            .padding(.top, 1)
+                        Text(state.t("settings.notch.no_hardware_notch"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(9)
+                    .background(Color.primary.opacity(0.055))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
                 Toggle(isOn: $state.prefs.notchIslandEnabled.animation(SysPulseMotion.smooth)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.t("settings.notch.enable"))
@@ -324,16 +340,19 @@ struct SettingsView: View {
                                 state.onPreviewNotchExpand?()
                             }
                             .compactPillButton(.prominent)
+                            .disabled(!state.hasHardwareNotchScreen)
 
                             Button(state.t("settings.notch.preview_focus")) {
                                 state.onPreviewNotchFocusHUD?()
                             }
                             .compactPillButton(.neutral)
+                            .disabled(!state.hasHardwareNotchScreen)
 
                             Button(state.t("settings.notch.preview_schedule")) {
                                 state.onPreviewNotchSchedulePeek?()
                             }
                             .compactPillButton(.neutral)
+                            .disabled(!state.hasHardwareNotchScreen)
 
                             Spacer()
 

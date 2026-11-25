@@ -382,12 +382,12 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertEqual(digest3.dueReminder?.fromCalendarAlarm, true)
         XCTAssertNotEqual(digest3.dueReminder?.triggerKey, remindedKey1)
 
-        // 4. Stale past alarms (>90s ago) do not burst on app launch
+        // 4. Stale past alarms (>90s ago) do not burst on app launch (event 75m away, outside 60m milestone)
         let staleAlarm = CalendarEventSummary(
             id: "stale-1",
             title: "Old Alarm",
-            startDate: now.addingTimeInterval(60 * 60),
-            endDate: now.addingTimeInterval(120 * 60),
+            startDate: now.addingTimeInterval(75 * 60),
+            endDate: now.addingTimeInterval(135 * 60),
             isAllDay: false,
             calendarTitle: "Work",
             alarmDates: [now.addingTimeInterval(-300)]
@@ -408,5 +408,146 @@ final class NotchIslandTests: XCTestCase {
         let allDayDigest = NotchSchedulePlanner.evaluate(events: [allDayAlarm], now: now)
         XCTAssertEqual(allDayDigest.dueReminder?.event.id, "allday-1")
         XCTAssertEqual(allDayDigest.dueReminder?.fromCalendarAlarm, true)
+    }
+
+    func testMultiScreenNotchSelectionAndClamshellSuppression() {
+        let externalPrimary = DisplayScreenDescriptor(
+            id: "ext-4k",
+            frame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            auxiliaryTopLeft: nil,
+            auxiliaryTopRight: nil,
+            safeAreaTop: 0,
+            isBuiltIn: false
+        )
+        let externalZeroRects = DisplayScreenDescriptor(
+            id: "ext-zero",
+            frame: CGRect(x: 2560, y: 0, width: 1920, height: 1080),
+            auxiliaryTopLeft: .zero,
+            auxiliaryTopRight: .zero,
+            safeAreaTop: 0,
+            isBuiltIn: false
+        )
+        let letterboxedBuiltIn = DisplayScreenDescriptor(
+            id: "mbp-letterboxed",
+            frame: CGRect(x: 0, y: 0, width: 1728, height: 1080),
+            auxiliaryTopLeft: CGRect(x: 0, y: 1048, width: 771, height: 32),
+            auxiliaryTopRight: CGRect(x: 956, y: 1048, width: 772, height: 32),
+            safeAreaTop: 0,
+            isBuiltIn: true
+        )
+        let builtInNotchedSecondary = DisplayScreenDescriptor(
+            id: "mbp-16",
+            frame: CGRect(x: 2560, y: 0, width: 1728, height: 1117),
+            auxiliaryTopLeft: CGRect(x: 2560, y: 1085, width: 771, height: 32),
+            auxiliaryTopRight: CGRect(x: 3516, y: 1085, width: 772, height: 32),
+            safeAreaTop: 32,
+            isBuiltIn: true
+        )
+
+        // 1. Clamshell / external-only / letterboxed displays: MUST return nil (never show floating island on non-notched monitors).
+        XCTAssertNil(NotchSchedulePlanner.selectNotchedScreen(from: [externalPrimary, externalZeroRects]))
+        XCTAssertNil(NotchSchedulePlanner.selectNotchedScreen(from: [letterboxedBuiltIn]))
+        XCTAssertNil(NotchSchedulePlanner.selectNotchedScreen(from: []))
+
+        // 2. Multi-display where external 4K monitor is primary (index 0) and built-in notched MBP is secondary (index 1):
+        // MUST pick ONLY the notched MBP and compute accurate secondary-display coordinates.
+        let picked = NotchSchedulePlanner.selectNotchedScreen(from: [externalPrimary, builtInNotchedSecondary])
+        XCTAssertEqual(picked?.id, "mbp-16")
+        let secondaryCenterX = NotchSchedulePlanner.notchCenterX(
+            screenFrame: builtInNotchedSecondary.frame,
+            auxiliaryTopLeft: builtInNotchedSecondary.auxiliaryTopLeft,
+            auxiliaryTopRight: builtInNotchedSecondary.auxiliaryTopRight
+        )
+        XCTAssertEqual(secondaryCenterX, 3423.5, accuracy: 0.001)
+
+        // 3. Upper stacked external display directly above the notched MBP (`y in [1117..2557)`):
+        // Cursor near the bottom of the upper monitor (y=1122, inside topOverhang=16) MUST NOT trigger MBP notch hover,
+        // while cursor at the MBP top bezel (y=1116.5) STILL triggers cleanly.
+        let upperExternalFrame = CGRect(x: 0, y: 1117, width: 2560, height: 1440)
+        XCTAssertFalse(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: CGPoint(x: 863.5, y: 1122),
+                panelMidX: 863.5, panelTopY: 1117, islandWidth: 197, islandHeight: 32,
+                currentlyInside: false, isCollapsed: true,
+                otherScreenFrames: [upperExternalFrame]
+            )
+        )
+        XCTAssertTrue(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: CGPoint(x: 863.5, y: 1116.5),
+                panelMidX: 863.5, panelTopY: 1117, islandWidth: 197, islandHeight: 32,
+                currentlyInside: false, isCollapsed: true,
+                otherScreenFrames: [upperExternalFrame]
+            )
+        )
+    }
+
+    func testScheduleMilestoneCadenceAndContinuousThreeMinuteCountdown() {
+        let start = Date(timeIntervalSince1970: 1_750_010_000)
+        let event = CalendarEventSummary(
+            id: "lecture-1",
+            title: "计算机组成原理",
+            startDate: start,
+            endDate: start.addingTimeInterval(90 * 60),
+            isAllDay: false,
+            calendarTitle: "Courses",
+            location: "东中院 1-201"
+        )
+
+        var seenKeys: Set<String> = []
+
+        // 65m before start: no reminder yet; next wake scheduled at exact 60m milestone.
+        let t65 = NotchSchedulePlanner.evaluate(events: [event], now: start.addingTimeInterval(-65 * 60))
+        XCTAssertNil(t65.dueReminder)
+        XCTAssertNil(t65.continuousCountdownEvent)
+        XCTAssertEqual(t65.nextWakeDate, start.addingTimeInterval(-60 * 60))
+
+        // Each milestone (60m, 30m, 15m, 10m, 5m) fires exactly once at its scheduled time and points nextWake to the next boundary.
+        let milestones: [(leadMin: Int, nextLeadSec: TimeInterval)] = [
+            (60, 30 * 60),
+            (30, 15 * 60),
+            (15, 10 * 60),
+            (10, 5 * 60),
+            (5, 3 * 60)
+        ]
+        for step in milestones {
+            let atFire = start.addingTimeInterval(-TimeInterval(step.leadMin * 60) + 1)
+            let d = NotchSchedulePlanner.evaluate(events: [event], now: atFire, alreadyRemindedIDs: seenKeys)
+            XCTAssertEqual(d.dueReminder?.triggerKey, "lecture-1@milestone-\(step.leadMin)m")
+            XCTAssertNil(d.continuousCountdownEvent)
+            XCTAssertEqual(d.nextWakeDate, start.addingTimeInterval(-step.nextLeadSec))
+            seenKeys.insert(d.dueReminder!.triggerKey)
+
+            // Same instant with recorded key does NOT re-fire.
+            let dup = NotchSchedulePlanner.evaluate(events: [event], now: atFire, alreadyRemindedIDs: seenKeys)
+            XCTAssertNil(dup.dueReminder)
+        }
+
+        // Entire final 3 minutes before start (3:00 down to 0:01): continuousCountdownEvent stays active and wakes at start.
+        for remainingSec in [180.0, 120.0, 45.0, 1.0] {
+            let d = NotchSchedulePlanner.evaluate(
+                events: [event],
+                now: start.addingTimeInterval(-remainingSec),
+                alreadyRemindedIDs: seenKeys
+            )
+            XCTAssertEqual(d.continuousCountdownEvent?.id, "lecture-1")
+            XCTAssertNil(d.dueReminder)
+            XCTAssertEqual(d.nextWakeDate, start)
+        }
+
+        // Explicit user dismissal suppresses the continuous 3-minute countdown for this event.
+        let dismissed = NotchSchedulePlanner.evaluate(
+            events: [event],
+            now: start.addingTimeInterval(-90),
+            alreadyRemindedIDs: seenKeys,
+            dismissedCountdownEventIDs: ["lecture-1"]
+        )
+        XCTAssertNil(dismissed.continuousCountdownEvent)
+
+        // Exact event start (delta == 0): continuous countdown ends and urgentEvent transitions to in-progress ring!
+        let atStart = NotchSchedulePlanner.evaluate(events: [event], now: start, alreadyRemindedIDs: seenKeys)
+        XCTAssertNil(atStart.continuousCountdownEvent)
+        XCTAssertEqual(atStart.urgentEvent?.id, "lecture-1")
+        XCTAssertTrue(atStart.urgentEvent?.isInProgress(at: start) == true)
     }
 }

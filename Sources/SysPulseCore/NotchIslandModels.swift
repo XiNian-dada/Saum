@@ -337,9 +337,11 @@ public struct NotchScheduleDigest: Sendable, Equatable {
     public let displayEvents: [CalendarEventSummary]
     /// An in-progress or imminent event (within `imminentLeadMinutes`) shown subtly in the collapsed ear wing.
     public let urgentEvent: CalendarEventSummary?
-    /// A due iCalendar alarm or fallback upcoming reminder to announce in the sub-notch preview card.
+    /// A due iCalendar alarm, milestone (1h/30m/15m/10m/5m), or fallback upcoming reminder to announce below the notch.
     public let dueReminder: NotchScheduleReminder?
-    /// Earliest future alarm trigger or event boundary for exact one-shot timer wakeups (zero polling).
+    /// Upcoming timed event currently within the final continuous pre-start countdown window (e.g. last 3 minutes).
+    public let continuousCountdownEvent: CalendarEventSummary?
+    /// Earliest future alarm trigger, milestone, countdown boundary, or event boundary for exact one-shot timer wakeups.
     public let nextWakeDate: Date?
 
     /// Convenience accessor returning the event associated with `dueReminder`.
@@ -351,15 +353,49 @@ public struct NotchScheduleDigest: Sendable, Equatable {
         displayEvents: [CalendarEventSummary],
         urgentEvent: CalendarEventSummary?,
         dueReminder: NotchScheduleReminder? = nil,
+        continuousCountdownEvent: CalendarEventSummary? = nil,
         nextWakeDate: Date? = nil
     ) {
         self.displayEvents = displayEvents
         self.urgentEvent = urgentEvent
         self.dueReminder = dueReminder
+        self.continuousCountdownEvent = continuousCountdownEvent
         self.nextWakeDate = nextWakeDate
     }
 
-    public static let empty = NotchScheduleDigest(displayEvents: [], urgentEvent: nil, dueReminder: nil, nextWakeDate: nil)
+    public static let empty = NotchScheduleDigest(
+        displayEvents: [],
+        urgentEvent: nil,
+        dueReminder: nil,
+        continuousCountdownEvent: nil,
+        nextWakeDate: nil
+    )
+}
+
+/// Pure, AppKit-free display descriptor used to evaluate multi-screen hardware notch placement and pointer ownership.
+public struct DisplayScreenDescriptor: Sendable, Equatable {
+    public let id: String
+    public let frame: CGRect
+    public let auxiliaryTopLeft: CGRect?
+    public let auxiliaryTopRight: CGRect?
+    public let safeAreaTop: CGFloat
+    public let isBuiltIn: Bool
+
+    public init(
+        id: String,
+        frame: CGRect,
+        auxiliaryTopLeft: CGRect?,
+        auxiliaryTopRight: CGRect?,
+        safeAreaTop: CGFloat,
+        isBuiltIn: Bool = false
+    ) {
+        self.id = id
+        self.frame = frame
+        self.auxiliaryTopLeft = auxiliaryTopLeft
+        self.auxiliaryTopRight = auxiliaryTopRight
+        self.safeAreaTop = safeAreaTop
+        self.isBuiltIn = isBuiltIn
+    }
 }
 
 /// Pure calendar filtering, meeting-link extraction, and hardware notch geometry calculator.
@@ -406,15 +442,23 @@ public enum NotchSchedulePlanner {
         return nil
     }
 
-    /// Selects upcoming events for display, the urgent collapsed-wing badge, due iCalendar alarm reminders,
-    /// and the exact next wake timestamp so the monitor fires in lockstep with Apple Calendar alerts.
+    /// Default discrete pre-start milestone reminders: 1h, 30m, 15m, 10m, and 5m before start.
+    public static let defaultMilestoneLeadMinutes: [Int] = [60, 30, 15, 10, 5]
+    /// Default continuous pre-start sub-notch countdown window: entire 3 minutes right before start.
+    public static let defaultContinuousCountdownSeconds: TimeInterval = 180
+
+    /// Selects upcoming events for display, the urgent collapsed-wing badge, continuous final-3-minute
+    /// countdown event, due milestone/iCalendar reminders, and the exact next wake timestamp.
     public static func evaluate(
         events: [CalendarEventSummary],
         now: Date,
         imminentLeadMinutes: Int = 15,
         reminderLeadMinutes: Int = 10,
+        milestoneLeadMinutes: [Int] = NotchSchedulePlanner.defaultMilestoneLeadMinutes,
+        continuousCountdownSeconds: TimeInterval = NotchSchedulePlanner.defaultContinuousCountdownSeconds,
         alarmGraceWindowSeconds: TimeInterval = 90,
-        alreadyRemindedIDs: Set<String> = []
+        alreadyRemindedIDs: Set<String> = [],
+        dismissedCountdownEventIDs: Set<String> = []
     ) -> NotchScheduleDigest {
         let activeOrFuture = events
             .filter { $0.endDate > now }
@@ -435,6 +479,16 @@ public enum NotchSchedulePlanner {
             return delta >= 0 && delta <= TimeInterval(imminentLeadMinutes * 60)
         }
 
+        // Continuous sub-notch countdown owns the final N seconds (default 3 minutes) right before start.
+        let continuousCountdown: CalendarEventSummary? = {
+            guard continuousCountdownSeconds > 0 else { return nil }
+            return timed.first { event in
+                guard !dismissedCountdownEventIDs.contains(event.id) else { return false }
+                let delta = event.startDate.timeIntervalSince(now)
+                return delta > 0 && delta <= continuousCountdownSeconds
+            }
+        }()
+
         var dueReminder: NotchScheduleReminder?
         var nextWake: Date?
 
@@ -447,16 +501,23 @@ public enum NotchSchedulePlanner {
             }
         }
 
+        let sortedMilestones = milestoneLeadMinutes.filter { $0 > 0 }.sorted(by: >)
+
         for event in activeOrFuture {
             if !event.isAllDay {
                 considerWake(event.startDate)
                 considerWake(event.endDate)
                 let imminentStart = event.startDate.addingTimeInterval(-TimeInterval(imminentLeadMinutes * 60))
                 considerWake(imminentStart)
+                if continuousCountdownSeconds > 0 {
+                    considerWake(event.startDate.addingTimeInterval(-continuousCountdownSeconds))
+                }
             }
 
+            let isOwnedByContinuousBanner = (continuousCountdown?.id == event.id)
+
+            // 1. Synced explicit Apple Calendar / iCalendar EKAlarm trigger times (supports multiple & all-day alarms).
             if !event.alarmDates.isEmpty {
-                // Sync directly with real Apple Calendar / iCalendar EKAlarm trigger times (supports multiple alarms & all-day alarms).
                 for alarmDate in event.alarmDates.sorted() {
                     if alarmDate > now {
                         considerWake(alarmDate)
@@ -465,7 +526,10 @@ public enum NotchSchedulePlanner {
                     let elapsed = now.timeIntervalSince(alarmDate)
                     guard elapsed >= 0 && elapsed <= alarmGraceWindowSeconds else { continue }
                     let key = "\(event.id)@\(Int(alarmDate.timeIntervalSince1970))"
-                    if dueReminder == nil && !alreadyRemindedIDs.contains(key) && !alreadyRemindedIDs.contains(event.id) {
+                    if dueReminder == nil
+                        && !isOwnedByContinuousBanner
+                        && !alreadyRemindedIDs.contains(key)
+                        && !alreadyRemindedIDs.contains(event.id) {
                         dueReminder = NotchScheduleReminder(
                             event: event,
                             triggerKey: key,
@@ -474,23 +538,64 @@ public enum NotchSchedulePlanner {
                         )
                     }
                 }
-            } else if !event.isAllDay {
-                // Graceful fallback for timed events without explicit iCalendar alarms.
-                let fallbackFire = event.startDate.addingTimeInterval(-TimeInterval(reminderLeadMinutes * 60))
-                considerWake(fallbackFire)
-                let delta = event.startDate.timeIntervalSince(now)
-                let key = "\(event.id)@fallback"
-                if dueReminder == nil
-                    && delta >= -60
-                    && delta <= TimeInterval(reminderLeadMinutes * 60)
-                    && !alreadyRemindedIDs.contains(key)
-                    && !alreadyRemindedIDs.contains(event.id) {
-                    dueReminder = NotchScheduleReminder(
-                        event: event,
-                        triggerKey: key,
-                        triggerDate: fallbackFire,
-                        fromCalendarAlarm: false
-                    )
+            }
+
+            // 2. Built-in pre-start milestone cadence (1h, 30m, 15m, 10m, 5m) for timed events,
+            // deduplicated against any explicit EKAlarm within ±alarmGraceWindowSeconds.
+            if !event.isAllDay {
+                for leadMin in sortedMilestones {
+                    let leadSec = TimeInterval(leadMin * 60)
+                    guard leadSec > continuousCountdownSeconds else { continue }
+                    let fireDate = event.startDate.addingTimeInterval(-leadSec)
+                    let duplicatedByExplicitAlarm = event.alarmDates.contains {
+                        abs($0.timeIntervalSince(fireDate)) <= alarmGraceWindowSeconds
+                    }
+                    if duplicatedByExplicitAlarm { continue }
+
+                    if fireDate > now {
+                        considerWake(fireDate)
+                        continue
+                    }
+                    let elapsed = now.timeIntervalSince(fireDate)
+                    guard elapsed >= 0 && elapsed <= alarmGraceWindowSeconds else { continue }
+                    let key = "\(event.id)@milestone-\(leadMin)m"
+                    if dueReminder == nil
+                        && !isOwnedByContinuousBanner
+                        && !alreadyRemindedIDs.contains(key)
+                        && !alreadyRemindedIDs.contains(event.id) {
+                        dueReminder = NotchScheduleReminder(
+                            event: event,
+                            triggerKey: key,
+                            triggerDate: fireDate,
+                            fromCalendarAlarm: false
+                        )
+                    }
+                }
+
+                // 3. Graceful mid-window catch-up fallback for timed events without explicit alarms
+                // (e.g. app launched 7m before start after the 10m milestone already passed).
+                // Skipped once any milestone for this event has already fired to prevent duplicate popups.
+                if event.alarmDates.isEmpty {
+                    let milestonePrefix = "\(event.id)@milestone-"
+                    let alreadyHadMilestone = alreadyRemindedIDs.contains { $0.hasPrefix(milestonePrefix) }
+                    let fallbackFire = event.startDate.addingTimeInterval(-TimeInterval(reminderLeadMinutes * 60))
+                    considerWake(fallbackFire)
+                    let delta = event.startDate.timeIntervalSince(now)
+                    let key = "\(event.id)@fallback"
+                    if dueReminder == nil
+                        && !isOwnedByContinuousBanner
+                        && !alreadyHadMilestone
+                        && delta > continuousCountdownSeconds
+                        && delta <= TimeInterval(reminderLeadMinutes * 60)
+                        && !alreadyRemindedIDs.contains(key)
+                        && !alreadyRemindedIDs.contains(event.id) {
+                        dueReminder = NotchScheduleReminder(
+                            event: event,
+                            triggerKey: key,
+                            triggerDate: fallbackFire,
+                            fromCalendarAlarm: false
+                        )
+                    }
                 }
             }
         }
@@ -499,6 +604,7 @@ public enum NotchSchedulePlanner {
             displayEvents: Array(activeOrFuture.prefix(3)),
             urgentEvent: urgent,
             dueReminder: dueReminder,
+            continuousCountdownEvent: continuousCountdown,
             nextWakeDate: nextWake
         )
     }
@@ -558,6 +664,32 @@ public enum NotchSchedulePlanner {
         return CGRect(x: minX, y: minY, width: width, height: height)
     }
 
+    /// Returns true ONLY when the display exposes an active physical camera housing notch
+    /// (valid auxiliary top-left/top-right split AND active top safe-area inset).
+    public static func hasPhysicalNotch(_ screen: DisplayScreenDescriptor) -> Bool {
+        guard screen.safeAreaTop >= 22 && screen.safeAreaTop <= 50 else {
+            return false
+        }
+        return notchGeometry(
+            screenFrame: screen.frame,
+            auxiliaryTopLeft: screen.auxiliaryTopLeft,
+            auxiliaryTopRight: screen.auxiliaryTopRight
+        ).hasHardwareNotch
+    }
+
+    /// Selects the hardware-notched display that should host Notch Island, or `nil` when no connected display
+    /// has a physical notch (external-only clamshell mode, desktop Mac, or non-notched letterboxed resolution).
+    public static func selectNotchedScreen(from screens: [DisplayScreenDescriptor]) -> DisplayScreenDescriptor? {
+        let candidates = screens.filter { hasPhysicalNotch($0) }
+        return candidates.first(where: { $0.isBuiltIn }) ?? candidates.first
+    }
+
+    /// Returns true when a global Cocoa pointer coordinate lies inside another connected display's frame,
+    /// preventing false top-overhang triggers when an external monitor is arranged directly above the notched screen.
+    public static func isPointerOnOtherScreen(_ point: CGPoint, otherScreenFrames: [CGRect]) -> Bool {
+        otherScreenFrames.contains { $0.contains(point) }
+    }
+
     /// Evaluates whether a global Cocoa pointer coordinate lies inside the Notch Island using
     /// asymmetric enter/stay hysteresis to prevent boundary jitter and preserve menu bar pass-through.
     public static func isPointerInsideIsland(
@@ -567,8 +699,12 @@ public enum NotchSchedulePlanner {
         islandWidth: CGFloat,
         islandHeight: CGFloat,
         currentlyInside: Bool,
-        isCollapsed: Bool
+        isCollapsed: Bool,
+        otherScreenFrames: [CGRect] = []
     ) -> Bool {
+        if isPointerOnOtherScreen(point, otherScreenFrames: otherScreenFrames) {
+            return false
+        }
         let hMargin: CGFloat = currentlyInside ? 14 : (isCollapsed ? 2 : 6)
         let bMargin: CGFloat = currentlyInside ? 14 : (isCollapsed ? 3 : 6)
         let rect = interactiveScreenRect(

@@ -693,11 +693,11 @@ final class UIBenchmarkRunner {
                     captureViewSnapshot(notchView, filename: "05a_notch_focus_hud.png")
                 }
 
-                // Sub-notch synced iCalendar alert card (drops just below the notch with classroom/location & Join)
+                // Sub-notch compact final-3m countdown strip (drops just below the notch with classroom/location, rolling m:ss & Join)
                 let upcomingAlert = CalendarEventSummary(
                     id: "bench-evt-imminent",
                     title: "汇编语言与微机接口 (304518050)",
-                    startDate: now.addingTimeInterval(15 * 60),
+                    startDate: now.addingTimeInterval(165),
                     endDate: now.addingTimeInterval(110 * 60),
                     isAllDay: false,
                     calendarTitle: "Courses",
@@ -751,9 +751,13 @@ final class UIBenchmarkRunner {
             hooks.syncNotchState()
             try? await Task.sleep(for: .milliseconds(200))
             panelReleased = !hooks.isNotchPanelAlive()
-            log("NOTCH_TEARDOWN opened=\(panelOpened) passthrough=\(passthroughVerified) released=\(panelReleased)")
-            if !panelOpened || !panelReleased || !passthroughVerified {
-                log("UI_BENCH_ASSERT_FAIL notch_island lifecycle/passthrough failed (opened=\(panelOpened), passthrough=\(passthroughVerified), released=\(panelReleased))")
+            let hasNotchScreen = appState.hasHardwareNotchScreen
+            log("NOTCH_TEARDOWN hasNotchScreen=\(hasNotchScreen) opened=\(panelOpened) passthrough=\(passthroughVerified) released=\(panelReleased)")
+            let lifecycleOK = hasNotchScreen
+                ? (panelOpened && panelReleased && passthroughVerified)
+                : (!panelOpened && panelReleased)
+            if !lifecycleOK {
+                log("UI_BENCH_ASSERT_FAIL notch_island lifecycle/passthrough failed (hasNotch=\(hasNotchScreen), opened=\(panelOpened), passthrough=\(passthroughVerified), released=\(panelReleased))")
                 exitStatus = 2
             }
         }

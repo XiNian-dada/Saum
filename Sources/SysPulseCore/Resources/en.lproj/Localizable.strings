@@ -479,6 +479,7 @@
 "notch.hud.disabled" = "Off";
 "notch.power.connected" = "Power Connected";
 "notch.power.battery" = "On Battery";
+"notch.capslock.title" = "Caps Lock";
 "notch.calendar.starting_now" = "Starting now";
 "notch.calendar.in_minutes_fmt" = "In %d min";
 "notch.calendar.starts_in_fmt" = "Starts in %d min";
@@ -505,6 +506,7 @@
 "settings.notch.enable" = "Enable Notch Island";
 "settings.notch.enable.subtitle" = "Gentle hover peek & click to expand · circular event countdown ring & sub-notch preview";
 "settings.notch.atoll_conflict" = "Atoll is currently running. Quit Atoll before enabling SysPulse Notch Island to prevent overlapping overlays.";
+"settings.notch.no_hardware_notch" = "No display with a hardware notch is currently active. Notch Island is sleeping automatically and will resume when a notched display is connected.";
 "settings.notch.hover_expand" = "Auto-Expand on Hover";
 "settings.notch.focus_prompts" = "Focus Prompts";
 "settings.notch.calendar" = "Calendar & Alert Sync";
