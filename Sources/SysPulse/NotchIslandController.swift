@@ -40,6 +40,12 @@ final class NotchIslandModel {
     var focusState: FocusModeState = .inactive
     var isCapsLockActive: Bool = false
     var scheduleDigest: NotchScheduleDigest = .empty
+    /// Complete 7-day recent agendas (`-1...5`: yesterday through +5 days) for vertical & horizontal browsing.
+    var dayAgendas: [NotchDayAgenda] = []
+    /// Active day offset currently viewed inside the expanded Notch Island (`0` = today; resets to `0` on collapse).
+    var selectedDayOffset: Int = 0
+    /// Horizontal slide direction (`+1` moving forward in days, `-1` moving backward) for directional day transitions.
+    var daySlideDirection: Int = 1
     var calendarAccess: CalendarAccessStatus = .notDetermined
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
@@ -49,6 +55,17 @@ final class NotchIslandModel {
     var visibleEventCount: Int = 0
     /// Updated on 60s schedule ticks, expansion, and 1s ticks ONLY while the persistent 3-minute countdown strip is visible.
     var clockTick: Date = Date()
+
+    /// Resolved agenda for the currently selected day offset, falling back cleanly if empty.
+    var currentDayAgenda: NotchDayAgenda {
+        if let found = dayAgendas.first(where: { $0.dayOffset == selectedDayOffset }) {
+            return found
+        }
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: clockTick)
+        let targetDate = cal.date(byAdding: .day, value: selectedDayOffset, to: todayStart) ?? todayStart
+        return NotchDayAgenda(dayOffset: selectedDayOffset, date: targetDate, primaryEvents: [], completedEvents: [])
+    }
 
     /// Strict semantic dual-ear split:
     /// - Left ear (spacious, `40pt`): Schedule / Time events with a bold `23pt` circular countdown ring.
@@ -139,18 +156,32 @@ final class NotchIslandModel {
         }
     }
 
+    /// Scrollable viewport height inside the expanded calendar card for the currently selected day.
+    var expandedEventListHeight: CGFloat {
+        let agenda = currentDayAgenda
+        let count = agenda.totalCount
+        if count <= 0 { return 34 }
+        let dividerExtra: CGFloat = (!agenda.primaryEvents.isEmpty && !agenda.completedEvents.isEmpty) ? 20 : 0
+        if count == 1 { return 46 }
+        if count == 2 { return 88 + dividerExtra }
+        if count == 3 { return 128 + dividerExtra }
+        return 154
+    }
+
     /// Logical island height in points for the current presentation phase.
     var currentHeight: CGFloat {
         switch phase {
         case .expanded:
-            // Top bar now lives directly in the left/right ears flanking the hardware notch (zero wasted top void).
+            // Top bar lives directly in the left/right ears flanking the hardware notch (zero wasted top void).
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             let footerAndChrome: CGFloat = 58
             let calendarHeight: CGFloat = {
                 guard showCalendarSection else { return 0 }
-                if visibleEventCount >= 2 { return 94 }
-                if visibleEventCount == 1 { return 60 }
-                return 46
+                if calendarAccess != .authorized {
+                    return 46
+                }
+                // Day-strip header (34pt) + card padding (20pt) + adaptive scrollable event list height.
+                return 54 + expandedEventListHeight
             }()
             return topBarHeight + footerAndChrome + calendarHeight
         case .schedulePeek:
@@ -172,7 +203,7 @@ final class NotchIslandModel {
 @MainActor
 final class NotchIslandController {
     static let canvasWidth: CGFloat = 544
-    static let canvasHeight: CGFloat = 248
+    static let canvasHeight: CGFloat = 336
 
     // Apple-inspired fluid spring curves (crisp 280-340ms Dynamic Island physics, zero wobble, interruptible).
     private static let hoverPeekSpring: Animation = .spring(response: 0.28, dampingFraction: 0.82)
@@ -316,6 +347,8 @@ final class NotchIslandController {
                                 collapse()
                             }
                             model.scheduleDigest = .empty
+                            model.dayAgendas = []
+                            model.selectedDayOffset = 0
                             model.visibleEventCount = 0
                         }
                         syncPanelMousePassThrough()
@@ -439,8 +472,14 @@ final class NotchIslandController {
             reminderLeadMinutes: 10
         )
         model.scheduleDigest = digest
+        model.dayAgendas = NotchSchedulePlanner.buildDayAgendas(from: sampleEvents, now: now)
         model.visibleEventCount = min(2, digest.displayEvents.count)
         syncPanelMousePassThrough()
+    }
+
+    func previewSelectDayOffset(_ offset: Int) {
+        guard isSurfaceActive else { return }
+        selectDayOffset(offset, haptic: false)
     }
 
     func stop() {
@@ -546,6 +585,8 @@ final class NotchIslandController {
         model.isPersistentSchedulePeek = false
         model.isCapsLockActive = false
         model.scheduleDigest = .empty
+        model.dayAgendas = []
+        model.selectedDayOffset = 0
         model.visibleEventCount = 0
         lastObservedExternalPower = nil
         lastObservedCapsLock = nil
@@ -564,6 +605,12 @@ final class NotchIslandController {
         )
         p.onVerticalSwipeDelta = { [weak self] deltaY in
             self?.handleScrollGesture(deltaY: deltaY)
+        }
+        p.onHorizontalDayStep = { [weak self] step in
+            self?.stepDay(by: step)
+        }
+        p.isExpandedProvider = { [weak self] in
+            self?.model.phase == .expanded
         }
         p.onDirectNotchClick = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
@@ -616,6 +663,9 @@ final class NotchIslandController {
             },
             onDismissSchedulePeek: { [weak self] in
                 self?.dismissSchedulePeek(suppressPersistent: true)
+            },
+            onSelectDayOffset: { [weak self] offset in
+                self?.selectDayOffset(offset, haptic: true)
             },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
@@ -1002,29 +1052,48 @@ final class NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
             model.phase = .collapsed
         }
+        model.selectedDayOffset = 0
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
         syncPanelMousePassThrough()
     }
 
+    private func stepDay(by delta: Int) {
+        guard isSurfaceActive, model.phase == .expanded, appState.prefs.notchShowCalendar else { return }
+        selectDayOffset(model.selectedDayOffset + delta, haptic: true)
+    }
+
+    private func selectDayOffset(_ rawOffset: Int, haptic: Bool) {
+        let range = NotchSchedulePlanner.defaultDayOffsetRange
+        let clamped = min(max(rawOffset, range.lowerBound), range.upperBound)
+        guard clamped != model.selectedDayOffset else { return }
+        model.daySlideDirection = clamped > model.selectedDayOffset ? 1 : -1
+        if haptic {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.86)) {
+            model.selectedDayOffset = clamped
+        }
+        syncPanelMousePassThrough()
+    }
+
     private func handleScrollGesture(deltaY: CGFloat) {
         guard isSurfaceActive, isPointerInsideIsland else { return }
+        // In `.expanded`, let vertical scroll flow directly into the full-day event ScrollView without collapsing.
+        guard model.phase != .expanded else { return }
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastScrollGestureAt > 0.35 else { return }
 
-        // Two-finger swipe down expands; swipe up collapses (and dismisses persistent 3-minute countdown if active).
-        if deltaY < -14 && model.phase != .expanded {
+        // Two-finger swipe down expands; swipe up dismisses sub-notch schedule peek.
+        if deltaY < -14 {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
-        } else if deltaY > 14 && (model.phase == .expanded || model.phase == .schedulePeek) {
+        } else if deltaY > 14 && model.phase == .schedulePeek {
             lastScrollGestureAt = now
-            if model.phase == .schedulePeek {
-                dismissSchedulePeek(suppressPersistent: true)
-            } else {
-                collapse(userInitiated: true)
-            }
+            dismissSchedulePeek(suppressPersistent: true)
         }
     }
 
@@ -1169,6 +1238,8 @@ final class NotchIslandController {
     private func updateScheduleDigest(from events: [CalendarEventSummary]) {
         guard isSurfaceActive, appState.prefs.notchShowCalendar else {
             model.scheduleDigest = .empty
+            model.dayAgendas = []
+            model.selectedDayOffset = 0
             model.visibleEventCount = 0
             if model.phase == .schedulePeek {
                 collapse()
@@ -1178,6 +1249,7 @@ final class NotchIslandController {
         }
         let now = Date()
         model.clockTick = now
+        let agendas = NotchSchedulePlanner.buildDayAgendas(from: events, now: now)
         let digest = NotchSchedulePlanner.evaluate(
             events: events,
             now: now,
@@ -1193,9 +1265,11 @@ final class NotchIslandController {
             let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
                 model.scheduleDigest = digest
+                model.dayAgendas = agendas
             }
         } else {
             model.scheduleDigest = digest
+            model.dayAgendas = agendas
         }
         model.visibleEventCount = min(2, digest.displayEvents.count)
         calendarMonitor.scheduleExactWake(at: digest.nextWakeDate)
@@ -1234,9 +1308,20 @@ final class NotchIslandController {
             }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self else { return event }
             if event.keyCode == 53 { // Escape
-                self?.collapse(userInitiated: true)
+                self.collapse(userInitiated: true)
                 return nil
+            }
+            if self.model.phase == .expanded && self.appState.prefs.notchShowCalendar {
+                if event.keyCode == 123 { // Left arrow -> previous day
+                    self.stepDay(by: -1)
+                    return nil
+                }
+                if event.keyCode == 124 { // Right arrow -> next day
+                    self.stepDay(by: 1)
+                    return nil
+                }
             }
             return event
         }
@@ -1283,7 +1368,13 @@ final class NotchIslandController {
 @MainActor
 private final class NotchGesturePanel: NSPanel {
     var onVerticalSwipeDelta: ((CGFloat) -> Void)?
+    var onHorizontalDayStep: ((Int) -> Void)?
+    var isExpandedProvider: (() -> Bool)?
     var onDirectNotchClick: (() -> Void)?
+
+    private var horizontalAccumulatedX: CGFloat = 0
+    private var horizontalConsumedInGesture = false
+    private var lastHorizontalStepAt: CFAbsoluteTime = 0
 
     // Allow placing flush with the absolute top edge of the display above the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
@@ -1296,9 +1387,47 @@ private final class NotchGesturePanel: NSPanel {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        let isExpanded = isExpandedProvider?() ?? false
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+
+        if isExpanded && abs(dx) > abs(dy) && abs(dx) > 0.5 {
+            // Trackpad gesture phase handling: ignore inertia momentum so 1 swipe strictly steps 1 day.
+            if event.momentumPhase != [] {
+                return
+            }
+            if event.phase == .began {
+                horizontalAccumulatedX = 0
+                horizontalConsumedInGesture = false
+            }
+            if event.phase == .ended || event.phase == .cancelled {
+                horizontalAccumulatedX = 0
+                horizontalConsumedInGesture = false
+                return
+            }
+            if !horizontalConsumedInGesture {
+                horizontalAccumulatedX += dx
+                let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 26 : 2.5
+                let now = CFAbsoluteTimeGetCurrent()
+                if abs(horizontalAccumulatedX) >= threshold && (now - lastHorizontalStepAt) > 0.22 {
+                    horizontalConsumedInGesture = event.phase != []
+                    horizontalAccumulatedX = 0
+                    lastHorizontalStepAt = now
+                    // Natural scrolling: swipe fingers left (dx < 0) advances to next day (+1); right (dx > 0) goes back (-1).
+                    onHorizontalDayStep?(dx < 0 ? 1 : -1)
+                }
+            }
+            return
+        }
+
+        if event.phase == .ended || event.phase == .cancelled {
+            horizontalAccumulatedX = 0
+            horizontalConsumedInGesture = false
+        }
+
         super.scrollWheel(with: event)
-        if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) {
-            onVerticalSwipeDelta?(event.scrollingDeltaY)
+        if !isExpanded && abs(dy) > abs(dx) {
+            onVerticalSwipeDelta?(dy)
         }
     }
 }
@@ -1384,6 +1513,7 @@ private struct NotchPeninsulaShape: Shape {
 // MARK: - Minimalist Notch Island SwiftUI Surface
 
 private struct NotchIslandSurfaceView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let appState: AppState
     let model: NotchIslandModel
     let onTapNotch: () -> Void
@@ -1392,6 +1522,7 @@ private struct NotchIslandSurfaceView: View {
     let onTriggerMenuBarShelf: () -> Void
     let onRequestCalendarAccess: () -> Void
     let onDismissSchedulePeek: () -> Void
+    let onSelectDayOffset: (Int) -> Void
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
@@ -2001,10 +2132,11 @@ private struct NotchIslandSurfaceView: View {
 
     @ViewBuilder
     private var calendarCard: some View {
-        let events = Array(model.scheduleDigest.displayEvents.prefix(2))
         let now = model.clockTick
+        let agenda = model.currentDayAgenda
+        let dayRange = NotchSchedulePlanner.defaultDayOffsetRange
 
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             if model.calendarAccess != .authorized {
                 HStack(spacing: 8) {
                     Image(systemName: "calendar")
@@ -2026,137 +2158,269 @@ private struct NotchIslandSurfaceView: View {
                     .clipShape(Capsule())
                     .buttonStyle(.plain)
                 }
-            } else if let primary = events.first {
-                let primaryColor = Color(red: primary.colorRed, green: primary.colorGreen, blue: primary.colorBlue)
-
-                // Hero current / next event row
-                let hasTrailingCountdown = primary.meetingURL == nil && (
-                    primary.isInProgress(at: now) || (!primary.isAllDay && primary.minutesUntilStart(at: now) <= 90)
-                )
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(primaryColor)
-                        .frame(width: 3.5, height: 34)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(primary.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.96))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Text(primaryEventSubtitle(primary, now: now, omitCountdown: hasTrailingCountdown))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.58))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 6)
-
-                    if let url = primary.meetingURL {
-                        Button(appState.t("notch.calendar.join")) {
-                            SystemActions.openURLString(url)
-                            onCollapse()
-                        }
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.accentColor.opacity(0.92))
-                        .clipShape(Capsule())
-                        .buttonStyle(.plain)
-                    } else if primary.isInProgress(at: now) {
-                        // Circular end-time countdown ring for in-progress event (language-unified unit)
-                        ZStack {
-                            ScheduleCountdownRing(
-                                remainingFraction: primary.remainingFraction(at: now),
-                                color: primaryColor,
-                                size: 38,
-                                lineWidth: 2.8
-                            )
-                            Text(verbatim: primary.compactRemainingLabel(at: now, language: appState.language))
-                                .font(.system(size: 9.2, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.94))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    } else if !primary.isAllDay && primary.minutesUntilStart(at: now) <= 90 {
-                        let mins = max(1, primary.minutesUntilStart(at: now))
-                        let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"
-                        Text(verbatim: isZh ? "\(mins)分" : "\(mins)m")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(primaryColor)
-                            .monospacedDigit()
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(primaryColor.opacity(0.18))
-                            .clipShape(Capsule())
-                    } else {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.36))
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    SystemActions.openCalendarApp()
-                    onCollapse()
-                }
-
-                // Quiet single-line secondary upcoming preview (keeps visual density calm)
-                if events.count >= 2 {
-                    let next = events[1]
-                    let nextColor = Color(red: next.colorRed, green: next.colorGreen, blue: next.colorBlue)
-
-                    Rectangle()
-                        .fill(Color.white.opacity(0.08))
-                        .frame(height: 0.7)
-
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(nextColor)
-                            .frame(width: 5.5, height: 5.5)
-                        Text(next.isAllDay ? appState.t("notch.calendar.all_day") : Self.cachedTimeFormatter.string(from: next.startDate))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .monospacedDigit()
-                        Text(next.title)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: 4)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        SystemActions.openCalendarApp()
-                        onCollapse()
-                    }
-                }
             } else {
-                Button {
-                    SystemActions.openCalendarApp()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.white.opacity(0.55))
-                        Text(appState.t("notch.calendar.empty"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.65))
-                        Spacer()
+                // Sleek 7-day Switcher Header (Arrows + Relative Day Label | 7 Interactive Day Pips with Event Dots)
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Button {
+                            onSelectDayOffset(model.selectedDayOffset - 1)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(model.selectedDayOffset > dayRange.lowerBound ? 0.78 : 0.24))
+                                .frame(width: 20, height: 20)
+                                .background(Color.white.opacity(model.selectedDayOffset > dayRange.lowerBound ? 0.08 : 0.03))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.selectedDayOffset <= dayRange.lowerBound)
+                        .help(appState.t("notch.calendar.prev_day"))
+                        .accessibilityLabel(appState.t("notch.calendar.prev_day"))
+
+                        Text(dayHeaderTitle(for: agenda))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.90))
+                            .lineLimit(1)
+                            .fixedSize()
+
+                        Button {
+                            onSelectDayOffset(model.selectedDayOffset + 1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(model.selectedDayOffset < dayRange.upperBound ? 0.78 : 0.24))
+                                .frame(width: 20, height: 20)
+                                .background(Color.white.opacity(model.selectedDayOffset < dayRange.upperBound ? 0.08 : 0.03))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.selectedDayOffset >= dayRange.upperBound)
+                        .help(appState.t("notch.calendar.next_day"))
+                        .accessibilityLabel(appState.t("notch.calendar.next_day"))
                     }
-                    .contentShape(Rectangle())
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 3) {
+                        ForEach(resolvedSevenDayAgendas) { item in
+                            let isSelected = (item.dayOffset == model.selectedDayOffset)
+                            let isToday = (item.dayOffset == 0)
+                            let dayNum = Calendar.current.component(.day, from: item.date)
+                            Button {
+                                onSelectDayOffset(item.dayOffset)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(verbatim: "\(dayNum)")
+                                        .font(.system(size: 10, weight: isSelected ? .bold : (isToday ? .semibold : .medium), design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(
+                                            isSelected
+                                                ? Color.black
+                                                : (isToday ? Color(red: 0.42, green: 0.74, blue: 1.0) : Color.white.opacity(item.isEmpty ? 0.40 : 0.78))
+                                        )
+                                    Circle()
+                                        .fill(
+                                            item.isEmpty
+                                                ? Color.clear
+                                                : (isSelected ? Color.black.opacity(0.65) : (isToday ? Color(red: 0.42, green: 0.74, blue: 1.0) : Color.white.opacity(0.55)))
+                                        )
+                                        .frame(width: 3, height: 3)
+                                }
+                                .frame(width: 24, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(
+                                            isSelected
+                                                ? Color.white.opacity(0.92)
+                                                : (isToday ? Color.white.opacity(0.10) : Color.clear)
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(dayHeaderTitle(for: item))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
+                .frame(height: 24)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 0.7)
+
+                // Vertically scrollable full-day event list with directional horizontal swipe transition
+                let dayTransition: AnyTransition = reduceMotion
+                    ? .opacity
+                    : .asymmetric(
+                        insertion: .move(edge: model.daySlideDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
+                        removal: .move(edge: model.daySlideDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+                    )
+
+                Group {
+                    if agenda.isEmpty {
+                        Button {
+                            SystemActions.openCalendarApp()
+                            onCollapse()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "calendar")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.white.opacity(0.48))
+                                Text(appState.t(agenda.dayOffset == 0 ? "notch.calendar.empty" : "notch.calendar.day_empty"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.white.opacity(0.62))
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(agenda.primaryEvents.enumerated()), id: \.element.id) { idx, event in
+                                    let isHero = (agenda.dayOffset == 0 && idx == 0)
+                                    let isPastDay = (agenda.dayOffset < 0)
+                                    agendaEventRow(event, now: now, isHero: isHero, isDimmed: isPastDay)
+                                    if idx < agenda.primaryEvents.count - 1 {
+                                        Rectangle()
+                                            .fill(Color.white.opacity(0.06))
+                                            .frame(height: 0.6)
+                                            .padding(.leading, 12)
+                                    }
+                                }
+
+                                if !agenda.completedEvents.isEmpty {
+                                    HStack(spacing: 6) {
+                                        Text(appState.t("notch.calendar.completed_divider"))
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(.white.opacity(0.38))
+                                        Rectangle()
+                                            .fill(Color.white.opacity(0.08))
+                                            .frame(height: 0.6)
+                                    }
+                                    .padding(.top, agenda.primaryEvents.isEmpty ? 0 : 4)
+
+                                    ForEach(Array(agenda.completedEvents.enumerated()), id: \.element.id) { idx, event in
+                                        agendaEventRow(event, now: now, isHero: false, isDimmed: true)
+                                        if idx < agenda.completedEvents.count - 1 {
+                                            Rectangle()
+                                                .fill(Color.white.opacity(0.05))
+                                                .frame(height: 0.6)
+                                                .padding(.leading, 12)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 1)
+                        }
+                        .frame(height: model.expandedEventListHeight)
+                    }
+                }
+                .id(agenda.dayOffset)
+                .transition(dayTransition)
+                .clipped()
             }
         }
         .padding(.horizontal, 13)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func agendaEventRow(_ event: CalendarEventSummary, now: Date, isHero: Bool, isDimmed: Bool) -> some View {
+        let color = Color(red: event.colorRed, green: event.colorGreen, blue: event.colorBlue)
+        let inProgress = !isDimmed && event.isInProgress(at: now)
+        let minsUntil = event.minutesUntilStart(at: now)
+        let isSoonToday = !isDimmed && !event.isAllDay && !inProgress && minsUntil > 0 && minsUntil <= 90
+        let showJoin = !isDimmed && event.meetingURL != nil && event.endDate > now
+        let hasTrailingCountdown = !showJoin && (inProgress || isSoonToday)
+
+        HStack(spacing: 9) {
+            Button {
+                SystemActions.openCalendarApp()
+                onCollapse()
+            } label: {
+                HStack(spacing: 9) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(color.opacity(isDimmed ? 0.50 : 1.0))
+                        .frame(width: isHero ? 3.5 : 3.0, height: isHero ? 32 : 26)
+
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text(event.title)
+                            .font(.system(size: isHero ? 12.8 : 12, weight: isHero ? .semibold : .medium))
+                            .foregroundStyle(.white.opacity(isDimmed ? 0.50 : 0.94))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text(primaryEventSubtitle(event, now: now, omitCountdown: hasTrailingCountdown || isDimmed))
+                            .font(.system(size: 10.8))
+                            .foregroundStyle(.white.opacity(isDimmed ? 0.36 : 0.56))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showJoin, let url = event.meetingURL {
+                Button(appState.t("notch.calendar.join")) {
+                    SystemActions.openURLString(url)
+                    onCollapse()
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(Color.accentColor.opacity(0.92))
+                .clipShape(Capsule())
+                .buttonStyle(.plain)
+            } else if inProgress {
+                ZStack {
+                    ScheduleCountdownRing(
+                        remainingFraction: event.remainingFraction(at: now),
+                        color: color,
+                        size: isHero ? 36 : 30,
+                        lineWidth: isHero ? 2.7 : 2.3
+                    )
+                    Text(verbatim: event.compactRemainingLabel(at: now, language: appState.language))
+                        .font(.system(size: isHero ? 9.0 : 8.2, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            } else if isSoonToday {
+                let mins = max(1, minsUntil)
+                let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"
+                Text(verbatim: isZh ? "\(mins)分" : "\(mins)m")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(color)
+                    .monospacedDigit()
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3.5)
+                    .background(color.opacity(0.18))
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.vertical, isHero ? 2 : 1)
+    }
+
+    private var resolvedSevenDayAgendas: [NotchDayAgenda] {
+        if !model.dayAgendas.isEmpty {
+            return model.dayAgendas
+        }
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: model.clockTick)
+        return NotchSchedulePlanner.defaultDayOffsetRange.map { offset in
+            let date = cal.date(byAdding: .day, value: offset, to: todayStart) ?? todayStart
+            return NotchDayAgenda(dayOffset: offset, date: date, primaryEvents: [], completedEvents: [])
+        }
     }
 
     // MARK: - Formatting Helpers
@@ -2180,6 +2444,36 @@ private struct NotchIslandSurfaceView: View {
         f.setLocalizedDateFormatFromTemplate("MMMd EEE")
         return f
     }()
+
+    private static let cachedZhWeekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh-Hans")
+        f.setLocalizedDateFormatFromTemplate("EEE")
+        return f
+    }()
+
+    private static let cachedEnWeekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en")
+        f.setLocalizedDateFormatFromTemplate("EEE")
+        return f
+    }()
+
+    private func dayHeaderTitle(for agenda: NotchDayAgenda) -> String {
+        let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"
+        let weekday = (isZh ? Self.cachedZhWeekdayFormatter : Self.cachedEnWeekdayFormatter).string(from: agenda.date)
+        switch agenda.dayOffset {
+        case -1:
+            return "\(appState.t("notch.calendar.day.yesterday")) · \(weekday)"
+        case 0:
+            return "\(appState.t("notch.calendar.day.today")) · \(weekday)"
+        case 1:
+            return "\(appState.t("notch.calendar.day.tomorrow")) · \(weekday)"
+        default:
+            let fmt = isZh ? Self.cachedZhShortDateFormatter : Self.cachedEnShortDateFormatter
+            return fmt.string(from: agenda.date)
+        }
+    }
 
     private var formattedShortDate: String {
         let code = AppLanguage.resolveCode(for: appState.language)
@@ -2229,7 +2523,7 @@ private struct NotchIslandSurfaceView: View {
             return "\(range)\(locSuffix) · \(appState.f("notch.calendar.ends_in_fmt", remText))"
         }
         let mins = event.minutesUntilStart(at: now)
-        if mins <= 90 {
+        if mins > 0 && mins <= 90 {
             return "\(range)\(locSuffix) · \(appState.f("notch.calendar.in_minutes_fmt", max(1, mins)))"
         }
         return range + locSuffix

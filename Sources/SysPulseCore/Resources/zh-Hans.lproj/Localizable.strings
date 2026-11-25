@@ -518,7 +518,14 @@
 "notch.calendar.denied_hint" = "日历权限未开启，前往系统设置授权即可显示日程";
 "notch.calendar.connect" = "连接日历";
 "notch.calendar.open_settings" = "前往设置";
-"notch.calendar.empty" = "今日暂无更多日程";
+"notch.calendar.empty" = "今日暂无日程";
+"notch.calendar.day_empty" = "该日暂无日程";
+"notch.calendar.day.yesterday" = "昨天";
+"notch.calendar.day.today" = "今天";
+"notch.calendar.day.tomorrow" = "明天";
+"notch.calendar.completed_divider" = "已结束";
+"notch.calendar.prev_day" = "前一天";
+"notch.calendar.next_day" = "后一天";
 "notch.calendar.join" = "入会";
 "notch.action.open_syspulse" = "打开 SysPulse";
 "notch.action.collapse" = "收起灵动半岛";

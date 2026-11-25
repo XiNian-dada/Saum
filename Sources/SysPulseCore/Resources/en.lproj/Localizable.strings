@@ -518,7 +518,14 @@
 "notch.calendar.denied_hint" = "Calendar access denied — enable in System Settings";
 "notch.calendar.connect" = "Connect";
 "notch.calendar.open_settings" = "Settings";
-"notch.calendar.empty" = "No more events today";
+"notch.calendar.empty" = "No events today";
+"notch.calendar.day_empty" = "No events on this day";
+"notch.calendar.day.yesterday" = "Yesterday";
+"notch.calendar.day.today" = "Today";
+"notch.calendar.day.tomorrow" = "Tomorrow";
+"notch.calendar.completed_divider" = "Earlier";
+"notch.calendar.prev_day" = "Previous Day";
+"notch.calendar.next_day" = "Next Day";
 "notch.calendar.join" = "Join";
 "notch.action.open_syspulse" = "Open SysPulse";
 "notch.action.collapse" = "Collapse Notch Island";
