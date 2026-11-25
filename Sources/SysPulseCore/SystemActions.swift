@@ -137,7 +137,7 @@ public enum SystemActions {
             && fm.fileExists(atPath: SMCHelperProtocol.helperPlistPath)
     }
 
-    /// Probes the installed helper socket and returns `"PONG v2"` / `"PONG"` if reachable.
+    /// Probes the installed helper socket and returns `"PONG v3"` / `"PONG v2"` / `"PONG"` if reachable.
     public static func checkHelperVersion() -> String? {
         guard isSMCHelperInstalled() else { return nil }
         switch SMCHelperClient.send(.ping, timeoutSeconds: 1.5) {
@@ -249,11 +249,44 @@ public enum SystemActions {
         }
 
         if isSMCHelperInstalled() {
-            return await SMCHelperClient.sendAsync(.batch(validPairs), timeoutSeconds: 4.0)
+            return await sendFanBatchToHelper(validPairs)
         }
 
         let commands = validPairs.map { ["set", String($0.fanIndex), String($0.rpm)] }
         return await runPrivilegedSMCShellCommands(commands, language: language)
+    }
+
+    static func sendFanBatchToHelper(
+        _ validPairs: [(fanIndex: Int, rpm: Int)],
+        socketPath: String = SMCHelperProtocol.helperSocketPath,
+        timeoutSeconds: Double = 4.0
+    ) async -> Result<String, ActionError> {
+        let batchResult = await SMCHelperClient.sendAsync(
+            .batch(validPairs),
+            socketPath: socketPath,
+            timeoutSeconds: timeoutSeconds
+        )
+        if case .failure(.executionFailed(let message)) = batchResult,
+           message.localizedCaseInsensitiveContains("invalid command") {
+            // Backward compatibility for an already-installed v2 helper before the user clicks Upgrade:
+            // fall back to sequential `SET` commands over the existing socket.
+            var lastReply = ""
+            for pair in validPairs {
+                let step = await SMCHelperClient.sendAsync(
+                    .set(fanIndex: pair.fanIndex, rpm: pair.rpm),
+                    socketPath: socketPath,
+                    timeoutSeconds: timeoutSeconds
+                )
+                switch step {
+                case .success(let reply):
+                    lastReply = reply
+                case .failure(let err):
+                    return .failure(err)
+                }
+            }
+            return .success(lastReply)
+        }
+        return batchResult
     }
 
     /// Enables or pauses battery charging. Automated loops pass `allowInteractiveFallback = false` to never interrupt with password prompts.

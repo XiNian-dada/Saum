@@ -163,7 +163,7 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
         do {
             switch cmd {
             case .ping:
-                writeReply(clientFD, "OK PONG v2")
+                writeReply(clientFD, "OK \(SMCHelperProtocol.currentProtocolVersion)")
             case .auto(let fanIndex):
                 try client.setFanAuto(fanIndex: fanIndex)
                 writeReply(clientFD, "OK")

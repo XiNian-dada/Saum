@@ -226,6 +226,7 @@ public final class AppState {
     @ObservationIgnored private var isSamplingProcesses = false
     @ObservationIgnored private var isSamplingAudits = false
     @ObservationIgnored private var isCheckingHelper = false
+    @ObservationIgnored private var pendingHelperRecheck = false
     @ObservationIgnored private var lastBatteryEnforceAt: Date?
     @ObservationIgnored private var lastFanCurveCheckAt: Date?
     @ObservationIgnored private var lastCurveAppliedPercent: Double?
@@ -287,7 +288,7 @@ public final class AppState {
     }
 
     public var helperNeedsUpgrade: Bool {
-        hasCheckedHelperVersion && isSMCHelperInstalled && helperVersion != "PONG v2"
+        hasCheckedHelperVersion && isSMCHelperInstalled && SMCHelperProtocol.needsUpgrade(installedVersion: helperVersion)
     }
 
     private var hasActiveFullProcessConsumer: Bool {
@@ -1215,9 +1216,15 @@ public final class AppState {
         }
     }
 
-    private func refreshHelperStatusAsync() {
-        guard !isCheckingHelper else { return }
+    private func refreshHelperStatusAsync(force: Bool = false) {
+        if isCheckingHelper {
+            if force {
+                pendingHelperRecheck = true
+            }
+            return
+        }
         isCheckingHelper = true
+        pendingHelperRecheck = false
         lastHelperCheckAt = Date()
         Task { [weak self] in
             let status = await Task.detached(priority: .utility) {
@@ -1236,11 +1243,15 @@ public final class AppState {
             if !self.hasCheckedHelperVersion {
                 self.hasCheckedHelperVersion = true
             }
+            if self.pendingHelperRecheck {
+                self.pendingHelperRecheck = false
+                self.refreshHelperStatusAsync(force: false)
+            }
         }
     }
 
     private func refreshHelperStatus() {
-        refreshHelperStatusAsync()
+        refreshHelperStatusAsync(force: true)
     }
 
     private func scheduleFullProcessRefreshIfStale(delayMs: Int) {

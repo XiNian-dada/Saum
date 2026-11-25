@@ -7,6 +7,12 @@ public enum SMCHelperProtocol {
     public static let helperBinaryPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc-helper"
     public static let helperPlistPath = "/Library/LaunchDaemons/com.bernard.syspulse.smc-helper.plist"
     public static let helperSocketPath = "/var/run/com.bernard.syspulse.smc.sock"
+    /// Expected `PING` reply payload for the current lightweight `SysPulseSMC` helper with `BATCH` support.
+    public static let currentProtocolVersion = "PONG v3"
+
+    public static func needsUpgrade(installedVersion: String?) -> Bool {
+        installedVersion != currentProtocolVersion
+    }
 
     public enum Command: Sendable, Equatable {
         case ping

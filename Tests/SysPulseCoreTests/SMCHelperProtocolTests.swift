@@ -241,4 +241,73 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertEqual(FanMode.auto.rawLabel, "auto")
         XCTAssertEqual(FanMode.manual.rawLabel, "manual")
     }
+
+    func testHelperUpgradeDetectionFlagsLegacyV2AndUnreachableHelpers() {
+        XCTAssertEqual(SMCHelperProtocol.currentProtocolVersion, "PONG v3")
+        XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: nil))
+        XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: "PONG"))
+        XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: "PONG v2"))
+        XCTAssertFalse(SMCHelperProtocol.needsUpgrade(installedVersion: "PONG v3"))
+    }
+
+    func testSendFanBatchFallsBackToSequentialSetForLegacyV2Helper() async throws {
+        let sockPath = "/tmp/sp-v2-\(getpid())-\(Int.random(in: 1000...9999)).sock"
+        unlink(sockPath)
+        defer { unlink(sockPath) }
+
+        let listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(listenFD, 0)
+        defer { close(listenFD) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(sockPath.utf8CString)
+        withUnsafeMutableBytes(of: &addr.sun_path) { dest in
+            for (idx, b) in pathBytes.enumerated() { dest[idx] = UInt8(bitPattern: b) }
+        }
+        let bindRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        XCTAssertEqual(bindRes, 0)
+        XCTAssertEqual(listen(listenFD, 8), 0)
+
+        let receivedCommands = OSAllocatedUnfairLock(initialState: [String]())
+        let serverTask = Task.detached {
+            // Simulate a legacy v2 helper that rejects `BATCH` with `ERR invalid command` and accepts `SET`.
+            for _ in 0..<3 {
+                var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+                guard poll(&pfd, 1, 2_000) > 0 else { break }
+                let clientFD = accept(listenFD, nil, nil)
+                guard clientFD >= 0 else { continue }
+                defer { close(clientFD) }
+                let (data, _) = SMCSocketIO.readLineWithDeadline(fd: clientFD, maxBytes: 512, timeoutSeconds: 1.0)
+                let line = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                receivedCommands.withLock { $0.append(line) }
+                let reply = line.hasPrefix("BATCH ") ? "ERR invalid command\n" : "OK\n"
+                let bytes = Array(reply.utf8)
+                _ = bytes.withUnsafeBytes { write(clientFD, $0.baseAddress!, $0.count) }
+            }
+        }
+        defer { serverTask.cancel() }
+
+        let res = await SystemActions.sendFanBatchToHelper(
+            [(fanIndex: 0, rpm: 2400), (fanIndex: 1, rpm: 3100)],
+            socketPath: sockPath,
+            timeoutSeconds: 2.0
+        )
+        await serverTask.value
+
+        switch res {
+        case .success:
+            break
+        case .failure(let err):
+            XCTFail("Expected v2 fallback to succeed, got \(err)")
+        }
+        XCTAssertEqual(
+            receivedCommands.withLock { $0 },
+            ["BATCH 0:2400 1:3100", "SET 0 2400", "SET 1 3100"]
+        )
+    }
 }
