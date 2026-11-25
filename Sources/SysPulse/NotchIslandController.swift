@@ -31,8 +31,11 @@ enum NotchIslandPhase: Equatable {
 @Observable
 final class NotchIslandModel {
     var hasHardwareNotch: Bool = true
-    var notchWidth: CGFloat = 186
+    var notchWidth: CGFloat = 185
     var notchHeight: CGFloat = 32
+    /// Exact subpixel offset between the physical hardware notch center (`(auxLeft.maxX + auxRight.minX)/2`)
+    /// and the integer-aligned panel center (`cachedPanelMidX`), eliminating even 0.5pt Retina misalignment.
+    var hardwareNotchCenterOffset: CGFloat = 0
     var phase: NotchIslandPhase = .collapsed
     var focusState: FocusModeState = .inactive
     var scheduleDigest: NotchScheduleDigest = .empty
@@ -65,8 +68,23 @@ final class NotchIslandModel {
         }
     }
 
+    /// Top concave ear flare radius for the current presentation phase.
+    /// `NotchPeninsulaShape` insets both vertical body walls inward by `earRadius`, so collapsed/hoverPeek
+    /// widths explicitly add `2 * earRadius` to keep the right vertical body wall 100% flush with the physical notch bezel.
+    var currentEarRadius: CGFloat {
+        switch phase {
+        case .expanded: return 13
+        case .schedulePeek: return 10
+        case .hoverPeek: return 7
+        case .focusHUD: return 8
+        case .collapsed: return 6
+        }
+    }
+
     var collapsedLogicalWidth: CGFloat {
-        notchWidth + collapsedLeftEarExtension
+        // Add 2 * collapsedEarRadius (12pt) so the solid inner body spans exactly `[auxLeft.maxX - leftExt .. auxRight.minX]`.
+        let collapsedEar: CGFloat = 6
+        return notchWidth + collapsedLeftEarExtension + (hasHardwareNotch ? collapsedEar * 2 : 0)
     }
 
     /// Logical island width in points for the current presentation phase.
@@ -81,24 +99,25 @@ final class NotchIslandModel {
             // Compact Focus HUD wings with comfortable room for 4-char CJK / English Focus names without truncation.
             return max(notchWidth + 172, 358)
         case .hoverPeek:
-            return collapsedLogicalWidth + 10
+            let hoverEar: CGFloat = 7
+            return notchWidth + collapsedLeftEarExtension + 10 + (hasHardwareNotch ? hoverEar * 2 : 0)
         case .collapsed:
             return collapsedLogicalWidth
         }
     }
 
-    /// Horizontal offset relative to the hardware notch center (`canvasWidth / 2`).
-    /// Negative in collapsed/hoverPeek so the right edge stays pinned flush to the hardware notch right bezel,
-    /// and `0` (perfectly centered) in expanded / schedulePeek / focusHUD states.
+    /// Horizontal offset relative to the panel center (`canvasWidth / 2`).
+    /// Aligns the physical hardware notch center accurately (`hardwareNotchCenterOffset`) and shifts left
+    /// in collapsed/hoverPeek so the right vertical body wall stays pinned at `auxRight.minX` to 0.0px.
     var currentHorizontalOffset: CGFloat {
         guard hasHardwareNotch else { return 0 }
         switch phase {
         case .collapsed:
-            return -collapsedLeftEarExtension * 0.5
+            return hardwareNotchCenterOffset - collapsedLeftEarExtension * 0.5
         case .hoverPeek:
-            return -(collapsedLeftEarExtension + 10) * 0.5
+            return hardwareNotchCenterOffset - (collapsedLeftEarExtension + 10) * 0.5
         case .expanded, .schedulePeek, .focusHUD:
-            return 0
+            return hardwareNotchCenterOffset
         }
     }
 
@@ -185,11 +204,10 @@ final class NotchIslandController {
     }
 
     /// Steady-state collapsed right edge of the Notch Island on its target display, or `nil` when disabled.
-    /// On notched Macs this always equals the physical hardware notch right bezel (`cachedPanelMidX + notchWidth * 0.5`)
-    /// because collapsed badges extend exclusively into the wide-open left side of the notch.
+    /// On notched Macs this equals the physical hardware notch right bezel (`auxRight.minX`, plus the tiny 6pt top flare).
     var collapsedRightEdgeOnScreen: (screen: NSScreen, rightX: CGFloat)? {
         guard isStarted, panel != nil, let screen = targetNotchScreen() else { return nil }
-        let collapsedOffset = model.hasHardwareNotch ? -model.collapsedLeftEarExtension * 0.5 : 0
+        let collapsedOffset = model.hasHardwareNotch ? (model.hardwareNotchCenterOffset - model.collapsedLeftEarExtension * 0.5) : 0
         let rightEdge = cachedPanelMidX + collapsedOffset + model.collapsedLogicalWidth * 0.5
         return (screen, rightEdge)
     }
@@ -505,12 +523,19 @@ final class NotchIslandController {
         )
         model.hasHardwareNotch = geo.hasHardwareNotch
         model.notchWidth = geo.notchWidth
-        model.notchHeight = geo.notchHeight
+        // Prefer exact safeAreaInsets.top when present (matches hardware bezel bottom to the pixel).
+        let safeTop = screen.safeAreaInsets.top
+        model.notchHeight = (geo.hasHardwareNotch && safeTop >= 22 && safeTop <= 50) ? safeTop : geo.notchHeight
     }
 
     private func positionPanel() {
         guard let p = panel, let screen = targetNotchScreen() else { return }
-        let originX = round(screen.frame.midX - Self.canvasWidth * 0.5)
+        let trueNotchCenterX = NotchSchedulePlanner.notchCenterX(
+            screenFrame: screen.frame,
+            auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
+            auxiliaryTopRight: screen.auxiliaryTopRightArea
+        )
+        let originX = round(trueNotchCenterX - Self.canvasWidth * 0.5)
         let originY = round(screen.frame.maxY - Self.canvasHeight)
         p.setFrame(
             NSRect(x: originX, y: originY, width: Self.canvasWidth, height: Self.canvasHeight),
@@ -519,6 +544,7 @@ final class NotchIslandController {
         // Read back actual frame coordinates (constrainFrameRect is bypassed by NotchGesturePanel)
         cachedPanelMidX = p.frame.midX
         cachedPanelTopY = p.frame.maxY
+        model.hardwareNotchCenterOffset = trueNotchCenterX - cachedPanelMidX
     }
 
     private func targetNotchScreen() -> NSScreen? {
@@ -1037,12 +1063,7 @@ private struct NotchIslandSurfaceView: View {
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
-        switch model.phase {
-        case .expanded: return 13
-        case .schedulePeek: return 10
-        case .hoverPeek, .focusHUD: return 8
-        case .collapsed: return 7
-        }
+        model.currentEarRadius
     }
 
     private var bottomRadius: CGFloat {
@@ -1179,13 +1200,12 @@ private struct NotchIslandSurfaceView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, earRadius + 6)
-                .padding(.trailing, 4)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.leading, earRadius)
 
                 if model.hasHardwareNotch {
                     Spacer()
-                        .frame(width: model.notchWidth)
+                        .frame(width: model.notchWidth + earRadius)
                 }
             }
             .frame(height: model.notchHeight)

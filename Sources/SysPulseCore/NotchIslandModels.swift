@@ -521,6 +521,24 @@ public enum NotchSchedulePlanner {
         return (false, 136, 28)
     }
 
+    /// Computes the exact horizontal center of the physical hardware notch in global screen coordinates
+    /// (`(auxTopLeft.maxX + auxTopRight.minX) / 2`), avoiding 0.5pt skew when auxiliary top areas differ by 1pt.
+    public static func notchCenterX(
+        screenFrame: CGRect,
+        auxiliaryTopLeft: CGRect?,
+        auxiliaryTopRight: CGRect?
+    ) -> CGFloat {
+        if let left = auxiliaryTopLeft,
+           let right = auxiliaryTopRight,
+           right.minX > left.maxX {
+            let rawWidth = right.minX - left.maxX
+            if rawWidth >= 100 && rawWidth <= 360 {
+                return (left.maxX + right.minX) * 0.5
+            }
+        }
+        return screenFrame.midX
+    }
+
     /// Computes a Cocoa global-screen hit rect for the active Notch Island silhouette with generous
     /// top overhang above `panelTopY` so pointers pinned at `NSEvent.mouseLocation.y == screen.frame.maxY`
     /// (top screen bezel) are ALWAYS strictly contained despite `CGRect.contains` half-open `maxY` semantics.

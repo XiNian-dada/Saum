@@ -292,30 +292,41 @@ final class NotchIslandTests: XCTestCase {
     }
 
     func testLeftExtendedCollapsedNotchKeepsRightEdgeFlushWithHardwareBezel() {
-        // 16" MBP: midX=864, hardware notch width=186 -> physical right edge is 957 (auxTopRight starts at 956).
-        // Extending 104pt exclusively to the LEFT shifts center by -52 -> [667..957], keeping right edge pinned at 957!
-        let midX: CGFloat = 864
-        let notchW: CGFloat = 186
-        let leftExtension: CGFloat = 104
-        let totalW = notchW + leftExtension
-        let offsetX = -leftExtension * 0.5
-        let effectiveMidX = midX + offsetX
-        let rightEdge = effectiveMidX + totalW * 0.5
-        XCTAssertEqual(rightEdge, midX + notchW * 0.5, accuracy: 0.001)
+        // Real 16" MBP metrics: frame=1728x1117, auxL=[0..771], auxR=[956..1728] -> width=185, trueCenterX=863.5!
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let auxL = CGRect(x: 0, y: 1085, width: 771, height: 32)
+        let auxR = CGRect(x: 956, y: 1085, width: 772, height: 32)
 
-        // Pointer over the left ear badge (x=700, y=1117 top bezel) triggers hover cleanly
+        let geo = NotchSchedulePlanner.notchGeometry(screenFrame: screen, auxiliaryTopLeft: auxL, auxiliaryTopRight: auxR)
+        let trueCenterX = NotchSchedulePlanner.notchCenterX(screenFrame: screen, auxiliaryTopLeft: auxL, auxiliaryTopRight: auxR)
+        XCTAssertTrue(geo.hasHardwareNotch)
+        XCTAssertEqual(geo.notchWidth, 185.0, accuracy: 0.001)
+        XCTAssertEqual(trueCenterX, 863.5, accuracy: 0.001)
+
+        // With NotchPeninsulaShape topEarRadius=6 inset on both sides, collapsed width = notchWidth + leftExt + 2*ear.
+        // Verify solid vertical body walls align to 0.0px with `[auxL.maxX - leftExt .. auxR.minX]`!
+        let ear: CGFloat = 6
+        let leftExt: CGFloat = 62
+        let totalW = geo.notchWidth + leftExt + ear * 2
+        let effectiveMidX = trueCenterX - leftExt * 0.5
+        let leftBodyWall = effectiveMidX - totalW * 0.5 + ear
+        let rightBodyWall = effectiveMidX + totalW * 0.5 - ear
+        XCTAssertEqual(leftBodyWall, auxL.maxX - leftExt, accuracy: 0.001)
+        XCTAssertEqual(rightBodyWall, auxR.minX, accuracy: 0.001)
+
+        // Pointer over the left ear badge (x=720, y=1117 top bezel) triggers hover cleanly
         XCTAssertTrue(
             NotchSchedulePlanner.isPointerInsideIsland(
-                point: CGPoint(x: 700, y: 1117),
+                point: CGPoint(x: 720, y: 1117),
                 panelMidX: effectiveMidX, panelTopY: 1117, islandWidth: totalW, islandHeight: 32,
                 currentlyInside: false, isCollapsed: true
             )
         )
 
-        // Pointer immediately to the right of the physical notch (x=965, menu bar icons!) stays outside (Force Touch safe!)
+        // Pointer over right-side menu bar status items (x=980) stays outside (Force Touch safe!)
         XCTAssertFalse(
             NotchSchedulePlanner.isPointerInsideIsland(
-                point: CGPoint(x: 965, y: 1105),
+                point: CGPoint(x: 980, y: 1105),
                 panelMidX: effectiveMidX, panelTopY: 1117, islandWidth: totalW, islandHeight: 32,
                 currentlyInside: false, isCollapsed: true
             )
