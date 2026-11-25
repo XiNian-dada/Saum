@@ -592,27 +592,49 @@ final class ProcessTreeTests: XCTestCase {
         )
         XCTAssertNil(rejected, "Truncated argv at buffer ceiling must return nil")
 
-        // 3. Tiny argv + huge envp fills 16 KB buffer, but all argc args are NUL-terminated -> succeeds in 1 fetch!
-        let hugeEnv = "HUGE_ENV=" + String(repeating: "E", count: 24_000)
-        let envHeavyPayload = buildProcArgs2(
+        // 3. Even if a filled 16 KB buffer happens to contain >= argc + 1 NUL bytes (simulating XNU's
+        //    stack-tail copy on short buffers where prefix bytes are chopped), must NEVER parse a filled buffer:
+        //    grow until `size < cap`, and return nil if still filled at `maxBufferSize`.
+        let hugeEnv = "HUGE_ENV=" + String(repeating: "E", count: 20_000)
+        let fullEnvPayload = buildProcArgs2(
             execPath: "/usr/bin/env",
             args: ["/usr/bin/env", "node", "app.js"],
-            envEntries: [hugeEnv]
+            envEntries: ["A=1", "B=2", "C=3", hugeEnv]
         )
-        var envFetchCount = 0
+        XCTAssertGreaterThan(fullEnvPayload.count, 16_384)
+        let xnuTailCopyFetcher: (pid_t, inout [UInt8]) -> (rc: Int32, err: Int32, size: Int) = { _, buf in
+            if buf.count < fullEnvPayload.count {
+                // Simulate XNU copying `[argc]` + tail suffix of size `buf.count - 4` containing NUL-separated env strings!
+                for idx in 0..<4 { buf[idx] = fullEnvPayload[idx] }
+                let tailStart = fullEnvPayload.count - (buf.count - 4)
+                for idx in 4..<buf.count { buf[idx] = fullEnvPayload[tailStart + idx - 4] }
+                return (0, 0, buf.count)
+            }
+            for idx in 0..<fullEnvPayload.count { buf[idx] = fullEnvPayload[idx] }
+            return (0, 0, fullEnvPayload.count)
+        }
+
+        var envFetchCaps: [Int] = []
         var envScratch: [UInt8] = []
         let envResolved = ProcessMonitor.readProcessCommandLine(
             pid: 1234,
             scratchBuffer: &envScratch,
             maxBufferSize: 65_536
-        ) { _, buf in
-            envFetchCount += 1
-            let copyLen = min(buf.count, envHeavyPayload.count)
-            for idx in 0..<copyLen { buf[idx] = envHeavyPayload[idx] }
-            return (0, 0, copyLen)
+        ) { pid, buf in
+            envFetchCaps.append(buf.count)
+            return xnuTailCopyFetcher(pid, &buf)
         }
-        XCTAssertEqual(envFetchCount, 1, "Complete NUL-terminated argv should not retry just because envp overflowed")
+        XCTAssertEqual(envFetchCaps, [16_384, 65_536], "Filled buffer must grow even if suffix contains >= argc+1 NUL bytes")
         XCTAssertEqual(envResolved, "/usr/bin/env node app.js")
+
+        var cappedScratch: [UInt8] = []
+        let rejectedAtCap = ProcessMonitor.readProcessCommandLine(
+            pid: 1234,
+            scratchBuffer: &cappedScratch,
+            maxBufferSize: 16_384,
+            fetcher: xnuTailCopyFetcher
+        )
+        XCTAssertNil(rejectedAtCap, "Filled buffer at ceiling must return nil rather than parsing chopped suffix")
     }
 
     func testPartialNativeRusageFailureFallsBackToPSInsteadOfPublishingZeros() async {
@@ -732,5 +754,78 @@ final class ProcessTreeTests: XCTestCase {
         let staleBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(staleBackend, .psFallback)
         XCTAssertGreaterThanOrEqual(state.psCalls, 3)
+    }
+
+    func testCancellationDuringChunkedDeltaPSDoesNotMutateCachesOrRunawayTracker() async {
+        let myUID = getuid()
+        let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 0.0, enableNativeHotPath: false)
+
+        let seedPS = """
+          2001     1   \(myUID)  95.0  50000 05:00 /usr/local/bin/hot-worker
+        """
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let seedOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0,
+            psRunner: { _, _ in
+                CommandResult(exitCode: 0, stdout: seedPS, stderr: "", timedOut: false)
+            },
+            nativeOverrides: [
+                2001: .init(cpuPercent: 95.0, energyImpact: 95.0, footprintBytes: 50_000 * 1024, startAbstime: 2001)
+            ]
+        )
+        guard case .complete(let seeded) = seedOutcome else {
+            return XCTFail("Expected seed to complete")
+        }
+        XCTAssertEqual(seeded.count, 1)
+        let baselineCacheCount = await monitor.cachedIdentityEntryCount()
+        XCTAssertEqual(baselineCacheCount, 1)
+
+        // Build a compact ps snapshot with 160 newly spawned missing PIDs (2 chunks of 80) + existing PID 2001 at 0% CPU.
+        // Cancel during chunk 1: chunk 2 must NOT run, identity cache must NOT be overwritten,
+        // and PID 2001's active RunawayCPUTracker entry must NOT be reset by the cancelled 0% sample!
+        var compactLines = ["  2001     1   \(myUID)   0.0  50000 05:10"]
+        for pid in 3000..<3160 {
+            compactLines.append("  \(pid)     1   \(myUID)   0.1   1000 00:01")
+        }
+        let compactPS = compactLines.joined(separator: "\n")
+
+        final class Counter: @unchecked Sendable { var deltaCalls = 0 }
+        let counter = Counter()
+
+        let cancelledOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(50),
+            psRunner: { args, _ in
+                if args.contains("-p") {
+                    counter.deltaCalls += 1
+                    return CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: true)
+                }
+                return CommandResult(exitCode: 0, stdout: compactPS, stderr: "", timedOut: false)
+            },
+            nativeOverrides: [
+                2001: .init(cpuPercent: 0.0, energyImpact: 0.0, footprintBytes: 50_000 * 1024, startAbstime: 2001)
+            ]
+        )
+
+        XCTAssertEqual(cancelledOutcome, .degradedLightweight([]))
+        XCTAssertEqual(counter.deltaCalls, 1, "Cancellation on chunk 1 must stop before launching chunk 2")
+        let cacheCountAfterCancel = await monitor.cachedIdentityEntryCount()
+        XCTAssertEqual(cacheCountAfterCancel, baselineCacheCount, "Cancelled delta ps must not overwrite identity cache")
+
+        // Next clean sample at t0 + 200s must still show 200s continuous runaway duration for PID 2001
+        // (proving the cancelled 0% sample never updated RunawayCPUTracker).
+        let followUp = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(200),
+            psRunner: { _, _ in
+                CommandResult(exitCode: 0, stdout: "  2001     1   \(myUID)  95.0  50000 08:20", stderr: "", timedOut: false)
+            },
+            nativeOverrides: [
+                2001: .init(cpuPercent: 95.0, energyImpact: 95.0, footprintBytes: 50_000 * 1024, startAbstime: 2001)
+            ]
+        )
+        guard case .complete(let followEntries) = followUp else {
+            return XCTFail("Expected follow-up sample to succeed")
+        }
+        let hot = followEntries.first(where: { $0.pid == 2001 })
+        XCTAssertEqual(hot?.sustainedHighCPUSeconds ?? -1, 200.0, accuracy: 0.01)
     }
 }

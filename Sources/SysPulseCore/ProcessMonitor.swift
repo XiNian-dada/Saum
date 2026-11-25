@@ -1331,11 +1331,6 @@ public actor ProcessMonitor {
             return .degradedLightweight(sampleLightweightUserProcesses(now: now))
         }
 
-        if nativeOverrides == nil {
-            cachedPathsByPID = nextPaths
-            previousRusage = nextRusage
-        }
-
         var nextIdentityCache: [Int32: CachedIdentity] = [:]
         nextIdentityCache.reserveCapacity(max(64, nextPaths.count))
 
@@ -1354,9 +1349,6 @@ public actor ProcessMonitor {
                 cachedIdentityByPID: cachedIdentityByPID,
                 updatedIdentityCache: &nextIdentityCache
             )
-            if !rawPrelim.isEmpty {
-                hasCompletedFullSeed = true
-            }
         } else {
             var missingPIDs: [Int32] = []
             let compactRows = Self.parseCompactPSOutput(
@@ -1374,15 +1366,22 @@ public actor ProcessMonitor {
                 let chunkSize = 80
                 var startIdx = 0
                 while startIdx < missingPIDs.count {
+                    if Task.isCancelled {
+                        lastFullSampleBackend = .degradedLightweight
+                        return .degradedLightweight([])
+                    }
                     let endIdx = min(missingPIDs.count, startIdx + chunkSize)
                     let pidArg = missingPIDs[startIdx..<endIdx].map(String.init).joined(separator: ",")
                     let deltaRes = await psRunner(
                         ["-o", "pid=,ppid=,uid=,%cpu=,rss=,etime=,args=", "-p", pidArg],
                         2.5
                     )
+                    if deltaRes.cancelled || Task.isCancelled {
+                        lastFullSampleBackend = .degradedLightweight
+                        return .degradedLightweight([])
+                    }
                     if deltaRes.exitCode == 0
                         && !deltaRes.timedOut
-                        && !deltaRes.cancelled
                         && !deltaRes.truncated
                         && !deltaRes.stdout.isEmpty {
                         _ = Self.parsePSOutput(
@@ -1478,9 +1477,23 @@ public actor ProcessMonitor {
             rawPrelim = built
         }
 
+        if Task.isCancelled {
+            lastFullSampleBackend = .degradedLightweight
+            return .degradedLightweight([])
+        }
+
         guard !rawPrelim.isEmpty else {
             lastFullSampleBackend = .degradedLightweight
             return .degradedLightweight(sampleLightweightUserProcesses(now: now))
+        }
+
+        // Commit all actor state atomically only after every `await` (including chunked `ps -p` delta fetches) succeeded uncancelled.
+        if nativeOverrides == nil {
+            cachedPathsByPID = nextPaths
+            previousRusage = nextRusage
+        }
+        if isInitialSeed {
+            hasCompletedFullSeed = true
         }
 
         let prelim = rawPrelim.filter { !($0.ppid == ownPID && transientProbes.contains($0.name)) }
@@ -2515,6 +2528,18 @@ public actor ProcessMonitor {
             let cap = scratchBuffer.count
             let res = runFetch(pid, &scratchBuffer)
             if res.rc == 0 && res.size >= MemoryLayout<Int32>.size {
+                // Darwin XNU `sysctl_procargsx` copies from the high end of the user stack (`usrstack - buflen`)
+                // and returns `rc == 0` with `size == cap` on short buffers. Even if the truncated suffix happens to
+                // contain `>= argc + 1` NUL bytes, its prefix is chopped/corrupted — never parse a filled buffer.
+                if res.size >= cap {
+                    if cap < ceiling {
+                        let nextCap = min(ceiling, max(cap * 4, cap + 16_384))
+                        scratchBuffer = [UInt8](repeating: 0, count: nextCap)
+                        continue
+                    }
+                    return nil
+                }
+
                 let validLen = min(res.size, scratchBuffer.count)
                 let parsed = scratchBuffer.withUnsafeBufferPointer { buf in
                     let slice = UnsafeBufferPointer(rebasing: buf[..<validLen])
@@ -2523,16 +2548,7 @@ public actor ProcessMonitor {
                 switch parsed {
                 case .complete(let cmd):
                     return cmd
-                case .truncated:
-                    // Darwin XNU `sysctl_procargsx` returns `rc == 0` with `size == buffer.count` on short buffers
-                    // instead of `ENOMEM`; grow the buffer and retry until all `argc` args are NUL-terminated.
-                    if res.size >= cap && cap < ceiling {
-                        let nextCap = min(ceiling, max(cap * 4, cap + 16_384))
-                        scratchBuffer = [UInt8](repeating: 0, count: nextCap)
-                        continue
-                    }
-                    return nil
-                case .invalid:
+                case .truncated, .invalid:
                     return nil
                 }
             }
