@@ -64,6 +64,7 @@ final class UIBenchmarkRunner {
         let previewNotchFocusHUD: () -> Void
         let previewNotchSchedulePeek: () -> Void
         let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
+        let selectNotchDayOffset: (Int) -> Void
         let notchMenuBarClearanceProvider: () -> (notchRightX: CGFloat, statusMinX: CGFloat, visibleMinX: CGFloat, statusMaxX: CGFloat, trimmed: Bool, leadingPad: CGFloat)?
     }
 
@@ -1282,7 +1283,49 @@ final class UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(300))
 
             let now = Date()
+            let cal = Calendar.current
+            let todayStart = cal.startOfDay(for: now)
+            let tomorrowStart = cal.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart.addingTimeInterval(86_400)
+            let yesterdayStart = cal.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart.addingTimeInterval(-86_400)
+            let day3Start = cal.date(byAdding: .day, value: 3, to: todayStart) ?? todayStart.addingTimeInterval(3 * 86_400)
+
             let stressEvents = [
+                CalendarEventSummary(
+                    id: "audit-evt-yest",
+                    title: "数据结构上机实验",
+                    startDate: yesterdayStart.addingTimeInterval(14 * 3600),
+                    endDate: yesterdayStart.addingTimeInterval(16 * 3600),
+                    isAllDay: false,
+                    calendarTitle: "Courses",
+                    colorRed: 0.68,
+                    colorGreen: 0.48,
+                    colorBlue: 0.96,
+                    location: "软件学院机房 301"
+                ),
+                CalendarEventSummary(
+                    id: "audit-evt-done-1",
+                    title: "线性代数 (上午已结束)",
+                    startDate: todayStart.addingTimeInterval(8 * 3600),
+                    endDate: todayStart.addingTimeInterval(9.75 * 3600),
+                    isAllDay: false,
+                    calendarTitle: "Courses",
+                    colorRed: 0.96,
+                    colorGreen: 0.62,
+                    colorBlue: 0.20,
+                    location: "东上院 102"
+                ),
+                CalendarEventSummary(
+                    id: "audit-evt-done-2",
+                    title: "团队周会同步",
+                    startDate: todayStart.addingTimeInterval(10.5 * 3600),
+                    endDate: todayStart.addingTimeInterval(11.5 * 3600),
+                    isAllDay: false,
+                    calendarTitle: "Work",
+                    colorRed: 0.24,
+                    colorGreen: 0.80,
+                    colorBlue: 0.48,
+                    location: "线上会议"
+                ),
                 CalendarEventSummary(
                     id: "audit-evt-57m",
                     title: "汇编语言与微机接口实验 (304519020)",
@@ -1305,7 +1348,67 @@ final class UIBenchmarkRunner {
                     colorRed: 0.24,
                     colorGreen: 0.80,
                     colorBlue: 0.48,
-                    location: "Campus A > Bldg 2 > Room 305"
+                    location: "Campus A > Bldg 2 > Room 305",
+                    meetingURL: "https://zoom.us/j/123456789"
+                ),
+                CalendarEventSummary(
+                    id: "audit-evt-night",
+                    title: "晚间自习与实验报告整理",
+                    startDate: now.addingTimeInterval(210 * 60),
+                    endDate: now.addingTimeInterval(270 * 60),
+                    isAllDay: false,
+                    calendarTitle: "Personal",
+                    colorRed: 0.48,
+                    colorGreen: 0.52,
+                    colorBlue: 1.0,
+                    location: "包玉刚图书馆 4F"
+                ),
+                CalendarEventSummary(
+                    id: "audit-evt-tmrw-allday",
+                    title: "实验报告提交截止",
+                    startDate: tomorrowStart,
+                    endDate: tomorrowStart.addingTimeInterval(86_399),
+                    isAllDay: true,
+                    calendarTitle: "Deadlines",
+                    colorRed: 0.96,
+                    colorGreen: 0.36,
+                    colorBlue: 0.36
+                ),
+                CalendarEventSummary(
+                    id: "audit-evt-tmrw-1",
+                    title: "操作系统原理与实践",
+                    startDate: tomorrowStart.addingTimeInterval(10 * 3600),
+                    endDate: tomorrowStart.addingTimeInterval(11.75 * 3600),
+                    isAllDay: false,
+                    calendarTitle: "Courses",
+                    colorRed: 0.24,
+                    colorGreen: 0.58,
+                    colorBlue: 0.98,
+                    location: "闵行校区 >> 东中院 >> 1-201"
+                ),
+                CalendarEventSummary(
+                    id: "audit-evt-tmrw-2",
+                    title: "Design Review Sync",
+                    startDate: tomorrowStart.addingTimeInterval(15 * 3600),
+                    endDate: tomorrowStart.addingTimeInterval(16 * 3600),
+                    isAllDay: false,
+                    calendarTitle: "Work",
+                    colorRed: 0.24,
+                    colorGreen: 0.80,
+                    colorBlue: 0.48,
+                    meetingURL: "https://meet.google.com/abc-defg-hij"
+                ),
+                CalendarEventSummary(
+                    id: "audit-evt-d3",
+                    title: "周末技术分享沙龙",
+                    startDate: day3Start.addingTimeInterval(14 * 3600),
+                    endDate: day3Start.addingTimeInterval(17 * 3600),
+                    isAllDay: false,
+                    calendarTitle: "Events",
+                    colorRed: 1.0,
+                    colorGreen: 0.66,
+                    colorBlue: 0.24,
+                    location: "创新中心报告厅"
                 )
             ]
 
@@ -1328,8 +1431,10 @@ final class UIBenchmarkRunner {
                 captureViewSnapshot(notchView, filename: "va_08_notch_collapsed_57m_en.png")
             }
 
+            // Expanded Today (top showing active hero + upcoming, scrollable through 5 events + earlier completed)
             appState.language = .zhHans
             hooks.expandNotch()
+            hooks.selectNotchDayOffset(0)
             try? await Task.sleep(for: .milliseconds(480))
             if let notchView = hooks.notchPanelViewProvider() {
                 notchView.window?.layoutIfNeeded()
@@ -1340,6 +1445,30 @@ final class UIBenchmarkRunner {
                     background: nil,
                     grayscaleFilename: "va_08_notch_expanded_gray.png"
                 )
+                let scrolled = scrollActiveScrollViewToBottom(in: notchView)
+                log("AUDIT_SCROLL tab=notch_today scrolled=\(scrolled)")
+                try? await Task.sleep(for: .milliseconds(160))
+                notchView.window?.layoutIfNeeded()
+                notchView.window?.displayIfNeeded()
+                captureViewSnapshot(notchView, filename: "va_08_notch_expanded_today_bottom.png")
+            }
+
+            // Switch horizontally to Tomorrow (+1)
+            hooks.selectNotchDayOffset(1)
+            try? await Task.sleep(for: .milliseconds(420))
+            if let notchView = hooks.notchPanelViewProvider() {
+                notchView.window?.layoutIfNeeded()
+                notchView.window?.displayIfNeeded()
+                captureViewSnapshot(notchView, filename: "va_08_notch_expanded_tomorrow.png")
+            }
+
+            // Switch horizontally to Yesterday (-1)
+            hooks.selectNotchDayOffset(-1)
+            try? await Task.sleep(for: .milliseconds(420))
+            if let notchView = hooks.notchPanelViewProvider() {
+                notchView.window?.layoutIfNeeded()
+                notchView.window?.displayIfNeeded()
+                captureViewSnapshot(notchView, filename: "va_08_notch_expanded_yesterday.png")
             }
 
             hooks.collapseNotch()

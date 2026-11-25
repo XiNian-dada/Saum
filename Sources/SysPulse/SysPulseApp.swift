@@ -214,6 +214,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     injectNotchSample: { [weak self] focusActive, events in
                         self?.notchIslandController?.injectBenchSampleData(focusActive: focusActive, sampleEvents: events)
                     },
+                    selectNotchDayOffset: { [weak self] offset in
+                        self?.notchIslandController?.previewSelectDayOffset(offset)
+                    },
                     notchMenuBarClearanceProvider: { [weak self] in
                         guard let self,
                               let (notchScreen, notchRightX) = self.notchIslandController?.collapsedRightEdgeOnScreen,
