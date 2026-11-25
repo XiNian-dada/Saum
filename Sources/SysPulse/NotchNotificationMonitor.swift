@@ -33,6 +33,7 @@ final class NotchNotificationMonitor {
     private let dbQueue = DispatchQueue(label: "com.syspulse.notch.usernoted", qos: .utility)
     private var dbDirSource: DispatchSourceFileSystemObject?
     private var dbWalSource: DispatchSourceFileSystemObject?
+    private var dbInitTask: Task<Void, Never>?
     private var dbDebounceTask: Task<Void, Never>?
     private var dbHighWaterRecID: Int64 = 0
     private var resolvedDBPath: String?
@@ -409,14 +410,14 @@ final class NotchNotificationMonitor {
         }
         hasNotificationDBAccess = true
 
-        // Seed high-water mark asynchronously so historical notifications NEVER replay on startup.
-        dbQueue.async { [weak self] in
-            let maxID = Self.readMaxRecordID(dbPath: dbPath) ?? 0
-            Task { @MainActor [weak self] in
-                guard let self, self.mode == .notificationDatabase else { return }
-                self.dbHighWaterRecID = maxID
-                self.installDBFileWatchers(dbPath: dbPath)
-            }
+        // Seed high-water mark asynchronously on `dbQueue` via a `nonisolated` helper so no
+        // `@MainActor`-isolated closure ever executes on a background queue under Swift 6.
+        let queue = self.dbQueue
+        dbInitTask = Task { [weak self] in
+            let maxID = await Self.readMaxRecordIDAsync(dbPath: dbPath, queue: queue) ?? 0
+            guard !Task.isCancelled, let self, self.mode == .notificationDatabase else { return }
+            self.dbHighWaterRecID = maxID
+            self.installDBFileWatchers(dbPath: dbPath)
         }
     }
 
@@ -424,17 +425,17 @@ final class NotchNotificationMonitor {
         let dirPath = (dbPath as NSString).deletingLastPathComponent
         let walPath = dbPath + "-wal"
 
+        // Deliver tiny kernel vnode notifications on `.main` (matches `@MainActor` cleanly; all
+        // actual SQLite reads are dispatched off-main via `nonisolated static func fetchNewRecordsAsync`).
         let dirFD = Darwin.open(dirPath, O_EVTONLY)
         if dirFD >= 0 {
             let src = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: dirFD,
                 eventMask: [.write, .extend, .rename, .attrib],
-                queue: dbQueue
+                queue: .main
             )
             src.setEventHandler { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.scheduleDBIncrementalRead()
-                }
+                self?.scheduleDBIncrementalRead()
             }
             src.setCancelHandler {
                 Darwin.close(dirFD)
@@ -448,12 +449,10 @@ final class NotchNotificationMonitor {
             let src = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: walFD,
                 eventMask: [.write, .extend, .attrib],
-                queue: dbQueue
+                queue: .main
             )
             src.setEventHandler { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.scheduleDBIncrementalRead()
-                }
+                self?.scheduleDBIncrementalRead()
             }
             src.setCancelHandler {
                 Darwin.close(walFD)
@@ -464,6 +463,8 @@ final class NotchNotificationMonitor {
     }
 
     private func stopDBBackend() {
+        dbInitTask?.cancel()
+        dbInitTask = nil
         dbDebounceTask?.cancel()
         dbDebounceTask = nil
         dbDirSource?.cancel()
@@ -507,6 +508,17 @@ final class NotchNotificationMonitor {
         let appIdentifier: String?
         let data: Data
         let deliveredDate: Double?
+    }
+
+    nonisolated private static func readMaxRecordIDAsync(
+        dbPath: String,
+        queue: DispatchQueue
+    ) async -> Int64? {
+        await withCheckedContinuation { cont in
+            queue.async {
+                cont.resume(returning: readMaxRecordID(dbPath: dbPath))
+            }
+        }
     }
 
     nonisolated private static func fetchNewRecordsAsync(
@@ -553,7 +565,7 @@ final class NotchNotificationMonitor {
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 150)
 
-        let sql = """
+        let primarySQL = """
         SELECT r.rec_id, a.identifier, r.data, r.delivered_date
         FROM record r
         LEFT JOIN app a ON r.app_id = a.app_id
@@ -561,11 +573,22 @@ final class NotchNotificationMonitor {
         ORDER BY r.rec_id ASC
         LIMIT 8
         """
+        let fallbackSQL = """
+        SELECT r.rec_id, a.identifier, r.data, NULL
+        FROM record r
+        LEFT JOIN app a ON r.app_id = a.app_id
+        WHERE r.rec_id > ?
+        ORDER BY r.rec_id ASC
+        LIMIT 8
+        """
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let stmt else {
-            return []
+        if sqlite3_prepare_v2(db, primarySQL, -1, &stmt, nil) != SQLITE_OK {
+            stmt = nil
+            guard sqlite3_prepare_v2(db, fallbackSQL, -1, &stmt, nil) == SQLITE_OK else {
+                return []
+            }
         }
+        guard let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_int64(stmt, 1, afterRecID)
 
