@@ -14,11 +14,6 @@ struct BatteryTabView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
-                    helperPromptCard
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-
                 if bat.supportsChargeControl {
                     chargeLimitCard(bat)
                 } else {
@@ -27,6 +22,11 @@ struct BatteryTabView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Color.readableSecondary)
                     }
+                }
+
+                if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
+                    helperPromptCard
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
                 powerFlowCard(bat)
@@ -63,14 +63,14 @@ struct BatteryTabView: View {
     }
 
     private var helperPromptCard: some View {
-        SurfaceCard(padding: 14, tint: .orange) {
+        SurfaceCard(padding: 14) {
             HStack(spacing: 10) {
-                Image(systemName: "bolt.shield")
+                Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield")
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))
                         .font(.system(size: 12.5, weight: .semibold))
-                    Text(state.t("battery.msg.limit_requires_helper"))
+                    Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade_subtitle") : state.t("battery.msg.limit_requires_helper"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                 }
@@ -134,16 +134,23 @@ struct BatteryTabView: View {
             return bat.isCharging ? .green : .accentColor
         }()
 
-        let editorExpanded = state.prefs.chargeLimitEnabled || showLimitEditor
+        let editorExpanded = showLimitEditor
+        let strategySummary: String = state.prefs.chargeLimitEnabled
+            ? "\(statusText) · \(state.f("battery.limit.pill_fmt", state.prefs.chargeLimitPercent))"
+            : statusText
 
         return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: 10) {
                     Text("\(bat.chargePercent)%")
                         .font(.system(size: 28, weight: .bold, design: .rounded))
                         .appleNumericRoll(value: Double(bat.chargePercent))
 
-                    StatusBadge(text: statusText, color: statusColor)
+                    Text(strategySummary)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(statusColor == .secondary ? Color.readableSecondary : statusColor)
+                        .monospacedDigit()
+                        .lineLimit(1)
 
                     Spacer()
 
@@ -200,13 +207,14 @@ struct BatteryTabView: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            Text(state.f("battery.limit.pill_fmt", state.prefs.chargeLimitPercent))
+                            Text(state.t("battery.limit.adjust"))
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .semibold))
                                 .rotationEffect(.degrees(editorExpanded ? 180 : 0))
                         }
                     }
-                    .compactPillButton(state.prefs.chargeLimitEnabled ? .prominent : .neutral)
+                    .compactPillButton(.neutral)
+                    .accessibilityValue(state.t(editorExpanded ? "common.expanded" : "common.collapsed"))
 
                     Spacer()
 
@@ -455,15 +463,18 @@ struct BatteryTabView: View {
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(state.prefs.batteryShowDetailedStats ? 90 : 0))
                         Text(state.t("battery.health.details_toggle"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.readableSecondary)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary)
                         Spacer()
                     }
+                    .contentShape(Rectangle())
                     .padding(.vertical, 6)
                     .padding(.horizontal, 6)
                     .interactiveRow(cornerRadius: 10)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(state.t("battery.health.details_toggle"))
+                .accessibilityValue(state.t(state.prefs.batteryShowDetailedStats ? "common.expanded" : "common.collapsed"))
 
                 if state.prefs.batteryShowDetailedStats {
                     VStack(spacing: 6) {

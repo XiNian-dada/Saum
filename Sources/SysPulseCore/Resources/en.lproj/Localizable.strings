@@ -162,6 +162,8 @@
 "pressure.unknown" = "N/A";
 
 "common.cancel" = "Cancel";
+"common.expanded" = "Expanded";
+"common.collapsed" = "Collapsed";
 
 "feedback.sigterm_fmt" = "Sent SIGTERM to %@ (%d).";
 "feedback.enabled_fmt" = "Enabled %@.";
@@ -284,7 +286,8 @@
 "battery.aldente_conflict" = "AlDente is running. Keep SysPulse charge limit off or quit AlDente to avoid conflicting SMC writes.";
 "battery.limit.title" = "Charge Limit";
 "battery.limit.enable" = "Enable";
-"battery.limit.pill_fmt" = "Limit: %d%%";
+"battery.limit.pill_fmt" = "Limit %d%%";
+"battery.limit.adjust" = "Adjust Limit";
 "battery.limit.presets" = "Presets";
 "battery.limit.hysteresis_fmt" = "Holds AC direct power at %d%%; resumes charging only if naturally below %d%%";
 "battery.action.discharge" = "Discharge";
@@ -304,7 +307,7 @@
 "battery.power.battery" = "Battery";
 "battery.power.top_app" = "Top Consumer";
 "battery.health.title" = "Battery Health & Telemetry";
-"battery.health.details_toggle" = "Detailed Electrical & Adapter Info";
+"battery.health.details_toggle" = "Battery & Adapter Details";
 "battery.health.design_cap" = "Design Capacity";
 "battery.health.raw_max" = "Actual Max Capacity";
 "battery.health.macos_nominal" = "macOS Capacity";

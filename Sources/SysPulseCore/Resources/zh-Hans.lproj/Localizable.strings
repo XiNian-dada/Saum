@@ -162,6 +162,8 @@
 "pressure.unknown" = "未知";
 
 "common.cancel" = "取消";
+"common.expanded" = "已展开";
+"common.collapsed" = "已收起";
 
 "feedback.sigterm_fmt" = "已向 %@ (%d) 发送 SIGTERM。";
 "feedback.enabled_fmt" = "已启用 %@。";
@@ -284,7 +286,8 @@
 "battery.aldente_conflict" = "检测到 AlDente 正在运行：请保持本功能关闭或退出 AlDente，以免双方同时改写 SMC 冲突。";
 "battery.limit.title" = "充电限制";
 "battery.limit.enable" = "启用限充";
-"battery.limit.pill_fmt" = "限制：%d%%";
+"battery.limit.pill_fmt" = "限充 %d%%";
+"battery.limit.adjust" = "调整充电上限";
 "battery.limit.presets" = "快捷档位";
 "battery.limit.hysteresis_fmt" = "达到 %d%% 后暂停充电并保持电源直供；自然跌至 %d%% 以下再自动回充";
 "battery.action.discharge" = "放电模式";
@@ -304,7 +307,7 @@
 "battery.power.battery" = "电池";
 "battery.power.top_app" = "高耗能应用";
 "battery.health.title" = "电池健康与遥测";
-"battery.health.details_toggle" = "展开详细电学与适配器参数";
+"battery.health.details_toggle" = "电池与适配器详情";
 "battery.health.design_cap" = "设计容量";
 "battery.health.raw_max" = "实际最大容量";
 "battery.health.macos_nominal" = "macOS 标称容量";
