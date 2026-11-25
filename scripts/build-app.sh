@@ -69,6 +69,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>SysPulse optionally captures snapshots of hidden menu bar icons only when you enable the Bartender-style overflow bar.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>SysPulse optionally displays upcoming calendar events inside the Notch Island when you enable Calendar prompts.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>SysPulse optionally displays upcoming calendar events inside the Notch Island when you enable Calendar prompts.</string>
 </dict>
 </plist>
 PLIST

@@ -46,6 +46,13 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var menuBarUseHideBarrier: Bool = false
     public var menuBarOverflowRightZonePt: Double = 640
 
+    // Minimalist Notch Island (Dynamic Peninsula)
+    public var notchIslandEnabled: Bool = false
+    public var notchHoverToExpand: Bool = true
+    public var notchShowFocusPrompts: Bool = true
+    public var notchShowCalendar: Bool = true
+    public var notchShowSystemPulse: Bool = true
+
     // Visible Tabs customization (Overview is always shown)
     public var showProcessesTab: Bool = true
     public var showBatteryTab: Bool = true
@@ -104,6 +111,12 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.menuBarYieldAutoRestoreSeconds = try c.decodeIfPresent(Double.self, forKey: .menuBarYieldAutoRestoreSeconds) ?? d.menuBarYieldAutoRestoreSeconds
         self.menuBarUseHideBarrier = try c.decodeIfPresent(Bool.self, forKey: .menuBarUseHideBarrier) ?? d.menuBarUseHideBarrier
         self.menuBarOverflowRightZonePt = try c.decodeIfPresent(Double.self, forKey: .menuBarOverflowRightZonePt) ?? d.menuBarOverflowRightZonePt
+
+        self.notchIslandEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchIslandEnabled) ?? d.notchIslandEnabled
+        self.notchHoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .notchHoverToExpand) ?? d.notchHoverToExpand
+        self.notchShowFocusPrompts = try c.decodeIfPresent(Bool.self, forKey: .notchShowFocusPrompts) ?? d.notchShowFocusPrompts
+        self.notchShowCalendar = try c.decodeIfPresent(Bool.self, forKey: .notchShowCalendar) ?? d.notchShowCalendar
+        self.notchShowSystemPulse = try c.decodeIfPresent(Bool.self, forKey: .notchShowSystemPulse) ?? d.notchShowSystemPulse
 
         self.showProcessesTab = try c.decodeIfPresent(Bool.self, forKey: .showProcessesTab) ?? d.showProcessesTab
         self.showBatteryTab = try c.decodeIfPresent(Bool.self, forKey: .showBatteryTab) ?? d.showBatteryTab

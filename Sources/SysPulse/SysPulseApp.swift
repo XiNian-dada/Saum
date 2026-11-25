@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var barrierMoveObserver: NSObjectProtocol?
     private var mainStatusMoveObserver: NSObjectProtocol?
     private var overflowController: MenuBarOverflowController?
+    private var notchIslandController: NotchIslandController?
     private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
     private var isBenchMode = false
@@ -102,6 +103,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         overflow.refreshPermissionAndScreenInfo()
 
+        let notch = NotchIslandController(appState: state)
+        notch.onOpenMainPopover = { [weak self] in
+            self?.openPopoverProgrammatically(activateApp: true)
+        }
+        notch.onOpenSettings = { [weak self] in
+            guard let self, let st = self.appState else { return }
+            st.showSettings = true
+            self.openPopoverProgrammatically(activateApp: true)
+        }
+        notch.onTriggerMenuBarShelf = { [weak self] in
+            self?.handleSecondaryStatusBarClick()
+        }
+        self.notchIslandController = notch
+
+        state.onPreviewNotchExpand = { [weak self] in
+            self?.popover?.performClose(nil)
+            self?.notchIslandController?.previewExpand()
+        }
+        state.onPreviewNotchFocusHUD = { [weak self] in
+            self?.popover?.performClose(nil)
+            self?.notchIslandController?.previewFocusHUD()
+        }
+        state.onRequestCalendarAccess = { [weak self] in
+            self?.notchIslandController?.requestCalendarAccess()
+        }
+        state.onRefreshNotchStatus = { [weak self] in
+            self?.appState?.refreshConflictAppsStatus()
+            self?.notchIslandController?.refreshPermissions()
+        }
+        state.refreshConflictAppsStatus()
+        notch.refreshPermissions()
+        notch.syncEnabledState()
+
         if let button = item.button {
             appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor [weak self] in
@@ -150,6 +184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         yieldRestoreTask = nil
         overflowController?.tearDown()
         overflowController = nil
+        notchIslandController?.stop()
+        notchIslandController = nil
         removeHideBarrier()
         if let obs = mainStatusMoveObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -458,6 +494,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let secondaryEnabled = state.prefs.menuBarShelfMode != .off
         forceTouchOverlay?.isSecondaryActionEnabled = secondaryEnabled
         syncHideBarrier(enabled: state.prefs.menuBarUseHideBarrier)
+        _ = state.prefs.notchIslandEnabled
+        _ = state.prefs.notchHoverToExpand
+        _ = state.prefs.notchShowFocusPrompts
+        _ = state.prefs.notchShowCalendar
+        _ = state.prefs.notchShowSystemPulse
+        _ = state.language
+        notchIslandController?.syncEnabledState()
+        notchIslandController?.syncDynamicTelemetryHints()
 
         if state.isYieldingMenuBarSpace {
             let yieldTone: MenuBarRenderer.StatusTone = switch state.healthLevel {

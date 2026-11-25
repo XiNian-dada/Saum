@@ -58,6 +58,34 @@ public enum SystemActions {
         }
     }
 
+    @MainActor
+    public static func openCalendarPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @MainActor
+    public static func openFullDiskAccessSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @MainActor
+    public static func openCalendarApp() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    @MainActor
+    public static func openURLString(_ raw: String) {
+        if let url = URL(string: raw) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// Terminates a user-owned process (`uid == getuid()`) via `SIGTERM`.
     public static func terminateUserProcess(
         pid: Int32,

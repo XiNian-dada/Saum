@@ -206,12 +206,21 @@ public final class AppState {
     public var hasAccessibilityPermission = false
     public var detectedRightSafeZonePt: Double?
 
+    // Minimalist Notch Island live state
+    public var isAtollRunning = false
+    public var calendarAccessStatus: CalendarAccessStatus = .notDetermined
+    public var hasDetailedFocusAccess = false
+
     @ObservationIgnored public var onToggleYieldSpace: (() -> Void)?
     @ObservationIgnored public var onPreviewOverflowBar: (() -> Void)?
     @ObservationIgnored public var onRefreshOverflowPermissions: (() -> Void)?
     @ObservationIgnored public var onRequestScreenRecordingPermission: (() -> Void)?
     @ObservationIgnored public var onRequestAccessibilityPermission: (() -> Void)?
     @ObservationIgnored public var onAutoFitRightZone: (() -> Void)?
+    @ObservationIgnored public var onPreviewNotchExpand: (() -> Void)?
+    @ObservationIgnored public var onPreviewNotchFocusHUD: (() -> Void)?
+    @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
+    @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
 
     private let vitalsSampler = VitalsSampler()
     private let processMonitor = ProcessMonitor(cpuThresholdPercent: 85.0)
@@ -1000,6 +1009,22 @@ public final class AppState {
         } catch {
             launchAtLogin = Self.readLaunchAtLoginStatus()
             setActionFeedback(f("feedback.login_failed_fmt", error.localizedDescription), isError: true)
+        }
+    }
+
+    public func refreshConflictAppsStatus() {
+        let running = NSWorkspace.shared.runningApplications
+        let atollActive = running.contains { app in
+            if let bid = app.bundleIdentifier, bid.localizedCaseInsensitiveContains("atoll") {
+                return true
+            }
+            if let name = app.localizedName, name.caseInsensitiveCompare("Atoll") == .orderedSame {
+                return true
+            }
+            return false
+        }
+        if isAtollRunning != atollActive {
+            isAtollRunning = atollActive
         }
     }
 

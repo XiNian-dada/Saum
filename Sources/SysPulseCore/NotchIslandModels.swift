@@ -1,0 +1,352 @@
+import CoreGraphics
+import Foundation
+
+/// Semantic tint token for Focus modes in the Notch Island.
+public enum FocusTintToken: String, Sendable, Equatable {
+    case indigo
+    case blue
+    case purple
+    case teal
+    case green
+    case orange
+}
+
+/// Current macOS Focus / Do Not Disturb mode snapshot.
+public struct FocusModeState: Sendable, Equatable {
+    public let isActive: Bool
+    public let modeIdentifier: String?
+    public let displayName: String
+    public let symbolName: String
+    public let tint: FocusTintToken
+
+    public init(
+        isActive: Bool,
+        modeIdentifier: String? = nil,
+        displayName: String = "",
+        symbolName: String = "moon.fill",
+        tint: FocusTintToken = .indigo
+    ) {
+        self.isActive = isActive
+        self.modeIdentifier = modeIdentifier
+        self.displayName = displayName
+        self.symbolName = symbolName
+        self.tint = tint
+    }
+
+    public static let inactive = FocusModeState(
+        isActive: false,
+        modeIdentifier: nil,
+        displayName: "",
+        symbolName: "moon.fill",
+        tint: .indigo
+    )
+}
+
+/// Pure parsers for macOS Focus databases (`~/Library/DoNotDisturb/DB/Assertions.json` & `ModeConfigurations.json`).
+public enum FocusDatabaseParser {
+    public struct ModeMetadata: Sendable, Equatable {
+        public let identifier: String
+        public let name: String
+        public let symbolName: String
+        public let tint: FocusTintToken
+
+        public init(identifier: String, name: String, symbolName: String, tint: FocusTintToken) {
+            self.identifier = identifier
+            self.name = name
+            self.symbolName = symbolName
+            self.tint = tint
+        }
+    }
+
+    /// Parses active Focus mode identifier from `Assertions.json` payload. Returns `nil` when no Focus mode is active.
+    public static func parseActiveModeIdentifier(fromAssertionsData data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = root["data"] as? [[String: Any]] else {
+            return nil
+        }
+        for entry in entries {
+            guard let records = entry["storeAssertionRecords"] as? [[String: Any]], !records.isEmpty else {
+                continue
+            }
+            for record in records {
+                if let details = record["assertionDetails"] as? [String: Any],
+                   let modeID = details["assertionDetailsModeIdentifier"] as? String,
+                   !modeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return modeID
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Parses configured Focus modes (name, SF Symbol, tint) from `ModeConfigurations.json`.
+    public static func parseModeConfigurations(from data: Data) -> [String: ModeMetadata] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = root["data"] as? [[String: Any]] else {
+            return [:]
+        }
+        var result: [String: ModeMetadata] = [:]
+        for entry in entries {
+            guard let configs = entry["modeConfigurations"] as? [String: Any] else { continue }
+            for (key, rawConfig) in configs {
+                guard let cfg = rawConfig as? [String: Any],
+                      let mode = cfg["mode"] as? [String: Any] else {
+                    continue
+                }
+                let identifier = (mode["modeIdentifier"] as? String) ?? key
+                let name = (mode["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let symbol = (mode["symbolImageName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "moon.fill"
+                let tintName = (mode["tintColorName"] as? String) ?? ""
+                result[identifier] = ModeMetadata(
+                    identifier: identifier,
+                    name: name,
+                    symbolName: symbol.isEmpty ? "moon.fill" : symbol,
+                    tint: mapTint(tintName, identifier: identifier)
+                )
+            }
+        }
+        return result
+    }
+
+    /// Resolves a complete `FocusModeState` given an active identifier and optional configuration dictionary.
+    public static func resolveState(
+        activeIdentifier: String?,
+        configurations: [String: ModeMetadata],
+        language: AppLanguage = .system
+    ) -> FocusModeState {
+        guard let activeID = activeIdentifier, !activeID.isEmpty else {
+            return .inactive
+        }
+        if let meta = configurations[activeID] {
+            let resolvedName = meta.name.isEmpty ? fallbackDisplayName(for: activeID, language: language) : meta.name
+            return FocusModeState(
+                isActive: true,
+                modeIdentifier: activeID,
+                displayName: resolvedName,
+                symbolName: meta.symbolName,
+                tint: meta.tint
+            )
+        }
+        return FocusModeState(
+            isActive: true,
+            modeIdentifier: activeID,
+            displayName: fallbackDisplayName(for: activeID, language: language),
+            symbolName: fallbackSymbol(for: activeID),
+            tint: mapTint("", identifier: activeID)
+        )
+    }
+
+    private static func fallbackDisplayName(for identifier: String, language: AppLanguage) -> String {
+        let lower = identifier.lowercased()
+        if lower.contains("sleep") {
+            return L10n.string("notch.focus.sleep", language: language)
+        }
+        if lower.contains("work") {
+            return L10n.string("notch.focus.work", language: language)
+        }
+        if lower.contains("personal") {
+            return L10n.string("notch.focus.personal", language: language)
+        }
+        if lower.contains("driving") {
+            return L10n.string("notch.focus.driving", language: language)
+        }
+        if lower.contains("reading") {
+            return L10n.string("notch.focus.reading", language: language)
+        }
+        return L10n.string("notch.focus.dnd", language: language)
+    }
+
+    private static func fallbackSymbol(for identifier: String) -> String {
+        let lower = identifier.lowercased()
+        if lower.contains("sleep") { return "bed.double.fill" }
+        if lower.contains("work") { return "person.crop.square.fill" }
+        if lower.contains("personal") { return "person.fill" }
+        if lower.contains("driving") { return "car.fill" }
+        if lower.contains("reading") { return "book.fill" }
+        return "moon.fill"
+    }
+
+    private static func mapTint(_ raw: String, identifier: String) -> FocusTintToken {
+        let combined = (raw + " " + identifier).lowercased()
+        if combined.contains("teal") || combined.contains("cyan") || combined.contains("sleep") { return .teal }
+        if combined.contains("blue") || combined.contains("work") { return .blue }
+        if combined.contains("green") || combined.contains("fitness") { return .green }
+        if combined.contains("orange") || combined.contains("reading") { return .orange }
+        if combined.contains("purple") || combined.contains("personal") { return .purple }
+        return .indigo
+    }
+}
+
+/// Lightweight calendar event summary displayed inside the Notch Island.
+public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    public let startDate: Date
+    public let endDate: Date
+    public let isAllDay: Bool
+    public let calendarTitle: String
+    public let colorRed: Double
+    public let colorGreen: Double
+    public let colorBlue: Double
+    public let location: String?
+    public let meetingURL: String?
+
+    public init(
+        id: String,
+        title: String,
+        startDate: Date,
+        endDate: Date,
+        isAllDay: Bool,
+        calendarTitle: String,
+        colorRed: Double = 0.25,
+        colorGreen: Double = 0.56,
+        colorBlue: Double = 0.96,
+        location: String? = nil,
+        meetingURL: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.startDate = startDate
+        self.endDate = endDate
+        self.isAllDay = isAllDay
+        self.calendarTitle = calendarTitle
+        self.colorRed = colorRed
+        self.colorGreen = colorGreen
+        self.colorBlue = colorBlue
+        self.location = location
+        self.meetingURL = meetingURL
+    }
+
+    public func isInProgress(at now: Date) -> Bool {
+        !isAllDay && startDate <= now && endDate > now
+    }
+
+    public func minutesUntilStart(at now: Date) -> Int {
+        Int(ceil(startDate.timeIntervalSince(now) / 60.0))
+    }
+}
+
+/// Calendar highlight summary produced by `NotchSchedulePlanner`.
+public struct NotchScheduleDigest: Sendable, Equatable {
+    /// Up to 3 upcoming or in-progress events for the expanded Notch Island view.
+    public let displayEvents: [CalendarEventSummary]
+    /// An in-progress or imminent event (within `imminentLeadMinutes`) shown subtly in the collapsed ear wing.
+    public let urgentEvent: CalendarEventSummary?
+    /// An event that just entered the transient HUD reminder window (e.g. `<= reminderLeadMinutes` before start).
+    public let reminderEvent: CalendarEventSummary?
+
+    public init(
+        displayEvents: [CalendarEventSummary],
+        urgentEvent: CalendarEventSummary?,
+        reminderEvent: CalendarEventSummary?
+    ) {
+        self.displayEvents = displayEvents
+        self.urgentEvent = urgentEvent
+        self.reminderEvent = reminderEvent
+    }
+
+    public static let empty = NotchScheduleDigest(displayEvents: [], urgentEvent: nil, reminderEvent: nil)
+}
+
+/// Pure calendar filtering, meeting-link extraction, and hardware notch geometry calculator.
+public enum NotchSchedulePlanner {
+    private static let meetingHosts = [
+        "zoom.us",
+        "meet.google.com",
+        "teams.microsoft.com",
+        "meeting.tencent.com",
+        "vc.feishu.cn",
+        "meetings.feishu.cn",
+        "meeting.dingtalk.com",
+        "webex.com",
+        "facetime.apple.com"
+    ]
+
+    /// Extracts the first recognizable video-meeting URL from event URL, location, or notes.
+    public static func extractMeetingURL(eventURL: String?, location: String?, notes: String?) -> String? {
+        for candidate in [eventURL, location, notes] {
+            guard let text = candidate, !text.isEmpty else { continue }
+            if let found = firstMeetingLink(in: text) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private static func firstMeetingLink(in text: String) -> String? {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        for match in detector.matches(in: text, options: [], range: range) {
+            guard let url = match.url,
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "https" || scheme == "http"),
+                  let host = url.host?.lowercased() else {
+                continue
+            }
+            if meetingHosts.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) {
+                return url.absoluteString
+            }
+        }
+        return nil
+    }
+
+    /// Selects upcoming events for display, the urgent collapsed-wing badge, and one-shot transient reminders.
+    public static func evaluate(
+        events: [CalendarEventSummary],
+        now: Date,
+        imminentLeadMinutes: Int = 15,
+        reminderLeadMinutes: Int = 10,
+        alreadyRemindedIDs: Set<String> = []
+    ) -> NotchScheduleDigest {
+        let activeOrFuture = events
+            .filter { $0.endDate > now }
+            .sorted { lhs, rhs in
+                if lhs.isAllDay != rhs.isAllDay {
+                    return !lhs.isAllDay // Timed events always outrank all-day banners
+                }
+                if lhs.startDate != rhs.startDate {
+                    return lhs.startDate < rhs.startDate
+                }
+                return lhs.title < rhs.title
+            }
+
+        let timed = activeOrFuture.filter { !$0.isAllDay }
+        let urgent = timed.first { event in
+            if event.isInProgress(at: now) { return true }
+            let delta = event.startDate.timeIntervalSince(now)
+            return delta >= 0 && delta <= TimeInterval(imminentLeadMinutes * 60)
+        }
+
+        let reminder = timed.first { event in
+            guard !alreadyRemindedIDs.contains(event.id) else { return false }
+            let delta = event.startDate.timeIntervalSince(now)
+            return delta >= -60 && delta <= TimeInterval(reminderLeadMinutes * 60)
+        }
+
+        return NotchScheduleDigest(
+            displayEvents: Array(activeOrFuture.prefix(3)),
+            urgentEvent: urgent,
+            reminderEvent: reminder
+        )
+    }
+
+    /// Computes exact notch cutout dimensions on a MacBook display (or a clean compact pill on non-notched screens).
+    public static func notchGeometry(
+        screenFrame: CGRect,
+        auxiliaryTopLeft: CGRect?,
+        auxiliaryTopRight: CGRect?
+    ) -> (hasHardwareNotch: Bool, notchWidth: CGFloat, notchHeight: CGFloat) {
+        if let left = auxiliaryTopLeft,
+           let right = auxiliaryTopRight,
+           right.minX > left.maxX {
+            let rawWidth = right.minX - left.maxX
+            let rawHeight = max(left.height, right.height)
+            if rawWidth >= 100 && rawWidth <= 360 && rawHeight >= 22 && rawHeight <= 50 {
+                return (true, ceil(rawWidth), ceil(rawHeight))
+            }
+        }
+        return (false, 136, 28)
+    }
+}

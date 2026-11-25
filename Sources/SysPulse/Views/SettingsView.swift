@@ -31,6 +31,7 @@ struct SettingsView: View {
                     if state.totalSavedSuppressionRulesCount > 0 {
                         suppressedAlertsCard
                     }
+                    notchIslandCard
                     menuBarCard
                     menuBarShelfCard
                     tabsCard
@@ -42,6 +43,7 @@ struct SettingsView: View {
         }
         .onAppear {
             state.onRefreshOverflowPermissions?()
+            state.onRefreshNotchStatus?()
         }
     }
 
@@ -235,6 +237,115 @@ struct SettingsView: View {
             return state.f("alerts.rule.log_fmt", String(key.dropFirst("log:".count)))
         }
         return key
+    }
+
+    private var notchIslandCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(state.t("settings.section.notch"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
+
+                if state.isAtollRunning {
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                            .padding(.top, 1)
+                        Text(state.t("settings.notch.atoll_conflict"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(9)
+                    .background(Color.orange.opacity(0.11))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                Toggle(isOn: $state.prefs.notchIslandEnabled.animation(SysPulseMotion.smooth)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.t("settings.notch.enable"))
+                            .font(.system(size: 12.5))
+                        Text(state.t("settings.notch.enable.subtitle"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                if state.prefs.notchIslandEnabled {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.06))
+                            .frame(height: 0.7)
+
+                        let cols = [GridItem(.flexible()), GridItem(.flexible())]
+                        LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
+                            settingToggle(state.t("settings.notch.hover_expand"), isOn: $state.prefs.notchHoverToExpand)
+                            settingToggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
+                            settingToggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
+                            settingToggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
+                        }
+
+                        VStack(spacing: 6) {
+                            if state.prefs.notchShowCalendar {
+                                permissionStatusRow(
+                                    title: state.t("settings.notch.perm.calendar"),
+                                    granted: state.calendarAccessStatus == .authorized,
+                                    action: { state.onRequestCalendarAccess?() }
+                                )
+                            }
+                            if state.prefs.notchShowFocusPrompts {
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(state.hasDetailedFocusAccess ? Color.green : Color.blue)
+                                        .frame(width: 6, height: 6)
+                                    Text(state.t("settings.notch.perm.focus_detail"))
+                                        .font(.system(size: 12))
+                                    Spacer()
+                                    if state.hasDetailedFocusAccess {
+                                        StatusBadge(text: state.t("settings.shelf.perm.granted"), color: .green)
+                                    } else {
+                                        Button(state.t("settings.notch.perm.focus_basic")) {
+                                            SystemActions.openFullDiskAccessSettings()
+                                        }
+                                        .compactPillButton(.neutral)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(9)
+                        .background(Color.primary.opacity(0.045))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        HStack(spacing: 8) {
+                            Button(state.t("settings.notch.preview_expand")) {
+                                state.onPreviewNotchExpand?()
+                            }
+                            .compactPillButton(.prominent)
+
+                            Button(state.t("settings.notch.preview_focus")) {
+                                state.onPreviewNotchFocusHUD?()
+                            }
+                            .compactPillButton(.neutral)
+
+                            Spacer()
+
+                            Button {
+                                state.onRefreshNotchStatus?()
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .compactPillButton(.neutral)
+                            .help(state.t("settings.shelf.refresh_perms"))
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        }
+        .animation(SysPulseMotion.smooth, value: state.prefs.notchIslandEnabled)
     }
 
     private var menuBarCard: some View {

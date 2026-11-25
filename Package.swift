@@ -38,7 +38,8 @@ let package = Package(
             dependencies: ["SysPulseCore"],
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
-                .linkedFramework("ApplicationServices")
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("EventKit")
             ]
         ),
         .executableTarget(
