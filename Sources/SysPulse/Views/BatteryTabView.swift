@@ -4,6 +4,8 @@ import SysPulseCore
 struct BatteryTabView: View {
     @Bindable var state: AppState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLimitEditor = false
 
     var body: some View {
@@ -46,8 +48,8 @@ struct BatteryTabView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.isAlDenteRunning)
-        .animation(SysPulseMotion.smooth, value: state.isSMCHelperInstalled)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.isAlDenteRunning)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.isSMCHelperInstalled)
     }
 
     private var alDenteConflictBanner: some View {
@@ -135,9 +137,7 @@ struct BatteryTabView: View {
         }()
 
         let editorExpanded = showLimitEditor
-        let strategySummary: String = state.prefs.chargeLimitEnabled
-            ? "\(statusText) · \(state.f("battery.limit.pill_fmt", state.prefs.chargeLimitPercent))"
-            : statusText
+        let isHighContrast = (colorSchemeContrast == .increased)
 
         return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 12) {
@@ -145,19 +145,34 @@ struct BatteryTabView: View {
                     Text("\(bat.chargePercent)%")
                         .font(.system(size: 28, weight: .bold, design: .rounded))
                         .appleNumericRoll(value: Double(bat.chargePercent))
+                        .fixedSize()
 
-                    Text(strategySummary)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(statusColor == .secondary ? Color.readableSecondary : statusColor)
-                        .monospacedDigit()
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(statusText)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(statusColor == .secondary ? Color.readableSecondary : statusColor)
+                            .lineLimit(1)
 
-                    Spacer()
+                        if state.prefs.chargeLimitEnabled {
+                            HStack(spacing: 4) {
+                                Image(systemName: "shield.lefthalf.filled")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(state.f("battery.limit.pill_fmt", state.prefs.chargeLimitPercent))
+                                    .monospacedDigit()
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                        }
+                    }
+
+                    Spacer(minLength: 4)
 
                     Toggle(state.t("battery.limit.enable"), isOn: Binding(
                         get: { state.prefs.chargeLimitEnabled },
                         set: { enabled in
-                            withAnimation(SysPulseMotion.smooth) {
+                            withAnimation(reduceMotion ? nil : SysPulseMotion.smooth) {
                                 state.setChargeLimitEnabled(enabled)
                             }
                         }
@@ -165,9 +180,10 @@ struct BatteryTabView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12))
+                    .fixedSize()
                 }
 
-                // Capsule battery gauge with animated limit marker
+                // Capsule battery gauge with adaptive high-contrast charge limit marker
                 GeometryReader { geo in
                     let w = geo.size.width
                     let pctRatio = min(max(Double(bat.chargePercent) / 100.0, 0), 1)
@@ -175,7 +191,11 @@ struct BatteryTabView: View {
 
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.primary.opacity(0.10))
+                            .fill(Color.primary.opacity(isHighContrast ? 0.16 : 0.10))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.primary.opacity(isHighContrast ? 0.36 : 0.10), lineWidth: isHighContrast ? 1.0 : 0.6)
+                            )
                             .frame(height: 14)
 
                         Capsule()
@@ -188,21 +208,30 @@ struct BatteryTabView: View {
                             )
                             .frame(width: min(w, max(14, w * pctRatio)), height: 14)
 
-                        Capsule()
-                            .fill(Color.white.opacity(0.95))
-                            .frame(width: 3, height: 18)
-                            .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
-                            .offset(x: max(0, min(w - 3, w * limitRatio - 1.5)))
+                        if state.prefs.chargeLimitEnabled {
+                            Capsule()
+                                .fill(colorScheme == .dark ? Color.white : Color.primary)
+                                .overlay(
+                                    Capsule()
+                                        .stroke(
+                                            colorScheme == .dark ? Color.black.opacity(0.70) : Color.white.opacity(0.95),
+                                            lineWidth: 0.9
+                                        )
+                                )
+                                .frame(width: 3.5, height: 20)
+                                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.18), radius: 1.5, y: 0.5)
+                                .offset(x: max(0, min(w - 3.5, w * limitRatio - 1.75)))
+                        }
                     }
-                    .frame(height: 18)
+                    .frame(height: 20)
                 }
-                .frame(height: 18)
-                .animation(SysPulseMotion.metric, value: bat.chargePercent)
-                .animation(SysPulseMotion.snappy, value: state.prefs.chargeLimitPercent)
+                .frame(height: 20)
+                .animation(reduceMotion ? nil : SysPulseMotion.metric, value: bat.chargePercent)
+                .animation(reduceMotion ? nil : SysPulseMotion.snappy, value: state.prefs.chargeLimitPercent)
 
                 HStack(spacing: 8) {
                     Button {
-                        withAnimation(SysPulseMotion.snappy) {
+                        withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
                             showLimitEditor.toggle()
                         }
                     } label: {
@@ -252,7 +281,7 @@ struct BatteryTabView: View {
                             HStack(spacing: 6) {
                                 ForEach([80, 85, 90], id: \.self) { preset in
                                     Button("\(preset)%") {
-                                        withAnimation(SysPulseMotion.snappy) {
+                                        withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
                                             state.prefs.chargeLimitPercent = preset
                                         }
                                     }
@@ -268,7 +297,7 @@ struct BatteryTabView: View {
                                 .foregroundStyle(Color.readableSecondary)
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
 
                 if let msg = state.batteryActionMessage {
@@ -279,7 +308,7 @@ struct BatteryTabView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: editorExpanded)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: editorExpanded)
     }
 
     private func powerFlowCard(_ bat: BatteryTelemetry) -> some View {
@@ -453,7 +482,7 @@ struct BatteryTabView: View {
                 }
 
                 Button {
-                    withAnimation(SysPulseMotion.smooth) {
+                    withAnimation(reduceMotion ? nil : SysPulseMotion.smooth) {
                         state.prefs.batteryShowDetailedStats.toggle()
                     }
                 } label: {
@@ -535,7 +564,7 @@ struct BatteryTabView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.prefs.batteryShowDetailedStats)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.batteryShowDetailedStats)
     }
 
     private func healthSummaryTile(title: String, value: String) -> some View {
