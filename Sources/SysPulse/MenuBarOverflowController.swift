@@ -427,7 +427,9 @@ final class MenuBarOverflowController {
             }
             guard let windowArray else { return nil }
             let option = CGWindowImageOption.boundsIgnoreFraming.rawValue
-            return fn(bounds, windowArray, option)?.takeRetainedValue()
+            // Pass CGRect.null to SLWindowListCreateImageFromArray so SkyLight captures the offscreen backing store
+            // directly at full Retina resolution instead of intersecting against onscreen display bounds.
+            return fn(.null, windowArray, option)?.takeRetainedValue()
         }
     }
 
