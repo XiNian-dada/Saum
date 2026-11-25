@@ -129,7 +129,13 @@
 "fans.manual_banner.subtitle" = "系统温控曲线已被覆盖，用完建议恢复自动。";
 "fans.restore_auto" = "恢复自动";
 "fans.target_fmt" = "目标 %.0f RPM";
-"fans.range_fmt" = "范围 %.0f – %.0f RPM";
+"fans.range_fmt" = "范围 %.0f–%.0f RPM";
+"fans.mode_status.auto" = "当前由系统自动控制";
+"fans.mode_status.manual" = "当前为手动控速";
+"fans.control.min_manual" = "最低手动转速";
+"fans.control.pending_target" = "待应用目标";
+"fans.control.scale_note_fmt" = "滑杆对应可调区间（%.0f–%.0f RPM）；0 RPM 停转由系统自动控制";
+"fans.helper.upgrade_subtitle" = "检测到旧版免密 SMC 助手，升级一次即可恢复无感调速与限充。";
 "fans.control.title" = "手动风扇控制";
 "fans.control.sync_all" = "同步所有风扇";
 "fans.control.auto" = "自动";

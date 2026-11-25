@@ -129,7 +129,13 @@
 "fans.manual_banner.subtitle" = "System thermal curve is overridden. Restore Auto when finished.";
 "fans.restore_auto" = "Restore Auto";
 "fans.target_fmt" = "Target %.0f RPM";
-"fans.range_fmt" = "Range %.0f – %.0f RPM";
+"fans.range_fmt" = "Range %.0f–%.0f RPM";
+"fans.mode_status.auto" = "Controlled automatically by macOS";
+"fans.mode_status.manual" = "Manual RPM override active";
+"fans.control.min_manual" = "Min manual speed";
+"fans.control.pending_target" = "Pending target";
+"fans.control.scale_note_fmt" = "Slider spans adjustable range (%.0f–%.0f RPM); 0 RPM idle is managed by System Auto";
+"fans.helper.upgrade_subtitle" = "Installed SMC helper is outdated. Upgrade once for instant fan and battery control.";
 "fans.control.title" = "Manual Fan Control";
 "fans.control.sync_all" = "Sync all fans";
 "fans.control.auto" = "Auto";
