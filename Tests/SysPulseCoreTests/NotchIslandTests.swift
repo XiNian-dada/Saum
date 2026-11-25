@@ -208,10 +208,16 @@ final class NotchIslandTests: XCTestCase {
             isAllDay: false,
             calendarTitle: "School"
         )
-        XCTAssertEqual(endingSoon.compactRemainingLabel(at: now), "<1m")
-        XCTAssertEqual(activeClass.ringInsideRemainingLabel(at: now), "40")
-        XCTAssertEqual(longEvent.ringInsideRemainingLabel(at: now), "1h")
-        XCTAssertEqual(endingSoon.ringInsideRemainingLabel(at: now), "<1")
+        XCTAssertEqual(endingSoon.compactRemainingLabel(at: now, language: .en), "<1m")
+        XCTAssertEqual(endingSoon.compactRemainingLabel(at: now, language: .zhHans), "<1分")
+        XCTAssertEqual(activeClass.compactRemainingLabel(at: now, language: .zhHans), "40分")
+        XCTAssertEqual(longEvent.compactRemainingLabel(at: now, language: .zhHans), "1时12")
+        XCTAssertEqual(activeClass.ringInsideRemainingLabel(at: now, language: .en), "40m")
+        XCTAssertEqual(activeClass.ringInsideRemainingLabel(at: now, language: .zhHans), "40分")
+        XCTAssertEqual(longEvent.ringInsideRemainingLabel(at: now, language: .en), "1h")
+        XCTAssertEqual(longEvent.ringInsideRemainingLabel(at: now, language: .zhHans), "1时")
+        XCTAssertEqual(endingSoon.ringInsideRemainingLabel(at: now, language: .en), "<1m")
+        XCTAssertEqual(endingSoon.ringInsideRemainingLabel(at: now, language: .zhHans), "<1分")
         let twoHoursTwenty = CalendarEventSummary(
             id: "cls-4",
             title: "Lab",
@@ -220,7 +226,8 @@ final class NotchIslandTests: XCTestCase {
             isAllDay: false,
             calendarTitle: "School"
         )
-        XCTAssertEqual(twoHoursTwenty.ringInsideRemainingLabel(at: now), "2h")
+        XCTAssertEqual(twoHoursTwenty.ringInsideRemainingLabel(at: now, language: .en), "2h")
+        XCTAssertEqual(twoHoursTwenty.ringInsideRemainingLabel(at: now, language: .zhHans), "2时")
         let upcomingSoon = CalendarEventSummary(
             id: "cls-5",
             title: "Meeting",
@@ -229,7 +236,18 @@ final class NotchIslandTests: XCTestCase {
             isAllDay: false,
             calendarTitle: "Work"
         )
-        XCTAssertEqual(upcomingSoon.ringInsideUpcomingLabel(at: now), "8m")
+        XCTAssertEqual(upcomingSoon.ringInsideUpcomingLabel(at: now, language: .en), "8m")
+        XCTAssertEqual(upcomingSoon.ringInsideUpcomingLabel(at: now, language: .zhHans), "8分")
+        let upcomingFifteen = CalendarEventSummary(
+            id: "cls-6",
+            title: "Standup",
+            startDate: now.addingTimeInterval(15 * 60),
+            endDate: now.addingTimeInterval(45 * 60),
+            isAllDay: false,
+            calendarTitle: "Work"
+        )
+        XCTAssertEqual(upcomingFifteen.ringInsideUpcomingLabel(at: now, language: .en), "15m")
+        XCTAssertEqual(upcomingFifteen.ringInsideUpcomingLabel(at: now, language: .zhHans), "15分")
         XCTAssertEqual(SysPulseFormat.remainingMinutes(41 * 60 + 58, language: .en), "42m")
         XCTAssertEqual(SysPulseFormat.remainingMinutes(41 * 60 + 58, language: .zhHans), "42分")
         XCTAssertEqual(SysPulseFormat.remainingMinutes(72 * 60, language: .en), "1h 12m")
@@ -350,6 +368,29 @@ final class NotchIslandTests: XCTestCase {
             alarmDates: [alarm30m, alarm5m]
         )
         XCTAssertEqual(course.displayLocation, "东中院 3-204")
+
+        // Raw hierarchical separators (`>>`, `->`, `>`, `|`) normalize to ` · ` and long paths preserve building + room
+        let campusCourse = CalendarEventSummary(
+            id: "course-hier",
+            title: "操作系统",
+            startDate: classStart,
+            endDate: classStart.addingTimeInterval(90 * 60),
+            isAllDay: false,
+            calendarTitle: "Courses",
+            location: "闵行校区 >> 东中院 >> 3-204"
+        )
+        XCTAssertEqual(campusCourse.displayLocation, "闵行校区 · 东中院 · 3-204")
+
+        let longCampusCourse = CalendarEventSummary(
+            id: "course-long-hier",
+            title: "微机原理",
+            startDate: classStart,
+            endDate: classStart.addingTimeInterval(90 * 60),
+            isAllDay: false,
+            calendarTitle: "Courses",
+            location: "上海交通大学闵行主校区 >> 电子信息与电气工程学院楼 >> 微机实验室 204"
+        )
+        XCTAssertEqual(longCampusCourse.displayLocation, "电子信息与电气工程学院楼 · 微机实验室 204")
 
         // URL-only locations are suppressed from displayLocation since Join button covers them
         let zoomEvt = CalendarEventSummary(

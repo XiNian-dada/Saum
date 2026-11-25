@@ -221,7 +221,9 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
         self.alarmDates = alarmDates
     }
 
-    /// Clean single-line human-readable location (omitting raw URLs already surfaced as a Join action).
+    /// Clean single-line human-readable location (omitting raw URLs already surfaced as a Join action,
+    /// normalizing hierarchical separators like `>>` / `>` / `->` / `|` into ` · `, and trimming overly long
+    /// leading campus prefixes so building + room stay readable).
     public var displayLocation: String? {
         guard let raw = location else { return nil }
         let firstLine = raw
@@ -233,7 +235,23 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
         if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
             return nil
         }
-        return loc
+
+        let normalized = loc
+            .replacingOccurrences(of: ">>", with: " · ")
+            .replacingOccurrences(of: "->", with: " · ")
+            .replacingOccurrences(of: ">", with: " · ")
+            .replacingOccurrences(of: "|", with: " · ")
+        let segments = normalized
+            .components(separatedBy: " · ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !segments.isEmpty else { return nil }
+
+        let joined = segments.joined(separator: " · ")
+        if joined.count > 24 && segments.count >= 3 {
+            return segments.suffix(2).joined(separator: " · ")
+        }
+        return joined
     }
 
     public func isInProgress(at now: Date) -> Bool {
@@ -263,50 +281,68 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
         1.0 - elapsedFraction(at: now)
     }
 
-    /// Compact countdown text suited for notch rings & ear wings (e.g. `1h12`, `42m`, `<1m`).
-    public func compactRemainingLabel(at now: Date) -> String {
+    /// Compact countdown text suited for expanded notch rings (e.g. `1h12`, `42m`, `<1m` in EN; `1时12`, `42分`, `<1分` in ZH).
+    public func compactRemainingLabel(at now: Date, language: AppLanguage = .en) -> String {
+        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
+        let minUnit = isZh ? "分" : "m"
+        let hourUnit = isZh ? "时" : "h"
         let secs = Int(ceil(remainingSeconds(at: now)))
         if secs <= 60 {
-            return "<1m"
+            return "<1\(minUnit)"
         }
         let totalMins = (secs + 59) / 60
         if totalMins < 60 {
-            return "\(totalMins)m"
+            return "\(totalMins)\(minUnit)"
         }
         let hours = totalMins / 60
         let mins = totalMins % 60
-        return mins == 0 ? "\(hours)h" : "\(hours)h\(mins)"
+        return mins == 0 ? "\(hours)\(hourUnit)" : "\(hours)\(hourUnit)\(mins)"
     }
 
-    /// Ultra-compact 2–3 character label designed to sit cleanly INSIDE a `22pt` collapsed notch ring
-    /// (e.g. `2h`, `1h`, `42`, `<1`) so it never truncates and utilizes vertical notch height cleanly.
-    public func ringInsideRemainingLabel(at now: Date) -> String {
+    /// Value + explicit unit tuple designed to sit cleanly inside the collapsed `24pt` notch countdown ring
+    /// (e.g. `("42", "分")` / `("2", "时")` in ZH, `("42", "m")` / `("2", "h")` in EN) so units are never ambiguous.
+    public func ringInsideRemainingComponents(at now: Date, language: AppLanguage = .en) -> (value: String, unit: String) {
+        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
+        let minUnit = isZh ? "分" : "m"
+        let hourUnit = isZh ? "时" : "h"
         let secs = Int(ceil(remainingSeconds(at: now)))
         if secs <= 60 {
-            return "<1"
+            return ("<1", minUnit)
         }
         let totalMins = (secs + 59) / 60
         if totalMins < 60 {
-            return "\(totalMins)"
+            return ("\(totalMins)", minUnit)
         }
         let roundedHours = max(1, Int((Double(totalMins) / 60.0).rounded()))
-        return "\(roundedHours)h"
+        return ("\(roundedHours)", hourUnit)
     }
 
-    /// Ultra-compact label for an imminent upcoming event inside a `22pt` circular badge (e.g. `8m`, `15`).
-    public func ringInsideUpcomingLabel(at now: Date) -> String {
+    /// Combined compact label with explicit unit for collapsed notch remaining ring (e.g. `42m`, `2h`, `<1m`).
+    public func ringInsideRemainingLabel(at now: Date, language: AppLanguage = .en) -> String {
+        let comps = ringInsideRemainingComponents(at: now, language: language)
+        return comps.value + comps.unit
+    }
+
+    /// Value + explicit unit tuple for an imminent upcoming event inside the collapsed `24pt` notch ring.
+    public func ringInsideUpcomingComponents(at now: Date, language: AppLanguage = .en) -> (value: String, unit: String) {
+        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
+        let minUnit = isZh ? "分" : "m"
+        let hourUnit = isZh ? "时" : "h"
         let mins = max(0, minutesUntilStart(at: now))
         if mins <= 1 {
-            return "1m"
-        }
-        if mins < 10 {
-            return "\(mins)m"
+            return ("1", minUnit)
         }
         if mins < 60 {
-            return "\(mins)"
+            return ("\(mins)", minUnit)
         }
         let hours = max(1, Int((Double(mins) / 60.0).rounded()))
-        return "\(hours)h"
+        return ("\(hours)", hourUnit)
+    }
+
+    /// Combined compact label with explicit unit for collapsed notch upcoming badge (e.g. `8m`, `15m`, `1h`).
+    public func ringInsideUpcomingLabel(at now: Date, language: AppLanguage = .en) -> String {
+        let comps = ringInsideUpcomingComponents(at: now, language: language)
+        return comps.value + comps.unit
     }
 }
 

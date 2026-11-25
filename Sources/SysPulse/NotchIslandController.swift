@@ -1344,27 +1344,37 @@ private struct NotchPeninsulaShape: Shape {
     func path(in rect: CGRect) -> Path {
         let ear = min(topEarRadius, rect.width * 0.14, rect.height * 0.45)
         let br = min(bottomCornerRadius, (rect.width - ear * 2) * 0.45, rect.height * 0.65)
+        // Smooth Apple-style cubic Bézier handle factor (eliminates quadratic corner kink).
+        let k: CGFloat = 0.58
         var p = Path()
 
         p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addQuadCurve(
+        // Top-left concave flare into vertical wall
+        p.addCurve(
             to: CGPoint(x: rect.minX + ear, y: rect.minY + ear),
-            control: CGPoint(x: rect.minX + ear, y: rect.minY)
+            control1: CGPoint(x: rect.minX + ear * k, y: rect.minY),
+            control2: CGPoint(x: rect.minX + ear, y: rect.minY + ear * (1 - k))
         )
         p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - br))
-        p.addQuadCurve(
+        // Bottom-left smooth continuous corner
+        p.addCurve(
             to: CGPoint(x: rect.minX + ear + br, y: rect.maxY),
-            control: CGPoint(x: rect.minX + ear, y: rect.maxY)
+            control1: CGPoint(x: rect.minX + ear, y: rect.maxY - br * (1 - k)),
+            control2: CGPoint(x: rect.minX + ear + br * (1 - k), y: rect.maxY)
         )
         p.addLine(to: CGPoint(x: rect.maxX - ear - br, y: rect.maxY))
-        p.addQuadCurve(
+        // Bottom-right smooth continuous corner
+        p.addCurve(
             to: CGPoint(x: rect.maxX - ear, y: rect.maxY - br),
-            control: CGPoint(x: rect.maxX - ear, y: rect.maxY)
+            control1: CGPoint(x: rect.maxX - ear - br * (1 - k), y: rect.maxY),
+            control2: CGPoint(x: rect.maxX - ear, y: rect.maxY - br * (1 - k))
         )
         p.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
-        p.addQuadCurve(
+        // Top-right concave flare back to screen bezel
+        p.addCurve(
             to: CGPoint(x: rect.maxX, y: rect.minY),
-            control: CGPoint(x: rect.maxX - ear, y: rect.minY)
+            control1: CGPoint(x: rect.maxX - ear, y: rect.minY + ear * (1 - k)),
+            control2: CGPoint(x: rect.maxX - ear * k, y: rect.minY)
         )
         p.closeSubpath()
         return p
@@ -1394,7 +1404,7 @@ private struct NotchIslandSurfaceView: View {
         case .schedulePeek: return 17
         case .hoverPeek: return 13
         case .focusHUD: return 14
-        case .collapsed: return 10
+        case .collapsed: return 11
         }
     }
 
@@ -1470,7 +1480,7 @@ private struct NotchIslandSurfaceView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    // MARK: - Collapsed Semantic Dual-Ear Wings (Left: Larger 23pt Schedule Ring | Right: Slim 22pt Focus / Caps Lock)
+    // MARK: - Collapsed Semantic Dual-Ear Wings (Left: 24pt Unit-Labeled Schedule Ring | Right: Slim 22pt Focus / Caps Lock)
 
     @ViewBuilder
     private var collapsedWingStrip: some View {
@@ -1484,41 +1494,55 @@ private struct NotchIslandSurfaceView: View {
                     if let urgent = model.scheduleDigest.urgentEvent {
                         let now = model.clockTick
                         let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
-                        if urgent.isInProgress(at: now) {
-                            // Spacious 23pt Apple-Watch-style circular countdown ring with crisp centered number
-                            ZStack {
+                        let inProgress = urgent.isInProgress(at: now)
+                        let comps = inProgress
+                            ? urgent.ringInsideRemainingComponents(at: now, language: appState.language)
+                            : urgent.ringInsideUpcomingComponents(at: now, language: appState.language)
+                        let tooltipText: String = {
+                            if inProgress {
+                                let rem = SysPulseFormat.remainingMinutes(urgent.remainingSeconds(at: now), language: appState.language)
+                                return "\(urgent.title) · \(appState.f("notch.calendar.ends_in_fmt", rem))"
+                            }
+                            let lead = SysPulseFormat.remainingMinutes(max(0, urgent.startDate.timeIntervalSince(now)), language: appState.language)
+                            return "\(urgent.title) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
+                        }()
+
+                        ZStack {
+                            if inProgress {
+                                // Solid progress countdown ring for in-progress events
                                 ScheduleCountdownRing(
                                     remainingFraction: urgent.remainingFraction(at: now),
                                     color: color,
-                                    size: 23,
-                                    lineWidth: 2.3
+                                    size: 24,
+                                    lineWidth: 2.1
                                 )
-                                Text(urgent.ringInsideRemainingLabel(at: now))
-                                    .font(.system(size: 8.8, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.96))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                            .frame(width: 23, height: 23)
-                        } else {
-                            // Imminent upcoming event: matching 23pt tinted circular countdown badge
-                            ZStack {
+                            } else {
+                                // Subtle dashed ring for imminent upcoming events (distinct from in-progress arc)
                                 Circle()
-                                    .fill(color.opacity(0.20))
+                                    .fill(color.opacity(0.14))
                                     .overlay(
                                         Circle()
-                                            .stroke(color.opacity(0.78), lineWidth: 1.6)
+                                            .stroke(
+                                                color.opacity(0.82),
+                                                style: StrokeStyle(lineWidth: 1.7, lineCap: .round, dash: [3.2, 2.2])
+                                            )
                                     )
-                                Text(urgent.ringInsideUpcomingLabel(at: now))
-                                    .font(.system(size: 8.8, weight: .bold, design: .rounded))
+                            }
+                            HStack(alignment: .firstTextBaseline, spacing: 0.5) {
+                                Text(verbatim: comps.value)
+                                    .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.96))
                                     .monospacedDigit()
-                                    .lineLimit(1)
-                                    .fixedSize()
+                                Text(verbatim: comps.unit)
+                                    .font(.system(size: 5.8, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.68))
                             }
-                            .frame(width: 23, height: 23)
+                            .lineLimit(1)
+                            .fixedSize()
                         }
+                        .frame(width: 24, height: 24)
+                        .help(tooltipText)
+                        .accessibilityLabel(tooltipText)
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
@@ -1638,6 +1662,7 @@ private struct NotchIslandSurfaceView: View {
             return "\(timeRange) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
         }()
 
+        let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"
         let badgeText: String = {
             if event.isAllDay {
                 return appState.t("notch.calendar.alarm_badge")
@@ -1653,9 +1678,12 @@ private struct NotchIslandSurfaceView: View {
             if mins >= 60 {
                 let h = mins / 60
                 let m = mins % 60
+                if isZh {
+                    return m == 0 ? "\(h)时" : "\(h)时\(m)"
+                }
                 return m == 0 ? "\(h)h" : "\(h)h\(m)"
             }
-            return "\(mins)m"
+            return isZh ? "\(mins)分" : "\(mins)m"
         }()
 
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
@@ -1687,7 +1715,7 @@ private struct NotchIslandSurfaceView: View {
                                 .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help(appState.t("notch.collapse"))
+                        .help(appState.t("notch.action.collapse"))
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, earRadius + 10)
@@ -1880,8 +1908,8 @@ private struct NotchIslandSurfaceView: View {
                 calendarCard
             }
 
-            // Tier 3: Clean Single Footer Strip (CPU/RAM pulse + inline Alerts + Menu Bar Shelf trigger)
-            HStack(spacing: 8) {
+            // Tier 3: Clean Single Footer Strip (Quiet CPU/RAM readout + inline Alerts + Menu Bar Shelf trigger)
+            HStack(spacing: 10) {
                 if appState.prefs.notchShowSystemPulse, let v = appState.vitals {
                     Button(action: onOpenMainPopover) {
                         HStack(spacing: 8) {
@@ -1889,7 +1917,7 @@ private struct NotchIslandSurfaceView: View {
                                 Image(systemName: "cpu")
                                     .symbolRenderingMode(.monochrome)
                                     .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.55))
+                                    .foregroundStyle(.white.opacity(0.48))
                                 Text(String(format: "%.0f%%", v.cpuTotalPercent))
                                     .appleNumericRoll(value: v.cpuTotalPercent.rounded())
                             }
@@ -1897,19 +1925,17 @@ private struct NotchIslandSurfaceView: View {
                                 Image(systemName: "memorychip")
                                     .symbolRenderingMode(.monochrome)
                                     .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.55))
+                                    .foregroundStyle(.white.opacity(0.48))
                                 Text(String(format: "%.0f%%", v.memoryUsedPercent))
                                     .appleNumericRoll(value: v.memoryUsedPercent.rounded())
                             }
                         }
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .foregroundStyle(.white.opacity(0.72))
                         .monospacedDigit()
                         .fixedSize()
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Capsule())
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(appState.t("notch.action.open_syspulse"))
@@ -2001,6 +2027,9 @@ private struct NotchIslandSurfaceView: View {
                 let primaryColor = Color(red: primary.colorRed, green: primary.colorGreen, blue: primary.colorBlue)
 
                 // Hero current / next event row
+                let hasTrailingCountdown = primary.meetingURL == nil && (
+                    primary.isInProgress(at: now) || (!primary.isAllDay && primary.minutesUntilStart(at: now) <= 90)
+                )
                 HStack(spacing: 10) {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(primaryColor)
@@ -2012,7 +2041,7 @@ private struct NotchIslandSurfaceView: View {
                             .foregroundStyle(.white.opacity(0.96))
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Text(primaryEventSubtitle(primary, now: now))
+                        Text(primaryEventSubtitle(primary, now: now, omitCountdown: hasTrailingCountdown))
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.58))
                             .monospacedDigit()
@@ -2034,23 +2063,26 @@ private struct NotchIslandSurfaceView: View {
                         .clipShape(Capsule())
                         .buttonStyle(.plain)
                     } else if primary.isInProgress(at: now) {
-                        // Circular end-time countdown ring for in-progress event
+                        // Circular end-time countdown ring for in-progress event (language-unified unit)
                         ZStack {
                             ScheduleCountdownRing(
                                 remainingFraction: primary.remainingFraction(at: now),
                                 color: primaryColor,
-                                size: 36,
-                                lineWidth: 3.0
+                                size: 38,
+                                lineWidth: 2.8
                             )
-                            Text(primary.compactRemainingLabel(at: now))
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
+                            Text(verbatim: primary.compactRemainingLabel(at: now, language: appState.language))
+                                .font(.system(size: 9.2, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.94))
                                 .monospacedDigit()
                                 .lineLimit(1)
+                                .fixedSize()
                         }
                     } else if !primary.isAllDay && primary.minutesUntilStart(at: now) <= 90 {
-                        Text("\(max(1, primary.minutesUntilStart(at: now)))m")
-                            .font(.system(size: 11, weight: .semibold))
+                        let mins = max(1, primary.minutesUntilStart(at: now))
+                        let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"
+                        Text(verbatim: isZh ? "\(mins)分" : "\(mins)m")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundStyle(primaryColor)
                             .monospacedDigit()
                             .padding(.horizontal, 8)
@@ -2180,12 +2212,15 @@ private struct NotchIslandSurfaceView: View {
         }
     }
 
-    private func primaryEventSubtitle(_ event: CalendarEventSummary, now: Date) -> String {
+    private func primaryEventSubtitle(_ event: CalendarEventSummary, now: Date, omitCountdown: Bool = false) -> String {
         let locSuffix = event.displayLocation.map { " · \($0)" } ?? ""
         if event.isAllDay {
             return appState.t("notch.calendar.all_day") + locSuffix
         }
         let range = "\(Self.cachedTimeFormatter.string(from: event.startDate))–\(Self.cachedTimeFormatter.string(from: event.endDate))"
+        if omitCountdown {
+            return range + locSuffix
+        }
         if event.isInProgress(at: now) {
             let remText = SysPulseFormat.remainingMinutes(event.remainingSeconds(at: now), language: appState.language)
             return "\(range)\(locSuffix) · \(appState.f("notch.calendar.ends_in_fmt", remText))"
