@@ -63,14 +63,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             seedCleanMinimalPreferredPositions(saveExistingPrimary: false)
             isAligningCleanMinimal = true
             cleanMinimalAlignTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(260))
+                try? await Task.sleep(for: .milliseconds(220))
                 guard !Task.isCancelled, let self else { return }
-                self.isAligningCleanMinimal = false
                 if let st = self.appState,
                    st.prefs.menuBarShelfMode != .off,
                    st.prefs.menuBarLayoutStyle == .cleanMinimal {
                     self.syncHideBarrier(enabled: true)
+                    try? await Task.sleep(for: .milliseconds(160))
+                    guard !Task.isCancelled else { return }
+                    self.updateHideBarrierLayout()
+                    try? await Task.sleep(for: .milliseconds(60))
+                    guard !Task.isCancelled else { return }
                 }
+                self.isAligningCleanMinimal = false
+                self.refreshStatusBarImageNow()
             }
         }
 
@@ -289,15 +295,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController = nil
         notchIslandController?.stop()
         notchIslandController = nil
-        // Collapse visibility/length on exit without stripping autosaveName or calling removeStatusItem
-        // so ControlCenter tears down `SysPulse.Barrier` cleanly instead of leaving an orphaned 5000px `Item-1` slot.
+        // Collapse length on exit without mutating `isVisible = false` (which persists `VisibleCC = 0`),
+        // without stripping `autosaveName`, and without calling `removeStatusItem` so ControlCenter tears
+        // down `SysPulse.Barrier` cleanly while keeping `Preferred Position SysPulse.Barrier`.
         isBarrierTemporarilyUnfolded = false
         if let obs = barrierMoveObserver {
             NotificationCenter.default.removeObserver(obs)
             barrierMoveObserver = nil
         }
         barrierStatusItem?.length = 0
-        barrierStatusItem?.isVisible = false
         barrierStatusItem = nil
         lastBarrierVisualState = nil
         if let obs = mainStatusMoveObserver {
@@ -398,12 +404,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // MARK: - Primary Status Item & Clean Minimal Auto-Anchor
 
+    private func ensureStatusItemVisible(_ item: NSStatusItem, autosaveName: String) {
+        if !isBenchMode {
+            let defaults = UserDefaults.standard
+            defaults.removeObject(forKey: "NSStatusItem VisibleCC \(autosaveName)")
+            defaults.removeObject(forKey: "NSStatusItem Visible \(autosaveName)")
+            item.autosaveName = autosaveName
+        }
+        item.isVisible = true
+    }
+
     private func buildPrimaryStatusItem() -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItemAXEnabled = nil
-        if !isBenchMode {
-            item.autosaveName = Self.primaryAutosaveName
-        }
+        ensureStatusItemVisible(item, autosaveName: Self.primaryAutosaveName)
         if let button = item.button {
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleNone
@@ -537,16 +551,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         installFreshPrimaryStatusItem()
 
         cleanMinimalAlignTask = Task { [weak self] in
-            // Let macOS ControlCenter place `SysPulse.Primary` right beside the system icons before snapping `SysPulse.Barrier` left of it.
-            try? await Task.sleep(for: .milliseconds(260))
+            // Keep Primary compact while ControlCenter places it beside system icons and snaps the barrier left of it.
+            try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled, let self else { return }
-            self.isAligningCleanMinimal = false
             self.syncHideBarrier(enabled: true)
 
             // Re-verify barrier geometry after ControlCenter settles its frame so the 10,000pt barrier engages immediately.
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled else { return }
             self.updateHideBarrierLayout()
+
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            self.isAligningCleanMinimal = false
+            self.refreshStatusBarImageNow()
 
             if wasPopoverOpen {
                 try? await Task.sleep(for: .milliseconds(100))
@@ -604,9 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if enabled {
             if barrierStatusItem == nil {
                 let barrier = NSStatusBar.system.statusItem(withLength: 22)
-                if !isBenchMode {
-                    barrier.autosaveName = Self.barrierAutosaveName
-                }
+                ensureStatusItemVisible(barrier, autosaveName: Self.barrierAutosaveName)
                 if let btn = barrier.button {
                     btn.target = self
                     btn.action = #selector(barrierClicked(_:))
@@ -648,7 +664,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         if let barrier = barrierStatusItem {
             barrier.length = 0
-            barrier.isVisible = false
             barrier.autosaveName = nil
             NSStatusBar.system.removeStatusItem(barrier)
             barrierStatusItem = nil
@@ -741,7 +756,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if activateApp {
             NSApp.activate()
         }
-        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if let buttonWin = button.window, let screen = buttonWin.screen ?? NSScreen.main {
+            let onVisibleMenuBar = buttonWin.frame.width > 1
+                && buttonWin.frame.minX >= screen.frame.minX
+                && buttonWin.frame.maxY >= screen.frame.maxY - 64
+            if !onVisibleMenuBar {
+                statusItem?.isVisible = true
+            }
+            pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            if let popWindow = pop.contentViewController?.view.window, !onVisibleMenuBar {
+                let targetOrigin = NSPoint(
+                    x: screen.visibleFrame.maxX - popWindow.frame.width - 12,
+                    y: screen.visibleFrame.maxY - popWindow.frame.height - 8
+                )
+                popWindow.setFrameOrigin(targetOrigin)
+            }
+        } else {
+            pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
 
         if let popWindow = pop.contentViewController?.view.window {
             if activateApp {
@@ -882,14 +914,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notchIslandController?.syncEnabledState()
         notchIslandController?.syncDynamicTelemetryHints()
 
-        if state.isYieldingMenuBarSpace {
+        if state.isYieldingMenuBarSpace || isAligningCleanMinimal {
             let yieldTone: MenuBarRenderer.StatusTone = switch state.healthLevel {
             case .critical: .red
             case .warning: .orange
             case .healthy: .cyan
             }
             let rendered = MenuBarRenderer.render(
-                statusSymbol: "chevron.right.2",
+                statusSymbol: isAligningCleanMinimal ? "waveform.path.ecg" : "chevron.right.2",
                 tone: yieldTone,
                 alertSummary: nil,
                 items: [],
@@ -902,7 +934,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if let overlay = forceTouchOverlay, overlay.frame != button.bounds {
                 overlay.frame = button.bounds
             }
-            let tip = state.t("overflow.yield.tooltip")
+            let tip = isAligningCleanMinimal ? state.t("app.title") : state.t("overflow.yield.tooltip")
             if button.toolTip != tip {
                 button.toolTip = tip
             }
