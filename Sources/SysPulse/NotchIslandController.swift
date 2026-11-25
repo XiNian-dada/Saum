@@ -96,10 +96,10 @@ final class NotchIslandModel {
         hasLeftEarContent ? 40 : 0
     }
 
-    /// Slim right ear extension beyond the physical hardware notch (`auxRight.minX`), strictly capped at `22pt`
-    /// (`956 + 22 = 978 < 980`) to preserve clean separation from right-side menu bar icons.
+    /// Slim right ear extension beyond the physical hardware notch (`auxRight.minX`), strictly capped at `20pt`
+    /// (`956 + 20 = 976 < 977`) to preserve clean separation from right-side menu bar icons even with wide clock digits.
     var collapsedRightEarExtension: CGFloat {
-        hasRightEarContent ? 22 : 0
+        hasRightEarContent ? 20 : 0
     }
 
     /// Symmetrical per-side horizontal breathing expansion applied during `hoverPeek` (`+6pt` left and `+6pt` right).

@@ -1115,13 +1115,13 @@ final class UIBenchmarkRunner {
             ),
             Anomaly(
                 id: "audit-warn-port",
-                muteKey: "port:wpsclouds:65118",
+                muteKey: "port:哔哩哔哩:63339",
                 severity: .warning,
-                title: "端口对外暴露：wpsclouds (:65118)",
-                detail: "监听在 *:65118 而非仅限本机",
+                title: "哔哩哔哩 正在监听端口 63339",
+                detail: "局域网中的其他设备可能连接此端口（*:63339）",
                 advice: "监听在所有网卡地址，如为常用可信应用可直接信任端口。",
                 category: .network,
-                target: .listeningPort(id: "audit-port-1", command: "wpsclouds", pid: 33335, port: 65118, address: "*", user: NSUserName())
+                target: .listeningPort(id: "audit-port-1", command: "哔哩哔哩", pid: 6182, port: 63339, address: "*", user: NSUserName())
             )
         ]
         appState.anomalies = stressAnomalies

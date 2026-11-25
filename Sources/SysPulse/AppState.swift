@@ -99,7 +99,14 @@ public final class AppState {
     public var isScanningCaches = false
     public var hasScannedCaches = false
     public var cacheScanProgress: String?
-    public var fans: [FanInfo] = []
+    public var fans: [FanInfo] = [] {
+        didSet {
+            let manual = fans.contains { $0.mode == .manual }
+            if hasManualFans != manual {
+                hasManualFans = manual
+            }
+        }
+    }
     public var anomalies: [Anomaly] = []
     public private(set) var suppressedAnomalies: [Anomaly] = []
     public var healthLevel: HealthLevel = .healthy
