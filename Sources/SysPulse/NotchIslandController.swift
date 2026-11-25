@@ -99,7 +99,8 @@ final class NotchIslandModel {
             return topBarHeight + footerAndChrome + calendarHeight
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 32) : 10
-            return topPad + 56
+            let hasLocationLine = (previewEvent?.displayLocation != nil)
+            return topPad + (hasLocationLine ? 70 : 56)
         case .focusHUD:
             return max(notchHeight + 2, 36)
         case .hoverPeek:
@@ -313,13 +314,14 @@ final class NotchIslandController {
         let event = model.scheduleDigest.displayEvents.first ?? CalendarEventSummary(
             id: "preview-upcoming",
             title: appState.t("notch.preview.sample_event_title"),
-            startDate: now.addingTimeInterval(8 * 60),
-            endDate: now.addingTimeInterval(38 * 60),
+            startDate: now.addingTimeInterval(15 * 60),
+            endDate: now.addingTimeInterval(45 * 60),
             isAllDay: false,
             calendarTitle: "Calendar",
             colorRed: 0.24,
             colorGreen: 0.58,
-            colorBlue: 0.98
+            colorBlue: 0.98,
+            location: appState.t("notch.preview.sample_location")
         )
         presentSchedulePeek(for: event, now: now)
     }
@@ -829,7 +831,7 @@ final class NotchIslandController {
             model.phase = .schedulePeek
         }
         syncPanelMousePassThrough()
-        schedulePreviewAutoDismiss(afterSeconds: 5.5)
+        schedulePreviewAutoDismiss(afterSeconds: 6.5)
     }
 
     private func schedulePreviewAutoDismiss(afterSeconds seconds: Double) {
@@ -862,15 +864,16 @@ final class NotchIslandController {
         )
         model.scheduleDigest = digest
         model.visibleEventCount = min(2, digest.displayEvents.count)
+        calendarMonitor.scheduleExactWake(at: digest.nextWakeDate)
         syncPanelMousePassThrough()
         notifyCollapsedFootprintIfNeeded()
 
-        if let reminder = digest.reminderEvent {
-            remindedEventIDs.insert(reminder.id)
-            if remindedEventIDs.count > 64 {
+        if let due = digest.dueReminder {
+            remindedEventIDs.insert(due.triggerKey)
+            if remindedEventIDs.count > 96 {
                 remindedEventIDs.removeFirst()
             }
-            presentSchedulePeek(for: reminder, now: now)
+            presentSchedulePeek(for: due.event, now: now)
         }
     }
 
@@ -1226,33 +1229,73 @@ private struct NotchIslandSurfaceView: View {
         .frame(height: model.currentHeight)
     }
 
-    // MARK: - Sub-Notch Upcoming Schedule Peek Card (Drops Just Below the Notch)
+    // MARK: - Sub-Notch Synced iCalendar Alert Card (Drops Just Below the Notch)
 
     private func subNotchSchedulePeek(_ event: CalendarEventSummary) -> some View {
         let now = model.clockTick
         let color = Color(red: event.colorRed, green: event.colorGreen, blue: event.colorBlue)
+        let secondsUntilStart = event.startDate.timeIntervalSince(now)
         let mins = max(0, event.minutesUntilStart(at: now))
-        let timeRange = "\(Self.cachedTimeFormatter.string(from: event.startDate))–\(Self.cachedTimeFormatter.string(from: event.endDate))"
-        let leadText = mins <= 1
-            ? appState.t("notch.calendar.starting_now")
-            : appState.f("notch.calendar.starts_in_fmt", mins)
+        let displayLoc = event.displayLocation
+
+        let subtitleLine: String = {
+            if event.isAllDay {
+                return "\(appState.t("notch.calendar.all_day")) · \(appState.t("notch.calendar.alarm_badge"))"
+            }
+            let timeRange = "\(Self.cachedTimeFormatter.string(from: event.startDate))–\(Self.cachedTimeFormatter.string(from: event.endDate))"
+            if event.isInProgress(at: now) {
+                return "\(timeRange) · \(appState.t("notch.calendar.in_progress"))"
+            }
+            if mins <= 1 {
+                return "\(timeRange) · \(appState.t("notch.calendar.starting_now"))"
+            }
+            let lead = SysPulseFormat.remainingMinutes(secondsUntilStart, language: appState.language)
+            return "\(timeRange) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
+        }()
+
+        let badgeText: String = {
+            if event.isAllDay {
+                return appState.t("notch.calendar.alarm_badge")
+            }
+            if event.isInProgress(at: now) || mins <= 1 {
+                return appState.t("notch.calendar.now_short")
+            }
+            if mins >= 60 {
+                let h = mins / 60
+                let m = mins % 60
+                return m == 0 ? "\(h)h" : "\(h)h\(m)"
+            }
+            return "\(mins)m"
+        }()
 
         return HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(color)
-                .frame(width: 3.5, height: 30)
+                .frame(width: 3.5, height: displayLoc != nil ? 42 : 30)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text(event.title)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.96))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text("\(timeRange) · \(leadText)")
+                Text(subtitleLine)
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(.white.opacity(0.64))
                     .monospacedDigit()
                     .lineLimit(1)
+                if let loc = displayLoc {
+                    HStack(spacing: 4) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(color.opacity(0.88))
+                        Text(loc)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.56))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
             }
 
             Spacer(minLength: 4)
@@ -1270,15 +1313,22 @@ private struct NotchIslandSurfaceView: View {
                 .clipShape(Capsule())
                 .buttonStyle(.plain)
             } else {
-                Text(mins <= 1 ? appState.t("notch.calendar.now_short") : "\(mins)m")
+                Text(badgeText)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(color)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(color.opacity(0.18))
                     .clipShape(Capsule())
             }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            SystemActions.openCalendarApp()
+            onCollapse()
         }
         .padding(.top, model.hasHardwareNotch ? max(model.notchHeight + 4, 34) : 10)
         .padding(.horizontal, earRadius + 15)
@@ -1686,18 +1736,19 @@ private struct NotchIslandSurfaceView: View {
     }
 
     private func primaryEventSubtitle(_ event: CalendarEventSummary, now: Date) -> String {
+        let locSuffix = event.displayLocation.map { " · \($0)" } ?? ""
         if event.isAllDay {
-            return appState.t("notch.calendar.all_day")
+            return appState.t("notch.calendar.all_day") + locSuffix
         }
         let range = "\(Self.cachedTimeFormatter.string(from: event.startDate))–\(Self.cachedTimeFormatter.string(from: event.endDate))"
         if event.isInProgress(at: now) {
             let remText = SysPulseFormat.remainingMinutes(event.remainingSeconds(at: now), language: appState.language)
-            return "\(range) · \(appState.f("notch.calendar.ends_in_fmt", remText))"
+            return "\(range)\(locSuffix) · \(appState.f("notch.calendar.ends_in_fmt", remText))"
         }
         let mins = event.minutesUntilStart(at: now)
         if mins <= 90 {
-            return "\(range) · \(appState.f("notch.calendar.in_minutes_fmt", max(1, mins)))"
+            return "\(range)\(locSuffix) · \(appState.f("notch.calendar.in_minutes_fmt", max(1, mins)))"
         }
-        return range
+        return range + locSuffix
     }
 }

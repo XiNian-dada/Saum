@@ -190,6 +190,8 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
     public let colorBlue: Double
     public let location: String?
     public let meetingURL: String?
+    /// Exact trigger timestamps synced from Apple Calendar / iCalendar `EKAlarm` entries (sorted ascending).
+    public let alarmDates: [Date]
 
     public init(
         id: String,
@@ -202,7 +204,8 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
         colorGreen: Double = 0.56,
         colorBlue: Double = 0.96,
         location: String? = nil,
-        meetingURL: String? = nil
+        meetingURL: String? = nil,
+        alarmDates: [Date] = []
     ) {
         self.id = id
         self.title = title
@@ -215,6 +218,22 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
         self.colorBlue = colorBlue
         self.location = location
         self.meetingURL = meetingURL
+        self.alarmDates = alarmDates
+    }
+
+    /// Clean single-line human-readable location (omitting raw URLs already surfaced as a Join action).
+    public var displayLocation: String? {
+        guard let raw = location else { return nil }
+        let firstLine = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty })
+        guard let loc = firstLine, !loc.isEmpty else { return nil }
+        let lower = loc.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            return nil
+        }
+        return loc
     }
 
     public func isInProgress(at now: Date) -> Bool {
@@ -260,26 +279,56 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
     }
 }
 
+/// A concrete due calendar reminder (synced from an iCalendar `EKAlarm` or fallback lead window).
+public struct NotchScheduleReminder: Sendable, Equatable {
+    public let event: CalendarEventSummary
+    /// Unique per-(event, alarm) key so events with multiple iCalendar alarms trigger cleanly once per alarm.
+    public let triggerKey: String
+    public let triggerDate: Date
+    public let fromCalendarAlarm: Bool
+
+    public init(
+        event: CalendarEventSummary,
+        triggerKey: String,
+        triggerDate: Date,
+        fromCalendarAlarm: Bool
+    ) {
+        self.event = event
+        self.triggerKey = triggerKey
+        self.triggerDate = triggerDate
+        self.fromCalendarAlarm = fromCalendarAlarm
+    }
+}
+
 /// Calendar highlight summary produced by `NotchSchedulePlanner`.
 public struct NotchScheduleDigest: Sendable, Equatable {
     /// Up to 3 upcoming or in-progress events for the expanded Notch Island view.
     public let displayEvents: [CalendarEventSummary]
     /// An in-progress or imminent event (within `imminentLeadMinutes`) shown subtly in the collapsed ear wing.
     public let urgentEvent: CalendarEventSummary?
-    /// An event that just entered the transient HUD reminder window (e.g. `<= reminderLeadMinutes` before start).
-    public let reminderEvent: CalendarEventSummary?
+    /// A due iCalendar alarm or fallback upcoming reminder to announce in the sub-notch preview card.
+    public let dueReminder: NotchScheduleReminder?
+    /// Earliest future alarm trigger or event boundary for exact one-shot timer wakeups (zero polling).
+    public let nextWakeDate: Date?
+
+    /// Convenience accessor returning the event associated with `dueReminder`.
+    public var reminderEvent: CalendarEventSummary? {
+        dueReminder?.event
+    }
 
     public init(
         displayEvents: [CalendarEventSummary],
         urgentEvent: CalendarEventSummary?,
-        reminderEvent: CalendarEventSummary?
+        dueReminder: NotchScheduleReminder? = nil,
+        nextWakeDate: Date? = nil
     ) {
         self.displayEvents = displayEvents
         self.urgentEvent = urgentEvent
-        self.reminderEvent = reminderEvent
+        self.dueReminder = dueReminder
+        self.nextWakeDate = nextWakeDate
     }
 
-    public static let empty = NotchScheduleDigest(displayEvents: [], urgentEvent: nil, reminderEvent: nil)
+    public static let empty = NotchScheduleDigest(displayEvents: [], urgentEvent: nil, dueReminder: nil, nextWakeDate: nil)
 }
 
 /// Pure calendar filtering, meeting-link extraction, and hardware notch geometry calculator.
@@ -326,12 +375,14 @@ public enum NotchSchedulePlanner {
         return nil
     }
 
-    /// Selects upcoming events for display, the urgent collapsed-wing badge, and one-shot transient reminders.
+    /// Selects upcoming events for display, the urgent collapsed-wing badge, due iCalendar alarm reminders,
+    /// and the exact next wake timestamp so the monitor fires in lockstep with Apple Calendar alerts.
     public static func evaluate(
         events: [CalendarEventSummary],
         now: Date,
         imminentLeadMinutes: Int = 15,
         reminderLeadMinutes: Int = 10,
+        alarmGraceWindowSeconds: TimeInterval = 90,
         alreadyRemindedIDs: Set<String> = []
     ) -> NotchScheduleDigest {
         let activeOrFuture = events
@@ -353,16 +404,71 @@ public enum NotchSchedulePlanner {
             return delta >= 0 && delta <= TimeInterval(imminentLeadMinutes * 60)
         }
 
-        let reminder = timed.first { event in
-            guard !alreadyRemindedIDs.contains(event.id) else { return false }
-            let delta = event.startDate.timeIntervalSince(now)
-            return delta >= -60 && delta <= TimeInterval(reminderLeadMinutes * 60)
+        var dueReminder: NotchScheduleReminder?
+        var nextWake: Date?
+
+        func considerWake(_ candidate: Date) {
+            guard candidate > now else { return }
+            if let existing = nextWake {
+                if candidate < existing { nextWake = candidate }
+            } else {
+                nextWake = candidate
+            }
+        }
+
+        for event in activeOrFuture {
+            if !event.isAllDay {
+                considerWake(event.startDate)
+                considerWake(event.endDate)
+                let imminentStart = event.startDate.addingTimeInterval(-TimeInterval(imminentLeadMinutes * 60))
+                considerWake(imminentStart)
+            }
+
+            if !event.alarmDates.isEmpty {
+                // Sync directly with real Apple Calendar / iCalendar EKAlarm trigger times (supports multiple alarms & all-day alarms).
+                for alarmDate in event.alarmDates.sorted() {
+                    if alarmDate > now {
+                        considerWake(alarmDate)
+                        continue
+                    }
+                    let elapsed = now.timeIntervalSince(alarmDate)
+                    guard elapsed >= 0 && elapsed <= alarmGraceWindowSeconds else { continue }
+                    let key = "\(event.id)@\(Int(alarmDate.timeIntervalSince1970))"
+                    if dueReminder == nil && !alreadyRemindedIDs.contains(key) && !alreadyRemindedIDs.contains(event.id) {
+                        dueReminder = NotchScheduleReminder(
+                            event: event,
+                            triggerKey: key,
+                            triggerDate: alarmDate,
+                            fromCalendarAlarm: true
+                        )
+                    }
+                }
+            } else if !event.isAllDay {
+                // Graceful fallback for timed events without explicit iCalendar alarms.
+                let fallbackFire = event.startDate.addingTimeInterval(-TimeInterval(reminderLeadMinutes * 60))
+                considerWake(fallbackFire)
+                let delta = event.startDate.timeIntervalSince(now)
+                let key = "\(event.id)@fallback"
+                if dueReminder == nil
+                    && delta >= -60
+                    && delta <= TimeInterval(reminderLeadMinutes * 60)
+                    && !alreadyRemindedIDs.contains(key)
+                    && !alreadyRemindedIDs.contains(event.id) {
+                    dueReminder = NotchScheduleReminder(
+                        event: event,
+                        triggerKey: key,
+                        triggerDate: fallbackFire,
+                        fromCalendarAlarm: false
+                    )
+                }
+            }
         }
 
         return NotchScheduleDigest(
             displayEvents: Array(activeOrFuture.prefix(3)),
             urgentEvent: urgent,
-            reminderEvent: reminder
+            dueReminder: dueReminder,
+            nextWakeDate: nextWake
         )
     }
 

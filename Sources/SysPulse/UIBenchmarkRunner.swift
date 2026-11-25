@@ -637,7 +637,8 @@ final class UIBenchmarkRunner {
                         calendarTitle: "Courses",
                         colorRed: 0.24,
                         colorGreen: 0.58,
-                        colorBlue: 0.98
+                        colorBlue: 0.98,
+                        location: "微机实验室 204"
                     ),
                     CalendarEventSummary(
                         id: "bench-evt-upcoming",
@@ -648,7 +649,8 @@ final class UIBenchmarkRunner {
                         calendarTitle: "Courses",
                         colorRed: 0.24,
                         colorGreen: 0.80,
-                        colorBlue: 0.48
+                        colorBlue: 0.48,
+                        location: "东中院 3-204"
                     )
                 ]
                 hooks.injectNotchSample(true, sampleEvents)
@@ -691,18 +693,20 @@ final class UIBenchmarkRunner {
                     captureViewSnapshot(notchView, filename: "05a_notch_focus_hud.png")
                 }
 
-                // Sub-notch upcoming schedule preview card (drops just below the notch)
+                // Sub-notch synced iCalendar alert card (drops just below the notch with classroom/location & Join)
                 let upcomingAlert = CalendarEventSummary(
                     id: "bench-evt-imminent",
-                    title: "产品设计评审 · SysPulse 灵动半岛",
-                    startDate: now.addingTimeInterval(8 * 60),
-                    endDate: now.addingTimeInterval(38 * 60),
+                    title: "汇编语言与微机接口 (304518050)",
+                    startDate: now.addingTimeInterval(15 * 60),
+                    endDate: now.addingTimeInterval(110 * 60),
                     isAllDay: false,
-                    calendarTitle: "Work",
+                    calendarTitle: "Courses",
                     colorRed: 0.24,
                     colorGreen: 0.58,
                     colorBlue: 0.98,
-                    meetingURL: "https://zoom.us/j/999000111"
+                    location: "东中院 3-204",
+                    meetingURL: "https://zoom.us/j/999000111",
+                    alarmDates: [now]
                 )
                 hooks.injectNotchSample(false, [upcomingAlert])
                 hooks.previewNotchSchedulePeek()

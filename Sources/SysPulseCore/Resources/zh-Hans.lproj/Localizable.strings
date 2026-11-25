@@ -480,11 +480,14 @@
 "notch.calendar.starting_now" = "即将开始";
 "notch.calendar.in_minutes_fmt" = "%d 分钟后";
 "notch.calendar.starts_in_fmt" = "%d 分钟后开始";
+"notch.calendar.starts_in_duration_fmt" = "%@后开始";
 "notch.calendar.ends_in_fmt" = "距结束 %@";
 "notch.calendar.now_short" = "进行中";
 "notch.calendar.all_day" = "全天日程";
+"notch.calendar.alarm_badge" = "日程提醒";
 "notch.calendar.in_progress" = "进行中";
 "notch.preview.sample_event_title" = "即将开始的日程预告";
+"notch.preview.sample_location" = "会议室 B305";
 "notch.calendar.connect_hint" = "连接日历以在灵动半岛显示今日日程与提醒";
 "notch.calendar.denied_hint" = "日历权限未开启，前往系统设置授权即可显示日程";
 "notch.calendar.connect" = "连接日历";
@@ -502,7 +505,7 @@
 "settings.notch.atoll_conflict" = "检测到 Atoll 正在运行：为避免刘海区域重叠显示，建议先退出 Atoll 再启用 SysPulse 灵动半岛。";
 "settings.notch.hover_expand" = "悬停自动展开";
 "settings.notch.focus_prompts" = "专注模式提示";
-"settings.notch.calendar" = "日程与临近提醒";
+"settings.notch.calendar" = "日程与日历提醒同步";
 "settings.notch.system_pulse" = "展开显示系统微遥测";
 "settings.notch.perm.calendar" = "日历权限（今日日程与倒计时）";
 "settings.notch.perm.focus_detail" = "专注模式名称（可选完全磁盘访问）";

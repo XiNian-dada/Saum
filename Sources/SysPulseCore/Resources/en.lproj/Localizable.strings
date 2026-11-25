@@ -480,11 +480,14 @@
 "notch.calendar.starting_now" = "Starting now";
 "notch.calendar.in_minutes_fmt" = "In %d min";
 "notch.calendar.starts_in_fmt" = "Starts in %d min";
+"notch.calendar.starts_in_duration_fmt" = "Starts in %@";
 "notch.calendar.ends_in_fmt" = "%@ left";
 "notch.calendar.now_short" = "Now";
 "notch.calendar.all_day" = "All day";
+"notch.calendar.alarm_badge" = "Reminder";
 "notch.calendar.in_progress" = "In progress";
 "notch.preview.sample_event_title" = "Upcoming Event Preview";
+"notch.preview.sample_location" = "Room B305";
 "notch.calendar.connect_hint" = "Connect Calendar to show today's events & reminders";
 "notch.calendar.denied_hint" = "Calendar access denied — enable in System Settings";
 "notch.calendar.connect" = "Connect";
@@ -502,7 +505,7 @@
 "settings.notch.atoll_conflict" = "Atoll is currently running. Quit Atoll before enabling SysPulse Notch Island to prevent overlapping overlays.";
 "settings.notch.hover_expand" = "Auto-Expand on Hover";
 "settings.notch.focus_prompts" = "Focus Prompts";
-"settings.notch.calendar" = "Calendar & Reminders";
+"settings.notch.calendar" = "Calendar & Alert Sync";
 "settings.notch.system_pulse" = "Mini Vitals Strip";
 "settings.notch.perm.calendar" = "Calendar (Today's Schedule)";
 "settings.notch.perm.focus_detail" = "Custom Focus Names (Optional Full Disk)";

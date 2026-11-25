@@ -347,4 +347,81 @@ final class NotchIslandTests: XCTestCase {
         )
         XCTAssertEqual(restored, MenuBarNotchFitDecision(keptItemCount: 3, leadingClearancePadding: 0, isAdjustedForNotch: false))
     }
+
+    func testSyncedICalendarAlarmsMultiTriggerAndLocationSanitization() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let classStart = now.addingTimeInterval(30 * 60) // starts in 30 minutes
+        let alarm30m = now.addingTimeInterval(-10)        // 30m iCalendar alarm fired 10s ago (within 90s grace)
+        let alarm5m = classStart.addingTimeInterval(-5 * 60) // 5m iCalendar alarm still in the future
+
+        let course = CalendarEventSummary(
+            id: "course-1",
+            title: "汇编语言与微机接口",
+            startDate: classStart,
+            endDate: classStart.addingTimeInterval(90 * 60),
+            isAllDay: false,
+            calendarTitle: "Courses",
+            location: "东中院 3-204\n主教学楼",
+            alarmDates: [alarm30m, alarm5m]
+        )
+        XCTAssertEqual(course.displayLocation, "东中院 3-204")
+
+        // URL-only locations are suppressed from displayLocation since Join button covers them
+        let zoomEvt = CalendarEventSummary(
+            id: "zoom-1",
+            title: "Sync",
+            startDate: classStart,
+            endDate: classStart.addingTimeInterval(30 * 60),
+            isAllDay: false,
+            calendarTitle: "Work",
+            location: "https://zoom.us/j/12345"
+        )
+        XCTAssertNil(zoomEvt.displayLocation)
+
+        // 1. At `now`, the 30-minute iCalendar alarm is due even though startDate is 30m away (> default 10m fallback)!
+        let digest1 = NotchSchedulePlanner.evaluate(events: [course], now: now)
+        XCTAssertEqual(digest1.dueReminder?.event.id, "course-1")
+        XCTAssertEqual(digest1.dueReminder?.fromCalendarAlarm, true)
+        // Next wake should be imminentStart (15m before start), before alarm5m (5m before start)
+        XCTAssertEqual(digest1.nextWakeDate, classStart.addingTimeInterval(-15 * 60))
+
+        // 2. Once the 30m alarm key is recorded, it does not re-fire at `now`
+        let remindedKey1 = digest1.dueReminder!.triggerKey
+        let digest2 = NotchSchedulePlanner.evaluate(events: [course], now: now, alreadyRemindedIDs: [remindedKey1])
+        XCTAssertNil(digest2.dueReminder)
+
+        // 3. When the 5-minute iCalendar alarm arrives, the SAME event fires its second synced alarm cleanly!
+        let at5mAlarm = alarm5m.addingTimeInterval(2)
+        let digest3 = NotchSchedulePlanner.evaluate(events: [course], now: at5mAlarm, alreadyRemindedIDs: [remindedKey1])
+        XCTAssertEqual(digest3.dueReminder?.event.id, "course-1")
+        XCTAssertEqual(digest3.dueReminder?.fromCalendarAlarm, true)
+        XCTAssertNotEqual(digest3.dueReminder?.triggerKey, remindedKey1)
+
+        // 4. Stale past alarms (>90s ago) do not burst on app launch
+        let staleAlarm = CalendarEventSummary(
+            id: "stale-1",
+            title: "Old Alarm",
+            startDate: now.addingTimeInterval(60 * 60),
+            endDate: now.addingTimeInterval(120 * 60),
+            isAllDay: false,
+            calendarTitle: "Work",
+            alarmDates: [now.addingTimeInterval(-300)]
+        )
+        let staleDigest = NotchSchedulePlanner.evaluate(events: [staleAlarm], now: now)
+        XCTAssertNil(staleDigest.dueReminder)
+
+        // 5. All-day events WITH explicit iCalendar alarms (e.g. 09:00 AM alert) DO sync!
+        let allDayAlarm = CalendarEventSummary(
+            id: "allday-1",
+            title: "实验报告截止",
+            startDate: now.addingTimeInterval(-9 * 3600),
+            endDate: now.addingTimeInterval(15 * 3600),
+            isAllDay: true,
+            calendarTitle: "Reminders",
+            alarmDates: [now.addingTimeInterval(-5)]
+        )
+        let allDayDigest = NotchSchedulePlanner.evaluate(events: [allDayAlarm], now: now)
+        XCTAssertEqual(allDayDigest.dueReminder?.event.id, "allday-1")
+        XCTAssertEqual(allDayDigest.dueReminder?.fromCalendarAlarm, true)
+    }
 }

@@ -221,7 +221,9 @@ final class CalendarEventMonitor {
 
     private var eventStore: EKEventStore?
     private var storeObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
     private var minuteTickTask: Task<Void, Never>?
+    private var exactWakeTask: Task<Void, Never>?
     private var isRunning = false
     private(set) var events: [CalendarEventSummary] = []
 
@@ -258,6 +260,34 @@ final class CalendarEventMonitor {
                 self.refreshIfAuthorized()
             }
         }
+
+        // Refresh immediately when the Mac wakes from sleep so synced iCalendar alarms aren't missed.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.refreshIfAuthorized()
+            }
+        }
+    }
+
+    /// Schedules a single exact one-shot wakeup right when the next Apple Calendar / iCalendar alarm
+    /// or event boundary hits (zero polling overhead between alarms).
+    func scheduleExactWake(at targetDate: Date?) {
+        exactWakeTask?.cancel()
+        exactWakeTask = nil
+        guard isRunning, let targetDate else { return }
+        let delay = targetDate.timeIntervalSinceNow
+        guard delay > 0 && delay <= 12 * 3600 else { return }
+        let sleepMs = max(250, Int((delay + 0.25) * 1000))
+        exactWakeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(sleepMs))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            self.refreshIfAuthorized()
+        }
     }
 
     func stop() {
@@ -265,9 +295,15 @@ final class CalendarEventMonitor {
         isRunning = false
         minuteTickTask?.cancel()
         minuteTickTask = nil
+        exactWakeTask?.cancel()
+        exactWakeTask = nil
         if let obs = storeObserver {
             NotificationCenter.default.removeObserver(obs)
             storeObserver = nil
+        }
+        if let wake = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wake)
+            wakeObserver = nil
         }
         eventStore = nil
         events = []
@@ -358,6 +394,7 @@ final class CalendarEventMonitor {
                 notes: ev.notes
             )
             let stableID = "\(ev.eventIdentifier ?? title)-\(Int(ev.startDate.timeIntervalSince1970))"
+            let alarmDates = Self.resolveAlarmDates(for: ev)
 
             summaries.append(
                 CalendarEventSummary(
@@ -371,13 +408,39 @@ final class CalendarEventMonitor {
                     colorGreen: g,
                     colorBlue: b,
                     location: ev.location,
-                    meetingURL: meeting
+                    meetingURL: meeting,
+                    alarmDates: alarmDates
                 )
             )
         }
 
         events = summaries
         onEventsUpdated?(summaries, .authorized)
+    }
+
+    /// Resolves exact trigger dates from EventKit `EKAlarm` entries (both per-event iCalendar `VALARM`s
+    /// and Apple Calendar default alerts), ignoring location-only geofence alarms.
+    private static func resolveAlarmDates(for ev: EKEvent) -> [Date] {
+        guard let rawAlarms = ev.alarms, !rawAlarms.isEmpty else { return [] }
+        var resolved: [Date] = []
+        resolved.reserveCapacity(rawAlarms.count)
+        for alarm in rawAlarms {
+            if let abs = alarm.absoluteDate {
+                resolved.append(abs)
+            } else if alarm.structuredLocation == nil || alarm.relativeOffset != 0 {
+                resolved.append(ev.startDate.addingTimeInterval(alarm.relativeOffset))
+            }
+        }
+        resolved.sort()
+        var deduped: [Date] = []
+        deduped.reserveCapacity(resolved.count)
+        for date in resolved {
+            if let last = deduped.last, abs(date.timeIntervalSince(last)) < 5 {
+                continue
+            }
+            deduped.append(date)
+        }
+        return deduped
     }
 
     private func extractRGB(from cgColor: CGColor?) -> (Double, Double, Double) {
