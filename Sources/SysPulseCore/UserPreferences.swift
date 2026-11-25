@@ -27,6 +27,16 @@ public enum MenuBarShelfMode: String, Codable, CaseIterable, Identifiable, Senda
     public var id: String { rawValue }
 }
 
+/// Data source driving transient Apple-style notifications inside the Notch Island.
+public enum NotchNotificationMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case off
+    case sysPulseOnly
+    case accessibilityBanner
+    case notificationDatabase
+
+    public var id: String { rawValue }
+}
+
 /// Persisted user customization for menu bar items, visible tabs, overview cards, battery limits, and fan curve.
 public struct UserPreferences: Codable, Sendable, Equatable {
     private static let storageKey = "SysPulse.preferences"
@@ -52,6 +62,9 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowFocusPrompts: Bool = true
     public var notchShowCalendar: Bool = true
     public var notchShowSystemPulse: Bool = true
+    public var notchNotificationMode: NotchNotificationMode = .off
+    public var notchNotificationHidePreview: Bool = false
+    public var notchNotificationMuteInFocus: Bool = true
 
     // Visible Tabs customization (Overview is always shown)
     public var showProcessesTab: Bool = true
@@ -117,6 +130,9 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowFocusPrompts = try c.decodeIfPresent(Bool.self, forKey: .notchShowFocusPrompts) ?? d.notchShowFocusPrompts
         self.notchShowCalendar = try c.decodeIfPresent(Bool.self, forKey: .notchShowCalendar) ?? d.notchShowCalendar
         self.notchShowSystemPulse = try c.decodeIfPresent(Bool.self, forKey: .notchShowSystemPulse) ?? d.notchShowSystemPulse
+        self.notchNotificationMode = try c.decodeIfPresent(NotchNotificationMode.self, forKey: .notchNotificationMode) ?? d.notchNotificationMode
+        self.notchNotificationHidePreview = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationHidePreview) ?? d.notchNotificationHidePreview
+        self.notchNotificationMuteInFocus = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationMuteInFocus) ?? d.notchNotificationMuteInFocus
 
         self.showProcessesTab = try c.decodeIfPresent(Bool.self, forKey: .showProcessesTab) ?? d.showProcessesTab
         self.showBatteryTab = try c.decodeIfPresent(Bool.self, forKey: .showBatteryTab) ?? d.showBatteryTab
