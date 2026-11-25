@@ -10,6 +10,12 @@ import SysPulseCore
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var appState: AppState?
     private var statusItem: NSStatusItem?
+    private var forceTouchOverlay: StatusBarForceTouchOverlayView?
+    private var barrierStatusItem: NSStatusItem?
+    private var barrierMoveObserver: NSObjectProtocol?
+    private var mainStatusMoveObserver: NSObjectProtocol?
+    private var overflowController: MenuBarOverflowController?
+    private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
     private var isBenchMode = false
     private var lastRenderedImage: NSImage?
@@ -34,13 +40,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.target = self
-            button.action = #selector(togglePopover(_:))
-            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleNone
+
+            let overlay = StatusBarForceTouchOverlayView(frame: button.bounds)
+            overlay.autoresizingMask = [.width, .height]
+            overlay.hostButton = button
+            overlay.onPrimaryClick = { [weak self] in
+                self?.handlePrimaryStatusBarClick()
+            }
+            overlay.onForceOrSecondaryClick = { [weak self] in
+                self?.handleSecondaryStatusBarClick()
+            }
+            button.addSubview(overlay)
+            self.forceTouchOverlay = overlay
+
+            if let win = button.window {
+                mainStatusMoveObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didMoveNotification,
+                    object: win,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.updateHideBarrierLayout()
+                    }
+                }
+            }
         }
         self.statusItem = item
+
+        let overflow = MenuBarOverflowController(state: state)
+        overflow.attach(statusItem: item, barrierStatusItem: nil)
+        overflow.onRequestYieldSpace = { [weak self] active in
+            self?.setYieldMenuBarSpace(active, scheduleAutoRestore: active)
+        }
+        overflow.onOpenOverflowSettings = { [weak self] in
+            guard let self, let st = self.appState else { return }
+            st.showSettings = true
+            self.openPopoverProgrammatically(activateApp: true)
+        }
+        self.overflowController = overflow
+
+        state.onToggleYieldSpace = { [weak self] in
+            self?.toggleYieldMenuBarSpace()
+        }
+        state.onPreviewOverflowBar = { [weak self] in
+            self?.popover?.performClose(nil)
+            self?.overflowController?.show()
+        }
+        state.onRefreshOverflowPermissions = { [weak self] in
+            self?.overflowController?.refreshPermissionAndScreenInfo()
+        }
+        state.onRequestScreenRecordingPermission = { [weak self] in
+            self?.overflowController?.requestScreenRecordingPermission()
+        }
+        state.onRequestAccessibilityPermission = { [weak self] in
+            self?.overflowController?.requestAccessibilityPermission()
+        }
+        state.onAutoFitRightZone = { [weak self] in
+            self?.overflowController?.autoFitRightZoneWidth()
+        }
+        overflow.refreshPermissionAndScreenInfo()
 
         if let button = item.button {
             appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
@@ -86,6 +146,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appState?.flushPendingPreferencesSave()
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
+        yieldRestoreTask?.cancel()
+        yieldRestoreTask = nil
+        overflowController?.tearDown()
+        overflowController = nil
+        removeHideBarrier()
+        if let obs = mainStatusMoveObserver {
+            NotificationCenter.default.removeObserver(obs)
+            mainStatusMoveObserver = nil
+        }
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         isTrackingStatusBar = false
@@ -106,6 +175,156 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func makePopoverContentController(state: AppState) -> PopoverContentViewController {
         PopoverContentViewController(state: state)
+    }
+
+    private func handlePrimaryStatusBarClick() {
+        guard let state = appState else { return }
+        if overflowController?.isShown == true {
+            overflowController?.close()
+        }
+        if state.isYieldingMenuBarSpace {
+            setYieldMenuBarSpace(false, scheduleAutoRestore: false)
+            return
+        }
+        togglePopover(nil)
+    }
+
+    private func handleSecondaryStatusBarClick() {
+        guard let state = appState else { return }
+        switch state.prefs.menuBarShelfMode {
+        case .off:
+            handlePrimaryStatusBarClick()
+        case .yieldSpace:
+            overflowController?.close()
+            popover?.performClose(nil)
+            toggleYieldMenuBarSpace()
+        case .bartenderBar:
+            popover?.performClose(nil)
+            if state.isYieldingMenuBarSpace {
+                setYieldMenuBarSpace(false, scheduleAutoRestore: false)
+            }
+            overflowController?.toggle()
+        }
+    }
+
+    private func toggleYieldMenuBarSpace() {
+        guard let state = appState else { return }
+        setYieldMenuBarSpace(!state.isYieldingMenuBarSpace, scheduleAutoRestore: !state.isYieldingMenuBarSpace)
+    }
+
+    private func setYieldMenuBarSpace(_ active: Bool, scheduleAutoRestore: Bool) {
+        guard let state = appState else { return }
+        yieldRestoreTask?.cancel()
+        yieldRestoreTask = nil
+
+        if active {
+            popover?.performClose(nil)
+        }
+        if state.isYieldingMenuBarSpace != active {
+            state.isYieldingMenuBarSpace = active
+        }
+        updateHideBarrierLayout()
+
+        if active && scheduleAutoRestore {
+            let seconds = state.prefs.menuBarYieldAutoRestoreSeconds
+            if seconds > 0 {
+                yieldRestoreTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(seconds))
+                    guard !Task.isCancelled else { return }
+                    self?.setYieldMenuBarSpace(false, scheduleAutoRestore: false)
+                }
+            }
+        }
+    }
+
+    private func syncHideBarrier(enabled: Bool) {
+        if enabled {
+            if barrierStatusItem == nil {
+                let barrier = NSStatusBar.system.statusItem(withLength: 22)
+                if let btn = barrier.button {
+                    btn.target = self
+                    btn.action = #selector(barrierClicked(_:))
+                    btn.sendAction(on: [.leftMouseDown, .rightMouseDown])
+                    btn.imagePosition = .imageOnly
+                }
+                barrierStatusItem = barrier
+                overflowController?.attach(statusItem: statusItem, barrierStatusItem: barrier)
+                if let win = barrier.button?.window {
+                    barrierMoveObserver = NotificationCenter.default.addObserver(
+                        forName: NSWindow.didMoveNotification,
+                        object: win,
+                        queue: .main
+                    ) { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            self?.updateHideBarrierLayout()
+                        }
+                    }
+                }
+                DispatchQueue.main.async { [weak self] in
+                    self?.updateHideBarrierLayout()
+                }
+            } else {
+                updateHideBarrierLayout()
+            }
+        } else {
+            removeHideBarrier()
+        }
+    }
+
+    private func removeHideBarrier() {
+        if let obs = barrierMoveObserver {
+            NotificationCenter.default.removeObserver(obs)
+            barrierMoveObserver = nil
+        }
+        if let barrier = barrierStatusItem {
+            NSStatusBar.system.removeStatusItem(barrier)
+            barrierStatusItem = nil
+            overflowController?.attach(statusItem: statusItem, barrierStatusItem: nil)
+        }
+        if let state = appState, state.hideBarrierPlacedSafely {
+            Task { @MainActor in
+                state.hideBarrierPlacedSafely = false
+            }
+        }
+    }
+
+    private func updateHideBarrierLayout() {
+        guard let state = appState, let barrier = barrierStatusItem, let btn = barrier.button else { return }
+        guard let barrierWin = btn.window, let mainWin = statusItem?.button?.window else { return }
+
+        let safeLeft = MenuBarOverflowPlanner.canSafelyCollapseBarrier(
+            barrierMinX: barrierWin.frame.minX,
+            mainItemMinX: mainWin.frame.minX
+        )
+        if state.hideBarrierPlacedSafely != safeLeft {
+            Task { @MainActor in
+                state.hideBarrierPlacedSafely = safeLeft
+            }
+        }
+
+        if safeLeft {
+            if state.isYieldingMenuBarSpace {
+                barrier.length = 18
+                btn.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold))
+                btn.image?.isTemplate = true
+                btn.toolTip = state.t("overflow.barrier.tooltip_expanded")
+            } else {
+                barrier.length = 10000
+                btn.image = nil
+                btn.toolTip = nil
+            }
+        } else {
+            barrier.length = 22
+            btn.image = NSImage(systemSymbolName: "arrow.left.to.line", accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12.0, weight: .semibold))
+            btn.image?.isTemplate = true
+            btn.toolTip = state.t("overflow.barrier.tooltip_place_left")
+        }
+    }
+
+    @objc private func barrierClicked(_ sender: AnyObject?) {
+        toggleYieldMenuBarSpace()
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
@@ -163,6 +382,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
+        overflowController?.close()
+        overflowController?.refreshPermissionAndScreenInfo()
         appState?.setPopoverOpen(true)
     }
 
@@ -233,6 +454,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func renderStatusBar(from state: AppState) {
         guard let button = statusItem?.button else { return }
+
+        let secondaryEnabled = state.prefs.menuBarShelfMode != .off
+        forceTouchOverlay?.isSecondaryActionEnabled = secondaryEnabled
+        syncHideBarrier(enabled: state.prefs.menuBarUseHideBarrier)
+
+        if state.isYieldingMenuBarSpace {
+            let yieldTone: MenuBarRenderer.StatusTone = switch state.healthLevel {
+            case .critical: .red
+            case .warning: .orange
+            case .healthy: .cyan
+            }
+            let rendered = MenuBarRenderer.render(
+                statusSymbol: "chevron.right.2",
+                tone: yieldTone,
+                alertSummary: nil,
+                items: [],
+                appearance: button.effectiveAppearance
+            )
+            if rendered !== lastRenderedImage {
+                lastRenderedImage = rendered
+                button.image = rendered
+            }
+            if let overlay = forceTouchOverlay, overlay.frame != button.bounds {
+                overlay.frame = button.bounds
+            }
+            let tip = state.t("overflow.yield.tooltip")
+            if button.toolTip != tip {
+                button.toolTip = tip
+            }
+            return
+        }
 
         var items: [MenuBarRenderer.MetricItem] = []
         if !state.prefs.menuBarDotOnly {
@@ -381,6 +633,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if rendered !== lastRenderedImage {
             lastRenderedImage = rendered
             button.image = rendered
+        }
+        if let overlay = forceTouchOverlay, overlay.frame != button.bounds {
+            overlay.frame = button.bounds
         }
 
         let nextToolTip = Self.buildMenuBarToolTip(from: state)

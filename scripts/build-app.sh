@@ -67,11 +67,23 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>SysPulse optionally captures snapshots of hidden menu bar icons only when you enable the Bartender-style overflow bar.</string>
 </dict>
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP_DIR"
+SIGN_IDENTITY="${SYSPULSE_CODESIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"SysPulse Local Signing"'; then
+        SIGN_IDENTITY="SysPulse Local Signing"
+    else
+        SIGN_IDENTITY="-"
+    fi
+fi
+
+echo "Signing with identity: $SIGN_IDENTITY"
+codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 
 echo "Packaged and verified: $APP_DIR"

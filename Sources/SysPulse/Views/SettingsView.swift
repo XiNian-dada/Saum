@@ -32,12 +32,16 @@ struct SettingsView: View {
                         suppressedAlertsCard
                     }
                     menuBarCard
+                    menuBarShelfCard
                     tabsCard
                     overviewCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
+        }
+        .onAppear {
+            state.onRefreshOverflowPermissions?()
         }
     }
 
@@ -266,6 +270,196 @@ struct SettingsView: View {
             }
         }
         .animation(SysPulseMotion.smooth, value: state.prefs.menuBarDotOnly)
+    }
+
+    private var menuBarShelfCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(state.t("settings.section.shelf"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                    Spacer()
+                    if state.prefs.menuBarShelfMode != .off {
+                        Text(state.t("settings.shelf.trigger_badge"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                }
+
+                Picker("", selection: $state.prefs.menuBarShelfMode.animation(SysPulseMotion.smooth)) {
+                    Text(state.t("settings.shelf.mode.off")).tag(MenuBarShelfMode.off)
+                    Text(state.t("settings.shelf.mode.yield")).tag(MenuBarShelfMode.yieldSpace)
+                    Text(state.t("settings.shelf.mode.bartender")).tag(MenuBarShelfMode.bartenderBar)
+                }
+                .pickerStyle(.segmented)
+
+                Text(shelfModeDescription)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if state.prefs.menuBarShelfMode != .off {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(height: 0.7)
+
+                    if state.prefs.menuBarShelfMode == .yieldSpace {
+                        HStack {
+                            Text(state.t("settings.shelf.auto_restore"))
+                                .font(.system(size: 12.5))
+                            Spacer()
+                            Picker("", selection: $state.prefs.menuBarYieldAutoRestoreSeconds) {
+                                Text(state.t("settings.shelf.restore.5s")).tag(5.0)
+                                Text(state.t("settings.shelf.restore.8s")).tag(8.0)
+                                Text(state.t("settings.shelf.restore.15s")).tag(15.0)
+                                Text(state.t("settings.shelf.restore.manual")).tag(0.0)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 215)
+                        }
+                    }
+
+                    Toggle(isOn: $state.prefs.menuBarUseHideBarrier.animation(SysPulseMotion.smooth)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(state.t("settings.shelf.hide_barrier"))
+                                .font(.system(size: 12.5))
+                            Text(state.t("settings.shelf.hide_barrier.subtitle"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                    if state.prefs.menuBarUseHideBarrier {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(state.hideBarrierPlacedSafely ? Color.green : Color.orange)
+                                .frame(width: 6, height: 6)
+                            Text(state.t(state.hideBarrierPlacedSafely ? "settings.shelf.barrier_ready" : "settings.shelf.barrier_place_hint"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(state.hideBarrierPlacedSafely ? Color.readableSecondary : .orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    if state.prefs.menuBarShelfMode == .bartenderBar {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.06))
+                            .frame(height: 0.7)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .monospacedDigit()
+                                Spacer()
+                                if let detected = state.detectedRightSafeZonePt {
+                                    Text(state.f("settings.shelf.notch_ref_fmt", Int(detected.rounded())))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color.readableSecondary)
+                                        .monospacedDigit()
+                                }
+                                Button(state.t("settings.shelf.auto_fit")) {
+                                    state.onAutoFitRightZone?()
+                                }
+                                .compactPillButton(.neutral)
+                            }
+
+                            Slider(
+                                value: $state.prefs.menuBarOverflowRightZonePt,
+                                in: 360...1100,
+                                step: 10
+                            )
+                            .controlSize(.small)
+
+                            Text(state.t("settings.shelf.right_zone.subtitle"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(spacing: 6) {
+                            permissionStatusRow(
+                                title: state.t("settings.shelf.perm.screen"),
+                                granted: state.hasScreenRecordingPermission,
+                                action: { state.onRequestScreenRecordingPermission?() }
+                            )
+                            permissionStatusRow(
+                                title: state.t("settings.shelf.perm.accessibility"),
+                                granted: state.hasAccessibilityPermission,
+                                action: { state.onRequestAccessibilityPermission?() }
+                            )
+                        }
+                        .padding(9)
+                        .background(Color.primary.opacity(0.045))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        HStack(spacing: 8) {
+                            Button(state.t("settings.shelf.preview_bar")) {
+                                state.onPreviewOverflowBar?()
+                            }
+                            .compactPillButton(.prominent)
+
+                            Button(state.t("settings.shelf.test_yield")) {
+                                state.onToggleYieldSpace?()
+                            }
+                            .compactPillButton(.neutral)
+
+                            Spacer()
+
+                            Button {
+                                state.onRefreshOverflowPermissions?()
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .compactPillButton(.neutral)
+                            .help(state.t("settings.shelf.refresh_perms"))
+                        }
+                    } else {
+                        HStack {
+                            Button(state.t(state.isYieldingMenuBarSpace ? "settings.shelf.restore_now" : "settings.shelf.test_yield")) {
+                                state.onToggleYieldSpace?()
+                            }
+                            .compactPillButton(.neutral)
+                            Spacer()
+                        }
+                    }
+                }
+            }
+        }
+        .animation(SysPulseMotion.smooth, value: state.prefs.menuBarShelfMode)
+        .animation(SysPulseMotion.smooth, value: state.prefs.menuBarUseHideBarrier)
+    }
+
+    private var shelfModeDescription: String {
+        switch state.prefs.menuBarShelfMode {
+        case .off:
+            return state.t("settings.shelf.desc.off")
+        case .yieldSpace:
+            return state.t("settings.shelf.desc.yield")
+        case .bartenderBar:
+            return state.t("settings.shelf.desc.bartender")
+        }
+    }
+
+    private func permissionStatusRow(title: String, granted: Bool, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(granted ? Color.green : Color.orange)
+                .frame(width: 6, height: 6)
+            Text(title)
+                .font(.system(size: 12))
+            Spacer()
+            if granted {
+                StatusBadge(text: state.t("settings.shelf.perm.granted"), color: .green)
+            } else {
+                Button(state.t("settings.shelf.perm.authorize"), action: action)
+                    .compactPillButton(.neutral)
+            }
+        }
     }
 
     private var tabsCard: some View {

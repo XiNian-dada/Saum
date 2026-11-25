@@ -199,6 +199,20 @@ public final class AppState {
     public var launchAtLogin = false
     public var showQuitFanGuard = false
 
+    // Menu Bar Shelf & Overflow live state
+    public var isYieldingMenuBarSpace = false
+    public var hideBarrierPlacedSafely = false
+    public var hasScreenRecordingPermission = false
+    public var hasAccessibilityPermission = false
+    public var detectedRightSafeZonePt: Double?
+
+    @ObservationIgnored public var onToggleYieldSpace: (() -> Void)?
+    @ObservationIgnored public var onPreviewOverflowBar: (() -> Void)?
+    @ObservationIgnored public var onRefreshOverflowPermissions: (() -> Void)?
+    @ObservationIgnored public var onRequestScreenRecordingPermission: (() -> Void)?
+    @ObservationIgnored public var onRequestAccessibilityPermission: (() -> Void)?
+    @ObservationIgnored public var onAutoFitRightZone: (() -> Void)?
+
     private let vitalsSampler = VitalsSampler()
     private let processMonitor = ProcessMonitor(cpuThresholdPercent: 85.0)
     private let smcClient = SMCClient()

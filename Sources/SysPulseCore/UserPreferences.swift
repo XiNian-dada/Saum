@@ -18,6 +18,15 @@ public enum HighEnergyThreshold: String, Codable, CaseIterable, Identifiable, Se
     }
 }
 
+/// Behavior triggered by a Stage-2 Force Touch press or right-click on the SysPulse menu bar item.
+public enum MenuBarShelfMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case off
+    case yieldSpace
+    case bartenderBar
+
+    public var id: String { rawValue }
+}
+
 /// Persisted user customization for menu bar items, visible tabs, overview cards, battery limits, and fan curve.
 public struct UserPreferences: Codable, Sendable, Equatable {
     private static let storageKey = "SysPulse.preferences"
@@ -30,6 +39,12 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var showMenuBarPowerWatts: Bool = false
     public var showMenuBarTemp: Bool = false
     public var showMenuBarFanRPM: Bool = false
+
+    // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
+    public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
+    public var menuBarYieldAutoRestoreSeconds: Double = 8
+    public var menuBarUseHideBarrier: Bool = false
+    public var menuBarOverflowRightZonePt: Double = 640
 
     // Visible Tabs customization (Overview is always shown)
     public var showProcessesTab: Bool = true
@@ -84,6 +99,11 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.showMenuBarPowerWatts = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarPowerWatts) ?? d.showMenuBarPowerWatts
         self.showMenuBarTemp = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarTemp) ?? d.showMenuBarTemp
         self.showMenuBarFanRPM = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarFanRPM) ?? d.showMenuBarFanRPM
+
+        self.menuBarShelfMode = try c.decodeIfPresent(MenuBarShelfMode.self, forKey: .menuBarShelfMode) ?? d.menuBarShelfMode
+        self.menuBarYieldAutoRestoreSeconds = try c.decodeIfPresent(Double.self, forKey: .menuBarYieldAutoRestoreSeconds) ?? d.menuBarYieldAutoRestoreSeconds
+        self.menuBarUseHideBarrier = try c.decodeIfPresent(Bool.self, forKey: .menuBarUseHideBarrier) ?? d.menuBarUseHideBarrier
+        self.menuBarOverflowRightZonePt = try c.decodeIfPresent(Double.self, forKey: .menuBarOverflowRightZonePt) ?? d.menuBarOverflowRightZonePt
 
         self.showProcessesTab = try c.decodeIfPresent(Bool.self, forKey: .showProcessesTab) ?? d.showProcessesTab
         self.showBatteryTab = try c.decodeIfPresent(Bool.self, forKey: .showBatteryTab) ?? d.showBatteryTab

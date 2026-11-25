@@ -44,6 +44,20 @@ public enum SystemActions {
         }
     }
 
+    @MainActor
+    public static func openScreenRecordingSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @MainActor
+    public static func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// Terminates a user-owned process (`uid == getuid()`) via `SIGTERM`.
     public static func terminateUserProcess(
         pid: Int32,

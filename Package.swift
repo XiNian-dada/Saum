@@ -35,7 +35,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "SysPulse",
-            dependencies: ["SysPulseCore"]
+            dependencies: ["SysPulseCore"],
+            linkerSettings: [
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("ApplicationServices")
+            ]
         ),
         .executableTarget(
             name: "syspulse-smc",
