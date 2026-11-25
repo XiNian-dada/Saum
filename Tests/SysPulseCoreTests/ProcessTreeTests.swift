@@ -458,4 +458,149 @@ final class ProcessTreeTests: XCTestCase {
         XCTAssertEqual(periodicBackend, .psPeriodicSystemRefresh)
         XCTAssertEqual(counter.psCalls, 3)
     }
+
+    func testTruncatedOrCancelledPSSnapshotDegradesWithoutPoisoningSeed() async {
+        let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 30.0, enableNativeHotPath: true)
+        let myPID = getpid()
+        let myUID = getuid()
+        let samplePS = """
+          \(myPID)     1   \(myUID)   1.0  20000 00:05 /Applications/SysPulse.app/Contents/MacOS/SysPulse
+        """
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 1. Truncated `/bin/ps` with exitCode == 0 must degrade and NOT mark full seed complete.
+        let truncatedOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0,
+            psRunner: { _, _ in
+                CommandResult(exitCode: 0, stdout: samplePS, stderr: "", timedOut: false, truncated: true, cancelled: false)
+            },
+            nativeOverrides: nil,
+            kinfoProvider: { nil }
+        )
+        if case .complete = truncatedOutcome {
+            XCTFail("Truncated /bin/ps output must NOT be treated as a complete snapshot")
+        }
+        let truncBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(truncBackend, .degradedLightweight)
+
+        // 2. Cancelled `/bin/ps` returns empty degraded outcome immediately.
+        let cancelledOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(1),
+            psRunner: { _, _ in
+                CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: true)
+            },
+            nativeOverrides: nil,
+            kinfoProvider: { nil }
+        )
+        XCTAssertEqual(cancelledOutcome, .degradedLightweight([]))
+
+        // 3. Empty exit-0 `/bin/ps` must also degrade rather than committing an empty process tree.
+        let emptyOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(2),
+            psRunner: { _, _ in
+                CommandResult(exitCode: 0, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: false)
+            },
+            nativeOverrides: nil,
+            kinfoProvider: { nil }
+        )
+        if case .complete = emptyOutcome {
+            XCTFail("Empty /bin/ps output must NOT commit .complete([])")
+        }
+
+        // 4. Subsequent clean seed must still request full `args=` because earlier truncated seed was rejected.
+        final class ArgCapture: @unchecked Sendable { var observedArgs: [String] = [] }
+        let cap = ArgCapture()
+        let validSeed = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(3),
+            psRunner: { args, _ in
+                cap.observedArgs = args
+                return CommandResult(exitCode: 0, stdout: samplePS, stderr: "", timedOut: false, truncated: false, cancelled: false)
+            },
+            nativeOverrides: nil,
+            kinfoProvider: { nil }
+        )
+        guard case .complete(let entries) = validSeed else {
+            return XCTFail("Expected clean seed to succeed")
+        }
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertTrue(cap.observedArgs.joined(separator: " ").contains("args="), "Truncated first run must not have marked seed complete")
+    }
+
+    func testReadProcessCommandLineGrowsOnDarwinShortBufferAndRejectsTruncatedCeiling() {
+        func buildProcArgs2(execPath: String, args: [String], envEntries: [String] = []) -> [UInt8] {
+            var bytes: [UInt8] = []
+            let argc = Int32(args.count)
+            withUnsafeBytes(of: argc.littleEndian) { bytes.append(contentsOf: $0) }
+            bytes.append(contentsOf: execPath.utf8)
+            bytes.append(contentsOf: [0, 0, 0, 0])
+            for arg in args {
+                bytes.append(contentsOf: arg.utf8)
+                bytes.append(0)
+            }
+            for env in envEntries {
+                bytes.append(contentsOf: env.utf8)
+                bytes.append(0)
+            }
+            return bytes
+        }
+
+        // 1. 24 KB argv payload exceeds initial 16 KB buffer; simulate XNU returning rc=0 with size == buf.count.
+        let bigChunk = String(repeating: "X", count: 4_000)
+        let largePayload = buildProcArgs2(
+            execPath: "/bin/sh",
+            args: ["/bin/sh", "-c", "sleep 2", bigChunk, bigChunk, bigChunk, bigChunk, bigChunk, bigChunk, "TAIL_SENTINEL"]
+        )
+        XCTAssertGreaterThan(largePayload.count, 16_384)
+
+        var fetchCapacities: [Int] = []
+        let xnuShortBufferFetcher: (pid_t, inout [UInt8]) -> (rc: Int32, err: Int32, size: Int) = { _, buf in
+            fetchCapacities.append(buf.count)
+            let copyLen = min(buf.count, largePayload.count)
+            for idx in 0..<copyLen { buf[idx] = largePayload[idx] }
+            return (0, 0, copyLen)
+        }
+
+        var scratch: [UInt8] = []
+        let resolved = ProcessMonitor.readProcessCommandLine(
+            pid: 1234,
+            scratchBuffer: &scratch,
+            maxBufferSize: 65_536,
+            fetcher: xnuShortBufferFetcher
+        )
+        XCTAssertEqual(fetchCapacities, [16_384, 65_536], "Should grow buffer when XNU returns rc=0 with truncated full buffer")
+        XCTAssertNotNil(resolved)
+        XCTAssertTrue(resolved?.hasSuffix("TAIL_SENTINEL") == true)
+
+        // 2. When payload still truncates at maxBufferSize, must return nil instead of parsing partial argv.
+        var smallScratch: [UInt8] = []
+        let rejected = ProcessMonitor.readProcessCommandLine(
+            pid: 1234,
+            scratchBuffer: &smallScratch,
+            maxBufferSize: 16_384,
+            fetcher: xnuShortBufferFetcher
+        )
+        XCTAssertNil(rejected, "Truncated argv at buffer ceiling must return nil")
+
+        // 3. Tiny argv + huge envp fills 16 KB buffer, but all argc args are NUL-terminated -> succeeds in 1 fetch!
+        let hugeEnv = "HUGE_ENV=" + String(repeating: "E", count: 24_000)
+        let envHeavyPayload = buildProcArgs2(
+            execPath: "/usr/bin/env",
+            args: ["/usr/bin/env", "node", "app.js"],
+            envEntries: [hugeEnv]
+        )
+        var envFetchCount = 0
+        var envScratch: [UInt8] = []
+        let envResolved = ProcessMonitor.readProcessCommandLine(
+            pid: 1234,
+            scratchBuffer: &envScratch,
+            maxBufferSize: 65_536
+        ) { _, buf in
+            envFetchCount += 1
+            let copyLen = min(buf.count, envHeavyPayload.count)
+            for idx in 0..<copyLen { buf[idx] = envHeavyPayload[idx] }
+            return (0, 0, copyLen)
+        }
+        XCTAssertEqual(envFetchCount, 1, "Complete NUL-terminated argv should not retry just because envp overflowed")
+        XCTAssertEqual(envResolved, "/usr/bin/env node app.js")
+    }
 }

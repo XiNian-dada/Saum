@@ -65,9 +65,18 @@ public enum LaunchdAuditor {
             timeout: 4.0
         )
 
-        let listMap = parseLaunchctlList((await listResult).stdout)
-        let guiDisabled = parseDisabledServices((await guiDisabledResult).stdout)
-        let sysDisabled = parseDisabledServices((await sysDisabledResult).stdout)
+        let listRes = await listResult
+        let guiRes = await guiDisabledResult
+        let sysRes = await sysDisabledResult
+        let listMap = (!listRes.timedOut && !listRes.cancelled && !listRes.truncated)
+            ? parseLaunchctlList(listRes.stdout)
+            : [:]
+        let guiDisabled = (!guiRes.timedOut && !guiRes.cancelled && !guiRes.truncated)
+            ? parseDisabledServices(guiRes.stdout)
+            : [:]
+        let sysDisabled = (!sysRes.timedOut && !sysRes.cancelled && !sysRes.truncated)
+            ? parseDisabledServices(sysRes.stdout)
+            : [:]
 
         let fm = FileManager.default
         let fileExists: (String) -> Bool = { path in
@@ -190,7 +199,7 @@ public enum LaunchdAuditor {
                 arguments: ["print", "gui/\(uid)/\(item.label)"],
                 timeout: min(2.0, remaining)
             )
-            if res.exitCode == 0 && !res.timedOut && !res.cancelled {
+            if res.exitCode == 0 && !res.timedOut && !res.cancelled && !res.truncated {
                 printSummaries[item.label] = parseLaunchctlPrintSummary(res.stdout)
             }
         }

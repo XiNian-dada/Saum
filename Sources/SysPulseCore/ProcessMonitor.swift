@@ -859,9 +859,9 @@ public actor ProcessMonitor {
         var argmax: Int32 = 0
         var size = MemoryLayout<Int32>.size
         if sysctl(&mib, 2, &argmax, &size, nil, 0) == 0, argmax > 0 {
-            return min(Int(argmax), 262_144)
+            return min(Int(argmax), 1_048_576)
         }
-        return 65_536
+        return 262_144
     }()
 
     public init(
@@ -1304,7 +1304,11 @@ public actor ProcessMonitor {
         }
 
         let result = await psResultTask
-        guard result.exitCode == 0 && !result.timedOut else {
+        if result.cancelled || Task.isCancelled {
+            lastFullSampleBackend = .degradedLightweight
+            return .degradedLightweight([])
+        }
+        guard result.exitCode == 0 && !result.timedOut && !result.truncated else {
             lastFullSampleBackend = .degradedLightweight
             return .degradedLightweight(sampleLightweightUserProcesses(now: now))
         }
@@ -1358,7 +1362,11 @@ public actor ProcessMonitor {
                         ["-o", "pid=,ppid=,uid=,%cpu=,rss=,etime=,args=", "-p", pidArg],
                         2.5
                     )
-                    if deltaRes.exitCode == 0 && !deltaRes.timedOut && !deltaRes.stdout.isEmpty {
+                    if deltaRes.exitCode == 0
+                        && !deltaRes.timedOut
+                        && !deltaRes.cancelled
+                        && !deltaRes.truncated
+                        && !deltaRes.stdout.isEmpty {
                         _ = Self.parsePSOutput(
                             deltaRes.stdout,
                             currentUID: currentUID,
@@ -1450,6 +1458,11 @@ public actor ProcessMonitor {
                 )
             }
             rawPrelim = built
+        }
+
+        guard !rawPrelim.isEmpty else {
+            lastFullSampleBackend = .degradedLightweight
+            return .degradedLightweight(sampleLightweightUserProcesses(now: now))
         }
 
         let prelim = rawPrelim.filter { !($0.ppid == ownPID && transientProbes.contains($0.name)) }
@@ -1753,8 +1766,9 @@ public actor ProcessMonitor {
             )
         }
 
-        // Guard against unexpected partial native failure: fall back to `/bin/ps` if < 50% of current-user PIDs yielded rusage.
-        if userAttempted >= 5 && Double(userRusageSucceeded) / Double(userAttempted) < 0.5 {
+        // Guard against unexpected partial native failure: fall back to `/bin/ps` if no current-user PIDs
+        // were found or < 50% of current-user PIDs yielded `proc_pid_rusage`.
+        if userAttempted == 0 || Double(userRusageSucceeded) / Double(userAttempted) < 0.5 {
             return nil
         }
 
@@ -2385,7 +2399,7 @@ public actor ProcessMonitor {
         let estimated = byteSize / entryStride
         var capacity = max(64, estimated + max(64, estimated / 4))
 
-        for attempt in 0..<4 {
+        for _ in 0..<4 {
             var buffer = [kinfo_proc](repeating: kinfo_proc(), count: capacity)
             var actualBytes = capacity * entryStride
             let rc = buffer.withUnsafeMutableBytes { raw -> Int32 in
@@ -2394,7 +2408,7 @@ public actor ProcessMonitor {
             }
             if rc == 0 {
                 let count = min(capacity, actualBytes / entryStride)
-                if count < capacity || attempt == 3 {
+                if count < capacity {
                     var result: [NativeKInfoProc] = []
                     result.reserveCapacity(count)
                     for idx in 0..<count {
@@ -2428,26 +2442,62 @@ public actor ProcessMonitor {
         return nil
     }
 
-    static func readProcessCommandLine(pid: pid_t, scratchBuffer: inout [UInt8]) -> String? {
-        if scratchBuffer.isEmpty {
-            scratchBuffer = [UInt8](repeating: 0, count: 16_384)
-        }
-        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    enum ProcArgs2ParseResult: Equatable {
+        case complete(String)
+        case truncated
+        case invalid
+    }
 
-        for _ in 0..<2 {
-            var size = scratchBuffer.count
-            let rc = scratchBuffer.withUnsafeMutableBytes { raw -> Int32 in
+    static func readProcessCommandLine(
+        pid: pid_t,
+        scratchBuffer: inout [UInt8],
+        maxBufferSize: Int = cappedArgMax,
+        fetcher: ((pid_t, inout [UInt8]) -> (rc: Int32, err: Int32, size: Int))? = nil
+    ) -> String? {
+        let ceiling = max(64, maxBufferSize)
+        if scratchBuffer.isEmpty {
+            scratchBuffer = [UInt8](repeating: 0, count: min(16_384, ceiling))
+        }
+
+        let runFetch: (pid_t, inout [UInt8]) -> (rc: Int32, err: Int32, size: Int) = fetcher ?? { targetPID, buf in
+            var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, targetPID]
+            var size = buf.count
+            errno = 0
+            let rc = buf.withUnsafeMutableBytes { raw -> Int32 in
                 guard let base = raw.baseAddress else { return -1 }
                 return sysctl(&mib, 3, base, &size, nil, 0)
             }
-            if rc == 0 && size >= MemoryLayout<Int32>.size {
-                return scratchBuffer.withUnsafeBufferPointer { buf in
-                    let slice = UnsafeBufferPointer(rebasing: buf[..<min(size, buf.count)])
-                    return parseProcArgs2Buffer(slice)
+            return (rc, errno, size)
+        }
+
+        for _ in 0..<6 {
+            let cap = scratchBuffer.count
+            let res = runFetch(pid, &scratchBuffer)
+            if res.rc == 0 && res.size >= MemoryLayout<Int32>.size {
+                let validLen = min(res.size, scratchBuffer.count)
+                let parsed = scratchBuffer.withUnsafeBufferPointer { buf in
+                    let slice = UnsafeBufferPointer(rebasing: buf[..<validLen])
+                    return parseProcArgs2BufferDetailed(slice)
+                }
+                switch parsed {
+                case .complete(let cmd):
+                    return cmd
+                case .truncated:
+                    // Darwin XNU `sysctl_procargsx` returns `rc == 0` with `size == buffer.count` on short buffers
+                    // instead of `ENOMEM`; grow the buffer and retry until all `argc` args are NUL-terminated.
+                    if res.size >= cap && cap < ceiling {
+                        let nextCap = min(ceiling, max(cap * 4, cap + 16_384))
+                        scratchBuffer = [UInt8](repeating: 0, count: nextCap)
+                        continue
+                    }
+                    return nil
+                case .invalid:
+                    return nil
                 }
             }
-            if errno == ENOMEM && scratchBuffer.count < cappedArgMax {
-                scratchBuffer = [UInt8](repeating: 0, count: cappedArgMax)
+            if res.rc != 0 && res.err == ENOMEM && cap < ceiling {
+                let nextCap = min(ceiling, max(cap * 4, cap + 16_384))
+                scratchBuffer = [UInt8](repeating: 0, count: nextCap)
                 continue
             }
             return nil
@@ -2457,40 +2507,57 @@ public actor ProcessMonitor {
 
     /// Pure parser for Darwin `KERN_PROCARGS2` layout:
     /// `[Int32 argc][exec_path\0][\0 padding...][argv[0]\0]...[argv[argc-1]\0][envp...]`
-    /// Stops strictly after `argc` arguments so environment variables are never read.
+    /// Stops strictly after `argc` arguments so environment variables are never read; returns `nil` if truncated.
     static func parseProcArgs2Buffer(_ bytes: UnsafeBufferPointer<UInt8>) -> String? {
+        if case .complete(let cmd) = parseProcArgs2BufferDetailed(bytes) {
+            return cmd
+        }
+        return nil
+    }
+
+    static func parseProcArgs2BufferDetailed(_ bytes: UnsafeBufferPointer<UInt8>) -> ProcArgs2ParseResult {
         let count = bytes.count
-        guard count >= 4 else { return nil }
+        guard count >= 4 else { return .invalid }
 
         let rawArgc = UInt32(bytes[0])
             | (UInt32(bytes[1]) << 8)
             | (UInt32(bytes[2]) << 16)
             | (UInt32(bytes[3]) << 24)
         let argc = Int(Int32(bitPattern: rawArgc))
-        guard argc >= 0, argc <= 4096 else { return nil }
+        guard argc >= 0, argc <= 65_536 else { return .invalid }
 
         var cursor = 4
         let execStart = cursor
         while cursor < count && bytes[cursor] != 0 {
             cursor += 1
         }
+        // `exec_path` must be NUL-terminated within the buffer; hitting `count` means the buffer truncated mid-path.
+        guard cursor < count else { return .truncated }
         let execPath = cursor > execStart
             ? String(decoding: bytes[execStart..<cursor], as: UTF8.self)
             : ""
+
+        if argc == 0 {
+            let trimmedExec = execPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmedExec.isEmpty ? .invalid : .complete(trimmedExec)
+        }
 
         // Skip alignment NUL bytes between exec_path and argv[0].
         while cursor < count && bytes[cursor] == 0 {
             cursor += 1
         }
+        guard cursor < count else { return .truncated }
 
         var args: [String] = []
         args.reserveCapacity(min(argc, 64))
         for _ in 0..<argc {
-            guard cursor < count else { break }
+            guard cursor < count else { return .truncated }
             let argStart = cursor
             while cursor < count && bytes[cursor] != 0 {
                 cursor += 1
             }
+            // Every argument `argv[0..<argc]` must have its NUL terminator inside the buffer; otherwise it was cut off.
+            guard cursor < count else { return .truncated }
             if cursor > argStart {
                 let rawArg = String(decoding: bytes[argStart..<cursor], as: UTF8.self)
                 // Normalize embedded newlines so multi-line script flags stay single-line in UI & diagnostic reports.
@@ -2505,17 +2572,15 @@ public actor ProcessMonitor {
                 }
             }
             // Advance past the single NUL terminator separating argv entries.
-            if cursor < count {
-                cursor += 1
-            }
+            cursor += 1
         }
 
         let joined = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         if !joined.isEmpty {
-            return joined
+            return .complete(joined)
         }
         let trimmedExec = execPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedExec.isEmpty ? nil : trimmedExec
+        return trimmedExec.isEmpty ? .invalid : .complete(trimmedExec)
     }
 
     /// Formats process uptime identically to `/bin/ps -o etime=` (`MM:SS`, `HH:MM:SS`, or `D-HH:MM:SS`).

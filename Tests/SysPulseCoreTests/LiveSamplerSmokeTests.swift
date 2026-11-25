@@ -144,4 +144,27 @@ final class LiveSamplerSmokeTests: XCTestCase {
         let built = ProcessTreeBuilder.buildTree(from: nativeEntries, sortByCPU: true)
         XCTAssertFalse(built.roots.isEmpty)
     }
+
+    func testReadProcessCommandLineLiveGrowsBeyondInitial16KBBufferOnXNU() throws {
+        let bigArg = String(repeating: "Z", count: 4_000)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [
+            "-c", "sleep 2; true", "syspulse_sh",
+            bigArg, bigArg, bigArg, bigArg, bigArg, bigArg,
+            "__SYSPULSE_TAIL_SENTINEL__"
+        ]
+        try proc.run()
+        defer {
+            if proc.isRunning { proc.terminate() }
+            proc.waitUntilExit()
+        }
+        usleep(120_000)
+
+        var scratch: [UInt8] = []
+        let cmd = ProcessMonitor.readProcessCommandLine(pid: proc.processIdentifier, scratchBuffer: &scratch)
+        let resolved = try XCTUnwrap(cmd, "Expected live KERN_PROCARGS2 to grow past 16 KB and parse full command line")
+        XCTAssertGreaterThan(scratch.count, 16_384)
+        XCTAssertTrue(resolved.contains("__SYSPULSE_TAIL_SENTINEL__"))
+    }
 }
