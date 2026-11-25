@@ -1425,7 +1425,7 @@ private struct NotchIslandSurfaceView: View {
                                 Text("\(bat.chargePercent)%")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.white.opacity(0.84))
-                                    .monospacedDigit()
+                                    .appleNumericRoll(value: Double(bat.chargePercent))
                             }
                             .fixedSize()
                             .padding(.horizontal, 6.5)
@@ -1480,6 +1480,7 @@ private struct NotchIslandSurfaceView: View {
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(.white.opacity(0.55))
                                 Text(String(format: "%.0f%%", v.cpuTotalPercent))
+                                    .appleNumericRoll(value: v.cpuTotalPercent.rounded())
                             }
                             HStack(spacing: 3.5) {
                                 Image(systemName: "memorychip")
@@ -1487,6 +1488,7 @@ private struct NotchIslandSurfaceView: View {
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(.white.opacity(0.55))
                                 Text(String(format: "%.0f%%", v.memoryUsedPercent))
+                                    .appleNumericRoll(value: v.memoryUsedPercent.rounded())
                             }
                         }
                         .font(.system(size: 11, weight: .medium))

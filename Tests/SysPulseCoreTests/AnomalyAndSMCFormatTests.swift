@@ -429,4 +429,29 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         XCTAssertEqual(roundTrip.mutedAnomalyKeys, prefs.mutedAnomalyKeys)
         XCTAssertEqual(roundTrip.snoozedAnomalyUntil, prefs.snoozedAnomalyUntil)
     }
+
+    func testFormatDisplayValuesMatchFormattedPrecision() {
+        let gb = UInt64(1024 * 1024 * 1024)
+        let mb = UInt64(1024 * 1024)
+
+        // Sub-0.1 GB jitter keeps identical formatted string and identical quantized roll value.
+        let memA = UInt64(18.31 * Double(gb))
+        let memB = UInt64(18.34 * Double(gb))
+        let memC = UInt64(18.36 * Double(gb))
+        XCTAssertEqual(SysPulseFormat.bytes(memA), "18.3 GB")
+        XCTAssertEqual(SysPulseFormat.bytes(memB), "18.3 GB")
+        XCTAssertEqual(SysPulseFormat.bytes(memC), "18.4 GB")
+        XCTAssertEqual(SysPulseFormat.bytesDisplayValue(memA), SysPulseFormat.bytesDisplayValue(memB))
+        XCTAssertLessThan(SysPulseFormat.bytesDisplayValue(memB), SysPulseFormat.bytesDisplayValue(memC))
+
+        // Rate quantization stays silent for sub-0.1 MB/s jitter and moves monotonically across units.
+        XCTAssertEqual(SysPulseFormat.rate(2.31 * Double(mb)), "2.3 MB/s")
+        XCTAssertEqual(SysPulseFormat.rate(2.34 * Double(mb)), "2.3 MB/s")
+        XCTAssertEqual(
+            SysPulseFormat.rateDisplayValue(2.31 * Double(mb)),
+            SysPulseFormat.rateDisplayValue(2.34 * Double(mb))
+        )
+        XCTAssertLessThan(SysPulseFormat.rateDisplayValue(100), SysPulseFormat.rateDisplayValue(420))
+        XCTAssertLessThan(SysPulseFormat.rateDisplayValue(950 * 1024), SysPulseFormat.rateDisplayValue(1.1 * Double(mb)))
+    }
 }

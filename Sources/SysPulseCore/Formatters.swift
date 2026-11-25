@@ -18,6 +18,24 @@ public enum SysPulseFormat {
         return "\(count) B"
     }
 
+    /// Returns a monotonic numeric value quantized to the exact display precision of `bytes(_:)`,
+    /// avoiding redundant numeric roll animations when sub-precision bytes jitter without changing text.
+    public static func bytesDisplayValue(_ count: UInt64) -> Double {
+        let kb = 1024.0
+        let mb = kb * 1024.0
+        let gb = mb * 1024.0
+        let val = Double(count)
+
+        if val >= gb {
+            return ((val / gb) * 10.0).rounded(.toNearestOrEven) * (gb / 10.0)
+        } else if val >= mb {
+            return (val / mb).rounded(.toNearestOrEven) * mb
+        } else if val >= kb {
+            return (val / kb).rounded(.toNearestOrEven) * kb
+        }
+        return val
+    }
+
     public static func rate(_ bytesPerSec: Double) -> String {
         let val = max(0, bytesPerSec)
         let kb = 1024.0
@@ -28,6 +46,19 @@ public enum SysPulseFormat {
             return String(format: "%.0f KB/s", val / kb)
         }
         return String(format: "%.0f B/s", val)
+    }
+
+    /// Returns a monotonic numeric value quantized to the exact display precision of `rate(_:)`.
+    public static func rateDisplayValue(_ bytesPerSec: Double) -> Double {
+        let val = max(0, bytesPerSec)
+        let kb = 1024.0
+        let mb = kb * 1024.0
+        if val >= mb {
+            return ((val / mb) * 10.0).rounded(.toNearestOrEven) * (mb / 10.0)
+        } else if val >= kb {
+            return (val / kb).rounded(.toNearestOrEven) * kb
+        }
+        return val.rounded(.toNearestOrEven)
     }
 
     public static func duration(_ seconds: TimeInterval, language: AppLanguage = .system) -> String {

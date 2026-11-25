@@ -56,6 +56,7 @@ struct PowerFlowView: View {
                     sourceIcon: "battery.75",
                     sourceColor: .orange,
                     sourceValue: "\(telemetry.chargePercent)%",
+                    sourceNumericValue: Double(telemetry.chargePercent),
                     sourceCaption: batteryTitle,
                     pulseColor: .orange,
                     systemWatts: flowW
@@ -67,6 +68,7 @@ struct PowerFlowView: View {
                     sourceIcon: "powerplug.fill",
                     sourceColor: .primary,
                     sourceValue: adapterValueLabel,
+                    sourceNumericValue: (telemetry.adapterPowerW ?? Double(telemetry.adapterWatts ?? 0)).rounded(),
                     sourceCaption: adapterTitle,
                     pulseColor: Color(red: 0.25, green: 0.68, blue: 0.98),
                     systemWatts: flowW
@@ -103,6 +105,7 @@ struct PowerFlowView: View {
                 icon: "powerplug.fill",
                 iconColor: .primary,
                 value: sourceText,
+                numericValue: adapterTotalW.rounded(),
                 caption: adapterTitle,
                 height: 108
             )
@@ -143,6 +146,7 @@ struct PowerFlowView: View {
         sourceIcon: String,
         sourceColor: Color,
         sourceValue: String,
+        sourceNumericValue: Double,
         sourceCaption: String,
         pulseColor: Color,
         systemWatts: Double
@@ -156,6 +160,7 @@ struct PowerFlowView: View {
                 icon: sourceIcon,
                 iconColor: sourceColor,
                 value: sourceValue,
+                numericValue: sourceNumericValue,
                 caption: sourceCaption,
                 height: 66
             )
@@ -185,6 +190,7 @@ struct PowerFlowView: View {
         icon: String,
         iconColor: Color,
         value: String,
+        numericValue: Double,
         caption: String,
         height: CGFloat
     ) -> some View {
@@ -194,7 +200,7 @@ struct PowerFlowView: View {
                 .foregroundStyle(iconColor)
             Text(value)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                .monospacedDigit()
+                .appleNumericRoll(value: numericValue)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Text(caption)
@@ -230,7 +236,7 @@ struct PowerFlowView: View {
                 Spacer(minLength: 4)
                 Text(String(format: "%.1f W", watts))
                     .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .monospacedDigit()
+                    .appleNumericRoll(value: (watts * 10).rounded() / 10)
                     .foregroundStyle(.primary)
             }
 
@@ -265,7 +271,7 @@ struct PowerFlowView: View {
             }
             Text(String(format: "%.1f W", watts))
                 .font(.system(size: 16, weight: .bold, design: .rounded))
-                .monospacedDigit()
+                .appleNumericRoll(value: (watts * 10).rounded() / 10)
                 .foregroundStyle(.primary)
         }
         .padding(.horizontal, 12)

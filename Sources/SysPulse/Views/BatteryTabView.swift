@@ -120,7 +120,7 @@ struct BatteryTabView: View {
                 HStack(alignment: .center, spacing: 8) {
                     Text("\(bat.chargePercent)%")
                         .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .monospacedDigit()
+                        .appleNumericRoll(value: Double(bat.chargePercent))
 
                     StatusBadge(text: statusText, color: statusColor)
 

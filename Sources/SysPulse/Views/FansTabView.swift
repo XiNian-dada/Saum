@@ -158,7 +158,7 @@ struct FansTabView: View {
                 Spacer()
                 Text(String(format: "%.0f RPM", fan.actualRPM))
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                    .appleNumericRoll(value: fan.actualRPM.rounded())
             }
 
             AnimatedGaugeBar(progress: progress, tint: tint, height: 6)

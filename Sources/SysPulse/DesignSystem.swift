@@ -7,7 +7,28 @@ enum SysPulseMotion {
     static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.84)
     static let smooth: Animation = .spring(response: 0.34, dampingFraction: 0.86)
     static let metric: Animation = .easeOut(duration: 0.28)
+    static let numericRoll: Animation = .snappy(duration: 0.26, extraBounce: 0.0)
     static let gentle: Animation = .easeInOut(duration: 0.16)
+}
+
+/// Native Apple SwiftUI glyph-rolling numeric transition (`.contentTransition(.numericText(value:))`)
+/// that rolls digits up on increase and down on decrease, with monospaced tabular digits and Reduce Motion support.
+private struct AppleNumericRollModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let value: Double
+
+    func body(content: Content) -> some View {
+        content
+            .monospacedDigit()
+            .contentTransition(.numericText(value: value))
+            .animation(reduceMotion ? nil : SysPulseMotion.numericRoll, value: value)
+    }
+}
+
+extension View {
+    func appleNumericRoll(value: Double) -> some View {
+        modifier(AppleNumericRollModifier(value: value))
+    }
 }
 
 extension Color {
