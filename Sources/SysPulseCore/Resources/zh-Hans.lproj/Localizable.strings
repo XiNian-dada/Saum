@@ -475,11 +475,16 @@
 "notch.focus.off_title" = "专注模式";
 "notch.hud.enabled" = "已开启";
 "notch.hud.disabled" = "已关闭";
+"notch.power.connected" = "已接通电源";
+"notch.power.battery" = "电池供电";
 "notch.calendar.starting_now" = "即将开始";
 "notch.calendar.in_minutes_fmt" = "%d 分钟后";
+"notch.calendar.starts_in_fmt" = "%d 分钟后开始";
+"notch.calendar.ends_in_fmt" = "距结束 %@";
 "notch.calendar.now_short" = "进行中";
 "notch.calendar.all_day" = "全天日程";
 "notch.calendar.in_progress" = "进行中";
+"notch.preview.sample_event_title" = "即将开始的日程预告";
 "notch.calendar.connect_hint" = "连接日历以在灵动半岛显示今日日程与提醒";
 "notch.calendar.denied_hint" = "日历权限未开启，前往系统设置授权即可显示日程";
 "notch.calendar.connect" = "连接日历";
@@ -493,9 +498,9 @@
 
 "settings.section.notch" = "灵动半岛（极简刘海交互）";
 "settings.notch.enable" = "启用灵动半岛";
-"settings.notch.enable.subtitle" = "纯黑无缝贴合刘海 · 收起零占位零唤醒 · 支持专注模式提示与今日日程";
+"settings.notch.enable.subtitle" = "默认悬停先微放大、点击再展开防误触 · 支持日程环形倒计时与刘海下方预告";
 "settings.notch.atoll_conflict" = "检测到 Atoll 正在运行：为避免刘海区域重叠显示，建议先退出 Atoll 再启用 SysPulse 灵动半岛。";
-"settings.notch.hover_expand" = "悬停刘海展开";
+"settings.notch.hover_expand" = "悬停自动展开";
 "settings.notch.focus_prompts" = "专注模式提示";
 "settings.notch.calendar" = "日程与临近提醒";
 "settings.notch.system_pulse" = "展开显示系统微遥测";
@@ -503,4 +508,5 @@
 "settings.notch.perm.focus_detail" = "专注模式名称（可选完全磁盘访问）";
 "settings.notch.perm.focus_basic" = "基础已就绪 · 可选升级";
 "settings.notch.preview_expand" = "预览展开";
-"settings.notch.preview_focus" = "测试专注提示";
+"settings.notch.preview_focus" = "专注提示";
+"settings.notch.preview_schedule" = "日程预告";

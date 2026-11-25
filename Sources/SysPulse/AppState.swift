@@ -221,6 +221,7 @@ public final class AppState {
     @ObservationIgnored public var onAutoFitRightZone: (() -> Void)?
     @ObservationIgnored public var onPreviewNotchExpand: (() -> Void)?
     @ObservationIgnored public var onPreviewNotchFocusHUD: (() -> Void)?
+    @ObservationIgnored public var onPreviewNotchSchedulePeek: (() -> Void)?
     @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
 

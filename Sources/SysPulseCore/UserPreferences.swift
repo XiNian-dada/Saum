@@ -48,7 +48,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
 
     // Minimalist Notch Island (Dynamic Peninsula)
     public var notchIslandEnabled: Bool = false
-    public var notchHoverToExpand: Bool = true
+    public var notchHoverToExpand: Bool = false
     public var notchShowFocusPrompts: Bool = true
     public var notchShowCalendar: Bool = true
     public var notchShowSystemPulse: Bool = true

@@ -155,20 +155,64 @@ final class NotchIslandTests: XCTestCase {
         let legacyJSON = #"{"menuBarDotOnly":false}"#
         let decodedLegacy = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
         XCTAssertFalse(decodedLegacy.notchIslandEnabled)
-        XCTAssertTrue(decodedLegacy.notchHoverToExpand)
+        XCTAssertFalse(decodedLegacy.notchHoverToExpand)
         XCTAssertTrue(decodedLegacy.notchShowFocusPrompts)
         XCTAssertTrue(decodedLegacy.notchShowCalendar)
         XCTAssertTrue(decodedLegacy.notchShowSystemPulse)
 
         var prefs = UserPreferences()
         prefs.notchIslandEnabled = true
-        prefs.notchHoverToExpand = false
+        prefs.notchHoverToExpand = true
         prefs.notchShowCalendar = false
 
         let encoded = try JSONEncoder().encode(prefs)
         let roundTrip = try JSONDecoder().decode(UserPreferences.self, from: encoded)
         XCTAssertTrue(roundTrip.notchIslandEnabled)
-        XCTAssertFalse(roundTrip.notchHoverToExpand)
+        XCTAssertTrue(roundTrip.notchHoverToExpand)
         XCTAssertFalse(roundTrip.notchShowCalendar)
+    }
+
+    func testInProgressEventCountdownProgressAndCompactLabels() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        // 100-minute class: 60 minutes elapsed, 40 minutes remaining
+        let activeClass = CalendarEventSummary(
+            id: "cls-1",
+            title: "Lab",
+            startDate: now.addingTimeInterval(-60 * 60),
+            endDate: now.addingTimeInterval(40 * 60),
+            isAllDay: false,
+            calendarTitle: "School"
+        )
+        XCTAssertTrue(activeClass.isInProgress(at: now))
+        XCTAssertEqual(activeClass.elapsedFraction(at: now), 0.60, accuracy: 0.001)
+        XCTAssertEqual(activeClass.remainingFraction(at: now), 0.40, accuracy: 0.001)
+        XCTAssertEqual(activeClass.compactRemainingLabel(at: now), "40m")
+
+        // 1h 12m left
+        let longEvent = CalendarEventSummary(
+            id: "cls-2",
+            title: "Workshop",
+            startDate: now.addingTimeInterval(-20 * 60),
+            endDate: now.addingTimeInterval(72 * 60),
+            isAllDay: false,
+            calendarTitle: "School"
+        )
+        XCTAssertEqual(longEvent.compactRemainingLabel(at: now), "1h12")
+
+        // Under 1 minute left
+        let endingSoon = CalendarEventSummary(
+            id: "cls-3",
+            title: "Wrap up",
+            startDate: now.addingTimeInterval(-10 * 60),
+            endDate: now.addingTimeInterval(30),
+            isAllDay: false,
+            calendarTitle: "School"
+        )
+        XCTAssertEqual(endingSoon.compactRemainingLabel(at: now), "<1m")
+        XCTAssertEqual(SysPulseFormat.remainingMinutes(41 * 60 + 58, language: .en), "42m")
+        XCTAssertEqual(SysPulseFormat.remainingMinutes(41 * 60 + 58, language: .zhHans), "42分")
+        XCTAssertEqual(SysPulseFormat.remainingMinutes(72 * 60, language: .en), "1h 12m")
+        XCTAssertEqual(SysPulseFormat.remainingMinutes(72 * 60, language: .zhHans), "1小时12分")
+        XCTAssertEqual(SysPulseFormat.remainingMinutes(120 * 60, language: .en), "2h")
     }
 }

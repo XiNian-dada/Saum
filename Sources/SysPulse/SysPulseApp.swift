@@ -126,6 +126,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.popover?.performClose(nil)
             self?.notchIslandController?.previewFocusHUD()
         }
+        state.onPreviewNotchSchedulePeek = { [weak self] in
+            self?.popover?.performClose(nil)
+            self?.notchIslandController?.previewSchedulePeek()
+        }
         state.onRequestCalendarAccess = { [weak self] in
             self?.notchIslandController?.requestCalendarAccess()
         }
@@ -186,6 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     isNotchPanelAlive: { [weak self] in
                         self?.notchIslandController?.isPanelAlive ?? false
                     },
+                    isNotchIgnoringMouseEvents: { [weak self] in
+                        self?.notchIslandController?.isPanelIgnoringMouseEvents ?? true
+                    },
                     notchPanelViewProvider: { [weak self] in
                         self?.notchIslandController?.panelContentViewForBench
                     },
@@ -195,8 +202,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     collapseNotch: { [weak self] in
                         self?.notchIslandController?.previewCollapse()
                     },
+                    previewNotchHoverPeek: { [weak self] in
+                        self?.notchIslandController?.previewHoverPeek()
+                    },
                     previewNotchFocusHUD: { [weak self] in
                         self?.notchIslandController?.previewFocusHUD()
+                    },
+                    previewNotchSchedulePeek: { [weak self] in
+                        self?.notchIslandController?.previewSchedulePeek()
                     },
                     injectNotchSample: { [weak self] focusActive, events in
                         self?.notchIslandController?.injectBenchSampleData(focusActive: focusActive, sampleEvents: events)

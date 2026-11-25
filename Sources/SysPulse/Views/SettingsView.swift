@@ -319,7 +319,7 @@ struct SettingsView: View {
                         .background(Color.primary.opacity(0.045))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Button(state.t("settings.notch.preview_expand")) {
                                 state.onPreviewNotchExpand?()
                             }
@@ -327,6 +327,11 @@ struct SettingsView: View {
 
                             Button(state.t("settings.notch.preview_focus")) {
                                 state.onPreviewNotchFocusHUD?()
+                            }
+                            .compactPillButton(.neutral)
+
+                            Button(state.t("settings.notch.preview_schedule")) {
+                                state.onPreviewNotchSchedulePeek?()
                             }
                             .compactPillButton(.neutral)
 

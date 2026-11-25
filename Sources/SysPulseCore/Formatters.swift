@@ -54,4 +54,22 @@ public enum SysPulseFormat {
         }
         return L10n.format("duration.second", language: language, secs)
     }
+
+    /// Formats a remaining duration with minute granularity (no ticking seconds) for calm schedule displays.
+    public static func remainingMinutes(_ seconds: TimeInterval, language: AppLanguage = .system) -> String {
+        let totalMinutes = max(1, Int(ceil(max(0, seconds) / 60.0)))
+        let hours = totalMinutes / 60
+        let mins = totalMinutes % 60
+        let isEnglish = (L10n.resolvedLanguageCode(for: language) == "en")
+        let sep = isEnglish ? " " : ""
+        if hours > 0 {
+            if mins == 0 {
+                return L10n.format("duration.hour", language: language, hours)
+            }
+            return L10n.format("duration.hour", language: language, hours)
+                + sep
+                + L10n.format("duration.minute", language: language, mins)
+        }
+        return L10n.format("duration.minute", language: language, totalMinutes)
+    }
 }

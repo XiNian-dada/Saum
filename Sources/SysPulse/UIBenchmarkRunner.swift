@@ -56,10 +56,13 @@ final class UIBenchmarkRunner {
         let overflowPanelViewProvider: () -> NSView?
         let syncNotchState: () -> Void
         let isNotchPanelAlive: () -> Bool
+        let isNotchIgnoringMouseEvents: () -> Bool
         let notchPanelViewProvider: () -> NSView?
         let expandNotch: () -> Void
         let collapseNotch: () -> Void
+        let previewNotchHoverPeek: () -> Void
         let previewNotchFocusHUD: () -> Void
+        let previewNotchSchedulePeek: () -> Void
         let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
     }
 
@@ -599,11 +602,12 @@ final class UIBenchmarkRunner {
             }
         }
 
-        // 11. Minimalist Notch Island: expand/collapse spring stress, Focus HUD, idle CPU, and teardown verification
+        // 11. Minimalist Notch Island: ring countdown, hover peek, Focus HUD, sub-notch schedule peek, expand/collapse & passthrough guard
         if shouldRun("notch_island"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
             var panelOpened = false
             var panelReleased = false
+            var passthroughVerified = false
 
             await measure("11a_notch_island_motion_and_hud") {
                 closeAction()
@@ -615,67 +619,103 @@ final class UIBenchmarkRunner {
                 try? await Task.sleep(for: .milliseconds(250))
 
                 panelOpened = hooks.isNotchPanelAlive()
+                passthroughVerified = hooks.isNotchIgnoringMouseEvents()
+
                 let now = Date()
+                // Event 1: currently in-progress (elapsed 70%, 42 min left) to showcase circular end-countdown ring!
+                // Event 2: upcoming next event (secondary compact row)
                 let sampleEvents = [
                     CalendarEventSummary(
-                        id: "bench-evt-1",
-                        title: "产品设计评审 · SysPulse 灵动半岛",
-                        startDate: now.addingTimeInterval(7 * 60),
-                        endDate: now.addingTimeInterval(37 * 60),
+                        id: "bench-evt-inprogress",
+                        title: "汇编语言与微机接口实验 (304519020)",
+                        startDate: now.addingTimeInterval(-98 * 60),
+                        endDate: now.addingTimeInterval(42 * 60),
                         isAllDay: false,
-                        calendarTitle: "Work",
+                        calendarTitle: "Courses",
                         colorRed: 0.24,
                         colorGreen: 0.58,
-                        colorBlue: 0.98,
-                        meetingURL: "https://zoom.us/j/999000111"
+                        colorBlue: 0.98
                     ),
                     CalendarEventSummary(
-                        id: "bench-evt-2",
-                        title: "1:1 架构同步",
-                        startDate: now.addingTimeInterval(75 * 60),
-                        endDate: now.addingTimeInterval(105 * 60),
+                        id: "bench-evt-upcoming",
+                        title: "汇编语言与微机接口 (304518050)",
+                        startDate: now.addingTimeInterval(185 * 60),
+                        endDate: now.addingTimeInterval(340 * 60),
                         isAllDay: false,
-                        calendarTitle: "Team",
+                        calendarTitle: "Courses",
                         colorRed: 0.24,
                         colorGreen: 0.80,
                         colorBlue: 0.48
                     )
                 ]
                 hooks.injectNotchSample(true, sampleEvents)
-                try? await Task.sleep(for: .milliseconds(220))
+                try? await Task.sleep(for: .milliseconds(260))
                 if let notchView = hooks.notchPanelViewProvider() {
                     notchView.window?.layoutIfNeeded()
                     notchView.window?.displayIfNeeded()
-                    captureViewSnapshot(notchView, filename: "04_notch_collapsed_wings.png")
+                    captureViewSnapshot(notchView, filename: "04a_notch_collapsed_ring.png")
+                }
+
+                // Hover peek (gentle enlargement waiting for intentional click)
+                hooks.previewNotchHoverPeek()
+                try? await Task.sleep(for: .milliseconds(420))
+                if let notchView = hooks.notchPanelViewProvider() {
+                    notchView.window?.layoutIfNeeded()
+                    notchView.window?.displayIfNeeded()
+                    captureViewSnapshot(notchView, filename: "04b_notch_hover_peek.png")
                 }
 
                 // Focus HUD transient banner
                 hooks.previewNotchFocusHUD()
-                try? await Task.sleep(for: .milliseconds(360))
+                try? await Task.sleep(for: .milliseconds(460))
                 if let notchView = hooks.notchPanelViewProvider() {
                     notchView.window?.layoutIfNeeded()
                     notchView.window?.displayIfNeeded()
-                    captureViewSnapshot(notchView, filename: "05_notch_focus_hud.png")
+                    captureViewSnapshot(notchView, filename: "05a_notch_focus_hud.png")
                 }
 
-                // Expanded peninsula snapshot + 6 expand/collapse cycles
-                hooks.expandNotch()
-                try? await Task.sleep(for: .milliseconds(360))
+                // Sub-notch upcoming schedule preview card (drops just below the notch)
+                let upcomingAlert = CalendarEventSummary(
+                    id: "bench-evt-imminent",
+                    title: "产品设计评审 · SysPulse 灵动半岛",
+                    startDate: now.addingTimeInterval(8 * 60),
+                    endDate: now.addingTimeInterval(38 * 60),
+                    isAllDay: false,
+                    calendarTitle: "Work",
+                    colorRed: 0.24,
+                    colorGreen: 0.58,
+                    colorBlue: 0.98,
+                    meetingURL: "https://zoom.us/j/999000111"
+                )
+                hooks.injectNotchSample(false, [upcomingAlert])
+                hooks.previewNotchSchedulePeek()
+                try? await Task.sleep(for: .milliseconds(460))
                 if let notchView = hooks.notchPanelViewProvider() {
                     notchView.window?.layoutIfNeeded()
                     notchView.window?.displayIfNeeded()
-                    captureViewSnapshot(notchView, filename: "06_notch_expanded.png")
+                    captureViewSnapshot(notchView, filename: "05b_notch_schedule_peek.png")
+                }
+
+                // Restore in-progress event + expanded peninsula snapshot + 6 smooth expand/collapse cycles
+                hooks.injectNotchSample(false, sampleEvents)
+                hooks.expandNotch()
+                try? await Task.sleep(for: .milliseconds(500))
+                if let notchView = hooks.notchPanelViewProvider() {
+                    notchView.window?.layoutIfNeeded()
+                    notchView.window?.displayIfNeeded()
+                    captureViewSnapshot(notchView, filename: "06_notch_expanded_ring.png")
                 }
 
                 for _ in 0..<6 {
                     hooks.collapseNotch()
-                    try? await Task.sleep(for: .milliseconds(250))
+                    try? await Task.sleep(for: .milliseconds(320))
                     hooks.expandNotch()
-                    try? await Task.sleep(for: .milliseconds(300))
+                    try? await Task.sleep(for: .milliseconds(380))
                 }
                 hooks.collapseNotch()
-                try? await Task.sleep(for: .milliseconds(260))
-                return "panelOpened=\(panelOpened) cycles=6"
+                // Allow the calm collapse spring (~0.38s response) to fully settle before measuring steady-state idle CPU.
+                try? await Task.sleep(for: .milliseconds(900))
+                return "panelOpened=\(panelOpened) passthrough=\(passthroughVerified) cycles=6"
             }
 
             // Collapsed idle CPU verification (must stay near-zero with no timer churn)
@@ -690,9 +730,9 @@ final class UIBenchmarkRunner {
             hooks.syncNotchState()
             try? await Task.sleep(for: .milliseconds(200))
             panelReleased = !hooks.isNotchPanelAlive()
-            log("NOTCH_TEARDOWN opened=\(panelOpened) released=\(panelReleased)")
-            if !panelOpened || !panelReleased {
-                log("UI_BENCH_ASSERT_FAIL notch_island lifecycle failed (opened=\(panelOpened), released=\(panelReleased))")
+            log("NOTCH_TEARDOWN opened=\(panelOpened) passthrough=\(passthroughVerified) released=\(panelReleased)")
+            if !panelOpened || !panelReleased || !passthroughVerified {
+                log("UI_BENCH_ASSERT_FAIL notch_island lifecycle/passthrough failed (opened=\(panelOpened), passthrough=\(passthroughVerified), released=\(panelReleased))")
                 exitStatus = 2
             }
         }

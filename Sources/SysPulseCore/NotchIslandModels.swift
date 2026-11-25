@@ -224,6 +224,40 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
     public func minutesUntilStart(at now: Date) -> Int {
         Int(ceil(startDate.timeIntervalSince(now) / 60.0))
     }
+
+    /// Remaining seconds until the event ends (0 if already finished).
+    public func remainingSeconds(at now: Date) -> TimeInterval {
+        max(0, endDate.timeIntervalSince(now))
+    }
+
+    /// Elapsed fraction in `[0, 1]` for an in-progress timed event.
+    public func elapsedFraction(at now: Date) -> Double {
+        guard !isAllDay else { return 0 }
+        let total = endDate.timeIntervalSince(startDate)
+        guard total > 1 else { return now >= endDate ? 1 : 0 }
+        let elapsed = now.timeIntervalSince(startDate)
+        return min(max(elapsed / total, 0), 1)
+    }
+
+    /// Remaining fraction in `[0, 1]` for drawing a countdown ring.
+    public func remainingFraction(at now: Date) -> Double {
+        1.0 - elapsedFraction(at: now)
+    }
+
+    /// Compact countdown text suited for notch rings & ear wings (e.g. `1h12`, `42m`, `<1m`).
+    public func compactRemainingLabel(at now: Date) -> String {
+        let secs = Int(ceil(remainingSeconds(at: now)))
+        if secs <= 60 {
+            return "<1m"
+        }
+        let totalMins = (secs + 59) / 60
+        if totalMins < 60 {
+            return "\(totalMins)m"
+        }
+        let hours = totalMins / 60
+        let mins = totalMins % 60
+        return mins == 0 ? "\(hours)h" : "\(hours)h\(mins)"
+    }
 }
 
 /// Calendar highlight summary produced by `NotchSchedulePlanner`.
