@@ -81,15 +81,16 @@ struct PortsLogsTabView: View {
 
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
+                                    let endpoint = SysPulseFormat.endpoint(address: port.address, port: port.port)
                                     HStack(spacing: 4) {
                                         Text(port.command)
                                             .font(.system(size: 12.5, weight: .medium))
-                                        Text("(\(port.pid))")
+                                        Text(verbatim: "(\(SysPulseFormat.pid(port.pid)))")
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(Color.readableSecondary)
                                             .monospacedDigit()
                                     }
-                                    Text("\(port.address):\(port.port) · \(port.protocolVersion)")
+                                    Text(verbatim: "\(endpoint) · \(port.protocolVersion)")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(Color.readableSecondary)
                                         .monospacedDigit()
@@ -138,7 +139,7 @@ struct PortsLogsTabView: View {
                                 .help(state.t("ports.inspect_process"))
 
                                 Button {
-                                    let addr = "\(port.address):\(port.port)"
+                                    let addr = SysPulseFormat.endpoint(address: port.address, port: port.port)
                                     SystemActions.copyToClipboard(addr)
                                     state.actionFeedback = state.f("ports.copied_fmt", addr)
                                     state.actionFeedbackIsError = false

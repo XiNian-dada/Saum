@@ -453,5 +453,10 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         )
         XCTAssertLessThan(SysPulseFormat.rateDisplayValue(100), SysPulseFormat.rateDisplayValue(420))
         XCTAssertLessThan(SysPulseFormat.rateDisplayValue(950 * 1024), SysPulseFormat.rateDisplayValue(1.1 * Double(mb)))
+
+        // Technical identifiers (ports and PIDs) must never contain locale thousands separators.
+        XCTAssertEqual(SysPulseFormat.endpoint(address: "127.0.0.1", port: 4001), "127.0.0.1:4001")
+        XCTAssertEqual(SysPulseFormat.endpoint(address: "*", port: 65118), "*:65118")
+        XCTAssertEqual(SysPulseFormat.pid(33335), "33335")
     }
 }

@@ -2,6 +2,16 @@ import Foundation
 
 /// Shared human-readable formatting helpers used across UI, CLI, and diagnostic reports.
 public enum SysPulseFormat {
+    /// Formats a network listening endpoint (`address:port`) using ungrouped decimal digits so ports never gain thousands separators.
+    public static func endpoint(address: String, port: Int) -> String {
+        "\(address):\(port)"
+    }
+
+    /// Formats a POSIX process identifier as an ungrouped base-10 string (e.g. `33335`, never `33,335`).
+    public static func pid(_ pid: Int32) -> String {
+        String(pid)
+    }
+
     public static func bytes(_ count: UInt64) -> String {
         let kb = 1024.0
         let mb = kb * 1024.0
