@@ -177,4 +177,21 @@ public enum MenuBarOverflowPlanner {
         }
         return false
     }
+
+    /// Guards SkyLight composite/window image capture against invalid, zero, or oversized barrier rects.
+    public static func isValidOffscreenCaptureBounds(_ bounds: CGRect, scale: CGFloat) -> Bool {
+        guard !bounds.isNull, !bounds.isEmpty else { return false }
+        guard bounds.origin.x.isFinite,
+              bounds.origin.y.isFinite,
+              bounds.size.width.isFinite,
+              bounds.size.height.isFinite,
+              scale.isFinite,
+              scale > 0 else {
+            return false
+        }
+        guard bounds.width >= 4.0, bounds.height >= 4.0 else { return false }
+        let pixelWidth = bounds.width * scale
+        let pixelHeight = bounds.height * scale
+        return pixelWidth <= 8192.0 && pixelHeight <= 2048.0
+    }
 }

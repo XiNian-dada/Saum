@@ -126,4 +126,33 @@ final class MenuBarOverflowTests: XCTestCase {
         XCTAssertTrue(roundTrip.menuBarUseHideBarrier)
         XCTAssertEqual(roundTrip.menuBarOverflowRightZonePt, 580)
     }
+
+    func testOffscreenCaptureBoundsValidation() {
+        XCTAssertTrue(
+            MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(
+                CGRect(x: -4176, y: 0, width: 322, height: 33),
+                scale: 2.0
+            )
+        )
+        XCTAssertFalse(
+            MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(
+                CGRect(x: 0, y: 0, width: 10_000, height: 33),
+                scale: 2.0
+            )
+        )
+        XCTAssertFalse(MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(.null, scale: 2.0))
+        XCTAssertFalse(MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(.zero, scale: 2.0))
+        XCTAssertFalse(
+            MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(
+                CGRect(x: 0, y: 0, width: CGFloat.nan, height: 33),
+                scale: 2.0
+            )
+        )
+        XCTAssertFalse(
+            MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(
+                CGRect(x: 0, y: 0, width: 24, height: 33),
+                scale: 0
+            )
+        )
+    }
 }

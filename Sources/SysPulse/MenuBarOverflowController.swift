@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Darwin
 import ScreenCaptureKit
 import SwiftUI
 import SysPulseCore
@@ -175,7 +176,7 @@ final class MenuBarOverflowController {
         isLoading = true
         presentOrUpdatePanel()
         installDismissMonitors()
-        reloadItems(allowBriefYieldFallback: true)
+        reloadItems()
     }
 
     func close(animated: Bool = false) {
@@ -220,14 +221,12 @@ final class MenuBarOverflowController {
         releaseIdleResources()
     }
 
-    // MARK: - Scanning & ScreenCaptureKit Snapshot Pipeline
+    // MARK: - Scanning & Offscreen SkyLight Composite Snapshot Pipeline
 
-    private func reloadItems(allowBriefYieldFallback: Bool) {
+    private func reloadItems() {
         activeLoadTask?.cancel()
         activeLoadTask = Task { [weak self] in
             guard let self else { return }
-            self.isLoading = true
-            self.updatePanelContent()
 
             guard let screen = self.activeMenuBarScreen() else {
                 self.capturedItems = []
@@ -242,77 +241,99 @@ final class MenuBarOverflowController {
             let hasScreenRec = Self.hasScreenRecordingPermission
             self.state.hasScreenRecordingPermission = hasScreenRec
 
+            let now = Date()
+            let hasWarmCache = snapshots.contains { snap in
+                if let cached = self.cachedImages[snap.windowID],
+                   now.timeIntervalSince(cached.capturedAt) < 300 {
+                    return true
+                }
+                return false
+            }
+
+            if hasWarmCache && !snapshots.isEmpty {
+                let warmExtras = Self.resolveExtraMenuBarItems()
+                self.capturedItems = self.buildCapturedItems(
+                    from: snapshots,
+                    freshImagesByID: [:],
+                    resolvedExtras: warmExtras,
+                    now: now
+                )
+                self.isLoading = false
+                self.updatePanelContent()
+            } else {
+                self.isLoading = true
+                self.updatePanelContent()
+            }
+
             var imagesByID: [UInt32: NSImage] = [:]
             if hasScreenRec && !snapshots.isEmpty {
                 let scale = max(1.0, screen.backingScaleFactor)
-                imagesByID = await Self.captureImages(for: snapshots, scale: scale)
+                let cgImagesByID = await Task.detached(priority: .userInitiated) {
+                    await Self.captureCGImages(for: snapshots, scale: scale)
+                }.value
                 guard !Task.isCancelled else { return }
-
-                // On macOS 26, offscreen ControlCenter-hosted status windows sometimes lack a freshly painted surface
-                // until they slide onto the visible bar for a single frame. If any icon came back empty and we aren't
-                // currently yielding, perform one brief yield-and-capture pass and restore immediately.
-                let missing = snapshots.filter { imagesByID[$0.windowID] == nil }
-                if allowBriefYieldFallback && !missing.isEmpty && !self.state.isYieldingMenuBarSpace {
-                    let canUnfoldBarrierOnly = (self.barrierStatusItem != nil && self.state.hideBarrierPlacedSafely)
-                    if canUnfoldBarrierOnly {
-                        self.onRequestBarrierOnlyUnfold?(true)
-                    } else {
-                        self.onRequestYieldSpace?(true, false)
-                    }
-                    try? await Task.sleep(for: .milliseconds(120))
-                    if !Task.isCancelled {
-                        let retryImages = await Self.captureImages(for: missing, scale: scale)
-                        for (wid, img) in retryImages {
-                            imagesByID[wid] = img
-                        }
-                    }
-                    if canUnfoldBarrierOnly {
-                        self.onRequestBarrierOnlyUnfold?(false)
-                    } else {
-                        self.onRequestYieldSpace?(false, false)
+                imagesByID.reserveCapacity(cgImagesByID.count)
+                for snap in snapshots {
+                    if let cg = cgImagesByID[snap.windowID] {
+                        imagesByID[snap.windowID] = NSImage(cgImage: cg, size: snap.bounds.size)
                     }
                 }
             }
 
             guard !Task.isCancelled else { return }
             let resolvedExtras = Self.resolveExtraMenuBarItems()
-            let now = Date()
-            var built: [CapturedOverflowItem] = []
-            built.reserveCapacity(snapshots.count)
-            for snap in snapshots {
-                let matchedExtra = Self.matchExtraItem(for: snap, in: resolvedExtras)
-                let resolved: NSImage?
-                if let fresh = imagesByID[snap.windowID] {
-                    self.cachedImages[snap.windowID] = (fresh, now)
-                    resolved = fresh
-                } else if let cached = self.cachedImages[snap.windowID],
-                          now.timeIntervalSince(cached.capturedAt) < 60 {
-                    resolved = cached.image
-                } else {
-                    resolved = nil
-                }
-                let fallback: (NSImage?, String?) = {
-                    if resolved != nil { return (nil, nil) }
-                    if let appIcon = matchedExtra?.appIcon { return (appIcon, nil) }
-                    return Self.resolveFallbackBadge(for: snap)
-                }()
-                built.append(
-                    CapturedOverflowItem(
-                        snapshot: snap,
-                        image: resolved,
-                        fallbackAppIcon: fallback.0,
-                        fallbackSymbolName: fallback.1,
-                        resolvedAppName: matchedExtra?.appName,
-                        resolvedPID: matchedExtra?.pid,
-                        axMenuBarItem: matchedExtra?.axItem
-                    )
-                )
-            }
+            let refreshedAt = Date()
+            let built = self.buildCapturedItems(
+                from: snapshots,
+                freshImagesByID: imagesByID,
+                resolvedExtras: resolvedExtras,
+                now: refreshedAt
+            )
 
             self.capturedItems = built
             self.isLoading = false
             self.updatePanelContent()
         }
+    }
+
+    private func buildCapturedItems(
+        from snapshots: [StatusBarWindowSnapshot],
+        freshImagesByID: [UInt32: NSImage],
+        resolvedExtras: [ResolvedExtraItem],
+        now: Date
+    ) -> [CapturedOverflowItem] {
+        var built: [CapturedOverflowItem] = []
+        built.reserveCapacity(snapshots.count)
+        for snap in snapshots {
+            let matchedExtra = Self.matchExtraItem(for: snap, in: resolvedExtras)
+            let resolved: NSImage?
+            if let fresh = freshImagesByID[snap.windowID] {
+                self.cachedImages[snap.windowID] = (fresh, now)
+                resolved = fresh
+            } else if let cached = self.cachedImages[snap.windowID],
+                      now.timeIntervalSince(cached.capturedAt) < 300 {
+                resolved = cached.image
+            } else {
+                resolved = nil
+            }
+            let fallback: (NSImage?, String?) = {
+                if resolved != nil { return (nil, nil) }
+                if let appIcon = matchedExtra?.appIcon { return (appIcon, nil) }
+                return Self.resolveFallbackBadge(for: snap)
+            }()
+            built.append(
+                CapturedOverflowItem(
+                    snapshot: snap,
+                    image: resolved,
+                    fallbackAppIcon: fallback.0,
+                    fallbackSymbolName: fallback.1,
+                    resolvedAppName: matchedExtra?.appName,
+                    resolvedPID: matchedExtra?.pid,
+                    axMenuBarItem: matchedExtra?.axItem
+                )
+            )
+        }
+        return built
     }
 
     private func scanRawStatusWindows() -> [StatusBarWindowSnapshot] {
@@ -369,10 +390,104 @@ final class MenuBarOverflowController {
         )
     }
 
-    nonisolated private static func captureImages(
+    private enum SkyLightWindowCapture {
+        private typealias SLWindowListCreateImageFromArrayFn = @convention(c) (
+            CGRect,
+            CFArray,
+            UInt32
+        ) -> Unmanaged<CGImage>?
+
+        private nonisolated static let windowListCreateImageFromArray: SLWindowListCreateImageFromArrayFn? = {
+            let path = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"
+            guard let handle = dlopen(path, RTLD_LAZY),
+                  let symbol = dlsym(handle, "SLWindowListCreateImageFromArray") else {
+                return nil
+            }
+            return unsafeBitCast(symbol, to: SLWindowListCreateImageFromArrayFn.self)
+        }()
+
+        nonisolated static var isAvailable: Bool {
+            windowListCreateImageFromArray != nil
+        }
+
+        nonisolated static func captureWindows(
+            _ windowIDs: [UInt32],
+            bounds: CGRect,
+            scale: CGFloat
+        ) -> CGImage? {
+            guard !windowIDs.isEmpty,
+                  let fn = windowListCreateImageFromArray,
+                  MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(bounds, scale: scale) else {
+                return nil
+            }
+            var rawPointers: [UnsafeRawPointer?] = windowIDs.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+            let windowArray: CFArray? = rawPointers.withUnsafeMutableBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return nil }
+                return CFArrayCreate(nil, base, buffer.count, nil)
+            }
+            guard let windowArray else { return nil }
+            let option = CGWindowImageOption.boundsIgnoreFraming.rawValue
+            return fn(bounds, windowArray, option)?.takeRetainedValue()
+        }
+    }
+
+    nonisolated private static func captureCGImages(
         for snapshots: [StatusBarWindowSnapshot],
         scale: CGFloat
-    ) async -> [UInt32: NSImage] {
+    ) async -> [UInt32: CGImage] {
+        guard !snapshots.isEmpty else { return [:] }
+        var captured: [UInt32: CGImage] = [:]
+        captured.reserveCapacity(snapshots.count)
+
+        if SkyLightWindowCapture.isAvailable {
+            // Tier 1: One single SkyLight offscreen composite capture (Thaw / Ice approach), avoiding any barrier unfold.
+            let unionBounds = snapshots.reduce(CGRect.null) { $0.union($1.bounds) }
+            if !unionBounds.isNull,
+               let composite = SkyLightWindowCapture.captureWindows(
+                   snapshots.map(\.windowID),
+                   bounds: unionBounds,
+                   scale: scale
+               ),
+               unionBounds.width > 0,
+               unionBounds.height > 0 {
+                let scaleX = CGFloat(composite.width) / unionBounds.width
+                let scaleY = CGFloat(composite.height) / unionBounds.height
+
+                for snap in snapshots {
+                    if Task.isCancelled { break }
+                    let rawX = Int(((snap.bounds.minX - unionBounds.minX) * scaleX).rounded(.down))
+                    let rawY = Int(((snap.bounds.minY - unionBounds.minY) * scaleY).rounded(.down))
+                    let rawW = Int((snap.bounds.width * scaleX).rounded())
+                    let rawH = Int((snap.bounds.height * scaleY).rounded())
+                    let cropX = max(0, min(composite.width, rawX))
+                    let cropY = max(0, min(composite.height, rawY))
+                    let cropW = min(max(0, rawW), composite.width - cropX)
+                    let cropH = min(max(0, rawH), composite.height - cropY)
+
+                    guard cropW > 0, cropH > 0,
+                          let cropped = composite.cropping(
+                              to: CGRect(x: cropX, y: cropY, width: cropW, height: cropH)
+                          ),
+                          Self.hasVisiblePixels(cropped) else {
+                        continue
+                    }
+                    captured[snap.windowID] = cropped
+                }
+            }
+
+            // Tier 2: Per-window offscreen SkyLight capture for any item missed by the composite pass.
+            for snap in snapshots where captured[snap.windowID] == nil {
+                if Task.isCancelled { break }
+                if let cg = SkyLightWindowCapture.captureWindows([snap.windowID], bounds: snap.bounds, scale: scale),
+                   Self.hasVisiblePixels(cg) {
+                    captured[snap.windowID] = cg
+                }
+            }
+
+            return captured
+        }
+
+        // Tier 3: Fallback to ScreenCaptureKit only when SkyLight symbol is unavailable (onscreen items only).
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             var scByID: [UInt32: SCWindow] = [:]
@@ -381,8 +496,7 @@ final class MenuBarOverflowController {
                 scByID[win.windowID] = win
             }
 
-            var captured: [UInt32: NSImage] = [:]
-            for snap in snapshots {
+            for snap in snapshots where snap.isOnscreen {
                 if Task.isCancelled { break }
                 guard let scWin = scByID[snap.windowID] else { continue }
                 let logicalSize = snap.bounds.size
@@ -399,12 +513,12 @@ final class MenuBarOverflowController {
 
                 if let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg),
                    Self.hasVisiblePixels(cg) {
-                    captured[snap.windowID] = NSImage(cgImage: cg, size: logicalSize)
+                    captured[snap.windowID] = cg
                 }
             }
             return captured
         } catch {
-            return [:]
+            return captured
         }
     }
 
@@ -977,7 +1091,7 @@ final class MenuBarOverflowController {
                 self?.onRequestYieldSpace?(true, true)
             },
             onRefresh: { [weak self] in
-                self?.reloadItems(allowBriefYieldFallback: true)
+                self?.reloadItems()
             },
             onOpenSettings: { [weak self] in
                 self?.close()
