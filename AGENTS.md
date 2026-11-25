@@ -48,12 +48,19 @@
 
 ---
 
-## 4. 代码质量、测试与本地打包替换流程
+## 4. 代码质量、全覆盖 UI 测试与本地打包替换流程
 
 - **并发与编译纪律**：项目使用 Swift 6 工具链，严格保持 Sendable / Actor 隔离干净，零编译错误与明显告警。
-- **先测再交付**：每次功能或修复变更必须通过：
-  1. `swift test`（全部单元测试通过，包括中英文 Key 对齐测试）；
-  2. `./scripts/build-app.sh`（Release 构建、资源嵌入与 `codesign --verify --deep --strict` 校验）。
+- **每次更新必须完成全套测试与 UI 性能回归（强制门禁）**：
+  1. **单元测试**：`swift test` 全部通过（含核心纯算法、边界回归与中英双语 Key 对齐测试）。
+  2. **全覆盖实机 UI 性能与内存回收测试**：每次改动 UI、菜单栏、动效、状态流或新增界面模块后，必须运行真实打包后的 `SysPulse --ui-bench`（以及 `--ui-bench=natural_reclaim`），核验以下全部指标无回归：
+     - 概览空闲与高频 Cursor Hover / CALayer / Liquid Glass 扫动 CPU 占比；
+     - 全部 6 个标签页切换与 2-Tab LRU 内存上限；
+     - 进程树 950+ 进程展开/搜索/平铺切换延迟；
+     - 弹窗连续开合与自然 12 秒内存回收（`reclaimVerified == true`）；
+     - 告警面板与设置页渲染、顶栏折叠让位/推杆/仿 Bartender 扩展栏、灵动半岛展开/收起/HUD 动效及关闭销毁释放（零泄漏、不污染用户真实 `UserDefaults`）；
+     - 新增或修改任何视觉界面时，同步产出真实界面截图进行视觉验收，及时修复排版/裁切/对齐或性能隐患。
+  3. **发布打包校验**：`./scripts/build-app.sh` 通过 Release 编译、资源嵌入与 `codesign --verify --deep --strict`。
 - **本地运行实例替换约定**：
-  - 本机日常直接运行 `dist/SysPulse.app`。每次完成代码更新并通过测试后，应优雅退出当前正在运行的 `dist/SysPulse.app` 进程，运行 `./scripts/build-app.sh` 重新打包签名，并重新启动 `open dist/SysPulse.app` 验证新进程正常拉起。
-- **Git 卫生**：按主题拆分小步提交，提交前核对 `git status` / `git diff --staged`，不提交 `dist/`、`.build/` 或临时调试文件；未经明确要求不擅自推送远端。
+  - 本机日常直接运行 `dist/SysPulse.app`。每次完成代码更新并通过全部单元测试 + UI 测试后，应优雅退出当前正在运行的 `dist/SysPulse.app` 进程，运行 `./scripts/build-app.sh` 重新打包签名，并重新启动 `open dist/SysPulse.app` 验证新进程正常拉起。
+- **Git 卫生**：按主题拆分小步提交，提交前核对 `git status` / `git diff --staged`，不提交 `dist/`、`.build/` 或临时调试文件（截图/日志等测试临时产物测完精确清理）；未经明确要求不擅自推送远端。

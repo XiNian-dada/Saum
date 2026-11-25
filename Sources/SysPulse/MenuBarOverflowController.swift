@@ -115,6 +115,10 @@ final class MenuBarOverflowController {
         }
     }
 
+    var panelContentViewForBench: NSView? {
+        panel?.contentView
+    }
+
     func show() {
         refreshPermissionAndScreenInfo()
         isLoading = true
@@ -128,13 +132,21 @@ final class MenuBarOverflowController {
         activeLoadTask = nil
         removeDismissMonitors()
         panel?.orderOut(nil)
+        panel?.contentViewController = nil
+        panel = nil
+    }
+
+    func releaseIdleResources() {
+        guard !isShown else { return }
+        panel?.contentViewController = nil
+        panel = nil
+        capturedItems.removeAll(keepingCapacity: false)
+        cachedImages.removeAll(keepingCapacity: false)
     }
 
     func tearDown() {
         close()
-        panel?.contentViewController = nil
-        panel = nil
-        cachedImages.removeAll(keepingCapacity: false)
+        releaseIdleResources()
     }
 
     // MARK: - Scanning & ScreenCaptureKit Snapshot Pipeline

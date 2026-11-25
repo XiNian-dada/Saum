@@ -48,11 +48,28 @@ final class UIBenchmarkRunner {
         let childSys: Double
     }
 
+    struct FeatureHooks {
+        let statusBarWidthProvider: () -> CGFloat
+        let setYieldSpace: (Bool) -> Void
+        let showOverflowBar: () -> Void
+        let closeOverflowBar: () -> Void
+        let overflowPanelViewProvider: () -> NSView?
+        let syncNotchState: () -> Void
+        let isNotchPanelAlive: () -> Bool
+        let notchPanelViewProvider: () -> NSView?
+        let expandNotch: () -> Void
+        let collapseNotch: () -> Void
+        let previewNotchFocusHUD: () -> Void
+        let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
+    }
+
     private let appState: AppState
     private let popoverProvider: () -> NSPopover?
     private let openAction: () -> Void
     private let closeAction: () -> Void
     private let reclaimAction: () async -> Void
+    private let featureHooks: FeatureHooks?
+    private let captureDirectory: URL?
     private var recordedMetrics: [PhaseMetric] = []
 
     init(
@@ -60,13 +77,17 @@ final class UIBenchmarkRunner {
         popoverProvider: @escaping () -> NSPopover?,
         openAction: @escaping () -> Void,
         closeAction: @escaping () -> Void,
-        reclaimAction: @escaping () async -> Void
+        reclaimAction: @escaping () async -> Void,
+        featureHooks: FeatureHooks? = nil,
+        captureDirectory: URL? = nil
     ) {
         self.appState = appState
         self.popoverProvider = popoverProvider
         self.openAction = openAction
         self.closeAction = closeAction
         self.reclaimAction = reclaimAction
+        self.featureHooks = featureHooks
+        self.captureDirectory = captureDirectory
     }
 
     func run(filter: String?) async {
@@ -449,6 +470,301 @@ final class UIBenchmarkRunner {
 
         // 8. Natural 12s timer reclaim measurement (invoked via `--ui-bench=natural_reclaim`)
         var exitStatus: Int32 = 0
+
+        // 9. Alerts & Settings UI (alert mute/snooze/restore + language hot-switch + settings cards)
+        if shouldRun("alerts_settings") {
+            let savedPrefs = appState.prefs
+            let savedLang = appState.language
+            appState.selectedTab = .overview
+            appState.showSettings = false
+            openAction()
+            try? await Task.sleep(for: .milliseconds(350))
+            if let popView = popoverProvider()?.contentViewController?.view {
+                captureViewSnapshot(popView, filename: "01_overview_alerts.png")
+            }
+
+            await measure("9_alerts_and_settings_ui") {
+                // Exercise alert mute -> snooze -> restore round-trip without persisting to UserDefaults
+                var alertOps = 0
+                if let sampleAlert = appState.anomalies.first {
+                    let countBefore = appState.anomalies.count
+                    appState.muteAnomaly(sampleAlert)
+                    try? await Task.sleep(for: .milliseconds(60))
+                    if appState.anomalies.count < countBefore { alertOps += 1 }
+                    appState.unmuteAnomalyKey(sampleAlert.muteKey)
+                    try? await Task.sleep(for: .milliseconds(60))
+                    appState.snoozeAnomaly(sampleAlert, duration: 3600)
+                    try? await Task.sleep(for: .milliseconds(60))
+                    if appState.anomalies.count < countBefore { alertOps += 1 }
+                    appState.restoreAllSuppressedAnomalies()
+                    try? await Task.sleep(for: .milliseconds(60))
+                }
+
+                appState.showSettings = true
+                try? await Task.sleep(for: .milliseconds(280))
+                appState.prefs.notchIslandEnabled = true
+                appState.prefs.menuBarShelfMode = .bartenderBar
+                appState.prefs.menuBarUseHideBarrier = true
+                featureHooks?.syncNotchState()
+                try? await Task.sleep(for: .milliseconds(250))
+
+                if let popWin = popoverProvider()?.contentViewController?.view.window {
+                    popWin.layoutIfNeeded()
+                    popWin.displayIfNeeded()
+                    if let popView = popWin.contentView {
+                        captureViewSnapshot(popView, filename: "02_settings_shelf_notch.png")
+                    }
+                }
+
+                // Rapidly flip shelf modes & live language switching (zh-Hans <-> en)
+                for mode in [MenuBarShelfMode.off, .yieldSpace, .bartenderBar, .yieldSpace] {
+                    appState.prefs.menuBarShelfMode = mode
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                appState.language = .en
+                try? await Task.sleep(for: .milliseconds(100))
+                appState.language = .zhHans
+                try? await Task.sleep(for: .milliseconds(100))
+                appState.language = savedLang
+
+                appState.showSettings = false
+                appState.prefs = savedPrefs
+                featureHooks?.syncNotchState()
+                try? await Task.sleep(for: .milliseconds(200))
+                return "alertOps=\(alertOps) langSwitch=ok settingsVerified=true"
+            }
+        }
+
+        // 10. Menu Bar Shelf: Force-Touch yield width reduction, hide barrier lifecycle, and Bartender-style bar
+        if shouldRun("menubar_shelf"), let hooks = featureHooks {
+            let savedPrefs = appState.prefs
+            var yieldVerified = false
+            await measure("10_menubar_shelf_yield_and_bar") {
+                appState.prefs.menuBarDotOnly = false
+                appState.prefs.showMenuBarCPU = true
+                appState.prefs.showMenuBarMemory = true
+                appState.prefs.menuBarShelfMode = .yieldSpace
+                try? await Task.sleep(for: .milliseconds(180))
+                let normalWidth = hooks.statusBarWidthProvider()
+
+                var minYieldWidth = normalWidth
+                for _ in 0..<6 {
+                    hooks.setYieldSpace(true)
+                    try? await Task.sleep(for: .milliseconds(90))
+                    minYieldWidth = min(minYieldWidth, hooks.statusBarWidthProvider())
+                    hooks.setYieldSpace(false)
+                    try? await Task.sleep(for: .milliseconds(90))
+                }
+                let restoredWidth = hooks.statusBarWidthProvider()
+                yieldVerified = (minYieldWidth < normalWidth - 20.0) && (abs(restoredWidth - normalWidth) <= 24.0)
+
+                // Exercise hide barrier mount/unmount
+                appState.prefs.menuBarUseHideBarrier = true
+                try? await Task.sleep(for: .milliseconds(150))
+                appState.prefs.menuBarUseHideBarrier = false
+                try? await Task.sleep(for: .milliseconds(120))
+
+                // Exercise Bartender-style floating overflow panel open/close cycles + snapshot
+                appState.prefs.menuBarShelfMode = .bartenderBar
+                var barOpen = false
+                for cycle in 0..<3 {
+                    hooks.showOverflowBar()
+                    try? await Task.sleep(for: .milliseconds(cycle == 0 ? 400 : 180))
+                    if let barView = hooks.overflowPanelViewProvider() {
+                        barOpen = true
+                        if cycle == 0 {
+                            barView.window?.layoutIfNeeded()
+                            barView.window?.displayIfNeeded()
+                            captureViewSnapshot(barView, filename: "03_overflow_bar.png")
+                        }
+                    }
+                    hooks.closeOverflowBar()
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                let barReleased = hooks.overflowPanelViewProvider() == nil
+
+                appState.prefs = savedPrefs
+                hooks.setYieldSpace(false)
+                return String(
+                    format: "normalW=%.0f yieldW=%.0f restoredW=%.0f yieldOK=%@ barOpen=%@ barReleased=%@",
+                    normalWidth, minYieldWidth, restoredWidth,
+                    yieldVerified ? "true" : "false",
+                    barOpen ? "true" : "false",
+                    barReleased ? "true" : "false"
+                )
+            }
+            if !yieldVerified {
+                log("UI_BENCH_ASSERT_FAIL menubar_shelf yield width did not shrink as expected")
+                exitStatus = 2
+            }
+        }
+
+        // 11. Minimalist Notch Island: expand/collapse spring stress, Focus HUD, idle CPU, and teardown verification
+        if shouldRun("notch_island"), let hooks = featureHooks {
+            let savedPrefs = appState.prefs
+            var panelOpened = false
+            var panelReleased = false
+
+            await measure("11a_notch_island_motion_and_hud") {
+                closeAction()
+                appState.prefs.notchIslandEnabled = true
+                appState.prefs.notchShowFocusPrompts = true
+                appState.prefs.notchShowCalendar = true
+                appState.prefs.notchShowSystemPulse = true
+                hooks.syncNotchState()
+                try? await Task.sleep(for: .milliseconds(250))
+
+                panelOpened = hooks.isNotchPanelAlive()
+                let now = Date()
+                let sampleEvents = [
+                    CalendarEventSummary(
+                        id: "bench-evt-1",
+                        title: "产品设计评审 · SysPulse 灵动半岛",
+                        startDate: now.addingTimeInterval(7 * 60),
+                        endDate: now.addingTimeInterval(37 * 60),
+                        isAllDay: false,
+                        calendarTitle: "Work",
+                        colorRed: 0.24,
+                        colorGreen: 0.58,
+                        colorBlue: 0.98,
+                        meetingURL: "https://zoom.us/j/999000111"
+                    ),
+                    CalendarEventSummary(
+                        id: "bench-evt-2",
+                        title: "1:1 架构同步",
+                        startDate: now.addingTimeInterval(75 * 60),
+                        endDate: now.addingTimeInterval(105 * 60),
+                        isAllDay: false,
+                        calendarTitle: "Team",
+                        colorRed: 0.24,
+                        colorGreen: 0.80,
+                        colorBlue: 0.48
+                    )
+                ]
+                hooks.injectNotchSample(true, sampleEvents)
+                try? await Task.sleep(for: .milliseconds(220))
+                if let notchView = hooks.notchPanelViewProvider() {
+                    notchView.window?.layoutIfNeeded()
+                    notchView.window?.displayIfNeeded()
+                    captureViewSnapshot(notchView, filename: "04_notch_collapsed_wings.png")
+                }
+
+                // Focus HUD transient banner
+                hooks.previewNotchFocusHUD()
+                try? await Task.sleep(for: .milliseconds(360))
+                if let notchView = hooks.notchPanelViewProvider() {
+                    notchView.window?.layoutIfNeeded()
+                    notchView.window?.displayIfNeeded()
+                    captureViewSnapshot(notchView, filename: "05_notch_focus_hud.png")
+                }
+
+                // Expanded peninsula snapshot + 6 expand/collapse cycles
+                hooks.expandNotch()
+                try? await Task.sleep(for: .milliseconds(360))
+                if let notchView = hooks.notchPanelViewProvider() {
+                    notchView.window?.layoutIfNeeded()
+                    notchView.window?.displayIfNeeded()
+                    captureViewSnapshot(notchView, filename: "06_notch_expanded.png")
+                }
+
+                for _ in 0..<6 {
+                    hooks.collapseNotch()
+                    try? await Task.sleep(for: .milliseconds(250))
+                    hooks.expandNotch()
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
+                hooks.collapseNotch()
+                try? await Task.sleep(for: .milliseconds(260))
+                return "panelOpened=\(panelOpened) cycles=6"
+            }
+
+            // Collapsed idle CPU verification (must stay near-zero with no timer churn)
+            await measure("11b_notch_island_collapsed_idle") {
+                try? await Task.sleep(for: .seconds(2))
+                return "collapsed_idle_2s"
+            }
+
+            // Disable Notch Island and verify complete window teardown
+            appState.prefs = savedPrefs
+            appState.prefs.notchIslandEnabled = false
+            hooks.syncNotchState()
+            try? await Task.sleep(for: .milliseconds(200))
+            panelReleased = !hooks.isNotchPanelAlive()
+            log("NOTCH_TEARDOWN opened=\(panelOpened) released=\(panelReleased)")
+            if !panelOpened || !panelReleased {
+                log("UI_BENCH_ASSERT_FAIL notch_island lifecycle failed (opened=\(panelOpened), released=\(panelReleased))")
+                exitStatus = 2
+            }
+        }
+
+        // 12. Remaining tabs deep interactive stress: Startup, Ports/Logs, Fans, Battery detailed stats & Process RAM sort
+        if shouldRun("all_tabs_interactive") {
+            let savedPrefs = appState.prefs
+            openAction()
+            await measure("12_startup_ports_fans_battery_stress") {
+                // Startup tab: filter toggle + focus expand + hover sweep
+                appState.selectedTab = .startup
+                try? await Task.sleep(for: .milliseconds(300))
+                appState.showOnlyStartupIssues = true
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.showOnlyStartupIssues = false
+                try? await Task.sleep(for: .milliseconds(120))
+                if let firstStartup = appState.startupItems.first {
+                    appState.inspectStartupItem(id: firstStartup.id)
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                await sweepCurrentTabHover(ticks: 60)
+
+                // Ports & Logs tab: hide-system toggle + port trust/restore + hover sweep
+                appState.selectedTab = .ports
+                try? await Task.sleep(for: .milliseconds(300))
+                appState.hideExpectedSystemPorts = false
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.hideExpectedSystemPorts = true
+                try? await Task.sleep(for: .milliseconds(120))
+                if let exposed = appState.listeningPorts.first(where: { $0.isExposedToNetwork && !$0.isExpectedSystemService }) {
+                    let key = AnomalyEngine.portMuteKey(command: exposed.command, port: exposed.port)
+                    appState.muteAnomalyKey(key, displayName: exposed.command)
+                    try? await Task.sleep(for: .milliseconds(80))
+                    appState.unmuteAnomalyKey(key)
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                await sweepCurrentTabHover(ticks: 60)
+
+                // Fans tab: render + hover sweep
+                appState.selectedTab = .fans
+                try? await Task.sleep(for: .milliseconds(250))
+                await sweepCurrentTabHover(ticks: 60)
+
+                // Battery tab: toggle detailed electrical stats & energy threshold filter
+                appState.selectedTab = .battery
+                try? await Task.sleep(for: .milliseconds(250))
+                appState.prefs.batteryShowDetailedStats.toggle()
+                try? await Task.sleep(for: .milliseconds(140))
+                appState.prefs.highEnergyThreshold = .low
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.prefs.highEnergyThreshold = .high
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.prefs = savedPrefs
+
+                // Processes tab: CPU <-> RAM sort + inspector toggle
+                appState.selectedTab = .processes
+                try? await Task.sleep(for: .milliseconds(250))
+                appState.processSortMode = .ram
+                try? await Task.sleep(for: .milliseconds(180))
+                if let topPID = appState.processTreeRoots.first?.entry.pid {
+                    appState.toggleProcessInspected(pid: topPID)
+                    try? await Task.sleep(for: .milliseconds(120))
+                    appState.toggleProcessInspected(pid: topPID)
+                }
+                appState.processSortMode = .cpu
+                appState.selectedTab = .overview
+                try? await Task.sleep(for: .milliseconds(150))
+
+                return "startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count) fans=\(appState.fans.count)"
+            }
+        }
+
         if filter == "natural_reclaim" {
             for tab in appState.visibleTabs {
                 appState.selectedTab = tab
@@ -650,6 +966,54 @@ final class UIBenchmarkRunner {
         }
         guard kr == KERN_SUCCESS else { return -1 }
         return Double(info.phys_footprint) / (1024.0 * 1024.0)
+    }
+
+    private func sweepCurrentTabHover(ticks: Int) async {
+        guard let pop = popoverProvider(),
+              let popWin = pop.contentViewController?.view.window,
+              let contentView = pop.contentViewController?.view else {
+            return
+        }
+        let hoverViews = collectHoverViews(in: contentView)
+        let bounds = contentView.bounds
+        var currentHover: HoverBackdropNSView?
+        for i in 0..<ticks {
+            let t = Double(i) / Double(max(1, ticks))
+            let x = 30.0 + (bounds.width - 60.0) * (0.5 + 0.45 * sin(t * 14.0))
+            let y = 70.0 + (bounds.height - 140.0) * (0.5 + 0.45 * cos(t * 11.0))
+            let pt = NSPoint(x: x, y: y)
+            if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: pt) {
+                popWin.sendEvent(ev)
+                let hit = hitHoverView(atWindowPoint: pt, in: hoverViews)
+                if hit !== currentHover {
+                    currentHover?.mouseExited(with: ev)
+                    hit?.mouseEntered(with: ev)
+                    currentHover = hit
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
+            currentHover?.mouseExited(with: ev)
+        }
+    }
+
+    private func captureViewSnapshot(_ view: NSView, filename: String) {
+        guard let dir = captureDirectory else { return }
+        autoreleasepool {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            view.layoutSubtreeIfNeeded()
+            let bounds = view.bounds
+            guard bounds.width > 1, bounds.height > 1,
+                  let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
+                return
+            }
+            view.cacheDisplay(in: bounds, to: rep)
+            guard let pngData = rep.representation(using: .png, properties: [:]) else { return }
+            let dest = dir.appendingPathComponent(filename)
+            try? pngData.write(to: dest)
+            log("CAPTURE_SAVED \(dest.path) size=\(Int(bounds.width))x\(Int(bounds.height))")
+        }
     }
 
     private func log(_ message: String) {

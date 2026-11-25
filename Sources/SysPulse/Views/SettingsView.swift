@@ -398,7 +398,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Picker("", selection: $state.prefs.menuBarShelfMode.animation(SysPulseMotion.smooth)) {
+                Picker("", selection: $state.prefs.menuBarShelfMode) {
                     Text(state.t("settings.shelf.mode.off")).tag(MenuBarShelfMode.off)
                     Text(state.t("settings.shelf.mode.yield")).tag(MenuBarShelfMode.yieldSpace)
                     Text(state.t("settings.shelf.mode.bartender")).tag(MenuBarShelfMode.bartenderBar)
@@ -431,7 +431,7 @@ struct SettingsView: View {
                         }
                     }
 
-                    Toggle(isOn: $state.prefs.menuBarUseHideBarrier.animation(SysPulseMotion.smooth)) {
+                    Toggle(isOn: $state.prefs.menuBarUseHideBarrier) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(state.t("settings.shelf.hide_barrier"))
                                 .font(.system(size: 12.5))

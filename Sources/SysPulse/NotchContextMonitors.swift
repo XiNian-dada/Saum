@@ -41,6 +41,7 @@ final class FocusModeMonitor {
     }
 
     func setLanguage(_ language: AppLanguage) {
+        guard self.language != language else { return }
         self.language = language
         if isRunning {
             refresh(emitTransition: false)

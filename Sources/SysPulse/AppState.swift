@@ -38,7 +38,9 @@ public final class AppState {
     public var language: AppLanguage {
         didSet {
             guard language != oldValue else { return }
-            UserDefaults.standard.set(language.rawValue, forKey: Self.languageDefaultsKey)
+            if !suppressPreferencesPersistence {
+                UserDefaults.standard.set(language.rawValue, forKey: Self.languageDefaultsKey)
+            }
             recomputeAuditAnomalies()
             recomputeTelemetryAnomalies()
             commitGuard.noteDisplayInputChanged()
@@ -234,6 +236,7 @@ public final class AppState {
     @ObservationIgnored private var inFlightTreeRebuildTask: Task<Void, Never>?
     @ObservationIgnored private var inFlightProcessDeriveTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTabRefreshTask: Task<Void, Never>?
+    @ObservationIgnored public var suppressPreferencesPersistence = false
     @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
     @ObservationIgnored private var cacheScanTask: Task<Void, Never>?
     @ObservationIgnored private var cacheScanCancelFlag: OSAllocatedUnfairLock<Bool>?
@@ -496,6 +499,11 @@ public final class AppState {
     }
 
     public func flushPendingPreferencesSave() {
+        guard !suppressPreferencesPersistence else {
+            pendingPrefsSaveTask?.cancel()
+            pendingPrefsSaveTask = nil
+            return
+        }
         if pendingPrefsSaveTask != nil {
             pendingPrefsSaveTask?.cancel()
             pendingPrefsSaveTask = nil
@@ -504,6 +512,7 @@ public final class AppState {
     }
 
     private func schedulePreferencesSave() {
+        guard !suppressPreferencesPersistence else { return }
         pendingPrefsSaveTask?.cancel()
         let snapshot = prefs
         pendingPrefsSaveTask = Task { [weak self] in

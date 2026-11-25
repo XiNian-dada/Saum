@@ -112,6 +112,9 @@ final class NotchIslandController {
     private var hudDismissTask: Task<Void, Never>?
     private var remindedEventIDs: Set<String> = []
     private var isStarted = false
+    private var lastSyncedShowCalendar: Bool?
+    private var lastSyncedLanguage: AppLanguage?
+    private var lastSyncedHasAlerts: Bool?
 
     init(appState: AppState) {
         self.appState = appState
@@ -145,22 +148,44 @@ final class NotchIslandController {
     func syncEnabledState() {
         let shouldRun = appState.prefs.notchIslandEnabled
         if shouldRun {
+            let showCal = appState.prefs.notchShowCalendar
+            let lang = appState.language
             if !isStarted {
+                lastSyncedShowCalendar = showCal
+                lastSyncedLanguage = lang
                 start()
             } else {
-                focusMonitor.setLanguage(appState.language)
-                model.showCalendarSection = appState.prefs.notchShowCalendar
-                if appState.prefs.notchShowCalendar {
-                    calendarMonitor.start()
-                } else {
-                    calendarMonitor.stop()
-                    model.scheduleDigest = .empty
-                    model.visibleEventCount = 0
+                var needsHitSync = false
+                if lastSyncedLanguage != lang {
+                    lastSyncedLanguage = lang
+                    focusMonitor.setLanguage(lang)
                 }
-                model.hasActiveAlertsHint = !appState.anomalies.isEmpty
-                syncHitRect()
+                if lastSyncedShowCalendar != showCal {
+                    lastSyncedShowCalendar = showCal
+                    model.showCalendarSection = showCal
+                    if showCal {
+                        calendarMonitor.start()
+                    } else {
+                        calendarMonitor.stop()
+                        model.scheduleDigest = .empty
+                        model.visibleEventCount = 0
+                    }
+                    needsHitSync = true
+                }
+                let hasAlerts = !appState.anomalies.isEmpty
+                if lastSyncedHasAlerts != hasAlerts {
+                    lastSyncedHasAlerts = hasAlerts
+                    model.hasActiveAlertsHint = hasAlerts
+                    needsHitSync = true
+                }
+                if needsHitSync {
+                    syncHitRect()
+                }
             }
         } else if isStarted {
+            lastSyncedShowCalendar = nil
+            lastSyncedLanguage = nil
+            lastSyncedHasAlerts = nil
             stop()
         }
     }
@@ -168,18 +193,23 @@ final class NotchIslandController {
     func syncDynamicTelemetryHints() {
         guard isStarted else { return }
         let hasAlerts = !appState.anomalies.isEmpty
-        if model.hasActiveAlertsHint != hasAlerts {
+        if lastSyncedHasAlerts != hasAlerts {
+            lastSyncedHasAlerts = hasAlerts
             model.hasActiveAlertsHint = hasAlerts
             syncHitRect()
         }
     }
 
     func refreshPermissions() {
-        let calStatus = CalendarEventMonitor.currentAccessStatus()
-        if appState.calendarAccessStatus != calStatus {
-            appState.calendarAccessStatus = calStatus
+        // Avoid eagerly loading EventKit when the Notch Island or Calendar module is turned off.
+        guard appState.prefs.notchIslandEnabled else { return }
+        if appState.prefs.notchShowCalendar {
+            let calStatus = CalendarEventMonitor.currentAccessStatus()
+            if appState.calendarAccessStatus != calStatus {
+                appState.calendarAccessStatus = calStatus
+            }
+            model.calendarAccess = calStatus
         }
-        model.calendarAccess = calStatus
         if isStarted {
             focusMonitor.refreshNow()
             if appState.prefs.notchShowCalendar {
@@ -192,9 +222,47 @@ final class NotchIslandController {
         calendarMonitor.requestAccess()
     }
 
+    var isPanelAlive: Bool {
+        panel != nil
+    }
+
+    var panelContentViewForBench: NSView? {
+        panel?.contentView
+    }
+
     func previewExpand() {
         guard isStarted else { return }
         expand(immediate: true)
+    }
+
+    func previewCollapse() {
+        guard isStarted else { return }
+        collapse()
+    }
+
+    func injectBenchSampleData(focusActive: Bool, sampleEvents: [CalendarEventSummary]) {
+        guard isStarted else { return }
+        if focusActive {
+            model.focusState = FocusModeState(
+                isActive: true,
+                modeIdentifier: "com.apple.focus.work",
+                displayName: appState.t("notch.focus.work"),
+                symbolName: "laptopcomputer",
+                tint: .blue
+            )
+        } else {
+            model.focusState = .inactive
+        }
+        model.calendarAccess = .authorized
+        let digest = NotchSchedulePlanner.evaluate(
+            events: sampleEvents,
+            now: Date(),
+            imminentLeadMinutes: 15,
+            reminderLeadMinutes: 10
+        )
+        model.scheduleDigest = digest
+        model.visibleEventCount = min(2, digest.displayEvents.count)
+        syncHitRect()
     }
 
     func previewFocusHUD() {
@@ -225,10 +293,15 @@ final class NotchIslandController {
         }
         panel?.orderOut(nil)
         panel?.contentViewController = nil
+        panel?.contentView = nil
         panel = nil
         hostView = nil
+        remindedEventIDs.removeAll(keepingCapacity: false)
         model.phase = .collapsed
         model.transientHUD = nil
+        model.scheduleDigest = .empty
+        model.visibleEventCount = 0
+        CATransaction.flush()
     }
 
     // MARK: - Lifecycle
@@ -755,6 +828,7 @@ private struct NotchIslandSurfaceView: View {
                 HStack(spacing: 4) {
                     if model.focusState.isActive {
                         Image(systemName: model.focusState.symbolName)
+                            .symbolRenderingMode(.monochrome)
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
                     }
@@ -796,6 +870,7 @@ private struct NotchIslandSurfaceView: View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: hud.symbolName)
+                    .symbolRenderingMode(.monochrome)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(hud.tint)
                 Text(hud.title)
@@ -831,6 +906,7 @@ private struct NotchIslandSurfaceView: View {
                     let tint = NotchIslandController.color(for: model.focusState.tint)
                     HStack(spacing: 5) {
                         Image(systemName: model.focusState.symbolName)
+                            .symbolRenderingMode(.monochrome)
                             .font(.system(size: 11, weight: .semibold))
                         Text(model.focusState.displayName)
                             .font(.system(size: 11.5, weight: .semibold))
@@ -852,19 +928,36 @@ private struct NotchIslandSurfaceView: View {
 
                 if appState.prefs.notchShowSystemPulse {
                     Button(action: onOpenMainPopover) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             if appState.criticalAnomalyCount > 0 || appState.warningAnomalyCount > 0 {
                                 Circle()
                                     .fill(appState.criticalAnomalyCount > 0 ? Color.red : Color.orange)
                                     .frame(width: 5.5, height: 5.5)
                             }
-                            Text(compactVitalsLine)
+                            Text(compactCPURAMLine)
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.76))
                                 .monospacedDigit()
                                 .lineLimit(1)
+                            if let bat = appState.battery {
+                                Text("·")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.white.opacity(0.45))
+                                Image(systemName: Self.batterySymbolName(for: bat))
+                                    .symbolRenderingMode(.palette)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(
+                                        bat.isCharging ? Color.green : .white.opacity(0.92),
+                                        .white.opacity(0.55)
+                                    )
+                                Text("\(bat.chargePercent)%")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.80))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
                         }
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 7.5)
                         .padding(.vertical, 3)
                         .background(Color.white.opacity(0.08))
                         .clipShape(Capsule())
@@ -1092,16 +1185,20 @@ private struct NotchIslandSurfaceView: View {
         return formatter.string(from: Date())
     }
 
-    private var compactVitalsLine: String {
-        var parts: [String] = []
-        if let v = appState.vitals {
-            parts.append(String(format: "CPU %.0f%%", v.cpuTotalPercent))
-            parts.append(String(format: "RAM %.0f%%", v.memoryUsedPercent))
+    private static func batterySymbolName(for bat: BatteryTelemetry) -> String {
+        if bat.isCharging { return "battery.100percent.bolt" }
+        switch bat.chargePercent {
+        case ..<15: return "battery.0percent"
+        case 15..<40: return "battery.25percent"
+        case 40..<65: return "battery.50percent"
+        case 65..<88: return "battery.75percent"
+        default: return "battery.100percent"
         }
-        if let bat = appState.battery {
-            parts.append("\(bat.chargePercent)%")
-        }
-        return parts.isEmpty ? "SysPulse" : parts.joined(separator: " · ")
+    }
+
+    private var compactCPURAMLine: String {
+        guard let v = appState.vitals else { return "SysPulse" }
+        return String(format: "CPU %.0f%% · RAM %.0f%%", v.cpuTotalPercent, v.memoryUsedPercent)
     }
 
     private var shelfActionTitle: String {

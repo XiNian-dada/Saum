@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var forceTouchOverlay: StatusBarForceTouchOverlayView?
     private var barrierStatusItem: NSStatusItem?
+    private var lastBarrierVisualState: (safeLeft: Bool, yielding: Bool)?
     private var barrierMoveObserver: NSObjectProtocol?
     private var mainStatusMoveObserver: NSObjectProtocol?
     private var overflowController: MenuBarOverflowController?
@@ -154,11 +155,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if let benchArg = CommandLine.arguments.first(where: { $0 == "--ui-bench" || $0.hasPrefix("--ui-bench=") }) {
             isBenchMode = true
+            state.suppressPreferencesPersistence = true
             let filter: String? = benchArg.hasPrefix("--ui-bench=")
                 ? String(benchArg.dropFirst("--ui-bench=".count))
                 : nil
+            let captureDir: URL? = CommandLine.arguments
+                .first(where: { $0.hasPrefix("--ui-bench-capture=") })
+                .map { URL(fileURLWithPath: String($0.dropFirst("--ui-bench-capture=".count))) }
             Task { @MainActor [weak self] in
                 guard let self, let state = self.appState else { return }
+                let featureHooks = UIBenchmarkRunner.FeatureHooks(
+                    statusBarWidthProvider: { [weak self] in
+                        self?.statusItem?.button?.image?.size.width ?? self?.statusItem?.button?.bounds.width ?? 0
+                    },
+                    setYieldSpace: { [weak self] active in
+                        self?.setYieldMenuBarSpace(active, scheduleAutoRestore: false)
+                    },
+                    showOverflowBar: { [weak self] in
+                        self?.overflowController?.show()
+                    },
+                    closeOverflowBar: { [weak self] in
+                        self?.overflowController?.close()
+                    },
+                    overflowPanelViewProvider: { [weak self] in
+                        self?.overflowController?.panelContentViewForBench
+                    },
+                    syncNotchState: { [weak self] in
+                        self?.notchIslandController?.syncEnabledState()
+                    },
+                    isNotchPanelAlive: { [weak self] in
+                        self?.notchIslandController?.isPanelAlive ?? false
+                    },
+                    notchPanelViewProvider: { [weak self] in
+                        self?.notchIslandController?.panelContentViewForBench
+                    },
+                    expandNotch: { [weak self] in
+                        self?.notchIslandController?.previewExpand()
+                    },
+                    collapseNotch: { [weak self] in
+                        self?.notchIslandController?.previewCollapse()
+                    },
+                    previewNotchFocusHUD: { [weak self] in
+                        self?.notchIslandController?.previewFocusHUD()
+                    },
+                    injectNotchSample: { [weak self] focusActive, events in
+                        self?.notchIslandController?.injectBenchSampleData(focusActive: focusActive, sampleEvents: events)
+                    }
+                )
                 let runner = UIBenchmarkRunner(
                     appState: state,
                     popoverProvider: { [weak self] in self?.popover },
@@ -169,7 +212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         pop.close()
                         pop.animates = true
                     },
-                    reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() }
+                    reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() },
+                    featureHooks: featureHooks,
+                    captureDirectory: captureDir
                 )
                 await runner.run(filter: filter)
             }
@@ -312,9 +357,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NotificationCenter.default.removeObserver(obs)
             barrierMoveObserver = nil
         }
-        if let barrier = barrierStatusItem {
-            NSStatusBar.system.removeStatusItem(barrier)
+        if barrierStatusItem != nil {
+            NSStatusBar.system.removeStatusItem(barrierStatusItem!)
             barrierStatusItem = nil
+            lastBarrierVisualState = nil
             overflowController?.attach(statusItem: statusItem, barrierStatusItem: nil)
         }
         if let state = appState, state.hideBarrierPlacedSafely {
@@ -337,6 +383,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 state.hideBarrierPlacedSafely = safeLeft
             }
         }
+
+        let nextVisual = (safeLeft: safeLeft, yielding: state.isYieldingMenuBarSpace)
+        if let prev = lastBarrierVisualState, prev.safeLeft == nextVisual.safeLeft && prev.yielding == nextVisual.yielding {
+            return
+        }
+        lastBarrierVisualState = nextVisual
 
         if safeLeft {
             if state.isYieldingMenuBarSpace {
@@ -457,6 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.popover = nil
             }
             appState?.releaseClosedUICaches()
+            overflowController?.releaseIdleResources()
             CATransaction.flush()
         }
         // Let RunLoop & CoreAnimation release deferred window/IOSurface/AttributeGraph backing stores,
