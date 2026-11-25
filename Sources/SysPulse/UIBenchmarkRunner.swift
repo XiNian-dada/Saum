@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 import QuartzCore
+import ScreenCaptureKit
 import SwiftUI
 import SysPulseCore
 
@@ -99,6 +100,7 @@ final class UIBenchmarkRunner {
 
     func run(filter: String?) async {
         let pid = getpid()
+        var exitStatus: Int32 = 0
         log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all")")
 
         // Open popover and let real async AppState samplers (vitals, 950+ processes, battery, fans) populate.
@@ -223,12 +225,21 @@ final class UIBenchmarkRunner {
             let tabs = appState.visibleTabs
             await measure("3a_tab_sweep_all6_tabs") {
                 var switches = 0
+                var maxCachedTabs = 0
+                var deckObservations = 0
                 for tab in tabs {
                     appState.selectedTab = tab
                     switches += 1
                     try? await Task.sleep(for: .milliseconds(220))
+                    if let root = popoverProvider()?.contentViewController?.view,
+                       let deck = tabDeck(in: root) {
+                        deckObservations += 1
+                        maxCachedTabs = max(maxCachedTabs, deck.subviews.count)
+                    }
                 }
-                return "tabs=\(tabs.count) switches=\(switches)"
+                let lruVerified = deckObservations == tabs.count && maxCachedTabs == 2
+                if !lruVerified { exitStatus = 2 }
+                return "tabs=\(tabs.count) switches=\(switches) maxCachedTabs=\(maxCachedTabs) lruVerified=\(lruVerified)"
             }
 
             // 3b. Rapid real-world bounce between Overview <-> Processes (12 switches hitting 2-Tab LRU)
@@ -401,6 +412,43 @@ final class UIBenchmarkRunner {
                     debouncedModelMs.count, p50Model, p95Model, maxModel, p50Frame, p95Frame, clearModelMs.count, clearMax, timeouts
                 )
             }
+
+            await measure("5c_locate_process_from_stale_search") {
+                let revision = appState.currentDisplayInputRevision
+                let clearDeadline = monotonicSeconds() + 1
+                while appState.committedDisplayInputRevision < revision && monotonicSeconds() < clearDeadline {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                let visiblePIDs = Set(appState.derivedProcessDisplay.rows.map(\.id))
+                guard let target = appState.processTreeRoots.reversed()
+                    .first(where: { !visiblePIDs.contains($0.entry.pid) })?.entry.pid else {
+                    exitStatus = 2
+                    return "verified=false reason=no_hidden_process"
+                }
+                appState.processSearchQuery = "syspulse-bench-no-match"
+                let staleRevision = appState.currentDisplayInputRevision
+                let staleDeadline = monotonicSeconds() + 1
+                while appState.committedDisplayInputRevision < staleRevision && monotonicSeconds() < staleDeadline {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                let staleSearchCommitted = appState.committedDisplayInputRevision >= staleRevision &&
+                    appState.derivedProcessDisplay.rows.isEmpty
+                appState.inspectProcessTree(pid: target)
+                let deadline = monotonicSeconds() + 2
+                var verified = false
+                while monotonicSeconds() < deadline {
+                    let display = appState.derivedProcessDisplay
+                    verified = appState.processSearchQuery == "pid:\(target)" &&
+                        display.inspectedEntry?.pid == target &&
+                        display.rows.contains { $0.id == target && $0.isInspected }
+                    if verified { break }
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                if !verified || !staleSearchCommitted { exitStatus = 2 }
+                await capturePopoverSnapshot(filename: "03_process_location.png")
+                appState.processSearchQuery = ""
+                return "verified=\(verified) staleSearchCommitted=\(staleSearchCommitted) target=\(target)"
+            }
         }
 
         // 6. Rapid Popover Open/Close Cycle (10 cycles with 0.20s entrance animation)
@@ -475,9 +523,6 @@ final class UIBenchmarkRunner {
             }
         }
 
-        // 8. Natural 12s timer reclaim measurement (invoked via `--ui-bench=natural_reclaim`)
-        var exitStatus: Int32 = 0
-
         // 9. Alerts & Settings UI (alert mute/snooze/restore + language hot-switch + settings cards)
         if shouldRun("alerts_settings") {
             let savedPrefs = appState.prefs
@@ -486,9 +531,7 @@ final class UIBenchmarkRunner {
             appState.showSettings = false
             openAction()
             try? await Task.sleep(for: .milliseconds(350))
-            if let popView = popoverProvider()?.contentViewController?.view {
-                captureViewSnapshot(popView, filename: "01_overview_alerts.png")
-            }
+            await capturePopoverSnapshot(filename: "01_overview_alerts.png")
 
             await measure("9_alerts_and_settings_ui") {
                 // Exercise alert mute -> snooze -> restore round-trip without persisting to UserDefaults
@@ -515,13 +558,10 @@ final class UIBenchmarkRunner {
                 featureHooks?.syncNotchState()
                 try? await Task.sleep(for: .milliseconds(250))
 
-                if let popWin = popoverProvider()?.contentViewController?.view.window {
-                    popWin.layoutIfNeeded()
-                    popWin.displayIfNeeded()
-                    if let popView = popWin.contentView {
-                        captureViewSnapshot(popView, filename: "02_settings_shelf_notch.png")
-                    }
-                }
+                let settingsVerified = popoverProvider()?.isShown == true &&
+                    appState.showSettings && popoverProvider()?.contentViewController?.view.window != nil
+                if !settingsVerified { exitStatus = 2 }
+                await capturePopoverSnapshot(filename: "02_settings_shelf_notch.png")
 
                 // Rapidly flip shelf modes & live language switching (zh-Hans <-> en)
                 for mode in [MenuBarShelfMode.off, .yieldSpace, .bartenderBar, .yieldSpace] {
@@ -538,7 +578,7 @@ final class UIBenchmarkRunner {
                 appState.prefs = savedPrefs
                 featureHooks?.syncNotchState()
                 try? await Task.sleep(for: .milliseconds(200))
-                return "alertOps=\(alertOps) langSwitch=ok settingsVerified=true"
+                return "alertOps=\(alertOps) langSwitch=ok settingsVerified=\(settingsVerified)"
             }
         }
 
@@ -852,6 +892,15 @@ final class UIBenchmarkRunner {
             }
         }
 
+        if shouldRun("cache_scan_restart") {
+            await measure("13_cache_scan_cancel_restart") {
+                appState.selectedTab = .ports
+                let verified = await appState.verifyDevCacheScanRestart()
+                if !verified { exitStatus = 2 }
+                return "verified=\(verified) entries=\(appState.devCaches.count) finished=\(appState.lastCacheAuditAt != nil)"
+            }
+        }
+
         if filter == "visual_audit" {
             await runVisualAudit()
         } else if filter == "natural_reclaim" {
@@ -1112,11 +1161,7 @@ final class UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(delayMs))
             beforeCapture?()
             try? await Task.sleep(for: .milliseconds(60))
-            guard let popWin = popoverProvider()?.contentViewController?.view.window,
-                  let popView = popWin.contentView else { return }
-            popWin.layoutIfNeeded()
-            popWin.displayIfNeeded()
-            captureCompositedSnapshot(popView, filename: name, background: bg, grayscaleFilename: grayName)
+            await capturePopoverSnapshot(filename: name, fallbackBackground: bg, grayscaleFilename: grayName)
         }
 
         openAction()
@@ -1328,11 +1373,18 @@ final class UIBenchmarkRunner {
         appState.prefs.notchIslandEnabled = true
         appState.prefs.menuBarShelfMode = .yieldSpace
         appState.language = .zhHans
+        appState.selectedSettingsSection = .general
         setAppearance(lightApp)
         await capturePopover("va_07_settings_light_zh.png", bg: lightBg, delayMs: 480)
         appState.language = .en
         setAppearance(darkApp)
         await capturePopover("va_07_settings_dark_en.png", bg: darkBg)
+        appState.selectedSettingsSection = .monitoring
+        await capturePopover("va_07_settings_monitoring_en.png", bg: darkBg)
+        appState.selectedSettingsSection = .menuBar
+        await capturePopover("va_07_settings_menubar_en.png", bg: darkBg)
+        appState.selectedSettingsSection = .notch
+        await capturePopover("va_07_settings_notch_en.png", bg: darkBg)
         if let rootView = popoverProvider()?.contentViewController?.view {
             let scrolled = scrollActiveScrollViewToBottom(in: rootView)
             log("AUDIT_SCROLL tab=settings scrolled=\(scrolled)")
@@ -1601,6 +1653,59 @@ final class UIBenchmarkRunner {
         sv.contentView.scroll(to: targetPoint)
         sv.reflectScrolledClipView(sv.contentView)
         return maxY > 0
+    }
+
+    private func capturePopoverSnapshot(
+        filename: String, fallbackBackground: NSColor? = nil, grayscaleFilename: String? = nil
+    ) async {
+        guard let dir = captureDirectory, let window = popoverProvider()?.contentViewController?.view.window,
+              let view = window.contentView else { return }
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        CATransaction.flush()
+        if CGPreflightScreenCaptureAccess(),
+           let image = await captureWindowServerImage(window) {
+            let rep = NSBitmapImageRep(cgImage: image)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let path = dir.appendingPathComponent(filename)
+                    try png.write(to: path)
+                    log("CAPTURE_SAVED_WINDOW_SERVER \(path.path) size=\(image.width)x\(image.height)")
+                    if let grayscaleFilename,
+                       let gray = rep.converting(to: .genericGray, renderingIntent: .perceptual),
+                       let grayPNG = gray.representation(using: .png, properties: [:]) {
+                        try grayPNG.write(to: dir.appendingPathComponent(grayscaleFilename))
+                    }
+                    return
+                } catch {
+                    log("CAPTURE_WRITE_FAILED \(filename)")
+                }
+            }
+        }
+        log("CAPTURE_APPKIT_FALLBACK \(filename)")
+        captureCompositedSnapshot(view, filename: filename, background: fallbackBackground, grayscaleFilename: grayscaleFilename)
+    }
+
+    private func tabDeck(in view: NSView) -> AppKitTabDeckNSView? {
+        if let deck = view as? AppKitTabDeckNSView { return deck }
+        return view.subviews.lazy.compactMap { self.tabDeck(in: $0) }.first
+    }
+
+    private func captureWindowServerImage(_ window: NSWindow) async -> CGImage? {
+        guard window.windowNumber > 0,
+              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+              let target = content.windows.first(where: { $0.windowID == UInt32(window.windowNumber) }) else {
+            return nil
+        }
+        let configuration = SCStreamConfiguration()
+        configuration.width = max(1, Int((target.frame.width * window.backingScaleFactor).rounded()))
+        configuration.height = max(1, Int((target.frame.height * window.backingScaleFactor).rounded()))
+        configuration.scalesToFit = true
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 
     private func captureCompositedSnapshot(
