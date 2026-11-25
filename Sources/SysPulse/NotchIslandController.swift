@@ -67,6 +67,7 @@ final class NotchIslandModel {
     var isNotificationStackHovered: Bool = false
     /// Mirrors `prefs.notchNotificationHidePreview` so height estimation adapts cleanly without cross-store churn.
     var hideNotificationPreview: Bool = false
+    var notificationPrivacyMode = false
 
     /// Resolved agenda for the currently selected day offset, falling back cleanly if empty.
     var currentDayAgenda: NotchDayAgenda {
@@ -187,7 +188,7 @@ final class NotchIslandModel {
     /// Estimated compact row height for a notification item using CJK/ASCII visual width so the
     /// bottom curve hugs 1-line and 2-line stacks cleanly with zero excess black void.
     func estimatedNotificationRowHeight(_ item: NotchNotificationItem) -> CGFloat {
-        if hideNotificationPreview && !isNotificationStackHovered {
+        if notificationPrivacyMode || (hideNotificationPreview && !isNotificationStackHovered) {
             return 46
         }
         let body = item.displayBody
@@ -363,6 +364,9 @@ final class NotchIslandController {
         notificationMonitor.onAccessStatusChanged = { [weak self] axGranted, dbGranted in
             self?.onNotificationAccessChanged?(axGranted, dbGranted)
         }
+        notificationMonitor.onAXSubscriptionChanged = { [weak self] subscribed in
+            self?.appState.hasNotchNotificationAXSubscription = subscribed
+        }
         notificationMonitor.onNotificationReceived = { [weak self] item, icon, axBanner in
             self?.handleIncomingNotification(item, icon: icon, axBanner: axBanner)
         }
@@ -386,6 +390,7 @@ final class NotchIslandController {
             let lang = appState.language
             let notifMode = appState.prefs.notchNotificationMode
             model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
+            model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
             if !isStarted {
                 lastSyncedShowCalendar = showCal
                 lastSyncedLanguage = lang
@@ -728,6 +733,7 @@ final class NotchIslandController {
         lastObservedCapsLock = initialCaps
         model.isCapsLockActive = initialCaps
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
+        model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
         notificationMonitor.setMode(appState.prefs.notchNotificationMode)
         onNotificationAccessChanged?(notificationMonitor.hasAccessibilityAccess, notificationMonitor.hasNotificationDBAccess)
         positionPanel(on: screen)
@@ -1593,6 +1599,7 @@ final class NotchIslandController {
         model.focusHUD = nil
         model.previewEvent = nil
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
+        model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
@@ -2323,9 +2330,9 @@ private struct NotchIslandSurfaceView: View {
         let items = model.visibleNotifications
         let totalCount = items.count + model.notificationOverflowCount
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
-        let hidePreview = model.hideNotificationPreview && !model.isNotificationStackHovered
+        let hidePreview = model.notificationPrivacyMode || (model.hideNotificationPreview && !model.isNotificationStackHovered)
         let headerBellColor: Color = {
-            if let sev = items.first?.severity {
+            if !model.notificationPrivacyMode, let sev = items.first?.severity {
                 return sev == .critical ? .red : (sev == .warning ? .orange : .accentColor)
             }
             return .white.opacity(0.84)
@@ -2384,6 +2391,7 @@ private struct NotchIslandSurfaceView: View {
                         hiddenPreviewLabel: appState.t("notch.notif.hidden_preview"),
                         dismissLabel: appState.t("notch.notif.dismiss_one"),
                         hidePreview: hidePreview,
+                        privateTitle: model.notificationPrivacyMode ? appState.t("notch.notif.private_title") : nil,
                         onOpen: { onOpenNotification(item) },
                         onDismiss: { onDismissNotification(item.id) }
                     )
@@ -3020,6 +3028,7 @@ private struct NotchNotificationRowView: View {
     let hiddenPreviewLabel: String
     let dismissLabel: String
     let hidePreview: Bool
+    let privateTitle: String?
     let onOpen: () -> Void
     let onDismiss: () -> Void
 
@@ -3057,10 +3066,41 @@ private struct NotchNotificationRowView: View {
     }
 
     var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onOpen) {
+                notificationContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(dismissLabel)
+            .accessibilityLabel(dismissLabel)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 12).fill(isHovered ? Color.white.opacity(0.085) : Color.clear))
+        .onHover { isHovered = $0 }
+    }
+
+    private var notificationContent: some View {
         HStack(alignment: .center, spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
                 Group {
-                    if let icon {
+                    if privateTitle != nil {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 34, height: 34)
+                    } else if let icon {
                         // Native macOS `.icns` icons already carry Apple's squircle mask & margin; render centered
                         // with `.fit` and no conflicting outer border box so icons align cleanly with text baselines.
                         Image(nsImage: icon)
@@ -3098,7 +3138,7 @@ private struct NotchNotificationRowView: View {
                     }
                 }
 
-                if item.isMirroredFromPhone {
+                if privateTitle == nil && item.isMirroredFromPhone {
                     ZStack {
                         Circle()
                             .fill(Color(white: 0.24))
@@ -3118,7 +3158,7 @@ private struct NotchNotificationRowView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.displayHeadline)
+                    Text(privateTitle ?? item.displayHeadline)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.96))
                         .lineLimit(1)
@@ -3126,18 +3166,7 @@ private struct NotchNotificationRowView: View {
 
                     Spacer(minLength: 4)
 
-                    if isHovered {
-                        Button(action: onDismiss) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.72))
-                                .frame(width: 16, height: 16)
-                                .background(Color.white.opacity(0.14), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(dismissLabel)
-                        .accessibilityLabel(dismissLabel)
-                    } else {
+                    if privateTitle == nil {
                         Text(item.secondaryAppTag ?? justNowLabel)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.46))
@@ -3160,19 +3189,6 @@ private struct NotchNotificationRowView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isHovered ? Color.white.opacity(0.085) : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        .onTapGesture {
-            onOpen()
         }
     }
 }

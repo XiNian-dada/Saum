@@ -86,23 +86,46 @@ public enum SystemActions {
         }
     }
 
-    /// Terminates a user-owned process (`uid == getuid()`) via `SIGTERM`.
+    public struct ProcessTerminationTarget: Sendable {
+        public let pid: Int32
+        public let name: String
+        fileprivate let uid: UInt32
+        fileprivate let startedAtSeconds: Int
+        fileprivate let startedAtMicroseconds: Int32
+    }
+
+    public static func processTerminationTarget(pid: Int32, name: String) -> ProcessTerminationTarget? {
+        guard pid > 1, pid != getpid() else { return nil }
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var process = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        guard sysctl(&mib, UInt32(mib.count), &process, &size, nil, 0) == 0,
+              size == MemoryLayout<kinfo_proc>.size, process.kp_proc.p_pid == pid,
+              process.kp_eproc.e_ucred.cr_uid == getuid(),
+              process.kp_proc.p_starttime.tv_sec > 0 else { return nil }
+        return ProcessTerminationTarget(
+            pid: pid, name: name, uid: process.kp_eproc.e_ucred.cr_uid,
+            startedAtSeconds: process.kp_proc.p_starttime.tv_sec,
+            startedAtMicroseconds: process.kp_proc.p_starttime.tv_usec
+        )
+    }
+
+    /// Revalidate the live process identity immediately before sending SIGTERM.
     public static func terminateUserProcess(
-        pid: Int32,
-        uid: UInt32,
+        _ target: ProcessTerminationTarget,
         language: AppLanguage = .system
     ) -> Result<Void, ActionError> {
-        let currentUID = getuid()
-        guard uid == currentUID else {
-            return .failure(.permissionDenied(L10n.format("error.permission.other_user_fmt", language: language, uid)))
+        guard let current = processTerminationTarget(pid: target.pid, name: target.name),
+              current.uid == target.uid, current.startedAtSeconds == target.startedAtSeconds,
+              current.startedAtMicroseconds == target.startedAtMicroseconds else {
+            return .failure(.processError(L10n.string("error.process.identity_changed", language: language)))
         }
-        guard pid > 1 && pid != getpid() else {
-            return .failure(.permissionDenied(L10n.format("error.permission.refuse_pid_fmt", language: language, pid)))
-        }
-        if kill(pid, SIGTERM) == 0 {
+        if kill(target.pid, SIGTERM) == 0 {
             return .success(())
         }
-        return .failure(.processError(L10n.format("error.process.kill_failed_fmt", language: language, pid, String(cString: strerror(errno)))))
+        return .failure(.processError(L10n.format(
+            "error.process.kill_failed_fmt", language: language, target.pid, String(cString: strerror(errno))
+        )))
     }
 
     /// Enables or disables a user-domain LaunchAgent (`userAgent` or `globalAgent` per-user override).
@@ -131,12 +154,18 @@ public enum SystemActions {
                     : enableRes.stderr
                 return .failure(.executionFailed(msg))
             }
-            _ = await CommandRunner.run(
+            let load = await CommandRunner.run(
                 executable: "/bin/launchctl",
                 arguments: ["bootstrap", "gui/\(uid)", item.plistPath],
                 timeout: 4.0,
                 qos: .userInitiated
             )
+            if load.exitCode != 0 || load.timedOut || load.truncated || load.cancelled {
+                let current = await CommandRunner.run(executable: "/bin/launchctl", arguments: ["print", serviceTarget], timeout: 4.0)
+                guard current.exitCode == 0 && !current.timedOut && !current.cancelled else {
+                    return .failure(.executionFailed(L10n.string("error.launchctl.enabled_not_loaded", language: language)))
+                }
+            }
             return .success(())
         } else {
             let disableRes = await CommandRunner.run(
@@ -151,12 +180,19 @@ public enum SystemActions {
                     : disableRes.stderr
                 return .failure(.executionFailed(msg))
             }
-            _ = await CommandRunner.run(
+            let unload = await CommandRunner.run(
                 executable: "/bin/launchctl",
                 arguments: ["bootout", serviceTarget],
                 timeout: 4.0,
                 qos: .userInitiated
             )
+            if unload.exitCode != 0 || unload.timedOut || unload.truncated || unload.cancelled {
+                let current = await CommandRunner.run(executable: "/bin/launchctl", arguments: ["print", serviceTarget], timeout: 4.0)
+                // launchctl print on current macOS uses 113 for a service missing from a valid domain.
+                guard current.exitCode == 113 && !current.timedOut && !current.cancelled else {
+                    return .failure(.executionFailed(L10n.string("error.launchctl.disabled_not_unloaded", language: language)))
+                }
+            }
             return .success(())
         }
     }
@@ -428,7 +464,8 @@ public enum SystemActions {
         largeLogs: [LargeLogEntry],
         fans: [FanInfo],
         battery: BatteryTelemetry? = nil,
-        language: AppLanguage = .system
+        language: AppLanguage = .system,
+        redacted: Bool = false
     ) -> String {
         var lines: [String] = []
         let formatter = ISO8601DateFormatter()
@@ -453,7 +490,7 @@ public enum SystemActions {
             lines.append(L10n.format(
                 "report.disk_fmt",
                 language: language,
-                v.diskMountPath,
+                redacted ? L10n.string("report.redacted_path", language: language) : v.diskMountPath,
                 SysPulseFormat.bytes(v.diskFreeBytes),
                 SysPulseFormat.bytes(v.diskTotalBytes)
             ))
@@ -492,6 +529,13 @@ public enum SystemActions {
                     fan.mode.localizedLabel(language: language)
                 ))
             }
+        }
+
+        if redacted {
+            let issueCount = startupItems.filter { $0.issue.hasProblem }.count
+            let exposedCount = listeningPorts.filter(\.isExposedToNetwork).count
+            lines.append(L10n.format("report.redacted_summary_fmt", language: language, issueCount, exposedCount, largeLogs.count))
+            return lines.joined(separator: "\n")
         }
 
         if !anomalies.isEmpty {

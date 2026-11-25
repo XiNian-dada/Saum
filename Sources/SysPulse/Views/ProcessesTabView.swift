@@ -4,13 +4,13 @@ import SysPulseCore
 struct ProcessesTabView: View {
     @Bindable var state: AppState
     @Environment(\.colorScheme) private var colorScheme
-    @State private var processPendingTermination: ProcessEntry?
+    @State private var processPendingTermination: SystemActions.ProcessTerminationTarget?
 
     var body: some View {
         let display = state.derivedProcessDisplay
 
         VStack(spacing: 12) {
-            controlsCard(matchedCount: display.matchedCount, totalProcessCount: display.totalProcessCount)
+            controlsCard(display: display)
 
             if display.rows.isEmpty {
                 emptyStateCard
@@ -44,7 +44,7 @@ struct ProcessesTabView: View {
         }
     }
 
-    private func controlsCard(matchedCount: Int, totalProcessCount: Int) -> some View {
+    private func controlsCard(display: DerivedProcessDisplay) -> some View {
         SurfaceCard(padding: 12) {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
@@ -89,7 +89,9 @@ struct ProcessesTabView: View {
 
                     Spacer(minLength: 6)
 
-                    Text(state.f("processes.count_summary_fmt", matchedCount, totalProcessCount))
+                    Text(state.processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? state.f("processes.visible_summary_fmt", display.rows.count, display.totalProcessCount)
+                         : state.f("processes.count_summary_fmt", display.matchedCount, display.totalProcessCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
@@ -325,7 +327,7 @@ private struct ProcessInspectorDrawer: View {
     let entry: ProcessEntry
     let chain: [ProcessEntry]
     @Bindable var state: AppState
-    @Binding var processPendingTermination: ProcessEntry?
+    @Binding var processPendingTermination: SystemActions.ProcessTerminationTarget?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -375,7 +377,7 @@ private struct ProcessInspectorDrawer: View {
 
                 if entry.isOwnedByCurrentUser {
                     Button(state.t("processes.terminate"), role: .destructive) {
-                        processPendingTermination = entry
+                        processPendingTermination = state.prepareProcessTermination(pid: entry.pid, name: entry.name)
                     }
                     .compactPillButton(.destructive)
                 }

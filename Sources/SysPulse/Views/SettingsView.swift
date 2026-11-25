@@ -31,28 +31,47 @@ struct SettingsView: View {
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 0.5)
 
+            Picker(state.t("settings.title"), selection: $state.selectedSettingsSection) {
+                Text(state.t("settings.group.general")).tag(AppState.SettingsSection.general)
+                Text(state.t("settings.group.monitoring")).tag(AppState.SettingsSection.monitoring)
+                Text(state.t("settings.group.menubar")).tag(AppState.SettingsSection.menuBar)
+                Text(state.t("settings.group.notch")).tag(AppState.SettingsSection.notch)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+
             ScrollView {
                 VStack(spacing: 14) {
-                    generalCard
-                    alertsCard
-                    if state.totalSavedSuppressionRulesCount > 0 {
-                        suppressedAlertsCard
+                    switch state.selectedSettingsSection {
+                    case .general:
+                        generalCard
+                    case .monitoring:
+                        alertsCard
+                        if state.totalSavedSuppressionRulesCount > 0 {
+                            suppressedAlertsCard
+                        }
+                        energyCard
+                        tabsCard
+                        overviewCard
+                    case .menuBar:
+                        menuBarCard
+                        menuBarShelfCard
+                    case .notch:
+                        notchIslandCard
                     }
-                    energyCard
-                    notchIslandCard
-                    menuBarCard
-                    menuBarShelfCard
-                    tabsCard
-                    overviewCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
+            .id(state.selectedSettingsSection)
         }
         .onAppear {
             state.onRefreshOverflowPermissions?()
             state.onRefreshNotchStatus?()
         }
+        .task { await state.refreshNotificationAuthorization() }
     }
 
     // MARK: - General
@@ -83,6 +102,9 @@ struct SettingsView: View {
                         set: { state.setLaunchAtLogin($0) }
                     )
                 )
+                if let message = state.launchAtLoginMessage {
+                    Text(message).font(.system(size: 11.5)).foregroundStyle(Color.orange)
+                }
             }
         }
     }
@@ -102,6 +124,10 @@ struct SettingsView: View {
                         set: { state.setNotificationsEnabled($0) }
                     )
                 )
+                .disabled(state.isRequestingNotificationAuthorization)
+                if let message = state.notificationAuthorizationMessage {
+                    Text(message).font(.system(size: 11.5)).foregroundStyle(Color.orange)
+                }
 
                 rowDivider
 
@@ -375,6 +401,12 @@ struct SettingsView: View {
                                     subtitle: state.t("settings.notch.notif.hide_preview.subtitle"),
                                     isOn: $state.prefs.notchNotificationHidePreview
                                 )
+                                .disabled(state.prefs.notchNotificationPrivacyMode)
+                                alignedSwitchRow(
+                                    state.t("settings.notch.notif.privacy_mode"),
+                                    subtitle: state.t("settings.notch.notif.privacy_mode.subtitle"),
+                                    isOn: $state.prefs.notchNotificationPrivacyMode
+                                )
                             }
                         }
 
@@ -412,6 +444,11 @@ struct SettingsView: View {
                                         granted: state.hasAccessibilityPermission,
                                         action: { state.onRequestAccessibilityPermission?() }
                                     )
+                                    if state.hasAccessibilityPermission && !state.hasNotchNotificationAXSubscription {
+                                        Text(state.t("settings.notch.perm.notif_ax_unavailable"))
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(Color.orange)
+                                    }
                                 }
                                 if needsNotifDB {
                                     capabilityPermissionRow(

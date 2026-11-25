@@ -29,7 +29,7 @@ private struct OverviewAnomaliesSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expandedAnomalyID: String?
     @State private var showSuppressed = false
-    @State private var pendingTerminate: (pid: Int32, name: String)?
+    @State private var pendingTerminate: SystemActions.ProcessTerminationTarget?
     @State private var pendingDisableStartup: (id: String, label: String)?
 
     private var summaryBreakdown: String {
@@ -44,7 +44,7 @@ private struct OverviewAnomaliesSection: View {
     }
 
     var body: some View {
-        if !state.anomalies.isEmpty {
+        if !state.anomalies.isEmpty || !state.suppressedAnomalies.isEmpty {
             let currentUser = NSUserName()
             SurfaceCard(padding: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -107,7 +107,7 @@ private struct OverviewAnomaliesSection: View {
             ) {
                 if let target = pendingTerminate {
                     Button(state.f("processes.confirm_term.action", target.name, target.pid), role: .destructive) {
-                        state.terminateUserProcessByPID(pid: target.pid, name: target.name)
+                        state.terminateProcess(target)
                         pendingTerminate = nil
                     }
                 }
@@ -246,7 +246,7 @@ private struct OverviewAnomaliesSection: View {
                 Spacer(minLength: 0)
                 if user == currentUser {
                     Button(state.t("alerts.action.terminate"), role: .destructive) {
-                        pendingTerminate = (pid: pid, name: command)
+                        pendingTerminate = state.prepareProcessTermination(pid: pid, name: command)
                     }
                     .compactPillButton(.destructive)
                 }
@@ -316,7 +316,7 @@ private struct OverviewAnomaliesSection: View {
                 .compactPillButton(.prominent)
                 if canTerminate {
                     Button(state.t("alerts.action.terminate"), role: .destructive) {
-                        pendingTerminate = (pid: pid, name: name)
+                        pendingTerminate = state.prepareProcessTermination(pid: pid, name: name)
                     }
                     .compactPillButton(.destructive)
                 }

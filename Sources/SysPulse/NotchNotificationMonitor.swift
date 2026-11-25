@@ -17,6 +17,7 @@ final class NotchNotificationMonitor {
     var onNotificationReceived: ((NotchNotificationItem, NSImage?, AXUIElement?) -> Void)?
     var onIconUpdated: ((_ notificationID: String, _ icon: NSImage) -> Void)?
     var onAccessStatusChanged: ((_ axGranted: Bool, _ dbGranted: Bool) -> Void)?
+    var onAXSubscriptionChanged: ((Bool) -> Void)?
 
     private(set) var mode: NotchNotificationMode = .off
     private(set) var hasAccessibilityAccess: Bool = AXIsProcessTrusted()
@@ -173,6 +174,7 @@ final class NotchNotificationMonitor {
     }
 
     private func attachAXObserver(toPID pid: pid_t) {
+        onAXSubscriptionChanged?(false)
         if let oldObserver = axObserver {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(oldObserver), .commonModes)
             axObserver = nil
@@ -198,17 +200,20 @@ final class NotchNotificationMonitor {
 
         let appEl = AXUIElementCreateApplication(pid)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        _ = AXObserverAddNotification(observer, appEl, kAXWindowCreatedNotification as CFString, selfPtr)
-        _ = AXObserverAddNotification(observer, appEl, kAXCreatedNotification as CFString, selfPtr)
-        _ = AXObserverAddNotification(observer, appEl, kAXLayoutChangedNotification as CFString, selfPtr)
+        let names = [kAXWindowCreatedNotification, kAXCreatedNotification, kAXLayoutChangedNotification]
+        let registered = names.map { AXObserverAddNotification(observer, appEl, $0 as CFString, selfPtr) }
+            .contains { $0 == .success || $0 == .notificationAlreadyRegistered }
+        guard registered else { return }
 
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         axObserver = observer
         axAppElement = appEl
         watchedNCPID = pid
+        onAXSubscriptionChanged?(true)
     }
 
     private func stopAXBackend() {
+        onAXSubscriptionChanged?(false)
         axDebounceTask?.cancel()
         axDebounceTask = nil
         axPendingRescan = false

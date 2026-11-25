@@ -7,6 +7,13 @@ struct BatteryTabView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLimitEditor = false
+    @State private var pendingChange: BatteryChange?
+
+    private enum BatteryChange {
+        case limit(Bool)
+        case topUp
+        case discharge
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -50,6 +57,29 @@ struct BatteryTabView: View {
         }
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.isAlDenteRunning)
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.isSMCHelperInstalled)
+        .confirmationDialog(
+            state.t("battery.confirm.title"),
+            isPresented: Binding(get: { pendingChange != nil }, set: { if !$0 { pendingChange = nil } }),
+            presenting: pendingChange
+        ) { change in
+            Button(state.t("common.confirm")) {
+                switch change {
+                case .limit(let enabled): state.setChargeLimitEnabled(enabled)
+                case .topUp: state.toggleTopUp()
+                case .discharge: state.toggleDischargeMode()
+                }
+            }
+            Button(state.t("common.cancel"), role: .cancel) {}
+        } message: { change in
+            switch change {
+            case .limit(let enabled):
+                Text(state.t(enabled ? "battery.confirm.enable_limit" : "battery.confirm.disable_limit"))
+            case .topUp:
+                Text(state.t(state.isTopUpActive ? "battery.confirm.stop_topup" : "battery.confirm.topup"))
+            case .discharge:
+                Text(state.t("battery.confirm.discharge"))
+            }
+        }
     }
 
     private var alDenteConflictBanner: some View {
@@ -171,16 +201,13 @@ struct BatteryTabView: View {
 
                     Toggle(state.t("battery.limit.enable"), isOn: Binding(
                         get: { state.prefs.chargeLimitEnabled },
-                        set: { enabled in
-                            withAnimation(reduceMotion ? nil : SysPulseMotion.smooth) {
-                                state.setChargeLimitEnabled(enabled)
-                            }
-                        }
+                        set: { pendingChange = .limit($0) }
                     ))
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12))
                     .fixedSize()
+                    .disabled(state.isApplyingBattery || state.isManagingHelper || (state.isAlDenteRunning && !state.prefs.chargeLimitEnabled))
                 }
 
                 // Capsule battery gauge with adaptive high-contrast charge limit marker
@@ -248,18 +275,23 @@ struct BatteryTabView: View {
                     Spacer()
 
                     if bat.supportsDischargeControl {
-                        Button(state.isDischargeActive ? state.t("battery.action.stop_discharge") : state.t("battery.action.discharge")) {
-                            state.toggleDischargeMode()
+                        let discharging = state.isDischargeActive || bat.isAdapterInhibitedSMC
+                        Button(state.t(discharging ? "battery.action.stop_discharge" : "battery.action.discharge")) {
+                            if discharging {
+                                state.toggleDischargeMode()
+                            } else {
+                                pendingChange = .discharge
+                            }
                         }
-                        .compactPillButton(state.isDischargeActive ? .prominent : .neutral)
-                        .disabled(state.isApplyingBattery || !bat.isExternalConnected)
+                        .compactPillButton(discharging ? .prominent : .neutral)
+                        .disabled(state.isApplyingBattery || state.isManagingHelper || state.isAlDenteRunning || (!discharging && !bat.isExternalConnected))
                     }
 
                     Button(state.isTopUpActive ? state.t("battery.action.stop_topup") : state.t("battery.action.topup")) {
-                        state.toggleTopUp()
+                        pendingChange = .topUp
                     }
                     .compactPillButton(state.isTopUpActive ? .prominent : .neutral)
-                    .disabled(state.isApplyingBattery || !bat.isExternalConnected)
+                    .disabled(state.isApplyingBattery || state.isManagingHelper || state.isAlDenteRunning || (!state.isTopUpActive && !bat.isExternalConnected))
                 }
 
                 if editorExpanded {

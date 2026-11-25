@@ -121,6 +121,13 @@ public final class AppState {
     public var isPopoverOpen = false
     public var lastUpdated: Date?
     public var lastAuditAt: Date?
+    public private(set) var lastStartupAuditAt: Date?
+    public private(set) var lastPortsAuditAt: Date?
+    public private(set) var lastLogsAuditAt: Date?
+    public private(set) var lastCacheAuditAt: Date?
+    public private(set) var startupAuditIncomplete = false
+    public private(set) var portsAuditIncomplete = false
+    public private(set) var logsAuditIncomplete = false
     public var selectedTab: Tab = .overview {
         didSet {
             guard isPopoverOpen, selectedTab != oldValue else { return }
@@ -181,6 +188,8 @@ public final class AppState {
     public var focusedPortID: String?
     public var selectedPortsSection: PortsSubSection = .ports
     public var hideExpectedSystemPorts = true
+    enum SettingsSection { case general, monitoring, menuBar, notch }
+    var selectedSettingsSection: SettingsSection = .general
     public var showSettings = false {
         didSet {
             guard isPopoverOpen, showSettings != oldValue, !showSettings else { return }
@@ -211,6 +220,9 @@ public final class AppState {
 
     public var actionFeedback: String?
     public var actionFeedbackIsError = false
+    public private(set) var isRequestingNotificationAuthorization = false
+    public private(set) var notificationAuthorizationMessage: String?
+    public private(set) var launchAtLoginMessage: String?
 
     public var launchAtLogin = false
     public var showQuitFanGuard = false
@@ -228,6 +240,7 @@ public final class AppState {
     public var calendarAccessStatus: CalendarAccessStatus = .notDetermined
     public var hasDetailedFocusAccess = false
     public var hasNotchNotificationDBAccess = false
+    public var hasNotchNotificationAXSubscription = false
 
     @ObservationIgnored public var onToggleYieldSpace: (() -> Void)?
     @ObservationIgnored public var onPreviewOverflowBar: (() -> Void)?
@@ -259,9 +272,11 @@ public final class AppState {
     @ObservationIgnored private var inFlightProcessDeriveTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTabRefreshTask: Task<Void, Never>?
     @ObservationIgnored public var suppressPreferencesPersistence = false
+    @ObservationIgnored var hardwareControlEnabled = true
     @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
     @ObservationIgnored private var cacheScanTask: Task<Void, Never>?
     @ObservationIgnored private var cacheScanCancelFlag: OSAllocatedUnfairLock<Bool>?
+    @ObservationIgnored private var cacheScanID: UUID?
     @ObservationIgnored private var commitGuard = ProcessSnapshotCommitGuard()
     @ObservationIgnored private var backgroundUserProcesses: [ProcessEntry] = []
     @ObservationIgnored private var cachedAuditAnomalies: [Anomaly] = []
@@ -278,9 +293,6 @@ public final class AppState {
     @ObservationIgnored private var lastBatteryHardwareSampleAt: Date?
     @ObservationIgnored private var lastFansHardwareSampleAt: Date?
     @ObservationIgnored private var lastFullProcessSampleAt: Date?
-    @ObservationIgnored private var lastStartupAuditAt: Date?
-    @ObservationIgnored private var lastPortsAuditAt: Date?
-    @ObservationIgnored private var lastLogsAuditAt: Date?
     @ObservationIgnored private var lastHelperCheckAt: Date?
     @ObservationIgnored private var isSamplingVitals = false
     @ObservationIgnored private var isSamplingProcesses = false
@@ -289,7 +301,10 @@ public final class AppState {
     @ObservationIgnored private var pendingHelperRecheck = false
     @ObservationIgnored private var lastBatteryEnforceAt: Date?
     @ObservationIgnored private var lastFanCurveCheckAt: Date?
-    @ObservationIgnored private var lastCurveAppliedPercent: Double?
+    private var lastCurveAppliedPercent: Double?
+    var isFanCurveDrivingFans: Bool {
+        prefs.fanAutoCurveEnabled && hasManualFans && lastCurveAppliedPercent != nil
+    }
 
     private struct RunningAppsSnapshot {
         let regularPIDs: Set<Int32>
@@ -516,6 +531,7 @@ public final class AppState {
         expandedProcessPIDs.insert(focused)
         inspectedProcessPID = focused
         focusedProcessPID = nil
+        processSearchQuery = "pid:\(focused)"
         commitGuard.noteDisplayInputChanged()
         deriveProcessDisplaySynchronouslyIfFast()
     }
@@ -554,10 +570,7 @@ public final class AppState {
         case .diskSpace:
             inspectDiskCaches()
         case .diskWrite:
-            if prefs.showProcessesTab {
-                processSortMode = .cpu
-                selectedTab = .processes
-            }
+            setActionFeedback(t("alerts.disk_write.no_attribution"), isError: false)
         case .startupItem(let id, _, _, _):
             inspectStartupItem(id: id)
         case .listeningPort(let id, _, _, _, _, _):
@@ -724,25 +737,6 @@ public final class AppState {
         setActionFeedback(t("feedback.alert_restored_all"), isError: false)
     }
 
-    public func terminateUserProcessByPID(pid: Int32, name: String) {
-        if let proc = topProcesses.first(where: { $0.pid == pid }) {
-            terminateProcess(proc)
-            return
-        }
-        let result = SystemActions.terminateUserProcess(pid: pid, uid: getuid(), language: language)
-        switch result {
-        case .success:
-            setActionFeedback(f("feedback.sigterm_fmt", name, pid), isError: false)
-            Task {
-                try? await Task.sleep(for: .milliseconds(350))
-                await requestFullProcessRefresh(force: true)
-                await refreshAuditsOnce()
-            }
-        case .failure(let error):
-            setActionFeedback(error.localizedDescription, isError: true)
-        }
-    }
-
     public func disableStartupItemByID(_ id: String) {
         guard let item = startupItems.first(where: { $0.id == id }), !item.isDisabled else { return }
         toggleStartupItem(item)
@@ -757,14 +751,23 @@ public final class AppState {
 
     // MARK: - Actions
 
-    public func terminateProcess(_ process: ProcessEntry) {
-        let result = SystemActions.terminateUserProcess(pid: process.pid, uid: process.uid, language: language)
+    public func prepareProcessTermination(pid: Int32, name: String) -> SystemActions.ProcessTerminationTarget? {
+        guard let target = SystemActions.processTerminationTarget(pid: pid, name: name) else {
+            setActionFeedback(t("error.process.identity_changed"), isError: true)
+            return nil
+        }
+        return target
+    }
+
+    public func terminateProcess(_ process: SystemActions.ProcessTerminationTarget) {
+        let result = SystemActions.terminateUserProcess(process, language: language)
         switch result {
         case .success:
             setActionFeedback(f("feedback.sigterm_fmt", process.name, process.pid), isError: false)
             Task {
                 try? await Task.sleep(for: .milliseconds(350))
                 await requestFullProcessRefresh(force: true)
+                await refreshAuditsOnce()
             }
         case .failure(let error):
             setActionFeedback(error.localizedDescription, isError: true)
@@ -779,15 +782,15 @@ public final class AppState {
             case .success:
                 let key = targetEnabled ? "feedback.enabled_fmt" : "feedback.disabled_fmt"
                 setActionFeedback(f(key, item.label), isError: false)
-                await refreshAuditsOnce()
             case .failure(let error):
                 setActionFeedback(error.localizedDescription, isError: true)
             }
+            await refreshAuditsOnce()
         }
     }
 
     public func applyFanRequest(_ request: FanControlRequest) {
-        guard !isApplyingFan else { return }
+        guard hardwareControlEnabled, !isApplyingFan, !isManagingHelper else { return }
         isApplyingFan = true
         fanActionMessage = nil
         fanActionIsError = false
@@ -797,9 +800,10 @@ public final class AppState {
             self.isApplyingFan = false
             switch result {
             case .success:
+                self.prefs.fanAutoCurveEnabled = false
+                self.lastCurveAppliedPercent = nil
                 switch request {
                 case .restoreAuto:
-                    self.lastCurveAppliedPercent = nil
                     self.fanActionMessage = self.t("fans.msg.restored")
                 case .setTargetRPM(_, let rpm):
                     self.fanActionMessage = self.f("fans.msg.applied_rpm_fmt", Int(rpm.rounded()))
@@ -814,7 +818,7 @@ public final class AppState {
     }
 
     public func applyFanTargets(_ targets: [(fanIndex: Int, rpm: Double)]) {
-        guard !isApplyingFan else { return }
+        guard hardwareControlEnabled, !isApplyingFan, !isManagingHelper, !targets.isEmpty else { return }
         isApplyingFan = true
         fanActionMessage = nil
         fanActionIsError = false
@@ -824,6 +828,8 @@ public final class AppState {
             self.isApplyingFan = false
             switch result {
             case .success:
+                self.prefs.fanAutoCurveEnabled = false
+                self.lastCurveAppliedPercent = nil
                 let summary = targets.map { "#\($0.fanIndex)=\(Int($0.rpm.rounded()))" }.joined(separator: ", ")
                 self.fanActionMessage = self.f("fans.msg.applied_batch_fmt", summary)
                 self.fanActionIsError = false
@@ -835,80 +841,153 @@ public final class AppState {
         }
     }
 
+    public func setFanCurveEnabled(_ enabled: Bool) {
+        guard hardwareControlEnabled, !isApplyingFan, !isManagingHelper,
+              prefs.fanAutoCurveEnabled != enabled else { return }
+        if enabled {
+            guard isSMCHelperInstalled else { return }
+            lastFanCurveCheckAt = nil
+            lastCurveAppliedPercent = nil
+            fanActionMessage = nil
+            fanActionIsError = false
+            prefs.fanAutoCurveEnabled = true
+        } else {
+            applyFanRequest(.restoreAuto(fanIndex: nil))
+        }
+    }
+
     // MARK: - Battery Control Actions
 
     public func setChargeLimitEnabled(_ enabled: Bool) {
-        if enabled && !isSMCHelperInstalled {
-            prefs.chargeLimitEnabled = false
-            batteryActionMessage = t("battery.msg.limit_requires_helper")
-            batteryActionIsError = true
+        guard hardwareControlEnabled, !isApplyingBattery, !isManagingHelper,
+              prefs.chargeLimitEnabled != enabled else { return }
+        refreshAlDenteStatus()
+        if isAlDenteRunning {
+            if !enabled { prefs.chargeLimitEnabled = false }
+            setBatteryError(t("battery.aldente_conflict"))
             return
         }
-        prefs.chargeLimitEnabled = enabled
-        lastBatteryEnforceAt = nil
-        if !enabled && !isTopUpActive && !isDischargeActive {
-            Task {
-                _ = await SystemActions.applyBatteryChargeAllowed(true, allowInteractiveFallback: isSMCHelperInstalled, language: language)
-                await self.refreshBatteryOnlyAsync()
+        guard isSMCHelperInstalled else {
+            setBatteryError(t("battery.msg.limit_requires_helper"))
+            return
+        }
+        guard let bat = latestSampledBattery ?? battery else {
+            setBatteryError(t("battery.not_present"))
+            return
+        }
+
+        isApplyingBattery = true
+        batteryActionMessage = nil
+        Task {
+            defer { isApplyingBattery = false }
+            let applied: Bool
+            if !enabled && !isTopUpActive && !isDischargeActive && !bat.isAdapterInhibitedSMC {
+                applied = batteryCommandSucceeded(await SystemActions.applyBatteryChargeAllowed(
+                    true, allowInteractiveFallback: false, language: language
+                ))
+            } else {
+                applied = await applyBatteryDecision(batteryDecision(for: bat, limitEnabled: enabled), limitEnabled: enabled)
             }
-        } else {
-            Task { await enforceBatteryPolicyIfNeeded(force: true) }
+            if applied {
+                prefs.chargeLimitEnabled = enabled
+                lastBatteryEnforceAt = nil
+            }
+            await refreshBatteryOnlyAsync()
         }
     }
 
     public func toggleTopUp() {
-        guard !isApplyingBattery else { return }
-        let nextTopUp = !isTopUpActive
-        isTopUpActive = nextTopUp
-        if nextTopUp {
-            isDischargeActive = false
+        guard canStartBatteryAction(), let bat = latestSampledBattery ?? battery else { return }
+        let starting = !isTopUpActive
+        guard !starting || bat.isExternalConnected else {
+            setBatteryError(t("battery.msg.topup_requires_adapter"))
+            return
         }
         isApplyingBattery = true
         batteryActionMessage = nil
 
         Task {
-            if nextTopUp {
-                _ = await SystemActions.applyBatteryDischarge(false, allowInteractiveFallback: true, language: language)
-                let res = await SystemActions.applyBatteryChargeAllowed(true, allowInteractiveFallback: true, language: language)
-                self.isApplyingBattery = false
-                switch res {
-                case .success:
-                    self.batteryActionMessage = self.t("battery.msg.topup_started")
-                    self.batteryActionIsError = false
-                case .failure(let err):
-                    self.isTopUpActive = false
-                    self.batteryActionMessage = err.localizedDescription
-                    self.batteryActionIsError = true
+            defer { isApplyingBattery = false }
+            if starting {
+                if bat.supportsDischargeControl && (isDischargeActive || bat.isAdapterInhibitedSMC) {
+                    guard batteryCommandSucceeded(await SystemActions.applyBatteryDischarge(false, language: language)) else {
+                        await refreshBatteryOnlyAsync()
+                        return
+                    }
+                    isDischargeActive = false
+                }
+                if batteryCommandSucceeded(await SystemActions.applyBatteryChargeAllowed(true, language: language)) {
+                    isTopUpActive = true
+                    batteryActionMessage = t("battery.msg.topup_started")
+                    batteryActionIsError = false
                 }
             } else {
-                self.isApplyingBattery = false
-                await enforceBatteryPolicyIfNeeded(force: true)
+                let action = batteryDecision(for: bat, limitEnabled: prefs.chargeLimitEnabled, topUp: false)
+                if await applyBatteryDecision(action, limitEnabled: prefs.chargeLimitEnabled) {
+                    isTopUpActive = false
+                }
             }
-            await self.refreshBatteryOnlyAsync()
+            await refreshBatteryOnlyAsync()
         }
     }
 
     public func toggleDischargeMode() {
-        guard !isApplyingBattery else { return }
-        let nextDischarge = !isDischargeActive
+        guard canStartBatteryAction(), let bat = latestSampledBattery ?? battery else { return }
+        let starting = !isDischargeActive && !bat.isAdapterInhibitedSMC
+        let limit = prefs.chargeLimitPercent
+        let limitEnabled = prefs.chargeLimitEnabled
+        guard !starting || (bat.isExternalConnected && bat.chargePercent > max(15, limit)) else {
+            setBatteryError(f("battery.msg.discharge_requires_level_fmt", max(15, limit)))
+            return
+        }
+
         isApplyingBattery = true
         batteryActionMessage = nil
-
         Task {
-            let res = await SystemActions.applyBatteryDischarge(nextDischarge, allowInteractiveFallback: true, language: language)
-            self.isApplyingBattery = false
-            switch res {
-            case .success:
-                self.isDischargeActive = nextDischarge
-                if nextDischarge { self.isTopUpActive = false }
-                self.batteryActionMessage = self.t(nextDischarge ? "battery.msg.discharge_on" : "battery.msg.discharge_off")
-                self.batteryActionIsError = false
-            case .failure(let err):
-                self.batteryActionMessage = err.localizedDescription
-                self.batteryActionIsError = true
+            defer { isApplyingBattery = false }
+            let applied: Bool
+            if starting {
+                applied = batteryCommandSucceeded(await SystemActions.applyBatteryDischarge(true, language: language))
+                if applied {
+                    isDischargeActive = true
+                    isTopUpActive = false
+                }
+            } else {
+                applied = await applyBatteryDecision(
+                    .disableDischarge(allowCharging: isTopUpActive || !limitEnabled || bat.chargePercent < limit),
+                    limitEnabled: limitEnabled,
+                    interactive: true
+                )
             }
-            await self.refreshBatteryOnlyAsync()
+            if applied {
+                batteryActionMessage = t(starting ? "battery.msg.discharge_on" : "battery.msg.discharge_off")
+                batteryActionIsError = false
+            }
+            await refreshBatteryOnlyAsync()
         }
+    }
+
+    private func canStartBatteryAction() -> Bool {
+        guard hardwareControlEnabled, !isApplyingBattery, !isManagingHelper else { return false }
+        refreshAlDenteStatus()
+        guard !isAlDenteRunning else {
+            setBatteryError(t("battery.aldente_conflict"))
+            return false
+        }
+        return true
+    }
+
+    private func setBatteryError(_ message: String) {
+        batteryActionMessage = message
+        batteryActionIsError = true
+    }
+
+    private func batteryCommandSucceeded(_ result: Result<String, ActionError>) -> Bool {
+        if case .failure(let error) = result {
+            setBatteryError(error.localizedDescription)
+            return false
+        }
+        return true
     }
 
     // MARK: - Helper & Cache & Notifications
@@ -970,10 +1049,12 @@ public final class AppState {
         cacheScanProgress = nil
         let cancelFlag = OSAllocatedUnfairLock(initialState: false)
         cacheScanCancelFlag = cancelFlag
+        let scanID = UUID()
+        cacheScanID = scanID
 
         let onProgress: @Sendable (Int, Int, String) -> Void = { [weak self] current, total, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isScanningCaches else { return }
+                guard let self, self.cacheScanID == scanID else { return }
                 self.cacheScanProgress = "\(current)/\(total)"
             }
         }
@@ -987,8 +1068,9 @@ public final class AppState {
                 )
             }.value
 
-            guard let self else { return }
+            guard let self, self.cacheScanID == scanID else { return }
             let wasCancelled = cancelFlag.withLock { $0 } || Task.isCancelled
+            self.cacheScanID = nil
             self.cacheScanTask = nil
             self.cacheScanCancelFlag = nil
             self.cacheScanProgress = nil
@@ -996,11 +1078,13 @@ public final class AppState {
             if !wasCancelled {
                 self.devCaches = entries
                 self.hasScannedCaches = true
+                self.lastCacheAuditAt = Date()
             }
         }
     }
 
     public func cancelDevCacheScan() {
+        cacheScanID = nil
         cacheScanCancelFlag?.withLock { $0 = true }
         cacheScanTask?.cancel()
         cacheScanTask = nil
@@ -1009,15 +1093,54 @@ public final class AppState {
         isScanningCaches = false
     }
 
+    func verifyDevCacheScanRestart() async -> Bool {
+        guard !isScanningCaches else { return false }
+        let previous = lastCacheAuditAt
+        scanDevCachesNow()
+        let cancelled = cacheScanTask
+        cancelDevCacheScan()
+        guard !isScanningCaches, lastCacheAuditAt == previous else { return false }
+        scanDevCachesNow()
+        guard let replacement = cacheScanTask, isScanningCaches, cancelled != nil else { return false }
+        await cancelled?.value
+        await replacement.value
+        return hasScannedCaches && !isScanningCaches && cacheScanProgress == nil && lastCacheAuditAt != previous
+    }
+
     public func setNotificationsEnabled(_ enabled: Bool) {
-        prefs.notificationsEnabled = enabled
-        if enabled {
-            NotificationManager.shared.requestAuthorizationIfNeeded()
+        guard !isRequestingNotificationAuthorization, !suppressPreferencesPersistence else { return }
+        notificationAuthorizationMessage = nil
+        guard enabled else {
+            prefs.notificationsEnabled = false
+            return
+        }
+        isRequestingNotificationAuthorization = true
+        Task {
+            defer { isRequestingNotificationAuthorization = false }
+            do {
+                prefs.notificationsEnabled = try await NotificationManager.shared.requestAuthorizationIfNeeded()
+                if !prefs.notificationsEnabled {
+                    notificationAuthorizationMessage = t("settings.notification_permission_required")
+                }
+            } catch {
+                prefs.notificationsEnabled = false
+                notificationAuthorizationMessage = error.localizedDescription
+            }
         }
     }
 
-    public func copyDiagnosticReport() {
-        let report = SystemActions.buildDiagnosticReport(
+    public func refreshNotificationAuthorization() async {
+        guard prefs.notificationsEnabled, !isRequestingNotificationAuthorization,
+              !suppressPreferencesPersistence else { return }
+        let authorized = await NotificationManager.shared.isAuthorized()
+        if !authorized, !isRequestingNotificationAuthorization, prefs.notificationsEnabled {
+            prefs.notificationsEnabled = false
+            notificationAuthorizationMessage = t("settings.notification_permission_required")
+        }
+    }
+
+    public func diagnosticReport(redacted: Bool) -> String {
+        SystemActions.buildDiagnosticReport(
             vitals: vitals,
             healthLevel: healthLevel,
             anomalies: anomalies,
@@ -1027,16 +1150,16 @@ public final class AppState {
             largeLogs: largeLogs,
             fans: fans,
             battery: battery,
-            language: language
+            language: language,
+            redacted: redacted
         )
-        SystemActions.copyToClipboard(report)
-        setActionFeedback(t("feedback.report_copied"), isError: false)
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {
+        launchAtLoginMessage = nil
         guard Bundle.main.bundleURL.pathExtension == "app" else {
             launchAtLogin = false
-            setActionFeedback(t("feedback.login_only_app"), isError: true)
+            launchAtLoginMessage = t("feedback.login_only_app")
             return
         }
         do {
@@ -1046,9 +1169,12 @@ public final class AppState {
                 try SMAppService.mainApp.unregister()
             }
             launchAtLogin = Self.readLaunchAtLoginStatus()
+            if enabled && !launchAtLogin {
+                launchAtLoginMessage = t("settings.login_requires_approval")
+            }
         } catch {
             launchAtLogin = Self.readLaunchAtLoginStatus()
-            setActionFeedback(f("feedback.login_failed_fmt", error.localizedDescription), isError: true)
+            launchAtLoginMessage = f("feedback.login_failed_fmt", error.localizedDescription)
         }
     }
 
@@ -1066,6 +1192,23 @@ public final class AppState {
         if isAtollRunning != atollActive {
             isAtollRunning = atollActive
         }
+        updateAlDenteStatus(running)
+    }
+
+    private func refreshAlDenteStatus() {
+        updateAlDenteStatus(NSWorkspace.shared.runningApplications)
+    }
+
+    private func updateAlDenteStatus(_ running: [NSRunningApplication]) {
+        let active = Self.containsAlDente(running)
+        if isAlDenteRunning != active { isAlDenteRunning = active }
+    }
+
+    private static func containsAlDente(_ running: [NSRunningApplication]) -> Bool {
+        running.contains { app in
+            app.bundleIdentifier?.localizedCaseInsensitiveContains("aldente") == true ||
+                app.localizedName?.localizedCaseInsensitiveContains("aldente") == true
+        }
     }
 
     public func requestQuit() {
@@ -1077,25 +1220,39 @@ public final class AppState {
     }
 
     public func restoreSafeOverridesAndQuit() {
-        guard !isApplyingFan && !isApplyingBattery else { return }
+        guard hardwareControlEnabled, !isApplyingFan, !isApplyingBattery else { return }
         isApplyingFan = true
         isApplyingBattery = true
         Task {
+            defer {
+                isApplyingFan = false
+                isApplyingBattery = false
+            }
             if hasManualFans {
                 let res = await SystemActions.applyFanControl(request: .restoreAuto(fanIndex: nil), language: language)
                 if case .failure(let err) = res {
-                    self.isApplyingFan = false
-                    self.isApplyingBattery = false
                     self.showQuitFanGuard = false
                     self.selectedTab = .fans
                     self.fanActionMessage = err.localizedDescription
                     self.fanActionIsError = true
                     return
                 }
+                prefs.fanAutoCurveEnabled = false
+                lastCurveAppliedPercent = nil
+                refreshFansOnly()
             }
             if hasActiveBatteryOverride {
-                _ = await SystemActions.applyBatteryDischarge(false, allowInteractiveFallback: true, language: language)
-                _ = await SystemActions.applyBatteryChargeAllowed(true, allowInteractiveFallback: true, language: language)
+                refreshAlDenteStatus()
+                if isAlDenteRunning {
+                    setBatteryError(t("battery.aldente_conflict"))
+                } else if await applyBatteryDecision(.disableDischarge(allowCharging: true), limitEnabled: false, interactive: true) {
+                    NSApp.terminate(nil)
+                    return
+                }
+                showQuitFanGuard = false
+                selectedTab = .battery
+                await refreshBatteryOnlyAsync()
+                return
             }
             NSApp.terminate(nil)
         }
@@ -1297,7 +1454,7 @@ public final class AppState {
         }
 
         if batteryFreshlySampled {
-            await enforceBatteryPolicyIfNeeded(force: false, telemetry: latestSampledBattery)
+            await enforceBatteryPolicyIfNeeded(telemetry: latestSampledBattery)
         }
         if plan.smcOptions.contains(.socTemp) && plan.smcOptions.contains(.fans) {
             await enforceFanCurveIfNeeded(sampledTempC: sampled.socPeakTempC, currentFans: latestSampledFans, at: now)
@@ -1355,54 +1512,73 @@ public final class AppState {
         return Int(p0.actualRPM.rounded()) != Int(n0.actualRPM.rounded()) || p0.mode != n0.mode
     }
 
-    private func enforceBatteryPolicyIfNeeded(force: Bool, telemetry: BatteryTelemetry? = nil) async {
-        guard isSMCHelperInstalled else { return }
-        let bat = telemetry ?? latestSampledBattery ?? battery
-        guard prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || (bat?.isAdapterInhibitedSMC == true) else { return }
-        guard let bat else { return }
-
-        let now = Date()
-        if !force, let last = lastBatteryEnforceAt, now.timeIntervalSince(last) < 10 {
-            return
-        }
-        lastBatteryEnforceAt = now
-
-        let action = BatteryChargeController.decide(
-            telemetry: bat,
-            limitEnabled: prefs.chargeLimitEnabled,
+    private func batteryDecision(
+        for battery: BatteryTelemetry, limitEnabled: Bool, topUp: Bool? = nil
+    ) -> BatteryChargeController.Action {
+        BatteryChargeController.decide(
+            telemetry: battery,
+            limitEnabled: limitEnabled,
             limitPercent: prefs.chargeLimitPercent,
             hysteresis: prefs.chargeHysteresisPercent,
-            isTopUpActive: isTopUpActive,
+            isTopUpActive: topUp ?? isTopUpActive,
             isDischargeActive: isDischargeActive
         )
+    }
 
+    private func enforceBatteryPolicyIfNeeded(telemetry: BatteryTelemetry? = nil) async {
+        guard hardwareControlEnabled, isSMCHelperInstalled, !isApplyingBattery,
+              !isManagingHelper,
+              let bat = telemetry ?? latestSampledBattery ?? battery else { return }
+        guard prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || bat.isAdapterInhibitedSMC else { return }
+
+        let now = Date()
+        if let last = lastBatteryEnforceAt, now.timeIntervalSince(last) < 10 { return }
+        lastBatteryEnforceAt = now
+
+        let limitEnabled = prefs.chargeLimitEnabled
+        let action = batteryDecision(for: bat, limitEnabled: limitEnabled)
+        guard action != .none else { return }
+        refreshAlDenteStatus()
+        guard !isAlDenteRunning else { return }
+        isApplyingBattery = true
+        defer { isApplyingBattery = false }
+        if await applyBatteryDecision(action, limitEnabled: limitEnabled) {
+            if batteryActionIsError { batteryActionMessage = nil }
+            batteryActionIsError = false
+        }
+        await refreshBatteryOnlyAsync()
+    }
+
+    private func applyBatteryDecision(
+        _ action: BatteryChargeController.Action, limitEnabled: Bool, interactive: Bool = false
+    ) async -> Bool {
         switch action {
         case .none:
-            break
-        case .allowCharging:
-            _ = await SystemActions.applyBatteryChargeAllowed(true, allowInteractiveFallback: false, language: language)
-            await refreshBatteryOnlyAsync()
-        case .pauseCharging:
-            _ = await SystemActions.applyBatteryChargeAllowed(false, allowInteractiveFallback: false, language: language)
-            await refreshBatteryOnlyAsync()
+            return true
+        case .allowCharging, .pauseCharging:
+            return batteryCommandSucceeded(await SystemActions.applyBatteryChargeAllowed(
+                action == .allowCharging, allowInteractiveFallback: interactive, language: language
+            ))
         case .enableDischarge:
-            _ = await SystemActions.applyBatteryDischarge(true, allowInteractiveFallback: false, language: language)
-            await refreshBatteryOnlyAsync()
-        case .disableDischarge(let allow):
-            _ = await SystemActions.applyBatteryDischarge(false, allowInteractiveFallback: false, language: language)
-            _ = await SystemActions.applyBatteryChargeAllowed(allow, allowInteractiveFallback: false, language: language)
-            await refreshBatteryOnlyAsync()
-        case .completeTopUp:
-            isTopUpActive = false
-            if prefs.chargeLimitEnabled {
-                _ = await SystemActions.applyBatteryChargeAllowed(false, allowInteractiveFallback: false, language: language)
-            }
-            await refreshBatteryOnlyAsync()
-        case .completeDischarge(let allow):
+            return batteryCommandSucceeded(await SystemActions.applyBatteryDischarge(
+                true, allowInteractiveFallback: interactive, language: language
+            ))
+        case .disableDischarge(let allow), .completeDischarge(let allow):
+            guard batteryCommandSucceeded(await SystemActions.applyBatteryDischarge(
+                false, allowInteractiveFallback: interactive, language: language
+            )) else { return false }
             isDischargeActive = false
-            _ = await SystemActions.applyBatteryDischarge(false, allowInteractiveFallback: false, language: language)
-            _ = await SystemActions.applyBatteryChargeAllowed(allow, allowInteractiveFallback: false, language: language)
-            await refreshBatteryOnlyAsync()
+            return batteryCommandSucceeded(await SystemActions.applyBatteryChargeAllowed(
+                allow, allowInteractiveFallback: interactive, language: language
+            ))
+        case .completeTopUp:
+            if limitEnabled {
+                guard batteryCommandSucceeded(await SystemActions.applyBatteryChargeAllowed(
+                    false, allowInteractiveFallback: interactive, language: language
+                )) else { return false }
+            }
+            isTopUpActive = false
+            return true
         }
     }
 
@@ -1414,7 +1590,7 @@ public final class AppState {
         // Always consume the freshest raw sampled temperature & fans rather than debounced closed-UI `vitals`.
         let resolvedTempC = sampledTempC ?? latestSampledVitals?.socPeakTempC ?? vitals?.socPeakTempC
         let resolvedFans = currentFans ?? (latestSampledFans.isEmpty ? fans : latestSampledFans)
-        guard prefs.fanAutoCurveEnabled,
+        guard hardwareControlEnabled, prefs.fanAutoCurveEnabled, !isApplyingFan, !isManagingHelper,
               isSMCHelperInstalled,
               let tempC = resolvedTempC,
               let refFan = resolvedFans.first else {
@@ -1435,28 +1611,35 @@ public final class AppState {
             lastAppliedPercent: lastCurveAppliedPercent
         )
 
-        let smc = self.smcClient
+        guard decision != .keepCurrent else { return }
+        isApplyingFan = true
+        defer { isApplyingFan = false }
+        let request: FanControlRequest
+        let appliedPercent: Double?
         switch decision {
         case .keepCurrent:
-            break
+            return
         case .restoreAuto:
-            _ = await SystemActions.applyFanControl(request: .restoreAuto(fanIndex: nil), language: language)
-            lastCurveAppliedPercent = nil
-            if let readFans = await Task.detached(priority: .userInitiated, operation: { try? smc.readFans() }).value {
-                self.applySampledFans(readFans, forcePublish: self.isPopoverOpen)
-            }
+            request = .restoreAuto(fanIndex: nil)
+            appliedPercent = nil
         case .setPercent(let pct):
-            let clampedPct = min(100, max(0, pct)) / 100.0
-            let rpm = SMCClient.clampRPM(
-                refFan.minRPM + (refFan.maxRPM - refFan.minRPM) * clampedPct,
-                min: refFan.minRPM,
-                max: refFan.maxRPM
-            )
-            _ = await SystemActions.applyFanControl(request: .setTargetRPM(fanIndex: nil, rpm: rpm), language: language)
-            lastCurveAppliedPercent = pct
-            if let readFans = await Task.detached(priority: .userInitiated, operation: { try? smc.readFans() }).value {
-                self.applySampledFans(readFans, forcePublish: self.isPopoverOpen)
-            }
+            let fraction = min(100, max(0, pct)) / 100.0
+            let rpm = refFan.minRPM + (refFan.maxRPM - refFan.minRPM) * fraction
+            request = .setTargetRPM(fanIndex: nil, rpm: rpm)
+            appliedPercent = pct
+        }
+        switch await SystemActions.applyFanControl(request: request, language: language) {
+        case .success:
+            lastCurveAppliedPercent = appliedPercent
+            if fanActionIsError { fanActionMessage = nil }
+            fanActionIsError = false
+        case .failure(let error):
+            fanActionMessage = error.localizedDescription
+            fanActionIsError = true
+        }
+        let smc = self.smcClient
+        if let readFans = await Task.detached(priority: .userInitiated, operation: { try? smc.readFans() }).value {
+            applySampledFans(readFans, forcePublish: isPopoverOpen)
         }
     }
 
@@ -1849,18 +2032,10 @@ public final class AppState {
             var regularPIDs = Set<Int32>()
             var regularBundleNames = Set<String>()
             var localizedByPID: [Int32: String] = [:]
-            var foundAlDente = false
-
             for app in running {
                 let pid = app.processIdentifier
-                if let bid = app.bundleIdentifier, bid.localizedCaseInsensitiveContains("aldente") {
-                    foundAlDente = true
-                }
                 if let name = app.localizedName, !name.isEmpty {
                     localizedByPID[pid] = name
-                    if !foundAlDente && name.localizedCaseInsensitiveContains("aldente") {
-                        foundAlDente = true
-                    }
                 }
                 if app.activationPolicy == .regular {
                     regularPIDs.insert(pid)
@@ -1876,7 +2051,7 @@ public final class AppState {
                 regularPIDs: regularPIDs,
                 regularBundleNames: regularBundleNames,
                 localizedByPID: localizedByPID,
-                isAlDenteRunning: foundAlDente
+                isAlDenteRunning: Self.containsAlDente(running)
             )
             cachedRunningApps = built
             snap = built
@@ -1908,11 +2083,12 @@ public final class AppState {
         // Publish each audit branch independently as soon as it finishes so slow `launchctl print` calls
         // never delay listening ports or large-log updates.
         let startupTask = Task { [weak self] in
-            let newStartup = await LaunchdAuditor.audit(printBudgetSeconds: 3.5)
+            let result = await LaunchdAuditor.auditSnapshot(printBudgetSeconds: 3.5)
             guard !Task.isCancelled, let self else { return }
-            if self.startupItems != newStartup {
-                self.startupItems = newStartup
-                self.startupWarningCount = newStartup.filter { $0.issue.hasProblem }.count
+            self.startupAuditIncomplete = !result.isComplete
+            if (result.isComplete || self.startupItems.isEmpty) && self.startupItems != result.entries {
+                self.startupItems = result.entries
+                self.startupWarningCount = result.entries.filter { $0.issue.hasProblem }.count
                 self.recomputeAuditAnomalies()
             }
             let now = Date()
@@ -1921,10 +2097,11 @@ public final class AppState {
         }
 
         let portsTask = Task { [weak self] in
-            let newPorts = await NetworkLogAuditor.auditListeningPorts()
+            let result = await NetworkLogAuditor.auditListeningPortsSnapshot()
             guard !Task.isCancelled, let self else { return }
-            if self.listeningPorts != newPorts {
-                self.listeningPorts = newPorts
+            self.portsAuditIncomplete = !result.isComplete
+            if (result.isComplete || self.listeningPorts.isEmpty) && self.listeningPorts != result.entries {
+                self.listeningPorts = result.entries
                 self.refreshPortsLogsWarningCount()
                 self.recomputeAuditAnomalies()
             }
@@ -1934,12 +2111,13 @@ public final class AppState {
         }
 
         let logsTask = Task { [weak self] in
-            let newLogs = await Task.detached(priority: .utility) {
-                NetworkLogAuditor.scanUserLargeLogs(minSizeBytes: 50 * 1024 * 1024)
+            let result = await Task.detached(priority: .utility) {
+                NetworkLogAuditor.scanUserLargeLogsSnapshot(minSizeBytes: 50 * 1024 * 1024)
             }.value
             guard !Task.isCancelled, let self else { return }
-            if self.largeLogs != newLogs {
-                self.largeLogs = newLogs
+            self.logsAuditIncomplete = !result.isComplete
+            if (result.isComplete || self.largeLogs.isEmpty) && self.largeLogs != result.entries {
+                self.largeLogs = result.entries
                 self.refreshPortsLogsWarningCount()
                 self.recomputeAuditAnomalies()
             }
@@ -2083,12 +2261,7 @@ public final class AppState {
     }
 
     private func matchesQuery(_ entry: ProcessEntry, query: String) -> Bool {
-        if entry.name.localizedCaseInsensitiveContains(query) { return true }
-        if let app = entry.appGroupName, app.localizedCaseInsensitiveContains(query) { return true }
-        if let ctx = entry.contextDetail, ctx.localizedCaseInsensitiveContains(query) { return true }
-        if entry.commandLine.localizedCaseInsensitiveContains(query) { return true }
-        if String(entry.pid).contains(query) { return true }
-        return false
+        ProcessDisplayDeriver.matchesQuery(entry, query: query)
     }
 
     private func setActionFeedback(_ message: String, isError: Bool) {

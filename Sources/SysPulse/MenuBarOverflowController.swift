@@ -70,13 +70,13 @@ final class MenuBarOverflowController {
     /// Temporarily unfolds ONLY the `10_000pt` hide barrier without collapsing SysPulse into `>>`.
     var onRequestBarrierOnlyUnfold: ((Bool) -> Void)?
     var onOpenOverflowSettings: (() -> Void)?
+    var tracksExternalDismissal = true
+    private var isSettingsPreview = false
 
     private var panel: NSPanel?
     private var globalClickMonitor: Any?
     private var localEventMonitor: Any?
-    private var postClickRestoreMonitor: Any?
-    private var postClickRestoreKeyMonitor: Any?
-    private var postClickRestoreCeilingTask: Task<Void, Never>?
+    private var postClickRestoreTask: Task<Void, Never>?
     private var forwardingTask: Task<Void, Never>?
     private var forwardingReveal: ForwardingReveal?
     private var forwardingFeedback: String?
@@ -163,11 +163,11 @@ final class MenuBarOverflowController {
 
     // MARK: - Show / Hide Floating Overflow Bar
 
-    func toggle() {
+    func toggle(takingKeyboardFocus: Bool = false) {
         if isShown {
             close()
         } else {
-            show()
+            show(takingKeyboardFocus: takingKeyboardFocus)
         }
     }
 
@@ -194,14 +194,16 @@ final class MenuBarOverflowController {
         return isShown && forwardingFeedback == state.f("overflow.feedback.native_click_unavailable", item.displayTitle)
     }
 
-    func show() {
+    func show(takingKeyboardFocus: Bool = false, asSettingsPreview: Bool = false) {
         cancelForwarding()
+        isSettingsPreview = asSettingsPreview
         forwardingFeedback = nil
         closeAnimTask?.cancel()
         closeAnimTask = nil
         refreshPermissionAndScreenInfo()
         isLoading = true
         presentOrUpdatePanel()
+        if takingKeyboardFocus { panel?.makeKey() }
         installDismissMonitors()
         reloadItems()
     }
@@ -833,10 +835,7 @@ final class MenuBarOverflowController {
         cancelForwarding()
 
         guard Self.hasAccessibilityPermission else {
-            close(animated: true)
-            onRequestYieldSpace?(true, true)
-            state.actionFeedback = state.t("overflow.feedback.accessibility_fallback")
-            state.actionFeedbackIsError = false
+            showForwardingFeedback("overflow.feedback.native_click_unavailable", for: item)
             return
         }
 
@@ -855,7 +854,7 @@ final class MenuBarOverflowController {
                 if proxy.didFail {
                     showForwardingFeedback("overflow.feedback.menu_action_failed", for: item)
                     if isShown { installDismissMonitors() }
-                } else if proxy.didInvoke || panel?.frame.contains(NSEvent.mouseLocation) == false {
+                } else if proxy.didInvoke || (panel?.isKeyWindow != true && panel?.frame.contains(NSEvent.mouseLocation) == false) {
                     close(animated: true)
                 } else if isShown {
                     installDismissMonitors()
@@ -951,11 +950,13 @@ final class MenuBarOverflowController {
                 return
             }
 
+            let pids = Set([original.ownerPID, item.resolvedPID].compactMap { $0 })
+            let existingWindows = self.forwardingReveal == nil ? [] : Self.popoverWindowIDs(for: pids)
             self.close()
             events.down.post(tap: .cgSessionEventTap)
             events.up.post(tap: .cgSessionEventTap)
             if self.forwardingReveal != nil {
-                self.armPostClickRestore()
+                self.armPostClickRestore(for: pids, excluding: existingWindows)
             }
         }
     }
@@ -986,7 +987,8 @@ final class MenuBarOverflowController {
     }
 
     private func restoreForwardingReveal() {
-        cancelPostClickRestoreMonitors()
+        postClickRestoreTask?.cancel()
+        postClickRestoreTask = nil
         let reveal = forwardingReveal
         forwardingReveal = nil
         switch reveal {
@@ -996,46 +998,40 @@ final class MenuBarOverflowController {
         }
     }
 
-    private func armPostClickRestore() {
-        cancelPostClickRestoreMonitors()
-        postClickRestoreCeilingTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(320))
-            guard !Task.isCancelled, let self else { return }
-
-            let triggerRestore: @MainActor () -> Void = { [weak self] in
-                guard let self else { return }
-                self.cancelPostClickRestoreMonitors()
-                self.postClickRestoreCeilingTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(220))
-                    guard !Task.isCancelled else { return }
-                    self?.restoreForwardingReveal()
-                }
-            }
-
-            self.postClickRestoreMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp]) { _ in
-                MainActor.assumeIsolated { triggerRestore() }
-            }
-            self.postClickRestoreKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { event in
-                guard event.keyCode == 53 || event.keyCode == 36 else { return }
-                MainActor.assumeIsolated { triggerRestore() }
-            }
-
-            try? await Task.sleep(for: .seconds(20))
-            guard !Task.isCancelled else { return }
-            self.restoreForwardingReveal()
-        }
+    private static func popoverWindowIDs(for pids: Set<Int32>) -> Set<UInt32> {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return [] }
+        return Set(windows.compactMap { window in
+            guard let pid = window[kCGWindowOwnerPID as String] as? Int32, pids.contains(pid),
+                  let number = window[kCGWindowNumber as String] as? UInt32,
+                  let info = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: info),
+                  frame.width >= 36, frame.height >= 28 else { return nil }
+            return number
+        })
     }
 
-    private func cancelPostClickRestoreMonitors() {
-        postClickRestoreCeilingTask?.cancel()
-        postClickRestoreCeilingTask = nil
-        if let m = postClickRestoreMonitor {
-            NSEvent.removeMonitor(m)
-            postClickRestoreMonitor = nil
-        }
-        if let k = postClickRestoreKeyMonitor {
-            NSEvent.removeMonitor(k)
-            postClickRestoreKeyMonitor = nil
+    private func armPostClickRestore(for pids: Set<Int32>, excluding existingWindows: Set<UInt32>) {
+        postClickRestoreTask = Task { [weak self] in
+            // New windows from the selected item can outlive multiple clicks and key presses inside them.
+            var observedPopup = false
+            var missingSamples = 0
+            for sample in 1...240 {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self else { return }
+                let hasPopup = !Self.popoverWindowIDs(for: pids).subtracting(existingWindows).isEmpty
+                if hasPopup {
+                    observedPopup = true
+                    missingSamples = 0
+                } else {
+                    missingSamples += 1
+                    if (observedPopup && missingSamples >= 2) || (!observedPopup && sample >= 40) {
+                        self.restoreForwardingReveal()
+                        return
+                    }
+                }
+            }
+            self?.restoreForwardingReveal()
         }
     }
 
@@ -1080,7 +1076,7 @@ final class MenuBarOverflowController {
         if let existing = panel {
             return existing
         }
-        let p = NSPanel(
+        let p = OverflowKeyboardPanel(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 52),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -1108,6 +1104,7 @@ final class MenuBarOverflowController {
             hasScreenRecording: Self.hasScreenRecordingPermission,
             hasAccessibility: Self.hasAccessibilityPermission,
             forwardingFeedback: forwardingFeedback,
+            isSettingsPreview: isSettingsPreview,
             onClickItem: { [weak self] item, isRight, anchorView in
                 self?.forwardClick(to: item, isRightClick: isRight, anchorView: anchorView)
             },
@@ -1135,6 +1132,7 @@ final class MenuBarOverflowController {
 
         let hosting = NSHostingController(rootView: rootView)
         p.contentViewController = hosting
+        p.recalculateKeyViewLoop()
         let fitting = hosting.view.fittingSize
         let width = min(max(fitting.width, 200), 760)
         let height = min(max(fitting.height, 36), 170)
@@ -1167,6 +1165,7 @@ final class MenuBarOverflowController {
 
     private func installDismissMonitors() {
         removeDismissMonitors()
+        guard tracksExternalDismissal else { return }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.close()
@@ -1174,8 +1173,9 @@ final class MenuBarOverflowController {
         }
         localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
             guard let self else { return event }
-            if event.type == .keyDown && event.keyCode == 53 { // Escape
+            if event.type == .keyDown && event.keyCode == 53, let panel = self.panel, event.window === panel {
                 self.close()
+                if self.isSettingsPreview { self.onOpenOverflowSettings?() }
                 return nil
             }
             if (event.type == .leftMouseDown || event.type == .rightMouseDown),
@@ -1224,6 +1224,10 @@ final class MenuBarOverflowController {
 
 // MARK: - Liquid Glass Floating Overflow Bar UI
 
+private final class OverflowKeyboardPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
 private struct OverflowShelfPanelView: View {
     let state: AppState
     let items: [CapturedOverflowItem]
@@ -1231,6 +1235,7 @@ private struct OverflowShelfPanelView: View {
     let hasScreenRecording: Bool
     let hasAccessibility: Bool
     let forwardingFeedback: String?
+    let isSettingsPreview: Bool
     let onClickItem: (CapturedOverflowItem, Bool, NSView?) -> Void
     let onYieldNativeBar: () -> Void
     let onRefresh: () -> Void
@@ -1256,7 +1261,7 @@ private struct OverflowShelfPanelView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Color.readableSecondary)
                 } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollView(.horizontal) {
                         HStack(spacing: 3) {
                             ForEach(items) { item in
                                 OverflowIconTile(
@@ -1290,7 +1295,7 @@ private struct OverflowShelfPanelView: View {
                     )
                     toolbarIconButton(
                         symbol: "slider.horizontal.3",
-                        help: state.t("overflow.action.settings"),
+                        help: state.t(isSettingsPreview ? "overflow.action.back_to_settings" : "overflow.action.settings"),
                         action: onOpenSettings
                     )
                 }
@@ -1434,7 +1439,16 @@ private final class OverflowClickCatcherNSView: NSView {
     var onClick: ((Bool, NSView?) -> Void)?
     private var isControlClick = false
 
+    override var acceptsFirstResponder: Bool { true }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 36, 49: onClick?(event.modifierFlags.contains(.control), self)
+        default: super.keyDown(with: event)
+        }
+    }
 
     override func accessibilityPerformPress() -> Bool {
         guard let onClick else { return false }

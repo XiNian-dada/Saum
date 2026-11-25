@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var lastBarrierVisualState: (safeLeft: Bool, unfolded: Bool)?
     private var isBarrierTemporarilyUnfolded = false
     private var lastAppliedCleanMinimalActive: Bool?
+    private var statusItemAXLanguage: AppLanguage?
+    private var statusItemAXEnabled: Bool?
     private var isAligningCleanMinimal = false
     private var cleanMinimalAlignTask: Task<Void, Never>?
     private var barrierMoveObserver: NSObjectProtocol?
@@ -51,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let state = AppState()
         if isBenchMode {
             state.suppressPreferencesPersistence = true
+            state.hardwareControlEnabled = false
         }
         self.appState = state
 
@@ -75,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         self.statusItem = item
 
         let overflow = MenuBarOverflowController(state: state)
+        overflow.tracksExternalDismissal = !isBenchMode
         overflow.attach(statusItem: item, barrierStatusItem: nil)
         overflow.onRequestYieldSpace = { [weak self] active, scheduleAutoRestore in
             self?.setYieldMenuBarSpace(active, scheduleAutoRestore: active && scheduleAutoRestore)
@@ -84,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         overflow.onOpenOverflowSettings = { [weak self] in
             guard let self, let st = self.appState else { return }
+            st.selectedSettingsSection = .menuBar
             st.showSettings = true
             self.openPopoverProgrammatically(activateApp: true)
         }
@@ -94,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         state.onPreviewOverflowBar = { [weak self] in
             self?.popover?.performClose(nil)
-            self?.overflowController?.show()
+            self?.overflowController?.show(takingKeyboardFocus: true, asSettingsPreview: true)
         }
         state.onRefreshOverflowPermissions = { [weak self] in
             self?.overflowController?.refreshPermissionAndScreenInfo()
@@ -334,7 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         togglePopover(nil)
     }
 
-    private func handleSecondaryStatusBarClick() {
+    private func handleSecondaryStatusBarClick(takingKeyboardFocus: Bool = false) {
         guard let state = appState else { return }
         switch state.prefs.menuBarShelfMode {
         case .off:
@@ -349,7 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 isBarrierTemporarilyUnfolded = false
                 setYieldMenuBarSpace(false, scheduleAutoRestore: false)
             }
-            overflowController?.toggle()
+            overflowController?.toggle(takingKeyboardFocus: takingKeyboardFocus)
         }
     }
 
@@ -395,12 +400,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func buildPrimaryStatusItem() -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItemAXEnabled = nil
         if !isBenchMode {
             item.autosaveName = Self.primaryAutosaveName
         }
         if let button = item.button {
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleNone
+            button.target = self
+            button.action = #selector(activateStatusBarButton)
+            button.setAccessibilityLabel(appState?.t("app.title"))
 
             let overlay = StatusBarForceTouchOverlayView(frame: button.bounds)
             overlay.autoresizingMask = [.width, .height]
@@ -427,6 +436,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         return item
+    }
+
+    @objc private func activateStatusBarButton() {
+        handlePrimaryStatusBarClick()
     }
 
     private func observeAppearance(for item: NSStatusItem) {
@@ -829,6 +842,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = statusItem?.button else { return }
 
         let secondaryEnabled = state.prefs.menuBarShelfMode != .off
+        if statusItemAXLanguage != state.language || statusItemAXEnabled != secondaryEnabled {
+            statusItemAXLanguage = state.language
+            statusItemAXEnabled = secondaryEnabled
+            let showShelf = NSAccessibilityCustomAction(name: state.t("overflow.action.accessible")) { [weak self] in
+                guard let self else { return false }
+                self.handleSecondaryStatusBarClick(takingKeyboardFocus: true)
+                return true
+            }
+            button.setAccessibilityCustomActions(secondaryEnabled ? [showShelf] : [])
+        }
         forceTouchOverlay?.isSecondaryActionEnabled = secondaryEnabled
         let cleanMinimalActive = secondaryEnabled && (state.prefs.menuBarLayoutStyle == .cleanMinimal)
         let shouldUseBarrier = secondaryEnabled && (cleanMinimalActive || state.prefs.menuBarUseHideBarrier)

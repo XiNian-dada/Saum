@@ -76,6 +76,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowSystemPulse: Bool = true
     public var notchNotificationMode: NotchNotificationMode = .off
     public var notchNotificationHidePreview: Bool = false
+    public var notchNotificationPrivacyMode: Bool = false
     public var notchNotificationMuteInFocus: Bool = true
     public var notchNotificationIncludeMirroredDevices: Bool = true
 
@@ -146,6 +147,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowSystemPulse = try c.decodeIfPresent(Bool.self, forKey: .notchShowSystemPulse) ?? d.notchShowSystemPulse
         self.notchNotificationMode = try c.decodeIfPresent(NotchNotificationMode.self, forKey: .notchNotificationMode) ?? d.notchNotificationMode
         self.notchNotificationHidePreview = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationHidePreview) ?? d.notchNotificationHidePreview
+        self.notchNotificationPrivacyMode = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationPrivacyMode) ?? d.notchNotificationPrivacyMode
         self.notchNotificationMuteInFocus = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationMuteInFocus) ?? d.notchNotificationMuteInFocus
         self.notchNotificationIncludeMirroredDevices = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationIncludeMirroredDevices) ?? d.notchNotificationIncludeMirroredDevices
 

@@ -11,6 +11,13 @@ struct FansTabView: View {
     @State private var initializedDrafts = false
     @State private var isEditingManual = false
     @State private var userEditedDraft = false
+    @State private var pendingChange: FanChange?
+
+    private enum FanChange {
+        case request(FanControlRequest)
+        case targets([(fanIndex: Int, rpm: Double)])
+        case curve(Bool)
+    }
 
     private var showingManualEditor: Bool {
         state.hasManualFans || isEditingManual
@@ -51,7 +58,7 @@ struct FansTabView: View {
             } else {
                 unifiedFansTelemetryCard
 
-                if state.hasManualFans {
+                if state.hasManualFans && !state.isFanCurveDrivingFans {
                     manualWarningBanner
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
@@ -82,6 +89,26 @@ struct FansTabView: View {
             } else {
                 isEditingManual = false
                 userEditedDraft = false
+            }
+        }
+        .confirmationDialog(
+            state.t("fans.confirm.title"),
+            isPresented: Binding(get: { pendingChange != nil }, set: { if !$0 { pendingChange = nil } }),
+            presenting: pendingChange
+        ) { change in
+            Button(state.t("common.confirm")) {
+                switch change {
+                case .request(let request): state.applyFanRequest(request)
+                case .targets(let targets): state.applyFanTargets(targets)
+                case .curve(let enabled): state.setFanCurveEnabled(enabled)
+                }
+            }
+            Button(state.t("common.cancel"), role: .cancel) {}
+        } message: { change in
+            switch change {
+            case .request(.restoreAuto), .curve(false): Text(state.t("fans.confirm.restore"))
+            case .curve(true): Text(state.t("fans.confirm.curve"))
+            case .request(.setTargetRPM), .targets: Text(state.t("fans.confirm.manual"))
             }
         }
     }
@@ -142,7 +169,7 @@ struct FansTabView: View {
                 }
                 Spacer()
                 Button(state.t("fans.restore_auto")) {
-                    state.applyFanRequest(.restoreAuto(fanIndex: nil))
+                    pendingChange = .request(.restoreAuto(fanIndex: nil))
                 }
                 .compactPillButton(.prominent)
                 .disabled(state.isApplyingFan)
@@ -154,9 +181,10 @@ struct FansTabView: View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text(state.hasManualFans ? state.t("fans.mode_status.manual") : state.t("fans.mode_status.auto"))
+                    Text(state.t(state.isFanCurveDrivingFans ? "fans.mode_status.syspulse_curve" :
+                                 (state.hasManualFans ? "fans.mode_status.manual" : "fans.mode_status.auto")))
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(state.hasManualFans ? .orange : .primary)
+                        .foregroundStyle(state.hasManualFans && !state.isFanCurveDrivingFans ? .orange : .primary)
 
                     Spacer()
 
@@ -499,14 +527,15 @@ struct FansTabView: View {
                     Spacer()
                     Toggle(
                         state.t("fans.curve.enable"),
-                        isOn: reduceMotion
-                            ? $state.prefs.fanAutoCurveEnabled
-                            : $state.prefs.fanAutoCurveEnabled.animation(SysPulseMotion.smooth)
+                        isOn: Binding(
+                            get: { state.prefs.fanAutoCurveEnabled },
+                            set: { pendingChange = .curve($0) }
+                        )
                     )
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12))
-                        .disabled(!state.isSMCHelperInstalled)
+                        .disabled(state.isApplyingFan || state.isManagingHelper || (!state.isSMCHelperInstalled && !state.prefs.fanAutoCurveEnabled))
                 }
 
                 if !state.isSMCHelperInstalled {
@@ -612,7 +641,7 @@ struct FansTabView: View {
         if syncAllFans || state.fans.count == 1 {
             let range = syncedRPMRange
             let target = SMCClient.clampRPM(sharedTargetRPM, min: range.lowerBound, max: range.upperBound)
-            state.applyFanRequest(.setTargetRPM(fanIndex: nil, rpm: target))
+            pendingChange = .request(.setTargetRPM(fanIndex: nil, rpm: target))
         } else {
             applyPerFan()
         }
@@ -624,9 +653,9 @@ struct FansTabView: View {
         }
         guard !targets.isEmpty else { return }
         if Set(targets.map { Int($0.rpm.rounded()) }).count == 1 {
-            state.applyFanRequest(.setTargetRPM(fanIndex: nil, rpm: targets[0].rpm))
+            pendingChange = .request(.setTargetRPM(fanIndex: nil, rpm: targets[0].rpm))
         } else {
-            state.applyFanTargets(targets)
+            pendingChange = .targets(targets)
         }
     }
 

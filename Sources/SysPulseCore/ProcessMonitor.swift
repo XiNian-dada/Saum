@@ -330,10 +330,11 @@ public enum ProcessDisplayDeriver {
             } else {
                 filteredRoots = roots.compactMap { filterNode($0, query: trimmedQuery) }
             }
-            let matchedCount = filteredRoots.count
-            guard matchedCount > 0 else {
+            guard !filteredRoots.isEmpty else {
                 return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
             }
+            let matchedCount = trimmedQuery.isEmpty ? flatEntries.count :
+                flatEntries.count(where: { matchesQuery($0, query: trimmedQuery) })
 
             let visibleRoots = filteredRoots.prefix(maxTreeRoots)
             let forceExpand = !trimmedQuery.isEmpty
@@ -430,6 +431,9 @@ public enum ProcessDisplayDeriver {
     }
 
     public static func matchesQuery(_ entry: ProcessEntry, query: String) -> Bool {
+        if query.lowercased().hasPrefix("pid:"), let pid = Int32(query.dropFirst(4)) {
+            return entry.pid == pid
+        }
         if entry.name.localizedCaseInsensitiveContains(query) { return true }
         if let app = entry.appGroupName, app.localizedCaseInsensitiveContains(query) { return true }
         if let ctx = entry.contextDetail, ctx.localizedCaseInsensitiveContains(query) { return true }

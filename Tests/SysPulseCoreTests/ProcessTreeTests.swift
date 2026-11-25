@@ -2,6 +2,40 @@ import XCTest
 @testable import SysPulseCore
 
 final class ProcessTreeTests: XCTestCase {
+    func testExactPIDSearchFindsProcessBeyondRowLimitWithoutTextMatches() {
+        let fixture = """
+          101     1   501  99.0 200000 10:00 /bin/echo 102
+          102     1   501   0.0   1000 05:00 /bin/sleep 10
+        """
+        let entries = ProcessMonitor.parsePSOutput(fixture, currentUID: 501, sustainedByPID: [:])
+        let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: true)
+        for isTreeMode in [true, false] {
+            let display = ProcessDisplayDeriver.derive(
+                isTreeMode: isTreeMode, sortByCPU: true, query: "pid:102",
+                roots: tree.roots, flatEntries: entries, ancestorChainByPID: tree.ancestorChainByPID,
+                expandedPIDs: [], inspectedPID: 102, runawayThresholdSeconds: 180, language: .en,
+                maxTreeRoots: 1, maxTreeVisibleRows: 1, maxFlatRows: 1
+            )
+            XCTAssertEqual(display.rows.map(\.id), [102])
+            XCTAssertEqual(display.matchedCount, 1)
+            XCTAssertEqual(display.inspectedEntry?.pid, 102)
+        }
+    }
+
+    func testTerminationRejectsProcessThatExitedDuringConfirmation() throws {
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        fixture.arguments = ["30"]
+        try fixture.run()
+        defer { if fixture.isRunning { fixture.terminate() } }
+        let target = try XCTUnwrap(SystemActions.processTerminationTarget(pid: fixture.processIdentifier, name: "sleep"))
+        fixture.terminate()
+        fixture.waitUntilExit()
+        guard case .failure(.processError) = SystemActions.terminateUserProcess(target, language: .en) else {
+            return XCTFail("An exited process cannot be a confirmed termination target")
+        }
+    }
+
     func testIdentityExtractionForRuntimesAndAppHelpers() {
         let nodeCmd = "/opt/homebrew/Cellar/node/23.11.0/bin/node tests/scene.test.mjs"
         let nodeId = ProcessMonitor.extractIdentity(fromCommandLine: nodeCmd)

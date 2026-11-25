@@ -2,6 +2,31 @@ import XCTest
 @testable import SysPulseCore
 
 final class ParsersAndAuditorsTests: XCTestCase {
+    func testRedactedDiagnosticReportOmitsListeningAndLogIdentifiers() {
+        let listener = ListeningPort(
+            id: "fixture", command: "private-listener", pid: 42, user: "private-user",
+            protocolVersion: "IPv4", address: "192.0.2.41", port: 12345,
+            isExposedToNetwork: true, isExpectedSystemService: false
+        )
+        let log = LargeLogEntry(
+            path: "/private-user/private-log.log", name: "private-log.log",
+            sizeBytes: 100 * 1024 * 1024, modifiedAt: nil
+        )
+        for redacted in [false, true] {
+            let report = SystemActions.buildDiagnosticReport(
+                vitals: nil, healthLevel: .warning, anomalies: [], topProcesses: [],
+                startupItems: [], listeningPorts: [listener], largeLogs: [log], fans: [],
+                language: .en, redacted: redacted
+            )
+            for field in [listener.command, listener.address, log.path] {
+                XCTAssertEqual(report.contains(field), !redacted)
+            }
+            if redacted {
+                XCTAssertTrue(report.contains("Public listeners: 1"))
+                XCTAssertTrue(report.contains("Large logs: 1"))
+            }
+        }
+    }
     func testParseLaunchctlList() {
         let sample = """
         PID\tStatus\tLabel

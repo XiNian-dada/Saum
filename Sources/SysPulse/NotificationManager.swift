@@ -8,7 +8,6 @@ final class NotificationManager {
     static let shared = NotificationManager()
 
     private var lastNotifiedAt: [String: Date] = [:]
-    private var requestedAuthorization = false
 
     private init() {}
 
@@ -16,10 +15,16 @@ final class NotificationManager {
         Bundle.main.bundleURL.pathExtension == "app"
     }
 
-    func requestAuthorizationIfNeeded() {
-        guard isBundledApp, !requestedAuthorization else { return }
-        requestedAuthorization = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    func isAuthorized() async -> Bool {
+        guard isBundledApp else { return false }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+    }
+
+    func requestAuthorizationIfNeeded() async throws -> Bool {
+        guard isBundledApp else { return false }
+        if await isAuthorized() { return true }
+        return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
 
     func notifyIfNeeded(anomalies: [Anomaly], cooldownSeconds: TimeInterval = 600, now: Date = Date()) {

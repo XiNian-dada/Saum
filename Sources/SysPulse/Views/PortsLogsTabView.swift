@@ -5,7 +5,7 @@ import SysPulseCore
 struct PortsLogsTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var portPendingTermination: ListeningPort?
+    @State private var portPendingTermination: SystemActions.ProcessTerminationTarget?
 
     var body: some View {
         let activeSection: AppState.PortsSubSection = (!state.prefs.showCacheScannerInPorts && state.selectedPortsSection == .caches)
@@ -51,30 +51,23 @@ struct PortsLogsTabView: View {
                 set: { if !$0 { portPendingTermination = nil } }
             ),
             presenting: portPendingTermination
-        ) { port in
-            let displayName = port.displayName(language: state.language)
-            Button(state.f("processes.confirm_term.action", displayName, port.pid), role: .destructive) {
-                if let proc = state.topProcesses.first(where: { $0.pid == port.pid }) {
-                    state.terminateProcess(proc)
-                } else {
-                    let res = SystemActions.terminateUserProcess(pid: port.pid, uid: getuid(), language: state.language)
-                    if case .failure(let err) = res {
-                        state.actionFeedback = err.localizedDescription
-                        state.actionFeedbackIsError = true
-                    } else {
-                        state.actionFeedback = state.f("feedback.sigterm_fmt", displayName, port.pid)
-                        state.actionFeedbackIsError = false
-                        state.refreshAllNow()
-                    }
-                }
+        ) { target in
+            Button(state.f("processes.confirm_term.action", target.name, target.pid), role: .destructive) {
+                state.terminateProcess(target)
                 portPendingTermination = nil
             }
             Button(state.t("common.cancel"), role: .cancel) {
                 portPendingTermination = nil
             }
-        } message: { port in
-            Text(state.f("processes.confirm_term.message", port.displayName(language: state.language), port.pid))
+        } message: { target in
+            Text(state.f("processes.confirm_term.message", target.name, target.pid))
         }
+    }
+
+    private func auditBanner(incomplete: Bool) -> some View {
+        Text(state.t(incomplete ? "audit.incomplete" : "audit.pending"))
+            .font(.system(size: 12))
+            .foregroundStyle(incomplete ? Color.orange : Color.readableSecondary)
     }
 
     private var portsSection: some View {
@@ -99,12 +92,15 @@ struct PortsLogsTabView: View {
                         .font(.system(size: 12))
                 }
 
-                if ports.isEmpty {
+                if state.lastPortsAuditAt == nil || state.portsAuditIncomplete {
+                    auditBanner(incomplete: state.portsAuditIncomplete)
+                }
+                if ports.isEmpty, state.lastPortsAuditAt != nil, !state.portsAuditIncomplete {
                     Text(state.t("ports.empty"))
                         .font(.system(size: 12))
                         .foregroundStyle(Color.readableSecondary)
                         .padding(.vertical, 6)
-                } else {
+                } else if !ports.isEmpty {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
                             let displayName = port.displayName(language: state.language)
@@ -192,7 +188,7 @@ struct PortsLogsTabView: View {
                                     if !port.isExpectedSystemService && port.user == currentUser {
                                         Divider()
                                         Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
-                                            portPendingTermination = port
+                                            portPendingTermination = state.prepareProcessTermination(pid: port.pid, name: displayName)
                                         }
                                     }
                                 } label: {
@@ -244,7 +240,10 @@ struct PortsLogsTabView: View {
                         .monospacedDigit()
                 }
 
-                if state.largeLogs.isEmpty {
+                if state.lastLogsAuditAt == nil || state.logsAuditIncomplete {
+                    auditBanner(incomplete: state.logsAuditIncomplete)
+                }
+                if state.largeLogs.isEmpty, state.lastLogsAuditAt != nil, !state.logsAuditIncomplete {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
@@ -254,7 +253,7 @@ struct PortsLogsTabView: View {
                             .foregroundStyle(Color.readableSecondary)
                     }
                     .padding(.vertical, 4)
-                } else {
+                } else if !state.largeLogs.isEmpty {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(state.largeLogs.enumerated()), id: \.element.id) { index, log in
                             HStack(spacing: 8) {

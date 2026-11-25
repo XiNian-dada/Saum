@@ -27,7 +27,14 @@ struct StartupTabView: View {
                 }
             }
 
-            if items.isEmpty {
+            if state.lastStartupAuditAt == nil || state.startupAuditIncomplete {
+                Text(state.t(state.lastStartupAuditAt == nil ? "audit.pending" : "audit.incomplete"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(state.startupAuditIncomplete ? Color.orange : Color.readableSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if items.isEmpty, state.lastStartupAuditAt != nil, !state.startupAuditIncomplete {
                 SurfaceCard(padding: 16) {
                     VStack(spacing: 8) {
                         Image(systemName: "checkmark.seal.fill")
@@ -40,7 +47,7 @@ struct StartupTabView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                 }
-            } else {
+            } else if !items.isEmpty {
                 SurfaceCard(padding: 10) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in

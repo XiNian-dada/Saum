@@ -7,6 +7,7 @@ struct PopoverRootView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var showingReport = false
 
     private var dividerOpacity: Double {
         colorSchemeContrast == .increased ? 0.26 : 0.08
@@ -14,7 +15,9 @@ struct PopoverRootView: View {
 
     var body: some View {
         ZStack {
-            if state.showSettings {
+            if showingReport {
+                DiagnosticReportView(state: state) { showingReport = false }
+            } else if state.showSettings {
                 SettingsView(state: state)
                     .transition(.opacity)
             } else {
@@ -45,7 +48,7 @@ struct PopoverRootView: View {
                 .fill(Color.primary.opacity(dividerOpacity))
                 .frame(height: colorSchemeContrast == .increased ? 1.0 : 0.5)
 
-            PopoverFooterBar(state: state)
+            PopoverFooterBar(state: state) { showingReport = true }
         }
     }
 }
@@ -584,8 +587,8 @@ final class AppKitTabDeckNSView: NSView {
 
 private struct PopoverFooterBar: View {
     let state: AppState
+    let showReport: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var copiedRecently = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -595,22 +598,10 @@ private struct PopoverFooterBar: View {
 
             LiquidGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
-                    Button {
-                        state.copyDiagnosticReport()
-                        withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
-                            copiedRecently = true
-                        }
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.5))
-                            withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
-                                copiedRecently = false
-                            }
-                        }
-                    } label: {
+                    Button(action: showReport) {
                         HStack(spacing: 5) {
-                            Image(systemName: copiedRecently ? "checkmark" : "doc.on.doc")
-                                .contentTransition(.symbolEffect(.replace))
-                            Text(copiedRecently ? state.t("footer.copied") : state.t("footer.copy_report"))
+                            Image(systemName: "doc.text")
+                            Text(state.t("report.preview"))
                         }
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.primary)
@@ -649,11 +640,61 @@ private struct PopoverFooterBar: View {
     }
 }
 
+private struct DiagnosticReportView: View {
+    let state: AppState
+    let close: () -> Void
+    @State private var redacted = true
+    @State private var summary = ""
+    @State private var full = ""
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(state.t("report.preview")).font(.headline)
+                Spacer()
+                Button(state.t("settings.done"), action: close).keyboardShortcut(.cancelAction)
+            }
+            Toggle(state.t("report.hide_identifiers"), isOn: $redacted)
+            ScrollView {
+                Text(redacted ? summary : full)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button(state.t(copied ? "footer.copied" : "footer.copy_report")) {
+                SystemActions.copyToClipboard(redacted ? summary : full)
+                copied = true
+            }
+            .disabled(summary.isEmpty)
+        }
+        .padding(16)
+        .onAppear {
+            summary = state.diagnosticReport(redacted: true)
+            full = state.diagnosticReport(redacted: false)
+        }
+        .onChange(of: redacted) { _, _ in copied = false }
+    }
+}
+
 private struct FooterTimestampLabel: View {
     let state: AppState
 
+    private var timestamp: Date? {
+        switch state.selectedTab {
+        case .startup: return state.lastStartupAuditAt
+        case .ports:
+            switch state.selectedPortsSection {
+            case .ports: return state.lastPortsAuditAt
+            case .logs: return state.lastLogsAuditAt
+            case .caches: return state.lastCacheAuditAt
+            }
+        default: return state.lastUpdated
+        }
+    }
+
     var body: some View {
-        if let updated = state.lastUpdated {
+        if let updated = timestamp {
             Text(state.f("footer.updated", updated.formatted(date: .omitted, time: .standard)))
                 .font(.system(size: 11.5))
                 .foregroundStyle(Color.readableSecondary)
