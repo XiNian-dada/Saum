@@ -3,6 +3,7 @@ import SysPulseCore
 
 struct StartupTabView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var itemPendingToggle: StartupItem?
     @State private var expandedItemIDs: Set<String> = []
 
@@ -107,7 +108,7 @@ struct StartupTabView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
+                            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
                             .frame(width: 20, height: 20)
 
                         VStack(alignment: .leading, spacing: 2) {
@@ -127,6 +128,7 @@ struct StartupTabView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
                 if let issueBadge = problemBadge(for: item) {
                     StatusBadge(text: issueBadge.text, color: issueBadge.color)

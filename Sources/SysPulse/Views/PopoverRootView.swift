@@ -94,6 +94,7 @@ private struct PopoverHeaderBar: View {
                     .sysPulseGlassButton()
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
+                    .keyboardShortcut("r", modifiers: .command)
                     .help(state.t("header.refresh.help"))
                     .accessibilityLabel(state.t("header.refresh.help"))
 
@@ -107,6 +108,7 @@ private struct PopoverHeaderBar: View {
                     .sysPulseGlassButton()
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
+                    .keyboardShortcut(",", modifiers: .command)
                     .help(state.t("settings.title"))
                     .accessibilityLabel(state.t("settings.title"))
                 }
@@ -254,6 +256,7 @@ private struct PopoverTabBar: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }

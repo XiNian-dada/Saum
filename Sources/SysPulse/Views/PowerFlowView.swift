@@ -76,8 +76,8 @@ struct PowerFlowView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
-        .animation(SysPulseMotion.smooth, value: isDualChargingMode)
-        .animation(SysPulseMotion.smooth, value: isDischargingMode)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: isDualChargingMode)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: isDischargingMode)
     }
 
     private var adapterValueLabel: String {

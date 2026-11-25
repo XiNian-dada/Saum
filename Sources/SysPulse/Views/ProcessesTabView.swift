@@ -163,10 +163,14 @@ struct ProcessesTabView: View {
                     .frame(height: 0.7)
 
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    let expandedLabel = state.t("common.expanded")
+                    let collapsedLabel = state.t("common.collapsed")
                     ForEach(display.rows) { row in
                         ProcessRowCell(
                             row: row,
                             inspectTooltip: inspectTooltip,
+                            expandedLabel: expandedLabel,
+                            collapsedLabel: collapsedLabel,
                             onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
                             onToggleInspect: { state.toggleProcessInspected(pid: row.id) }
                         )
@@ -207,13 +211,19 @@ struct ProcessesTabView: View {
 }
 
 private struct ProcessRowCell: View, Equatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: DerivedProcessRow
     let inspectTooltip: String
+    let expandedLabel: String
+    let collapsedLabel: String
     let onToggleExpand: () -> Void
     let onToggleInspect: () -> Void
 
     nonisolated static func == (lhs: ProcessRowCell, rhs: ProcessRowCell) -> Bool {
-        lhs.row == rhs.row && lhs.inspectTooltip == rhs.inspectTooltip
+        lhs.row == rhs.row
+            && lhs.inspectTooltip == rhs.inspectTooltip
+            && lhs.expandedLabel == rhs.expandedLabel
+            && lhs.collapsedLabel == rhs.collapsedLabel
     }
 
     var body: some View {
@@ -224,11 +234,13 @@ private struct ProcessRowCell: View, Equatable {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
-                        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: row.isExpanded)
+                        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: row.isExpanded)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(row.title)
+                .accessibilityValue(row.isExpanded ? expandedLabel : collapsedLabel)
             } else {
                 Color.clear.frame(width: 22, height: 22)
             }
@@ -251,12 +263,14 @@ private struct ProcessRowCell: View, Equatable {
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                                     .lineLimit(1)
+                                    .fixedSize()
                             }
                             if let hotBadge = row.hotBadge {
                                 Text(hotBadge)
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(.orange)
                                     .lineLimit(1)
+                                    .fixedSize()
                             }
                         }
                         Text(row.subtitle)
@@ -285,6 +299,7 @@ private struct ProcessRowCell: View, Equatable {
             .buttonStyle(.plain)
             .help(inspectTooltip)
             .accessibilityHint(inspectTooltip)
+            .accessibilityValue(row.isInspected ? expandedLabel : collapsedLabel)
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 6)

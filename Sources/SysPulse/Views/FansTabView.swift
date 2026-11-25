@@ -3,6 +3,7 @@ import SysPulseCore
 
 struct FansTabView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var syncAllFans = true
     @State private var sharedPercent: Double = 50.0
@@ -43,8 +44,8 @@ struct FansTabView: View {
                 autoCurveCard
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.hasManualFans)
-        .animation(SysPulseMotion.smooth, value: state.isSMCHelperInstalled)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.hasManualFans)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.isSMCHelperInstalled)
         .onAppear {
             syncDraftsFromHardware(force: !initializedDrafts)
         }
@@ -199,7 +200,10 @@ struct FansTabView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Toggle(state.t("fans.control.sync_all"), isOn: $syncAllFans.animation(SysPulseMotion.smooth))
+                    Toggle(
+                        state.t("fans.control.sync_all"),
+                        isOn: reduceMotion ? $syncAllFans : $syncAllFans.animation(SysPulseMotion.smooth)
+                    )
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12))
@@ -352,7 +356,7 @@ struct FansTabView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: syncAllFans)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: syncAllFans)
     }
 
     private var autoCurveCard: some View {
@@ -363,7 +367,12 @@ struct FansTabView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Toggle(state.t("fans.curve.enable"), isOn: $state.prefs.fanAutoCurveEnabled.animation(SysPulseMotion.smooth))
+                    Toggle(
+                        state.t("fans.curve.enable"),
+                        isOn: reduceMotion
+                            ? $state.prefs.fanAutoCurveEnabled
+                            : $state.prefs.fanAutoCurveEnabled.animation(SysPulseMotion.smooth)
+                    )
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12))
@@ -416,7 +425,7 @@ struct FansTabView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.prefs.fanAutoCurveEnabled)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.fanAutoCurveEnabled)
     }
 
     private func syncDraftsFromHardware(force: Bool) {

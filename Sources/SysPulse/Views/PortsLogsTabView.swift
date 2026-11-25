@@ -4,6 +4,7 @@ import SysPulseCore
 
 struct PortsLogsTabView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var portPendingTermination: ListeningPort?
 
     var body: some View {
@@ -41,8 +42,8 @@ struct PortsLogsTabView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.hideExpectedSystemPorts)
-        .animation(SysPulseMotion.smooth, value: state.devCaches.count)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.hideExpectedSystemPorts)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.devCaches.count)
         .confirmationDialog(
             state.t("processes.confirm_term.title"),
             isPresented: Binding(
@@ -86,7 +87,12 @@ struct PortsLogsTabView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Toggle(state.t("ports.hide_system"), isOn: $state.hideExpectedSystemPorts.animation(SysPulseMotion.smooth))
+                    Toggle(
+                        state.t("ports.hide_system"),
+                        isOn: reduceMotion
+                            ? $state.hideExpectedSystemPorts
+                            : $state.hideExpectedSystemPorts.animation(SysPulseMotion.smooth)
+                    )
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12))
@@ -108,41 +114,59 @@ struct PortsLogsTabView: View {
 
                             HStack(spacing: 8) {
                                 let endpoint = SysPulseFormat.endpoint(address: port.address, port: port.port)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 4) {
-                                        Text(port.command)
-                                            .font(.system(size: 12.5, weight: .medium))
-                                            .lineLimit(1)
-                                        Text(verbatim: "(\(SysPulseFormat.pid(port.pid)))")
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(Color.readableSecondary)
-                                            .monospacedDigit()
+                                Button {
+                                    if isFocused {
+                                        state.focusedPortID = nil
+                                    } else {
+                                        state.inspectProcessTree(pid: port.pid)
                                     }
-                                    Text(verbatim: "\(endpoint) · \(port.protocolVersion)")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(Color.readableSecondary)
-                                        .monospacedDigit()
-                                        .lineLimit(1)
-                                        .textSelection(.enabled)
-                                }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 4) {
+                                                Text(port.command)
+                                                    .font(.system(size: 12.5, weight: .medium))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Text(verbatim: "(\(SysPulseFormat.pid(port.pid)))")
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(Color.readableSecondary)
+                                                    .monospacedDigit()
+                                                    .fixedSize()
+                                            }
+                                            Text(verbatim: "\(endpoint) · \(port.protocolVersion)")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(Color.readableSecondary)
+                                                .monospacedDigit()
+                                                .lineLimit(1)
+                                        }
 
-                                Spacer(minLength: 4)
+                                        Spacer(minLength: 4)
 
-                                if isTrustedExposed {
-                                    Text(state.t("ports.badge.trusted"))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(Color.readableSecondary)
-                                } else if port.isExposedToNetwork && !port.isExpectedSystemService {
-                                    StatusBadge(text: state.t("ports.badge.exposed"), color: .orange)
-                                } else if port.isExposedToNetwork {
-                                    Text(state.t("ports.badge.system"))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(Color.readableSecondary)
-                                } else {
-                                    Text(state.t("ports.badge.local"))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(Color.readableSecondary)
+                                        if isTrustedExposed {
+                                            Text(state.t("ports.badge.trusted"))
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(Color.readableSecondary)
+                                                .fixedSize()
+                                        } else if port.isExposedToNetwork && !port.isExpectedSystemService {
+                                            StatusBadge(text: state.t("ports.badge.exposed"), color: .orange)
+                                                .fixedSize()
+                                        } else if port.isExposedToNetwork {
+                                            Text(state.t("ports.badge.system"))
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(Color.readableSecondary)
+                                                .fixedSize()
+                                        } else {
+                                            Text(state.t("ports.badge.local"))
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(Color.readableSecondary)
+                                                .fixedSize()
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .help(state.t("ports.inspect_process"))
 
                                 Menu {
                                     Button(state.t("ports.copy_tooltip")) {
@@ -190,11 +214,6 @@ struct PortsLogsTabView: View {
                                     : nil
                             )
                             .interactiveRow(cornerRadius: 10)
-                            .onTapGesture {
-                                if isFocused {
-                                    state.focusedPortID = nil
-                                }
-                            }
 
                             if index < ports.count - 1 {
                                 Rectangle()

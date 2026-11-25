@@ -1716,6 +1716,7 @@ private struct NotchIslandSurfaceView: View {
                         }
                         .buttonStyle(.plain)
                         .help(appState.t("notch.action.collapse"))
+                        .accessibilityLabel(appState.t("notch.action.collapse"))
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, earRadius + 10)
@@ -1886,6 +1887,7 @@ private struct NotchIslandSurfaceView: View {
                     }
                     .buttonStyle(.plain)
                     .help(appState.t("header.settings.help"))
+                    .accessibilityLabel(appState.t("header.settings.help"))
 
                     Button(action: onCollapse) {
                         Image(systemName: "chevron.up")
@@ -1897,6 +1899,7 @@ private struct NotchIslandSurfaceView: View {
                     }
                     .buttonStyle(.plain)
                     .help(appState.t("notch.action.collapse"))
+                    .accessibilityLabel(appState.t("notch.action.collapse"))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }

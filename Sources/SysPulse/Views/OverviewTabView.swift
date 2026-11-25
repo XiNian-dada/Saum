@@ -26,6 +26,7 @@ struct OverviewTabView: View {
 
 private struct OverviewAnomaliesSection: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expandedAnomalyID: String?
     @State private var showSuppressed = false
     @State private var pendingTerminate: (pid: Int32, name: String)?
@@ -63,7 +64,7 @@ private struct OverviewAnomaliesSection: View {
                             Spacer()
 
                             Button {
-                                withAnimation(SysPulseMotion.snappy) {
+                                withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
                                     showSuppressed.toggle()
                                 }
                             } label: {
@@ -76,6 +77,7 @@ private struct OverviewAnomaliesSection: View {
                                     .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityValue(state.t(showSuppressed ? "common.expanded" : "common.collapsed"))
                         }
                         .padding(.horizontal, 4)
                     }
@@ -147,7 +149,7 @@ private struct OverviewAnomaliesSection: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(SysPulseMotion.snappy) {
+                withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
                     expandedAnomalyID = isExpanded ? nil : anomaly.id
                 }
             } label: {
@@ -172,7 +174,7 @@ private struct OverviewAnomaliesSection: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
+                        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
                         .padding(.top, 3)
                 }
                 .padding(.vertical, 5)
@@ -180,6 +182,7 @@ private struct OverviewAnomaliesSection: View {
                 .interactiveRow(cornerRadius: 10)
             }
             .buttonStyle(.plain)
+            .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
@@ -367,13 +370,14 @@ private struct OverviewAnomaliesSection: View {
 
 private struct OverviewSuppressedFooter: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
 
     var body: some View {
         SurfaceCard(padding: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    withAnimation(SysPulseMotion.snappy) {
+                    withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
                         isExpanded.toggle()
                     }
                 } label: {
@@ -393,6 +397,7 @@ private struct OverviewSuppressedFooter: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
                 if isExpanded {
                     SuppressedAnomaliesList(state: state)
