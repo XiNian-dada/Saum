@@ -283,7 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController = nil
         notchIslandController?.stop()
         notchIslandController = nil
-        removeHideBarrier()
+        // Collapse visibility/length on exit without stripping autosaveName or calling removeStatusItem
+        // so ControlCenter tears down `SysPulse.Barrier` cleanly instead of leaving an orphaned 5000px `Item-1` slot.
+        isBarrierTemporarilyUnfolded = false
+        if let obs = barrierMoveObserver {
+            NotificationCenter.default.removeObserver(obs)
+            barrierMoveObserver = nil
+        }
+        barrierStatusItem?.length = 0
+        barrierStatusItem?.isVisible = false
+        barrierStatusItem = nil
+        lastBarrierVisualState = nil
         if let obs = mainStatusMoveObserver {
             NotificationCenter.default.removeObserver(obs)
             mainStatusMoveObserver = nil
@@ -623,6 +633,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             barrierMoveObserver = nil
         }
         if let barrier = barrierStatusItem {
+            barrier.length = 0
+            barrier.isVisible = false
             barrier.autosaveName = nil
             NSStatusBar.system.removeStatusItem(barrier)
             barrierStatusItem = nil

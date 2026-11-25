@@ -454,26 +454,30 @@ final class MenuBarOverflowController {
                unionBounds.height > 0 {
                 let scaleX = CGFloat(composite.width) / unionBounds.width
                 let scaleY = CGFloat(composite.height) / unionBounds.height
+                let scaleConsistent = abs(scaleX - scaleY) <= 0.15
+                    && (abs(scaleX - scale) <= 0.25 || abs(scaleX - 1.0) <= 0.15)
 
-                for snap in snapshots {
-                    if Task.isCancelled { break }
-                    let rawX = Int(((snap.bounds.minX - unionBounds.minX) * scaleX).rounded(.down))
-                    let rawY = Int(((snap.bounds.minY - unionBounds.minY) * scaleY).rounded(.down))
-                    let rawW = Int((snap.bounds.width * scaleX).rounded())
-                    let rawH = Int((snap.bounds.height * scaleY).rounded())
-                    let cropX = max(0, min(composite.width, rawX))
-                    let cropY = max(0, min(composite.height, rawY))
-                    let cropW = min(max(0, rawW), composite.width - cropX)
-                    let cropH = min(max(0, rawH), composite.height - cropY)
+                if scaleConsistent {
+                    for snap in snapshots {
+                        if Task.isCancelled { break }
+                        let rawX = Int(((snap.bounds.minX - unionBounds.minX) * scaleX).rounded(.down))
+                        let rawY = Int(((snap.bounds.minY - unionBounds.minY) * scaleY).rounded(.down))
+                        let rawW = Int((snap.bounds.width * scaleX).rounded())
+                        let rawH = Int((snap.bounds.height * scaleY).rounded())
+                        let cropX = max(0, min(composite.width, rawX))
+                        let cropY = max(0, min(composite.height, rawY))
+                        let cropW = min(max(0, rawW), composite.width - cropX)
+                        let cropH = min(max(0, rawH), composite.height - cropY)
 
-                    guard cropW > 0, cropH > 0,
-                          let cropped = composite.cropping(
-                              to: CGRect(x: cropX, y: cropY, width: cropW, height: cropH)
-                          ),
-                          Self.hasVisiblePixels(cropped) else {
-                        continue
+                        guard cropW > 0, cropH > 0,
+                              let cropped = composite.cropping(
+                                  to: CGRect(x: cropX, y: cropY, width: cropW, height: cropH)
+                              ),
+                              Self.hasVisiblePixels(cropped) else {
+                            continue
+                        }
+                        captured[snap.windowID] = cropped
                     }
-                    captured[snap.windowID] = cropped
                 }
             }
 
