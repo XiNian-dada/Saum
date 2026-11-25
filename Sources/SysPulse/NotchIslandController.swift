@@ -68,9 +68,12 @@ final class NotchIslandModel {
         }
     }
 
+    /// Symmetrical per-side horizontal breathing expansion applied during `hoverPeek` (`+6pt` left and `+6pt` right).
+    static let hoverHorizontalExpandPerSide: CGFloat = 6
+
     /// Top concave ear flare radius for the current presentation phase.
     /// `NotchPeninsulaShape` insets both vertical body walls inward by `earRadius`, so collapsed/hoverPeek
-    /// widths explicitly add `2 * earRadius` to keep the right vertical body wall 100% flush with the physical notch bezel.
+    /// widths explicitly add `2 * earRadius` to keep the collapsed right vertical body wall flush with the hardware notch bezel.
     var currentEarRadius: CGFloat {
         switch phase {
         case .expanded: return 13
@@ -100,22 +103,21 @@ final class NotchIslandModel {
             return max(notchWidth + 172, 358)
         case .hoverPeek:
             let hoverEar: CGFloat = 7
-            return notchWidth + collapsedLeftEarExtension + 10 + (hasHardwareNotch ? hoverEar * 2 : 0)
+            return notchWidth + collapsedLeftEarExtension + Self.hoverHorizontalExpandPerSide * 2 + (hasHardwareNotch ? hoverEar * 2 : 0)
         case .collapsed:
             return collapsedLogicalWidth
         }
     }
 
     /// Horizontal offset relative to the panel center (`canvasWidth / 2`).
-    /// Aligns the physical hardware notch center accurately (`hardwareNotchCenterOffset`) and shifts left
-    /// in collapsed/hoverPeek so the right vertical body wall stays pinned at `auxRight.minX` to 0.0px.
+    /// Aligns the physical hardware notch center accurately (`hardwareNotchCenterOffset`), pins the collapsed right
+    /// vertical wall at `auxRight.minX`, and keeps `hoverPeek` locked to the exact same horizontal center so left
+    /// and right walls breathe outward symmetrically.
     var currentHorizontalOffset: CGFloat {
         guard hasHardwareNotch else { return 0 }
         switch phase {
-        case .collapsed:
+        case .collapsed, .hoverPeek:
             return hardwareNotchCenterOffset - collapsedLeftEarExtension * 0.5
-        case .hoverPeek:
-            return hardwareNotchCenterOffset - (collapsedLeftEarExtension + 10) * 0.5
         case .expanded, .schedulePeek, .focusHUD:
             return hardwareNotchCenterOffset
         }
@@ -1113,10 +1115,8 @@ private struct NotchIslandSurfaceView: View {
                     )
 
                 switch model.phase {
-                case .collapsed:
-                    collapsedWingStrip
-                case .hoverPeek:
-                    hoverPeekOverlay
+                case .collapsed, .hoverPeek:
+                    collapsedAndHoverContent
                 case .focusHUD:
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
@@ -1204,8 +1204,9 @@ private struct NotchIslandSurfaceView: View {
                 .padding(.leading, earRadius)
 
                 if model.hasHardwareNotch {
+                    let rightHoverPad: CGFloat = model.phase == .hoverPeek ? NotchIslandModel.hoverHorizontalExpandPerSide : 0
                     Spacer()
-                        .frame(width: model.notchWidth + earRadius)
+                        .frame(width: model.notchWidth + rightHoverPad + earRadius)
                 }
             }
             .frame(height: model.notchHeight)
@@ -1215,16 +1216,21 @@ private struct NotchIslandSurfaceView: View {
         }
     }
 
-    // MARK: - Hover Peek (Subtle Breathing Enlargement Waiting for Click)
+    // MARK: - Collapsed + Hover Peek Shared Container (Zero Identity Flicker, Symmetrical Breath)
 
-    private var hoverPeekOverlay: some View {
-        VStack(spacing: 0) {
+    private var collapsedAndHoverContent: some View {
+        ZStack(alignment: .top) {
             collapsedWingStrip
-            Spacer(minLength: 0)
-            Capsule()
-                .fill(Color.white.opacity(0.32))
-                .frame(width: 28, height: 2.5)
-                .padding(.bottom, 4.5)
+            if model.phase == .hoverPeek {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Capsule()
+                        .fill(Color.white.opacity(0.32))
+                        .frame(width: 28, height: 2.5)
+                        .padding(.bottom, 4.5)
+                }
+                .transition(.opacity)
+            }
         }
         .frame(height: model.currentHeight)
     }
