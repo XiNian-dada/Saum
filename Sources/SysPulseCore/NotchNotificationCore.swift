@@ -250,31 +250,92 @@ public enum NotificationCenterAXParser {
         public let axDescriptions: [String]
         public let windowSubrole: String?
         public let appHint: String?
+        public let identifier: String?
+        public let explicitTitle: String?
+        public let explicitSubtitle: String?
+        public let explicitBody: String?
+        public let bannerDescription: String?
 
         public init(
             texts: [String],
             axDescriptions: [String] = [],
             windowSubrole: String? = nil,
-            appHint: String? = nil
+            appHint: String? = nil,
+            identifier: String? = nil,
+            explicitTitle: String? = nil,
+            explicitSubtitle: String? = nil,
+            explicitBody: String? = nil,
+            bannerDescription: String? = nil
         ) {
             self.texts = texts
             self.axDescriptions = axDescriptions
             self.windowSubrole = windowSubrole
             self.appHint = appHint
+            self.identifier = identifier
+            self.explicitTitle = explicitTitle
+            self.explicitSubtitle = explicitSubtitle
+            self.explicitBody = explicitBody
+            self.bannerDescription = bannerDescription
         }
     }
 
     public static func parse(_ banner: ExtractedBanner, now: Date = Date()) -> NotchNotificationItem? {
+        // Reject historical Notification Center sidebar entries ("20分钟前", "1小时前", "3m ago", "昨天")
+        // so opening the Notification Center drawer never replays stale items as fresh alerts.
+        if banner.texts.contains(where: { isHistoricalTimestamp($0) }) {
+            return nil
+        }
+
+        let cleanExplicitTitle = normalizeText(banner.explicitTitle)
+        let cleanExplicitSub = normalizeText(banner.explicitSubtitle)
+        let cleanExplicitBody = normalizeText(banner.explicitBody)
+
+        let mirrored = detectPhoneMirroring(
+            texts: banner.texts + [banner.bannerDescription ?? ""],
+            descriptions: banner.axDescriptions
+        )
+        let itemID: String = {
+            if let rawID = banner.identifier?.trimmingCharacters(in: .whitespacesAndNewlines), !rawID.isEmpty {
+                return "ax-\(rawID)"
+            }
+            return UUID().uuidString
+        }()
+
+        // Fast-path for macOS 15/26 structured `AXNotificationCenterBanner` nodes (`id=title` / `id=subtitle` / `id=body`).
+        if cleanExplicitTitle != nil || cleanExplicitBody != nil {
+            let title = cleanExplicitTitle ?? cleanExplicitBody ?? ""
+            let body = (cleanExplicitTitle != nil) ? (cleanExplicitBody ?? "") : ""
+            guard !title.isEmpty || !body.isEmpty else { return nil }
+
+            let inferredApp = inferAppName(
+                fromBannerDescription: banner.bannerDescription,
+                title: title,
+                subtitle: cleanExplicitSub,
+                body: body
+            )
+            let appHint = normalizeText(banner.appHint).flatMap { isChromeOrTimestamp($0) ? nil : $0 }
+            let appName = inferredApp ?? appHint ?? title
+
+            return NotchNotificationItem(
+                id: itemID,
+                source: .accessibilityBanner,
+                bundleIdentifier: nil,
+                appName: appName,
+                title: title,
+                subtitle: cleanExplicitSub,
+                body: body,
+                isMirroredFromPhone: mirrored,
+                severity: nil,
+                receivedAt: now
+            )
+        }
+
         var cleaned: [String] = []
         cleaned.reserveCapacity(banner.texts.count)
         var seenLower: Set<String> = []
 
         for raw in banner.texts {
-            let trimmed = raw
-                .replacingOccurrences(of: "\u{200E}", with: "")
-                .replacingOccurrences(of: "\u{200F}", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
+            guard let trimmed = normalizeText(raw) else { continue }
             guard !isChromeOrTimestamp(trimmed) else { continue }
             let key = trimmed.lowercased()
             if seenLower.insert(key).inserted {
@@ -284,12 +345,9 @@ public enum NotificationCenterAXParser {
 
         guard !cleaned.isEmpty else { return nil }
 
-        let mirrored = detectPhoneMirroring(texts: banner.texts, descriptions: banner.axDescriptions)
-
         // Resolve appName / title / subtitle / body cleanly across macOS 14–26 banner layouts.
-        let appHint = banner.appHint?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let validAppHint = (appHint?.isEmpty == false && !isChromeOrTimestamp(appHint!)) ? appHint : nil
+        let appHint = normalizeText(banner.appHint)
+        let validAppHint = appHint.flatMap { isChromeOrTimestamp($0) ? nil : $0 }
 
         let appName: String
         let title: String
@@ -333,6 +391,7 @@ public enum NotificationCenterAXParser {
         }
 
         return NotchNotificationItem(
+            id: itemID,
             source: .accessibilityBanner,
             bundleIdentifier: nil,
             appName: appName,
@@ -343,6 +402,68 @@ public enum NotificationCenterAXParser {
             severity: nil,
             receivedAt: now
         )
+    }
+
+    private static func normalizeText(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw
+            .replacingOccurrences(of: "\u{200E}", with: "")
+            .replacingOccurrences(of: "\u{200F}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Extracts the localized application name prefixed by macOS 15/26 on `AXNotificationCenterBanner.AXDescription`
+    /// (e.g. `"QQ 好友名, 你好"` -> `"QQ"`, `"脚本编辑器 ProbeTitle, ProbeBody"` -> `"脚本编辑器"`).
+    public static func inferAppName(
+        fromBannerDescription description: String?,
+        title: String,
+        subtitle: String?,
+        body: String
+    ) -> String? {
+        guard let desc = normalizeText(description) else { return nil }
+        let anchors = [title, subtitle, body].compactMap { normalizeText($0) }.filter { !$0.isEmpty }
+        for anchor in anchors {
+            if let range = desc.range(of: anchor) {
+                var prefix = String(desc[..<range.lowerBound])
+                    .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.init(charactersIn: ",，:：-·")))
+                // Strip trailing iPhone mirroring suffixes if present before the title.
+                for suffix in ["来自 iPhone", "来自iPhone", "来自 iPad", "来自iPad", "from iPhone", "from iPad"] {
+                    if prefix.localizedCaseInsensitiveContains(suffix),
+                       let r = prefix.range(of: suffix, options: .caseInsensitive) {
+                        prefix = String(prefix[..<r.lowerBound])
+                            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.init(charactersIn: ",，:：-·")))
+                    }
+                }
+                if !prefix.isEmpty && prefix.count <= 48 && !isChromeOrTimestamp(prefix) {
+                    return prefix
+                }
+            }
+        }
+        return nil
+    }
+
+    public static func isHistoricalTimestamp(_ text: String) -> Bool {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.isEmpty { return false }
+        if lower == "昨天" || lower == "yesterday" { return true }
+        for suffix in ["分钟前", "小时前", "天前", "周前"] {
+            if lower.hasSuffix(suffix) {
+                let prefix = lower.dropLast(suffix.count).trimmingCharacters(in: .whitespaces)
+                if !prefix.isEmpty && prefix.allSatisfy(\.isNumber) {
+                    return true
+                }
+            }
+        }
+        for suffix in ["m ago", "h ago", "d ago", "w ago"] {
+            if lower.hasSuffix(suffix) {
+                let prefix = lower.dropLast(suffix.count).trimmingCharacters(in: .whitespaces)
+                if !prefix.isEmpty && prefix.allSatisfy(\.isNumber) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     static func isChromeOrTimestamp(_ text: String) -> Bool {

@@ -28,10 +28,12 @@ final class NotchNotificationMonitor {
     private var watchedNCPID: pid_t = 0
     private var workspaceLaunchObserver: NSObjectProtocol?
     private var axDebounceTask: Task<Void, Never>?
+    private var seenBannerUUIDs: [String: Date] = [:]
 
     // MARK: Scheme B (usernoted WAL DispatchSource) state
     private let dbQueue = DispatchQueue(label: "com.syspulse.notch.usernoted", qos: .utility)
     private var dbDirSource: DispatchSourceFileSystemObject?
+    private var dbFileSource: DispatchSourceFileSystemObject?
     private var dbWalSource: DispatchSourceFileSystemObject?
     private var dbInitTask: Task<Void, Never>?
     private var dbDebounceTask: Task<Void, Never>?
@@ -41,6 +43,7 @@ final class NotchNotificationMonitor {
     // Bounded icon cache (max 24 small 32x32pt icons; cleared on stop/idle).
     private var iconCache: [String: NSImage] = [:]
     private var iconCacheOrder: [String] = []
+    private var localizedAppURLIndex: [String: URL]?
     private static let maxCachedIcons = 24
 
     // MARK: - Lifecycle & Mode Switching
@@ -61,6 +64,7 @@ final class NotchNotificationMonitor {
         stopDBBackend()
         iconCache.removeAll(keepingCapacity: false)
         iconCacheOrder.removeAll(keepingCapacity: false)
+        localizedAppURLIndex = nil
     }
 
     func refreshPermissions() {
@@ -192,6 +196,7 @@ final class NotchNotificationMonitor {
         let appEl = AXUIElementCreateApplication(pid)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         _ = AXObserverAddNotification(observer, appEl, kAXWindowCreatedNotification as CFString, selfPtr)
+        _ = AXObserverAddNotification(observer, appEl, kAXCreatedNotification as CFString, selfPtr)
         _ = AXObserverAddNotification(observer, appEl, kAXLayoutChangedNotification as CFString, selfPtr)
 
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
@@ -203,6 +208,7 @@ final class NotchNotificationMonitor {
     private func stopAXBackend() {
         axDebounceTask?.cancel()
         axDebounceTask = nil
+        seenBannerUUIDs.removeAll(keepingCapacity: false)
         if let obs = workspaceLaunchObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             workspaceLaunchObserver = nil
@@ -210,6 +216,7 @@ final class NotchNotificationMonitor {
         if let observer = axObserver {
             if let appEl = axAppElement {
                 _ = AXObserverRemoveNotification(observer, appEl, kAXWindowCreatedNotification as CFString)
+                _ = AXObserverRemoveNotification(observer, appEl, kAXCreatedNotification as CFString)
                 _ = AXObserverRemoveNotification(observer, appEl, kAXLayoutChangedNotification as CFString)
             }
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
@@ -221,12 +228,13 @@ final class NotchNotificationMonitor {
 
     private func handleAXEvent(element: AXUIElement, notification: String) {
         guard mode == .accessibilityBanner else { return }
-        // Debounce rapid layout churn by 70ms so macOS finishes populating the banner's static texts.
+        // Debounce rapid layout churn so macOS 15/26 finishes populating `AXNotificationCenterBanner` static texts.
         axDebounceTask?.cancel()
         let captured = element
-        let isWindowCreated = (notification == (kAXWindowCreatedNotification as String))
+        let isImmediateCreate = (notification == (kAXWindowCreatedNotification as String))
+            || (notification == (kAXCreatedNotification as String))
         axDebounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(isWindowCreated ? 55 : 90))
+            try? await Task.sleep(for: .milliseconds(isImmediateCreate ? 75 : 100))
             guard !Task.isCancelled, let self, self.mode == .accessibilityBanner else { return }
             self.inspectAXBannerCandidate(captured)
         }
@@ -235,47 +243,171 @@ final class NotchNotificationMonitor {
     private func inspectAXBannerCandidate(_ element: AXUIElement) {
         guard AXIsProcessTrusted() else { return }
 
-        // Resolve candidate windows: either the newly created window itself, or visible banner windows of NotificationCenter.
+        // Resolve candidate NotificationCenter windows:
+        // On macOS 15/26, NotificationCenter renders banners inside a full-screen `AXWindow/AXSystemDialog`
+        // (e.g. 1728x1117), while desktop widgets live in `AXWindow/AXUnknown`.
         var windowsToCheck: [AXUIElement] = []
         let role = Self.axStringAttribute(element, kAXRoleAttribute)
-        if role == (kAXWindowRole as String) {
+        let subrole = Self.axStringAttribute(element, kAXSubroleAttribute)
+        if subrole == "AXNotificationCenterBanner" || subrole == "AXNotificationCenterAlert" {
+            emitParsedBanner(from: element)
+            return
+        } else if role == (kAXWindowRole as String) {
             windowsToCheck.append(element)
-        } else if let appEl = axAppElement {
+        }
+
+        if let appEl = axAppElement {
             var value: CFTypeRef?
             if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &value) == .success,
                let wins = value as? [AXUIElement] {
-                windowsToCheck = Array(wins.prefix(4))
-            }
-        }
-
-        for win in windowsToCheck {
-            guard let frame = Self.axWindowFrame(win) else { continue }
-            // Filter strictly to macOS toast banners (typically ~320–420pt wide, ~55–180pt tall, near top-right).
-            // Excludes full-height Notification Center sidebar drawers (> 380pt tall) and tiny helper overlays.
-            guard frame.width >= 200, frame.width <= 520, frame.height >= 42, frame.height <= 260 else {
-                continue
-            }
-
-            let extracted = Self.extractAXBanner(from: win)
-            guard let item = NotificationCenterAXParser.parse(extracted) else { continue }
-
-            let localIcon = resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
-            onNotificationReceived?(item, localIcon, win)
-
-            // If no local Mac icon exists (common for iPhone mirrored apps) and Screen Recording is granted,
-            // asynchronously capture just the tiny 40x40 icon region from the live NotificationCenter banner.
-            if localIcon == nil && CGPreflightScreenCaptureAccess() {
-                let itemID = item.id
-                let bannerFrame = frame
-                let ncPID = watchedNCPID
-                Task { [weak self] in
-                    guard let cropped = await Self.captureBannerIcon(ncPID: ncPID, expectedFrame: bannerFrame) else { return }
-                    guard let self, self.mode == .accessibilityBanner else { return }
-                    self.cacheIcon(cropped, forKey: item.appName.lowercased())
-                    self.onIconUpdated?(itemID, cropped)
+                for w in wins.prefix(8) {
+                    let wSub = Self.axStringAttribute(w, kAXSubroleAttribute)
+                    // Prioritize NotificationCenter system dialog overlay; skip desktop widget windows (`AXUnknown`).
+                    if wSub == (kAXSystemDialogSubrole as String) || wSub == "AXNotificationCenterBanner" || wSub == "AXNotificationCenterAlert" {
+                        windowsToCheck.append(w)
+                    } else if let frame = Self.axWindowFrame(w),
+                              frame.width >= 200, frame.width <= 520, frame.height >= 42, frame.height <= 260,
+                              !Self.isDesktopWidgetWindow(w) {
+                        windowsToCheck.append(w)
+                    }
                 }
             }
         }
+
+        var bannerNodes: [AXUIElement] = []
+        for win in windowsToCheck {
+            // If Notification Center's sidebar widgets panel is expanded/visible, the user opened the drawer manually.
+            if Self.isNotificationSidebarOpen(in: win) {
+                continue
+            }
+            let nested = Self.findBannerElements(in: win)
+            if !nested.isEmpty {
+                bannerNodes.append(contentsOf: nested)
+            } else if let frame = Self.axWindowFrame(win),
+                      frame.width >= 200, frame.width <= 520, frame.height >= 42, frame.height <= 260,
+                      !Self.isDesktopWidgetWindow(win) {
+                // Legacy macOS 14 standalone small banner window fallback
+                bannerNodes.append(win)
+            }
+        }
+
+        for bannerEl in bannerNodes {
+            emitParsedBanner(from: bannerEl)
+        }
+    }
+
+    private func emitParsedBanner(from bannerEl: AXUIElement) {
+        let now = Date()
+        if !seenBannerUUIDs.isEmpty {
+            seenBannerUUIDs = seenBannerUUIDs.filter { now.timeIntervalSince($0.value) < 120 }
+        }
+
+        let extracted = Self.extractAXBanner(from: bannerEl)
+        if let rawID = extracted.identifier, !rawID.isEmpty {
+            if seenBannerUUIDs[rawID] != nil {
+                return
+            }
+            seenBannerUUIDs[rawID] = now
+        }
+
+        guard let item = NotificationCenterAXParser.parse(extracted, now: now) else { return }
+
+        let localIcon = resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+        onNotificationReceived?(item, localIcon, bannerEl)
+
+        // If no local Mac icon exists (common for iPhone mirrored apps) and Screen Recording is granted,
+        // asynchronously capture just the tiny 40x40 icon region from the live NotificationCenter banner.
+        if localIcon == nil && CGPreflightScreenCaptureAccess(), let bannerFrame = Self.axWindowFrame(bannerEl) {
+            let itemID = item.id
+            let ncPID = watchedNCPID
+            Task { [weak self] in
+                guard let cropped = await Self.captureBannerIcon(ncPID: ncPID, expectedFrame: bannerFrame) else { return }
+                guard let self, self.mode == .accessibilityBanner else { return }
+                self.cacheIcon(cropped, forKey: item.appName.lowercased())
+                self.onIconUpdated?(itemID, cropped)
+            }
+        }
+    }
+
+    /// Recursively locates macOS 15/26 `AXNotificationCenterBanner` / `AXNotificationCenterAlert` nodes
+    /// inside NotificationCenter's full-screen `AXSystemDialog` overlay window.
+    private static func findBannerElements(in root: AXUIElement) -> [AXUIElement] {
+        var found: [AXUIElement] = []
+        var visited = 0
+        let maxNodes = 80
+        let maxDepth = 7
+
+        func walk(_ node: AXUIElement, depth: Int) {
+            guard depth <= maxDepth, visited < maxNodes else { return }
+            visited += 1
+
+            let sub = axStringAttribute(node, kAXSubroleAttribute)
+            if sub == "AXNotificationCenterBanner" || sub == "AXNotificationCenterAlert" {
+                found.append(node)
+                return
+            }
+
+            let ident = axStringAttribute(node, kAXIdentifierAttribute) ?? ""
+            if ident.hasPrefix("widget-local:") || ident == "widgets-overlay-view" {
+                return
+            }
+
+            var childrenRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+               let children = childrenRef as? [AXUIElement] {
+                for child in children {
+                    if visited >= maxNodes { break }
+                    walk(child, depth: depth + 1)
+                }
+            }
+        }
+
+        walk(root, depth: 0)
+        return found
+    }
+
+    /// Detects desktop widget windows hosted by `NotificationCenter` (`widget-local:*`) so they are never treated as alerts.
+    private static func isDesktopWidgetWindow(_ window: AXUIElement) -> Bool {
+        var visited = 0
+        func check(_ node: AXUIElement, depth: Int) -> Bool {
+            guard depth <= 3, visited < 16 else { return false }
+            visited += 1
+            if let ident = axStringAttribute(node, kAXIdentifierAttribute), ident.hasPrefix("widget-local:") {
+                return true
+            }
+            var chRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &chRef) == .success,
+               let ch = chRef as? [AXUIElement] {
+                for c in ch {
+                    if check(c, depth: depth + 1) { return true }
+                }
+            }
+            return false
+        }
+        return check(window, depth: 0)
+    }
+
+    /// Detects when the user manually pulled open the Notification Center sidebar (`widgets-overlay-view` has non-zero size).
+    private static func isNotificationSidebarOpen(in window: AXUIElement) -> Bool {
+        var visited = 0
+        func check(_ node: AXUIElement, depth: Int) -> Bool {
+            guard depth <= 5, visited < 32 else { return false }
+            visited += 1
+            if axStringAttribute(node, kAXIdentifierAttribute) == "widgets-overlay-view",
+               let frame = axWindowFrame(node),
+               frame.width > 80 && frame.height > 80 {
+                return true
+            }
+            var chRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &chRef) == .success,
+               let ch = chRef as? [AXUIElement] {
+                for c in ch {
+                    if check(c, depth: depth + 1) { return true }
+                }
+            }
+            return false
+        }
+        return check(window, depth: 0)
     }
 
     private static func extractAXBanner(from root: AXUIElement) -> NotificationCenterAXParser.ExtractedBanner {
@@ -283,15 +415,22 @@ final class NotchNotificationMonitor {
         var descriptions: [String] = []
         var appHint: String?
         let subrole = axStringAttribute(root, kAXSubroleAttribute)
+        let bannerID = axStringAttribute(root, kAXIdentifierAttribute)
+        let bannerDesc = axStringAttribute(root, kAXDescriptionAttribute)
+        var explicitTitle: String?
+        var explicitSubtitle: String?
+        var explicitBody: String?
+
         var visited = 0
-        let maxNodes = 96
-        let maxDepth = 9
+        let maxNodes = 64
+        let maxDepth = 7
 
         func walk(_ node: AXUIElement, depth: Int) {
             guard depth <= maxDepth, visited < maxNodes else { return }
             visited += 1
 
             let role = axStringAttribute(node, kAXRoleAttribute)
+            let ident = axStringAttribute(node, kAXIdentifierAttribute)
             let desc = axStringAttribute(node, kAXDescriptionAttribute)
             if let desc, !desc.isEmpty {
                 descriptions.append(desc)
@@ -301,13 +440,26 @@ final class NotchNotificationMonitor {
             }
 
             if role == (kAXStaticTextRole as String) {
-                if let val = axStringAttribute(node, kAXValueAttribute), !val.isEmpty {
-                    texts.append(val)
-                } else if let title = axStringAttribute(node, kAXTitleAttribute), !title.isEmpty {
-                    texts.append(title)
+                let text = axStringAttribute(node, kAXValueAttribute) ?? axStringAttribute(node, kAXTitleAttribute)
+                if let text, !text.isEmpty {
+                    texts.append(text)
+                    switch ident {
+                    case "title":
+                        if explicitTitle == nil { explicitTitle = text }
+                    case "subtitle":
+                        if explicitSubtitle == nil { explicitSubtitle = text }
+                    case "body":
+                        if explicitBody == nil { explicitBody = text }
+                    default:
+                        break
+                    }
                 }
             } else if role == (kAXGroupRole as String) || role == (kAXWindowRole as String) {
-                if let title = axStringAttribute(node, kAXTitleAttribute), !title.isEmpty, appHint == nil {
+                if let title = axStringAttribute(node, kAXTitleAttribute),
+                   !title.isEmpty,
+                   title != "Notification Center",
+                   title != "通知中心",
+                   appHint == nil {
                     appHint = title
                 }
             }
@@ -327,7 +479,12 @@ final class NotchNotificationMonitor {
             texts: texts,
             axDescriptions: descriptions,
             windowSubrole: subrole,
-            appHint: appHint
+            appHint: appHint,
+            identifier: bannerID,
+            explicitTitle: explicitTitle,
+            explicitSubtitle: explicitSubtitle,
+            explicitBody: explicitBody,
+            bannerDescription: bannerDesc
         )
     }
 
@@ -358,16 +515,21 @@ final class NotchNotificationMonitor {
         return CGRect(origin: pt, size: sz)
     }
 
-    /// Captures a single tiny icon crop from the left side of a live `NotificationCenter` banner window
-    /// (used ONLY when Screen Recording is already granted and no local macOS `.app` icon exists, e.g. iPhone Mirroring).
+    /// Captures a single tiny icon crop from the left side of a live `NotificationCenter` banner
+    /// (supports both macOS 14 standalone banner windows and macOS 15/26 full-screen overlay windows).
     nonisolated private static func captureBannerIcon(ncPID: pid_t, expectedFrame: CGRect) async -> NSImage? {
-        guard ncPID > 0 else { return nil }
+        guard ncPID > 0, expectedFrame.width >= 100, expectedFrame.height >= 30 else { return nil }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let bannerCenter = CGPoint(x: expectedFrame.midX, y: expectedFrame.midY)
             guard let target = content.windows.first(where: { win in
-                win.owningApplication?.processID == ncPID
-                    && abs(win.frame.width - expectedFrame.width) < 40
+                guard win.owningApplication?.processID == ncPID else { return false }
+                let exactMatch = abs(win.frame.width - expectedFrame.width) < 40
                     && abs(win.frame.height - expectedFrame.height) < 40
+                let fullOverlayMatch = win.frame.width >= 800
+                    && win.frame.height >= 500
+                    && win.frame.contains(bannerCenter)
+                return exactMatch || fullOverlayMatch
             }) else {
                 return nil
             }
@@ -383,10 +545,12 @@ final class NotchNotificationMonitor {
             cfg.backgroundColor = .clear
 
             let fullImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
-            // macOS notification banner app icon sits on the left inset (~12–16pt from left, vertically centered, ~38pt square).
+            // Compute banner's local coordinates inside `target.frame` (works for both full-screen and standalone windows).
+            let relMinX = max(0, expectedFrame.minX - target.frame.minX)
+            let relMinY = max(0, expectedFrame.minY - target.frame.minY)
             let iconSidePx = min(Int(40 * scale), min(fullImage.width, fullImage.height))
-            let cropX = min(max(0, Int(13 * scale)), max(0, fullImage.width - iconSidePx))
-            let cropY = max(0, (fullImage.height - iconSidePx) / 2)
+            let cropX = min(max(0, Int((relMinX + 13) * scale)), max(0, fullImage.width - iconSidePx))
+            let cropY = min(max(0, Int((relMinY + (expectedFrame.height - 40) * 0.5) * scale)), max(0, fullImage.height - iconSidePx))
             let cropRect = CGRect(x: cropX, y: cropY, width: iconSidePx, height: iconSidePx)
             guard let cropped = fullImage.cropping(to: cropRect) else { return nil }
             return NSImage(cgImage: cropped, size: NSSize(width: 32, height: 32))
@@ -435,7 +599,11 @@ final class NotchNotificationMonitor {
                 queue: .main
             )
             src.setEventHandler { [weak self] in
-                self?.scheduleDBIncrementalRead()
+                guard let self else { return }
+                if self.dbWalSource == nil {
+                    self.attachWALWatcher(walPath: walPath)
+                }
+                self.scheduleDBIncrementalRead()
             }
             src.setCancelHandler {
                 Darwin.close(dirFD)
@@ -444,15 +612,44 @@ final class NotchNotificationMonitor {
             dbDirSource = src
         }
 
-        let walFD = Darwin.open(walPath, O_EVTONLY)
-        if walFD >= 0 {
+        let dbFD = Darwin.open(dbPath, O_EVTONLY)
+        if dbFD >= 0 {
             let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: walFD,
+                fileDescriptor: dbFD,
                 eventMask: [.write, .extend, .attrib],
                 queue: .main
             )
             src.setEventHandler { [weak self] in
                 self?.scheduleDBIncrementalRead()
+            }
+            src.setCancelHandler {
+                Darwin.close(dbFD)
+            }
+            src.resume()
+            dbFileSource = src
+        }
+
+        attachWALWatcher(walPath: walPath)
+    }
+
+    private func attachWALWatcher(walPath: String) {
+        dbWalSource?.cancel()
+        dbWalSource = nil
+        let walFD = Darwin.open(walPath, O_EVTONLY)
+        if walFD >= 0 {
+            let src = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: walFD,
+                eventMask: [.write, .extend, .attrib, .delete, .rename],
+                queue: .main
+            )
+            src.setEventHandler { [weak self, weak src] in
+                guard let self else { return }
+                if let flags = src?.data, flags.contains(.delete) || flags.contains(.rename) {
+                    self.dbWalSource?.cancel()
+                    self.dbWalSource = nil
+                    self.attachWALWatcher(walPath: walPath)
+                }
+                self.scheduleDBIncrementalRead()
             }
             src.setCancelHandler {
                 Darwin.close(walFD)
@@ -469,6 +666,8 @@ final class NotchNotificationMonitor {
         dbDebounceTask = nil
         dbDirSource?.cancel()
         dbDirSource = nil
+        dbFileSource?.cancel()
+        dbFileSource = nil
         dbWalSource?.cancel()
         dbWalSource = nil
     }
@@ -486,16 +685,39 @@ final class NotchNotificationMonitor {
                 if row.recID > self.dbHighWaterRecID {
                     self.dbHighWaterRecID = row.recID
                 }
-                let localInstalled: Bool? = row.appIdentifier.flatMap { bid in
-                    bid.isEmpty ? nil : (NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) != nil)
+                let localURL: URL? = row.appIdentifier.flatMap { bid in
+                    bid.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
                 }
-                if let item = UserNotedRecordParser.parseRecordPayload(
+                let localInstalled: Bool? = row.appIdentifier.flatMap { bid in
+                    bid.isEmpty ? nil : (localURL != nil)
+                }
+                if var item = UserNotedRecordParser.parseRecordPayload(
                     recordID: row.recID,
                     appIdentifier: row.appIdentifier,
                     data: row.data,
                     deliveredTimestamp: row.deliveredDate,
                     isInstalledLocally: localInstalled
                 ) {
+                    if let localURL {
+                        let localizedAppName = FileManager.default.displayName(atPath: localURL.path)
+                            .replacingOccurrences(of: ".app", with: "")
+                        if !localizedAppName.isEmpty && localizedAppName != item.appName {
+                            item = NotchNotificationItem(
+                                id: item.id,
+                                source: item.source,
+                                bundleIdentifier: item.bundleIdentifier,
+                                appName: localizedAppName,
+                                title: item.title,
+                                subtitle: item.subtitle,
+                                body: item.body,
+                                isMirroredFromPhone: item.isMirroredFromPhone,
+                                severity: item.severity,
+                                receivedAt: item.receivedAt,
+                                expiresAt: item.expiresAt,
+                                fingerprint: item.fingerprint
+                            )
+                        }
+                    }
                     let icon = self.resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
                     self.onNotificationReceived?(item, icon, nil)
                 }
@@ -654,14 +876,25 @@ final class NotchNotificationMonitor {
         }
         if resolvedURL == nil && !appName.isEmpty {
             let target = appName.lowercased()
-            if let running = NSWorkspace.shared.runningApplications.first(where: {
-                $0.localizedName?.lowercased() == target
+            if let running = NSWorkspace.shared.runningApplications.first(where: { app in
+                if app.localizedName?.lowercased() == target { return true }
+                if let fileName = app.bundleURL?.deletingPathExtension().lastPathComponent.lowercased(),
+                   fileName == target {
+                    return true
+                }
+                return false
             }), let url = running.bundleURL {
                 resolvedURL = url
             } else {
-                let candidate = URL(fileURLWithPath: "/Applications/\(appName).app")
-                if FileManager.default.fileExists(atPath: candidate.path) {
-                    resolvedURL = candidate
+                for dir in ["/Applications", "/System/Applications", "/System/Applications/Utilities"] {
+                    let candidate = URL(fileURLWithPath: "\(dir)/\(appName).app")
+                    if FileManager.default.fileExists(atPath: candidate.path) {
+                        resolvedURL = candidate
+                        break
+                    }
+                }
+                if resolvedURL == nil {
+                    resolvedURL = lookupLocalizedAppURL(named: target)
                 }
             }
         }
@@ -673,6 +906,39 @@ final class NotchNotificationMonitor {
             cacheIcon(icon, forKey: cacheKey)
         }
         return icon
+    }
+
+    /// Lazily indexes localized display names of installed `.app` bundles (e.g. `"脚本编辑器"` -> `Script Editor.app`,
+    /// `"信息"` -> `Messages.app`) so non-running localized macOS apps still resolve crisp native icons immediately.
+    private func lookupLocalizedAppURL(named lowercasedName: String) -> URL? {
+        if localizedAppURLIndex == nil {
+            var index: [String: URL] = [:]
+            let fm = FileManager.default
+            let dirs = [
+                "/Applications",
+                "/System/Applications",
+                "/System/Applications/Utilities",
+                fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+            ]
+            for dir in dirs {
+                guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+                for entry in entries where entry.hasSuffix(".app") {
+                    let url = URL(fileURLWithPath: dir).appendingPathComponent(entry)
+                    let display = fm.displayName(atPath: url.path)
+                        .replacingOccurrences(of: ".app", with: "")
+                        .lowercased()
+                    if !display.isEmpty && index[display] == nil {
+                        index[display] = url
+                    }
+                    let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+                    if !stem.isEmpty && index[stem] == nil {
+                        index[stem] = url
+                    }
+                }
+            }
+            localizedAppURLIndex = index
+        }
+        return localizedAppURLIndex?[lowercasedName]
     }
 
     private func cacheIcon(_ image: NSImage, forKey key: String) {

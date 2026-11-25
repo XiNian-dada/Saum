@@ -104,7 +104,7 @@ final class NotchNotificationTests: XCTestCase {
 
     func testAXParserFiltersChromeAndDetectsPhoneMirroring() {
         let banner = NotificationCenterAXParser.ExtractedBanner(
-            texts: ["关闭", "选项", "3分钟前", "HOMOLAB [你的关注]", "发了视频：SK Hynix 评测报告"],
+            texts: ["关闭", "选项", "刚刚", "HOMOLAB [你的关注]", "发了视频：SK Hynix 评测报告"],
             axDescriptions: ["来自 iPhone 的通知"],
             appHint: "bilibili"
         )
@@ -118,6 +118,50 @@ final class NotchNotificationTests: XCTestCase {
         // Chrome-only noise should be discarded cleanly
         let chromeOnly = NotificationCenterAXParser.ExtractedBanner(texts: ["关闭", "选项", "刚刚", "Clear All"])
         XCTAssertNil(NotificationCenterAXParser.parse(chromeOnly))
+    }
+
+    func testAXParserHandlesMacOS26StructuredBannerAndRejectsHistoricalSidebarRows() {
+        // Real macOS 26 AXNotificationCenterBanner format (QQ message)
+        let macOS26QQ = NotificationCenterAXParser.ExtractedBanner(
+            texts: ["张三", "晚上一起打球吗？"],
+            axDescriptions: ["QQ 张三, 晚上一起打球吗？"],
+            windowSubrole: "AXNotificationCenterBanner",
+            identifier: "3DE5B225-2A4C-4113-9B9C-31C0595B9FE3",
+            explicitTitle: "张三",
+            explicitBody: "晚上一起打球吗？",
+            bannerDescription: "QQ 张三, 晚上一起打球吗？"
+        )
+        let parsed = NotificationCenterAXParser.parse(macOS26QQ)
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.id, "ax-3DE5B225-2A4C-4113-9B9C-31C0595B9FE3")
+        XCTAssertEqual(parsed?.appName, "QQ")
+        XCTAssertEqual(parsed?.title, "张三")
+        XCTAssertEqual(parsed?.body, "晚上一起打球吗？")
+        XCTAssertFalse(parsed?.isMirroredFromPhone ?? true)
+
+        // Real macOS 26 mirrored iPhone notification format
+        let macOS26Mirrored = NotificationCenterAXParser.ExtractedBanner(
+            texts: ["美团", "专享折扣待领取"],
+            axDescriptions: ["美团 来自 iPhone 美团, 专享折扣待领取"],
+            windowSubrole: "AXNotificationCenterBanner",
+            identifier: "MIRROR-1234",
+            explicitTitle: "专享折扣待领取",
+            explicitBody: "韩式自助烤肉",
+            bannerDescription: "美团 来自 iPhone 专享折扣待领取, 韩式自助烤肉"
+        )
+        let parsedMirrored = NotificationCenterAXParser.parse(macOS26Mirrored)
+        XCTAssertNotNil(parsedMirrored)
+        XCTAssertEqual(parsedMirrored?.appName, "美团")
+        XCTAssertTrue(parsedMirrored?.isMirroredFromPhone ?? false)
+
+        // Historical sidebar entry ("20分钟前") must be rejected so opening Notification Center never replays old items
+        let historicalSidebar = NotificationCenterAXParser.ExtractedBanner(
+            texts: ["20分钟前", "HOMOLAB", "发了视频"],
+            windowSubrole: "AXNotificationCenterBanner",
+            explicitTitle: "HOMOLAB",
+            explicitBody: "发了视频"
+        )
+        XCTAssertNil(NotificationCenterAXParser.parse(historicalSidebar))
     }
 
     func testUserNotedRecordParserDecodesBinaryPlistPayload() throws {
