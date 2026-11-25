@@ -10,6 +10,8 @@ struct CapturedOverflowItem: Identifiable {
     var id: UInt32 { snapshot.windowID }
     let snapshot: StatusBarWindowSnapshot
     let image: NSImage?
+    let fallbackAppIcon: NSImage?
+    let fallbackSymbolName: String?
 }
 
 /// Manages macOS status bar overflow discovery, ScreenCaptureKit icon snapshots, the floating Liquid Glass
@@ -20,13 +22,18 @@ final class MenuBarOverflowController {
     private weak var statusItem: NSStatusItem?
     private weak var barrierStatusItem: NSStatusItem?
 
-    var onRequestYieldSpace: ((Bool) -> Void)?
+    /// `(active, useFixedTimerAutoRestore)`
+    var onRequestYieldSpace: ((Bool, Bool) -> Void)?
     var onOpenOverflowSettings: (() -> Void)?
 
     private var panel: NSPanel?
     private var globalClickMonitor: Any?
     private var localEventMonitor: Any?
+    private var postClickRestoreMonitor: Any?
+    private var postClickRestoreKeyMonitor: Any?
+    private var postClickRestoreCeilingTask: Task<Void, Never>?
     private var activeLoadTask: Task<Void, Never>?
+    private var closeAnimTask: Task<Void, Never>?
     private var cachedImages: [UInt32: (image: NSImage, capturedAt: Date)] = [:]
     private var isLoading = false
     private var capturedItems: [CapturedOverflowItem] = []
@@ -120,6 +127,9 @@ final class MenuBarOverflowController {
     }
 
     func show() {
+        cancelPostClickRestoreMonitors()
+        closeAnimTask?.cancel()
+        closeAnimTask = nil
         refreshPermissionAndScreenInfo()
         isLoading = true
         presentOrUpdatePanel()
@@ -127,13 +137,32 @@ final class MenuBarOverflowController {
         reloadItems(allowBriefYieldFallback: true)
     }
 
-    func close() {
+    func close(animated: Bool = false) {
         activeLoadTask?.cancel()
         activeLoadTask = nil
+        closeAnimTask?.cancel()
+        closeAnimTask = nil
         removeDismissMonitors()
-        panel?.orderOut(nil)
-        panel?.contentViewController = nil
-        panel = nil
+
+        guard let existingPanel = panel else { return }
+        if animated && existingPanel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.11
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+                existingPanel.animator().alphaValue = 0.0
+            }
+            closeAnimTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, let self, self.panel === existingPanel else { return }
+                existingPanel.orderOut(nil)
+                existingPanel.contentViewController = nil
+                self.panel = nil
+            }
+        } else {
+            existingPanel.orderOut(nil)
+            existingPanel.contentViewController = nil
+            panel = nil
+        }
     }
 
     func releaseIdleResources() {
@@ -145,7 +174,8 @@ final class MenuBarOverflowController {
     }
 
     func tearDown() {
-        close()
+        cancelPostClickRestoreMonitors()
+        close(animated: false)
         releaseIdleResources()
     }
 
@@ -182,7 +212,7 @@ final class MenuBarOverflowController {
                 // currently yielding, perform one brief yield-and-capture pass and restore immediately.
                 let missing = snapshots.filter { imagesByID[$0.windowID] == nil }
                 if allowBriefYieldFallback && !missing.isEmpty && !self.state.isYieldingMenuBarSpace {
-                    self.onRequestYieldSpace?(true)
+                    self.onRequestYieldSpace?(true, false)
                     try? await Task.sleep(for: .milliseconds(110))
                     if !Task.isCancelled {
                         let retryImages = await Self.captureImages(for: missing, scale: scale)
@@ -190,7 +220,7 @@ final class MenuBarOverflowController {
                             imagesByID[wid] = img
                         }
                     }
-                    self.onRequestYieldSpace?(false)
+                    self.onRequestYieldSpace?(false, false)
                 }
             }
 
@@ -209,7 +239,15 @@ final class MenuBarOverflowController {
                 } else {
                     resolved = nil
                 }
-                built.append(CapturedOverflowItem(snapshot: snap, image: resolved))
+                let fallback = resolved == nil ? Self.resolveFallbackBadge(for: snap) : (nil, nil)
+                built.append(
+                    CapturedOverflowItem(
+                        snapshot: snap,
+                        image: resolved,
+                        fallbackAppIcon: fallback.0,
+                        fallbackSymbolName: fallback.1
+                    )
+                )
             }
 
             self.capturedItems = built
@@ -342,14 +380,45 @@ final class MenuBarOverflowController {
         return false
     }
 
-    // MARK: - Click Forwarding
+    /// Resolves a zero-permission fallback app icon (matching Bartender 6's fallback when Screen Recording is off)
+    /// or a semantic SF Symbol for system ControlCenter / SystemUIServer items.
+    private static func resolveFallbackBadge(for snap: StatusBarWindowSnapshot) -> (NSImage?, String?) {
+        let lowerOwner = snap.ownerName.lowercased()
+        let lowerTitle = snap.windowTitle.lowercased()
+        let isSystemHost = lowerOwner.contains("controlcenter")
+            || lowerOwner.contains("control center")
+            || lowerOwner.contains("systemuiserver")
+            || lowerOwner.contains("windowserver")
+
+        if !isSystemHost, let running = NSRunningApplication(processIdentifier: snap.ownerPID), let icon = running.icon {
+            let sized = icon.copy() as? NSImage ?? icon
+            sized.size = NSSize(width: 20, height: 20)
+            return (sized, nil)
+        }
+
+        if lowerTitle.contains("wifi") || lowerTitle.contains("wi-fi") { return (nil, "wifi") }
+        if lowerTitle.contains("bluetooth") { return (nil, "dot.radiowaves.left.and.right") }
+        if lowerTitle.contains("battery") { return (nil, "battery.100percent") }
+        if lowerTitle.contains("sound") || lowerTitle.contains("audio") { return (nil, "speaker.wave.2.fill") }
+        if lowerTitle.contains("focus") || lowerTitle.contains("dnd") { return (nil, "moon.fill") }
+        if lowerTitle.contains("clock") { return (nil, "clock") }
+        if lowerTitle.contains("display") || lowerTitle.contains("screen") { return (nil, "display") }
+        if lowerTitle.contains("spotlight") { return (nil, "magnifyingglass") }
+        if lowerTitle.contains("siri") { return (nil, "sparkles") }
+        if lowerTitle.contains("nowplaying") { return (nil, "play.circle") }
+        if lowerTitle.contains("timemachine") { return (nil, "clock.arrow.circlepath") }
+        if lowerTitle.contains("input") || lowerTitle.contains("keyboard") { return (nil, "keyboard") }
+        return (nil, nil)
+    }
+
+    // MARK: - Click Forwarding & Smart Menu-Close Auto-Restore
 
     private func forwardClick(to item: CapturedOverflowItem, isRightClick: Bool) {
-        close()
+        close(animated: true)
 
         guard Self.hasAccessibilityPermission else {
             // Seamless zero-dead-end fallback: reveal the native menu bar directly so the user can click it now.
-            onRequestYieldSpace?(true)
+            onRequestYieldSpace?(true, true)
             state.actionFeedback = state.t("overflow.feedback.accessibility_fallback")
             state.actionFeedbackIsError = false
             return
@@ -364,8 +433,9 @@ final class MenuBarOverflowController {
             let needsYieldToReach = !item.snapshot.isOnscreen || (auxRightMinX > 0 && targetBounds.minX < auxRightMinX + 4)
 
             if needsYieldToReach {
-                self.onRequestYieldSpace?(true)
-                try? await Task.sleep(for: .milliseconds(110))
+                // Disable fixed 8s timer while menu is open; smart post-click monitor restores right when menu closes.
+                self.onRequestYieldSpace?(true, false)
+                try? await Task.sleep(for: .milliseconds(105))
                 if let refreshed = self.scanRawStatusWindows().first(where: { $0.windowID == item.snapshot.windowID }) {
                     targetBounds = refreshed.bounds
                 }
@@ -392,6 +462,62 @@ final class MenuBarOverflowController {
                     restore?.post(tap: .cghidEventTap)
                 }
             }
+
+            if needsYieldToReach {
+                self.armPostClickRestoreAfterMenuCloses()
+            }
+        }
+    }
+
+    /// Restores the top menu bar immediately after the user finishes with the opened third-party menu
+    /// (on next mouse release or Escape/Return key), with a 20s ceiling so the bar can never stay stuck yielded.
+    private func armPostClickRestoreAfterMenuCloses() {
+        cancelPostClickRestoreMonitors()
+        postClickRestoreCeilingTask = Task { [weak self] in
+            // Let the synthetic click settle before listening for menu selection / dismissal.
+            try? await Task.sleep(for: .milliseconds(320))
+            guard !Task.isCancelled, let self, self.state.isYieldingMenuBarSpace else { return }
+
+            let triggerRestore: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
+                self.cancelPostClickRestoreMonitors()
+                self.postClickRestoreCeilingTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(220))
+                    guard !Task.isCancelled, let self, !self.isShown else { return }
+                    self.onRequestYieldSpace?(false, false)
+                }
+            }
+
+            self.postClickRestoreMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp]) { _ in
+                MainActor.assumeIsolated {
+                    triggerRestore()
+                }
+            }
+            self.postClickRestoreKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { event in
+                guard event.keyCode == 53 || event.keyCode == 36 else { return } // Escape or Return
+                MainActor.assumeIsolated {
+                    triggerRestore()
+                }
+            }
+
+            // Safety ceiling (20s) in case the clicked item toggled a silent action with no menu.
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, self.state.isYieldingMenuBarSpace, !self.isShown else { return }
+            self.cancelPostClickRestoreMonitors()
+            self.onRequestYieldSpace?(false, false)
+        }
+    }
+
+    private func cancelPostClickRestoreMonitors() {
+        postClickRestoreCeilingTask?.cancel()
+        postClickRestoreCeilingTask = nil
+        if let m = postClickRestoreMonitor {
+            NSEvent.removeMonitor(m)
+            postClickRestoreMonitor = nil
+        }
+        if let k = postClickRestoreKeyMonitor {
+            NSEvent.removeMonitor(k)
+            postClickRestoreKeyMonitor = nil
         }
     }
 
@@ -465,8 +591,8 @@ final class MenuBarOverflowController {
                 self?.forwardClick(to: item, isRightClick: isRight)
             },
             onYieldNativeBar: { [weak self] in
-                self?.close()
-                self?.onRequestYieldSpace?(true)
+                self?.close(animated: true)
+                self?.onRequestYieldSpace?(true, true)
             },
             onRefresh: { [weak self] in
                 self?.reloadItems(allowBriefYieldFallback: true)
@@ -486,8 +612,8 @@ final class MenuBarOverflowController {
         let hosting = NSHostingController(rootView: rootView)
         p.contentViewController = hosting
         let fitting = hosting.view.fittingSize
-        let width = min(max(fitting.width, 220), 680)
-        let height = min(max(fitting.height, 44), 170)
+        let width = min(max(fitting.width, 200), 680)
+        let height = min(max(fitting.height, 36), 170)
         p.setContentSize(NSSize(width: width, height: height))
         positionPanel(p)
     }
@@ -496,9 +622,14 @@ final class MenuBarOverflowController {
         guard let screen = activeMenuBarScreen() else { return }
         let visible = screen.visibleFrame
         let size = panel.frame.size
+        let mouse = NSEvent.mouseLocation
 
+        // Anchor horizontally under the cursor when invoked along the menu bar (matching Bartender 6 feel),
+        // falling back cleanly to the SysPulse status item center when triggered from Settings/benchmarks.
         let anchorMidX: CGFloat
-        if let anchorFrame = statusItem?.button?.window?.frame {
+        if screen.frame.contains(mouse) && mouse.y >= visible.maxY - 12 {
+            anchorMidX = mouse.x
+        } else if let anchorFrame = statusItem?.button?.window?.frame {
             anchorMidX = anchorFrame.midX
         } else {
             anchorMidX = visible.maxX - size.width * 0.5 - 12
@@ -506,7 +637,7 @@ final class MenuBarOverflowController {
 
         let desiredX = anchorMidX - size.width * 0.5
         let clampedX = min(max(desiredX, visible.minX + 10), visible.maxX - size.width - 10)
-        let topY = visible.maxY - size.height - 6
+        let topY = visible.maxY - size.height - 4
         panel.setFrameOrigin(NSPoint(x: clampedX, y: topY))
     }
 
@@ -583,7 +714,8 @@ private struct OverflowShelfPanelView: View {
     let onRequestAccessibility: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isSlimCapsule = hasScreenRecording && hasAccessibility
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 if isLoading && items.isEmpty {
                     ProgressView()
@@ -600,7 +732,7 @@ private struct OverflowShelfPanelView: View {
                         .foregroundStyle(Color.readableSecondary)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             ForEach(items) { item in
                                 OverflowIconTile(
                                     item: item,
@@ -612,15 +744,15 @@ private struct OverflowShelfPanelView: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    .frame(maxWidth: 540, maxHeight: 34)
+                    .frame(maxWidth: 540, maxHeight: 30)
                 }
 
                 Rectangle()
                     .fill(Color.primary.opacity(0.12))
-                    .frame(width: 0.8, height: 20)
+                    .frame(width: 0.8, height: 18)
                     .padding(.horizontal, 2)
 
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     toolbarIconButton(
                         symbol: "arrow.left.to.line",
                         help: state.t("overflow.action.yield_native"),
@@ -665,9 +797,13 @@ private struct OverflowShelfPanelView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .liquidGlassSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous), tint: nil, interactive: true)
+        .padding(.horizontal, isSlimCapsule ? 10 : 12)
+        .padding(.vertical, isSlimCapsule ? 5 : 8)
+        .liquidGlassSurface(
+            in: RoundedRectangle(cornerRadius: isSlimCapsule ? 19 : 16, style: .continuous),
+            tint: nil,
+            interactive: true
+        )
         .padding(4)
     }
 
@@ -684,9 +820,9 @@ private struct OverflowShelfPanelView: View {
     private func toolbarIconButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(Color.readableSecondary)
-                .frame(width: 26, height: 26)
+                .frame(width: 24, height: 24)
                 .interactiveRow(cornerRadius: 8)
         }
         .buttonStyle(.plain)
@@ -706,14 +842,25 @@ private struct OverflowIconTile: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: tileWidth - 2, maxHeight: 24)
+                    .frame(maxWidth: tileWidth - 2, maxHeight: 22)
+            } else if let appIcon = item.fallbackAppIcon {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 19, height: 19)
+                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+            } else if let symbol = item.fallbackSymbolName {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.86))
             } else {
                 Image(systemName: "app.dashed")
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.readableSecondary)
             }
         }
-        .frame(width: tileWidth, height: 28)
+        .frame(width: tileWidth, height: 26)
         .interactiveRow(cornerRadius: 8)
         .overlay(
             OverflowClickCatcher(onClick: onClick)

@@ -73,8 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let overflow = MenuBarOverflowController(state: state)
         overflow.attach(statusItem: item, barrierStatusItem: nil)
-        overflow.onRequestYieldSpace = { [weak self] active in
-            self?.setYieldMenuBarSpace(active, scheduleAutoRestore: active)
+        overflow.onRequestYieldSpace = { [weak self] active, scheduleAutoRestore in
+            self?.setYieldMenuBarSpace(active, scheduleAutoRestore: active && scheduleAutoRestore)
         }
         overflow.onOpenOverflowSettings = { [weak self] in
             guard let self, let st = self.appState else { return }
