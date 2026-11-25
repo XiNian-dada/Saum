@@ -1068,9 +1068,10 @@ public actor ProcessMonitor {
         now: Date = Date(),
         psRunner: @escaping @Sendable ([String], TimeInterval) async -> CommandResult,
         nativeOverrides: [Int32: NativeRusageOverride]?,
-        kinfoProvider: (() -> [NativeKInfoProc]?)? = nil,
-        argsProvider: ((Int32) -> String?)? = nil,
-        pathProvider: ((Int32) -> String)? = nil
+        kinfoProvider: (@Sendable () -> [NativeKInfoProc]?)? = nil,
+        argsProvider: (@Sendable (Int32) -> String?)? = nil,
+        pathProvider: (@Sendable (Int32) -> String)? = nil,
+        rusageProvider: (@Sendable (Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6))? = nil
     ) async -> FullProcessSampleOutcome {
         let isInitialSeed = !hasCompletedFullSeed || cachedIdentityByPID.isEmpty
         let systemBaselineFresh: Bool = {
@@ -1103,7 +1104,8 @@ public actor ProcessMonitor {
                kinfoList: kinfoList,
                now: now,
                argsProvider: argsProvider,
-               pathProvider: pathProvider
+               pathProvider: pathProvider,
+               rusageProvider: rusageProvider
            ) {
             lastFullSampleBackend = .nativeHotPath
             return .complete(nativeEntries)
@@ -1158,15 +1160,23 @@ public actor ProcessMonitor {
 
                     // Only invoke `proc_pid_rusage` for current-user processes; non-owned UIDs always return EPERM unprivileged.
                     if kp.uid == currentUID {
-                        var ri = rusage_info_v6()
-                        let ok = withUnsafeMutablePointer(to: &ri) { ptr in
-                            proc_pid_rusage(
-                                pid,
-                                RUSAGE_INFO_V6,
-                                UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
-                            )
+                        let rusageRes: (ok: Int32, err: Int32, info: rusage_info_v6)
+                        if let rusageProvider {
+                            rusageRes = rusageProvider(pid)
+                        } else {
+                            var rawRI = rusage_info_v6()
+                            errno = 0
+                            let rawOK = withUnsafeMutablePointer(to: &rawRI) { ptr in
+                                proc_pid_rusage(
+                                    pid,
+                                    RUSAGE_INFO_V6,
+                                    UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
+                                )
+                            }
+                            rusageRes = (rawOK, errno, rawRI)
                         }
-                        if ok == 0 {
+                        if rusageRes.ok == 0 {
+                            let ri = rusageRes.info
                             let startAbstime = ri.ri_proc_start_abstime
                             if startAbstime != 0 {
                                 startAbstimeByPID[pid] = startAbstime
@@ -1232,17 +1242,25 @@ public actor ProcessMonitor {
                 rusageFootprintByPID.reserveCapacity(livePIDs.count)
 
                 for pid in livePIDs where pid > 0 {
-                    var ri = rusage_info_v6()
-                    let ok = withUnsafeMutablePointer(to: &ri) { ptr in
-                        proc_pid_rusage(
-                            pid,
-                            RUSAGE_INFO_V6,
-                            UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
-                        )
+                    let rusageRes: (ok: Int32, err: Int32, info: rusage_info_v6)
+                    if let rusageProvider {
+                        rusageRes = rusageProvider(pid)
+                    } else {
+                        var rawRI = rusage_info_v6()
+                        errno = 0
+                        let rawOK = withUnsafeMutablePointer(to: &rawRI) { ptr in
+                            proc_pid_rusage(
+                                pid,
+                                RUSAGE_INFO_V6,
+                                UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
+                            )
+                        }
+                        rusageRes = (rawOK, errno, rawRI)
                     }
 
                     var isReusedPID = false
-                    if ok == 0 {
+                    if rusageRes.ok == 0 {
+                        let ri = rusageRes.info
                         let startAbstime = ri.ri_proc_start_abstime
                         if startAbstime != 0 {
                             startAbstimeByPID[pid] = startAbstime
@@ -1530,17 +1548,31 @@ public actor ProcessMonitor {
     }
 
     /// Zero-fork native full snapshot using `KERN_PROC_ALL` + `proc_pid_rusage` + `KERN_PROCARGS2` (for cache misses only).
-    /// Returns `nil` to trigger `/bin/ps` fallback if native `rusage` coverage is unexpectedly incomplete.
+    /// Returns `nil` (without mutating caches or runaway state) to trigger `/bin/ps` fallback whenever any live
+    /// current-user process fails `proc_pid_rusage`, any delta window is stale, or system baseline metrics are missing.
     private func trySampleFullNativeHotPath(
         kinfoList: [NativeKInfoProc],
         now: Date,
         argsProvider: ((Int32) -> String?)?,
-        pathProvider: ((Int32) -> String)?
+        pathProvider: ((Int32) -> String)?,
+        rusageProvider: ((Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6))?
     ) -> [ProcessEntry]? {
         let ownPID = getpid()
         let transientProbes: Set<String> = ["ps", "lsof", "launchctl", "syspulse-smc"]
         let nowSec = Int64(now.timeIntervalSince1970)
         let resolvePath = pathProvider ?? { Self.readProcessPath(pid: $0) }
+        let readRusage: (Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6) = rusageProvider ?? { targetPID in
+            var ri = rusage_info_v6()
+            errno = 0
+            let ok = withUnsafeMutablePointer(to: &ri) { ptr in
+                proc_pid_rusage(
+                    targetPID,
+                    RUSAGE_INFO_V6,
+                    UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
+                )
+            }
+            return (ok, errno, ri)
+        }
 
         var nextRusage: [Int32: RusageSample] = [:]
         nextRusage.reserveCapacity(kinfoList.count)
@@ -1552,8 +1584,8 @@ public actor ProcessMonitor {
         nextSystemMetrics.reserveCapacity(kinfoList.count / 2)
 
         var scratchArgsBuf: [UInt8] = []
-        var userAttempted = 0
         var userRusageSucceeded = 0
+        var nonUserSeen = 0
 
         struct PendingEntry {
             let pid: Int32
@@ -1588,66 +1620,73 @@ public actor ProcessMonitor {
             }
 
             if isOwned {
-                userAttempted += 1
-                var ri = rusage_info_v6()
-                let ok = withUnsafeMutablePointer(to: &ri) { ptr in
-                    proc_pid_rusage(
-                        pid,
-                        RUSAGE_INFO_V6,
-                        UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
-                    )
-                }
-                if ok == 0 {
-                    userRusageSucceeded += 1
-                    startAbstime = ri.ri_proc_start_abstime
-                    if let prev = previousRusage[pid],
-                       prev.startAbstime != 0 && startAbstime != 0 && prev.startAbstime != startAbstime {
-                        isReusedPID = true
+                let rusageRes = readRusage(pid)
+                if rusageRes.ok != 0 {
+                    if rusageRes.err == ESRCH {
+                        // Process exited between `KERN_PROC_ALL` and `proc_pid_rusage`: omit dead ghost instead of publishing 0%/0B.
+                        continue
                     }
-                    memoryBytes = ri.ri_phys_footprint > 0 ? ri.ri_phys_footprint : ri.ri_resident_size
-                    let totalTicks = ri.ri_user_time &+ ri.ri_system_time
-                    let idleWkups = ri.ri_pkg_idle_wkups
-
-                    if !isReusedPID, let prev = previousRusage[pid] {
-                        let dt = now.timeIntervalSince(prev.timestamp)
-                        if dt >= 0.10 && dt <= 60.0 {
-                            let metrics = computeDeltaMetrics(
-                                pid: pid,
-                                totalTicks: totalTicks,
-                                idleWakeups: idleWkups,
-                                startAbstime: startAbstime,
-                                now: now
-                            )
-                            cpuPercent = metrics.cpuPercent
-                            energyImpact = metrics.energyImpact
-                        } else if dt >= 0 && dt < 0.10 {
-                            cpuPercent = prev.lastCPUPercent
-                            energyImpact = prev.lastEnergyImpact
-                        }
-                    }
-
-                    nextRusage[pid] = RusageSample(
-                        cpuTicks: totalTicks,
-                        idleWakeups: idleWkups,
-                        startAbstime: startAbstime,
-                        timestamp: now,
-                        lastCPUPercent: cpuPercent,
-                        lastEnergyImpact: energyImpact
-                    )
+                    // Any non-ESRCH failure on a live current-user process means native metrics are incomplete:
+                    // abort native hot path without mutating caches/tracker and fall back cleanly to `/bin/ps`.
+                    return nil
                 }
-            } else if let sysCached = cachedSystemMetricsByPID[pid],
-                      sysCached.uid == kp.uid,
-                      (sysCached.startTimeSec == 0 || (sysCached.startTimeSec == kp.startTimeSec && sysCached.startTimeUsec == kp.startTimeUsec)) {
-                cpuPercent = sysCached.cpuPercent
-                energyImpact = sysCached.cpuPercent
-                memoryBytes = sysCached.rssBytes
-                nextSystemMetrics[pid] = CachedSystemMetrics(
-                    uid: kp.uid,
-                    startTimeSec: kp.startTimeSec,
-                    startTimeUsec: kp.startTimeUsec,
-                    cpuPercent: sysCached.cpuPercent,
-                    rssBytes: sysCached.rssBytes
+
+                let ri = rusageRes.info
+                userRusageSucceeded += 1
+                startAbstime = ri.ri_proc_start_abstime
+                if let prev = previousRusage[pid],
+                   prev.startAbstime != 0 && startAbstime != 0 && prev.startAbstime != startAbstime {
+                    isReusedPID = true
+                }
+                memoryBytes = ri.ri_phys_footprint > 0 ? ri.ri_phys_footprint : ri.ri_resident_size
+                let totalTicks = ri.ri_user_time &+ ri.ri_system_time
+                let idleWkups = ri.ri_pkg_idle_wkups
+
+                if !isReusedPID, let prev = previousRusage[pid] {
+                    let dt = now.timeIntervalSince(prev.timestamp)
+                    if dt >= 0.10 && dt <= 60.0 {
+                        let metrics = computeDeltaMetrics(
+                            pid: pid,
+                            totalTicks: totalTicks,
+                            idleWakeups: idleWkups,
+                            startAbstime: startAbstime,
+                            now: now
+                        )
+                        cpuPercent = metrics.cpuPercent
+                        energyImpact = metrics.energyImpact
+                    } else if dt >= 0 && dt < 0.10 {
+                        cpuPercent = prev.lastCPUPercent
+                        energyImpact = prev.lastEnergyImpact
+                    } else {
+                        // Stale or backward-jumped rusage baseline cannot compute accurate CPU deltas: fall back to `/bin/ps`.
+                        return nil
+                    }
+                }
+
+                nextRusage[pid] = RusageSample(
+                    cpuTicks: totalTicks,
+                    idleWakeups: idleWkups,
+                    startAbstime: startAbstime,
+                    timestamp: now,
+                    lastCPUPercent: cpuPercent,
+                    lastEnergyImpact: energyImpact
                 )
+            } else {
+                nonUserSeen += 1
+                if let sysCached = cachedSystemMetricsByPID[pid],
+                   sysCached.uid == kp.uid,
+                   (sysCached.startTimeSec == 0 || (sysCached.startTimeSec == kp.startTimeSec && sysCached.startTimeUsec == kp.startTimeUsec)) {
+                    cpuPercent = sysCached.cpuPercent
+                    energyImpact = sysCached.cpuPercent
+                    memoryBytes = sysCached.rssBytes
+                    nextSystemMetrics[pid] = CachedSystemMetrics(
+                        uid: kp.uid,
+                        startTimeSec: kp.startTimeSec,
+                        startTimeUsec: kp.startTimeUsec,
+                        cpuPercent: sysCached.cpuPercent,
+                        rssBytes: sysCached.rssBytes
+                    )
+                }
             }
 
             // Resolve identity: O(1) cache hit for steady-state PIDs, `KERN_PROCARGS2` + `proc_pidpath` / `p_comm` only on miss.
@@ -1766,9 +1805,11 @@ public actor ProcessMonitor {
             )
         }
 
-        // Guard against unexpected partial native failure: fall back to `/bin/ps` if no current-user PIDs
-        // were found or < 50% of current-user PIDs yielded `proc_pid_rusage`.
-        if userAttempted == 0 || Double(userRusageSucceeded) / Double(userAttempted) < 0.5 {
+        // Require at least one live current-user rusage sample and a populated system baseline when non-user PIDs exist.
+        guard userRusageSucceeded > 0 else {
+            return nil
+        }
+        if nonUserSeen > 0 && cachedSystemMetricsByPID.isEmpty {
             return nil
         }
 

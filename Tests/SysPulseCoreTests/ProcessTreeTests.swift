@@ -376,6 +376,13 @@ final class ProcessTreeTests: XCTestCase {
             .init(pid: 415, ppid: 1, uid: 88, startTimeSec: 1_699_990_000, startTimeUsec: 456, comm: "WindowServer")
         ]
 
+        let fakeRusage: @Sendable (Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6) = { pid in
+            var ri = rusage_info_v6()
+            ri.ri_phys_footprint = (pid == 99001) ? 16_000_000 : 32_000_000
+            ri.ri_proc_start_abstime = UInt64(pid) * 1_000
+            return (0, 0, ri)
+        }
+
         // 1. First sample seeds baseline via `/bin/ps`.
         let t0 = Date(timeIntervalSince1970: 1_700_000_100)
         let seedOutcome = await monitor.sampleFullProcessesOutcome(
@@ -387,7 +394,8 @@ final class ProcessTreeTests: XCTestCase {
                 pid == 415
                     ? "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
                     : "/Applications/SysPulse.app/Contents/MacOS/SysPulse"
-            }
+            },
+            rusageProvider: fakeRusage
         )
         guard case .complete(let seeded) = seedOutcome else { return XCTFail("Expected .complete on seed") }
         XCTAssertEqual(seeded.count, 2)
@@ -416,7 +424,8 @@ final class ProcessTreeTests: XCTestCase {
                 case 99002: return "" // Forces fallback to kinfo.comm ("roothelper")
                 default: return ""
                 }
-            }
+            },
+            rusageProvider: fakeRusage
         )
         guard case .complete(let warmEntries) = warmOutcome else { return XCTFail("Expected .complete on native hot path") }
         let warmBackend = await monitor.lastFullSampleBackend
@@ -439,7 +448,8 @@ final class ProcessTreeTests: XCTestCase {
             now: t0.addingTimeInterval(8),
             psRunner: runner,
             nativeOverrides: nil,
-            kinfoProvider: { nil }
+            kinfoProvider: { nil },
+            rusageProvider: fakeRusage
         )
         guard case .complete = fallbackOutcome else { return XCTFail("Expected .complete on fallback") }
         let fallbackBackend = await monitor.lastFullSampleBackend
@@ -451,7 +461,8 @@ final class ProcessTreeTests: XCTestCase {
             now: t0.addingTimeInterval(45),
             psRunner: runner,
             nativeOverrides: nil,
-            kinfoProvider: { seedKInfo }
+            kinfoProvider: { seedKInfo },
+            rusageProvider: fakeRusage
         )
         guard case .complete = periodicOutcome else { return XCTFail("Expected .complete on periodic refresh") }
         let periodicBackend = await monitor.lastFullSampleBackend
@@ -602,5 +613,124 @@ final class ProcessTreeTests: XCTestCase {
         }
         XCTAssertEqual(envFetchCount, 1, "Complete NUL-terminated argv should not retry just because envp overflowed")
         XCTAssertEqual(envResolved, "/usr/bin/env node app.js")
+    }
+
+    func testPartialNativeRusageFailureFallsBackToPSInsteadOfPublishingZeros() async {
+        let myUID = getuid()
+        let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 120.0, enableNativeHotPath: true)
+
+        final class StateBox: @unchecked Sendable {
+            var psCalls = 0
+        }
+        let state = StateBox()
+
+        let fullPS = """
+          1001     1   \(myUID)  12.5  40000 05:00 /usr/local/bin/worker-a
+          1002     1   \(myUID)  22.0  80000 05:00 /usr/local/bin/worker-b
+          1003     1   \(myUID)  35.0 120000 05:00 /usr/local/bin/worker-c
+           415     1      88   5.0 200000 10:00 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+        """
+        let compactPS = """
+          1001     1   \(myUID)  12.5  40000 05:04
+          1002     1   \(myUID)  22.0  80000 05:04
+          1003     1   \(myUID)  35.0 120000 05:04
+           415     1      88   5.0 200000 10:04
+        """
+        let runner: @Sendable ([String], TimeInterval) async -> CommandResult = { args, _ in
+            state.psCalls += 1
+            let wantsArgs = args.joined(separator: " ").contains("args=")
+            return CommandResult(exitCode: 0, stdout: wantsArgs ? fullPS : compactPS, stderr: "", timedOut: false)
+        }
+
+        let kinfo: [ProcessMonitor.NativeKInfoProc] = [
+            .init(pid: 1001, ppid: 1, uid: myUID, startTimeSec: 1_700_000_000, startTimeUsec: 1, comm: "worker-a"),
+            .init(pid: 1002, ppid: 1, uid: myUID, startTimeSec: 1_700_000_000, startTimeUsec: 2, comm: "worker-b"),
+            .init(pid: 1003, ppid: 1, uid: myUID, startTimeSec: 1_700_000_000, startTimeUsec: 3, comm: "worker-c"),
+            .init(pid: 415, ppid: 1, uid: 88, startTimeSec: 1_699_990_000, startTimeUsec: 4, comm: "WindowServer")
+        ]
+
+        @Sendable func makeRI(pid: Int32, footprint: UInt64, ticks: UInt64) -> rusage_info_v6 {
+            var ri = rusage_info_v6()
+            ri.ri_phys_footprint = footprint
+            ri.ri_user_time = ticks
+            ri.ri_proc_start_abstime = UInt64(pid) * 1_000
+            return ri
+        }
+
+        // 1. Seed cleanly via `/bin/ps` with native rusage baselines for 1001, 1002, 1003.
+        let t0 = Date(timeIntervalSince1970: 1_700_000_100)
+        _ = await monitor.sampleFullProcessesOutcome(
+            now: t0,
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { kinfo },
+            pathProvider: { _ in "" },
+            rusageProvider: { pid in (0, 0, makeRI(pid: pid, footprint: UInt64(pid) * 10_000, ticks: 100_000)) }
+        )
+        XCTAssertEqual(state.psCalls, 1)
+
+        // 2. Partial live failure: 2 of 3 user PIDs succeed (67%), 1 fails with EPERM.
+        //    Must fall back to `/bin/ps` rather than publishing worker-c as 0% CPU / 0 B RSS!
+        let partialOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(4),
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { kinfo },
+            pathProvider: { _ in "" },
+            rusageProvider: { pid in
+                if pid == 1003 {
+                    return (-1, EPERM, rusage_info_v6())
+                }
+                return (0, 0, makeRI(pid: pid, footprint: UInt64(pid) * 10_000, ticks: 200_000))
+            }
+        )
+        guard case .complete(let fallbackEntries) = partialOutcome else {
+            return XCTFail("Expected .complete via /bin/ps fallback")
+        }
+        let partialBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(partialBackend, .psFallback)
+        XCTAssertEqual(state.psCalls, 2)
+        let workerC = fallbackEntries.first(where: { $0.pid == 1003 })
+        XCTAssertEqual(workerC?.cpuPercent, 35.0, "Fallback /bin/ps must supply real CPU instead of 0%")
+        XCTAssertEqual(workerC?.rssBytes, 120_000 * 1024, "Fallback /bin/ps must supply real RSS instead of 0 B")
+
+        // 3. Transiently exited user PID (ESRCH) is omitted cleanly without triggering /bin/ps fallback or publishing 0%/0B.
+        let esrchOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(8),
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { kinfo },
+            pathProvider: { _ in "" },
+            rusageProvider: { pid in
+                if pid == 1003 {
+                    return (-1, ESRCH, rusage_info_v6())
+                }
+                return (0, 0, makeRI(pid: pid, footprint: UInt64(pid) * 10_000, ticks: 300_000))
+            }
+        )
+        guard case .complete(let esrchEntries) = esrchOutcome else {
+            return XCTFail("Expected .complete via nativeHotPath when dead PID returns ESRCH")
+        }
+        let esrchBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(esrchBackend, .nativeHotPath)
+        XCTAssertEqual(state.psCalls, 2, "Transient ESRCH should not force /bin/ps fallback")
+        XCTAssertNil(esrchEntries.first(where: { $0.pid == 1003 }), "Exited ESRCH process must not be published with 0%/0B")
+
+        // 4. Stale previousRusage delta window (dt > 60s while systemPSRefreshInterval is 120s) falls back to `/bin/ps`.
+        let aliveKInfo = kinfo.filter { $0.pid != 1003 }
+        let staleDeltaOutcome = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(80),
+            psRunner: runner,
+            nativeOverrides: nil,
+            kinfoProvider: { aliveKInfo },
+            pathProvider: { _ in "" },
+            rusageProvider: { pid in (0, 0, makeRI(pid: pid, footprint: UInt64(pid) * 10_000, ticks: 500_000)) }
+        )
+        guard case .complete = staleDeltaOutcome else {
+            return XCTFail("Expected .complete via /bin/ps fallback on stale delta window")
+        }
+        let staleBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(staleBackend, .psFallback)
+        XCTAssertGreaterThanOrEqual(state.psCalls, 3)
     }
 }
