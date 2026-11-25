@@ -238,19 +238,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     },
                     notchMenuBarClearanceProvider: { [weak self] in
                         guard let self,
-                              let (notchScreen, notchRightX) = self.notchIslandController?.collapsedRightEdgeOnScreen,
+                              let (notchScreen, minX, maxX) = self.notchIslandController?.collapsedHorizontalBoundsOnScreen,
                               let win = self.statusItem?.button?.window,
                               win.isVisible,
                               win.screen == notchScreen else {
                             return nil
                         }
                         return (
-                            notchRightX: notchRightX,
+                            islandMinX: minX,
+                            islandMaxX: maxX,
                             statusMinX: win.frame.minX,
-                            visibleMinX: win.frame.minX,
-                            statusMaxX: win.frame.maxX,
-                            trimmed: false,
-                            leadingPad: 0
+                            statusMaxX: win.frame.maxX
                         )
                     }
                 )

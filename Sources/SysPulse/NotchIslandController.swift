@@ -308,16 +308,15 @@ final class NotchIslandController {
         panel?.ignoresMouseEvents ?? true
     }
 
-    /// Steady-state collapsed right vertical wall of the Notch Island on its target display, or `nil` when disabled/sleeping.
-    /// Measures the solid body wall at menu-bar glyph height (`auxRight.minX + collapsedRightEarExtension`).
-    var collapsedRightEdgeOnScreen: (screen: NSScreen, rightX: CGFloat)? {
+    /// Horizontal extent of the collapsed island at menu-bar glyph height.
+    var collapsedHorizontalBoundsOnScreen: (screen: NSScreen, minX: CGFloat, maxX: CGFloat)? {
         guard isSurfaceActive, panel != nil, let screen = targetNotchScreen() else { return nil }
         let collapsedOffset = model.hasHardwareNotch
             ? (model.hardwareNotchCenterOffset + (model.collapsedRightEarExtension - model.collapsedLeftEarExtension) * 0.5)
             : 0
         let bodyHalfWidth = (model.notchWidth + model.collapsedLeftEarExtension + model.collapsedRightEarExtension) * 0.5
-        let rightEdge = cachedPanelMidX + collapsedOffset + bodyHalfWidth
-        return (screen, rightEdge)
+        let center = cachedPanelMidX + collapsedOffset
+        return (screen, center - bodyHalfWidth, center + bodyHalfWidth)
     }
 
     var panelContentViewForBench: NSView? {

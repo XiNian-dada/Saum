@@ -66,7 +66,7 @@ final class UIBenchmarkRunner {
         let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
         let selectNotchDayOffset: (Int) -> Void
         let previewNotchNotificationStack: (Int) -> Void
-        let notchMenuBarClearanceProvider: () -> (notchRightX: CGFloat, statusMinX: CGFloat, visibleMinX: CGFloat, statusMaxX: CGFloat, trimmed: Bool, leadingPad: CGFloat)?
+        let notchMenuBarClearanceProvider: () -> (islandMinX: CGFloat, islandMaxX: CGFloat, statusMinX: CGFloat, statusMaxX: CGFloat)?
     }
 
     private let appState: AppState
@@ -659,15 +659,16 @@ final class UIBenchmarkRunner {
                 // Allow up to 2 debounced settle passes (180ms each) for monotonic lock-once convergence
                 try? await Task.sleep(for: .milliseconds(550))
                 if let clearance = hooks.notchMenuBarClearanceProvider() {
-                    let visibleGap = clearance.visibleMinX - clearance.notchRightX
+                    let gap = max(
+                        clearance.statusMinX - clearance.islandMaxX,
+                        clearance.islandMinX - clearance.statusMaxX
+                    )
                     log(String(
-                        format: "NOTCH_MENUBAR_FIT notchRightX=%.0f statusMinX=%.0f visibleMinX=%.0f statusMaxX=%.0f pad=%.0f gap=%.0f trimmed=%@",
-                        clearance.notchRightX, clearance.statusMinX, clearance.visibleMinX,
-                        clearance.statusMaxX, clearance.leadingPad, visibleGap,
-                        clearance.trimmed ? "true" : "false"
+                        format: "NOTCH_MENUBAR_FIT islandMinX=%.0f islandMaxX=%.0f statusMinX=%.0f statusMaxX=%.0f gap=%.0f",
+                        clearance.islandMinX, clearance.islandMaxX, clearance.statusMinX, clearance.statusMaxX, gap
                     ))
-                    if visibleGap < 0 {
-                        log("UI_BENCH_ASSERT_FAIL notch_island collided with SysPulse status item (visibleGap=\(visibleGap))")
+                    if gap < 0 {
+                        log("UI_BENCH_ASSERT_FAIL notch_island collided with SysPulse status item (gap=\(gap))")
                         exitStatus = 2
                     }
                 }
