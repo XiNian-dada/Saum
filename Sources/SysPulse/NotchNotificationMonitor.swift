@@ -28,6 +28,8 @@ final class NotchNotificationMonitor {
     private var watchedNCPID: pid_t = 0
     private var workspaceLaunchObserver: NSObjectProtocol?
     private var axDebounceTask: Task<Void, Never>?
+    private var axPendingRescan = false
+    private var axPendingElement: AXUIElement?
     private var seenBannerUUIDs: [String: Date] = [:]
 
     // MARK: Scheme B (usernoted WAL DispatchSource) state
@@ -37,6 +39,7 @@ final class NotchNotificationMonitor {
     private var dbWalSource: DispatchSourceFileSystemObject?
     private var dbInitTask: Task<Void, Never>?
     private var dbDebounceTask: Task<Void, Never>?
+    private var dbPendingRescan = false
     private var dbHighWaterRecID: Int64 = 0
     private var resolvedDBPath: String?
 
@@ -208,6 +211,8 @@ final class NotchNotificationMonitor {
     private func stopAXBackend() {
         axDebounceTask?.cancel()
         axDebounceTask = nil
+        axPendingRescan = false
+        axPendingElement = nil
         seenBannerUUIDs.removeAll(keepingCapacity: false)
         if let obs = workspaceLaunchObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
@@ -228,15 +233,42 @@ final class NotchNotificationMonitor {
 
     private func handleAXEvent(element: AXUIElement, notification: String) {
         guard mode == .accessibilityBanner else { return }
-        // Debounce rapid layout churn so macOS 15/26 finishes populating `AXNotificationCenterBanner` static texts.
-        axDebounceTask?.cancel()
-        let captured = element
         let isImmediateCreate = (notification == (kAXWindowCreatedNotification as String))
             || (notification == (kAXCreatedNotification as String))
-        axDebounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(isImmediateCreate ? 75 : 100))
-            guard !Task.isCancelled, let self, self.mode == .accessibilityBanner else { return }
-            self.inspectAXBannerCandidate(captured)
+
+        // Non-starving leading-edge coalescer: during macOS 26 slide-in `AXLayoutChanged` bursts,
+        // never cancel the in-flight scan timer (which previously starved display by 1–2s).
+        if axDebounceTask != nil {
+            axPendingRescan = true
+            let incomingSubrole = Self.axStringAttribute(element, kAXSubroleAttribute)
+            let isHighPriority = isImmediateCreate
+                || incomingSubrole == "AXNotificationCenterBanner"
+                || incomingSubrole == "AXNotificationCenterAlert"
+            if axPendingElement == nil || isHighPriority {
+                axPendingElement = element
+            }
+            return
+        }
+
+        scheduleAXScan(element: element, delayMs: isImmediateCreate ? 25 : 40)
+    }
+
+    private func scheduleAXScan(element: AXUIElement, delayMs: Int) {
+        axDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled, let self, self.mode == .accessibilityBanner else {
+                self?.axDebounceTask = nil
+                return
+            }
+            self.inspectAXBannerCandidate(element)
+            self.axDebounceTask = nil
+
+            if self.axPendingRescan {
+                self.axPendingRescan = false
+                let nextEl = self.axPendingElement ?? element
+                self.axPendingElement = nil
+                self.scheduleAXScan(element: nextEl, delayMs: 60)
+            }
         }
     }
 
@@ -313,16 +345,23 @@ final class NotchNotificationMonitor {
         guard let item = NotificationCenterAXParser.parse(extracted, now: now) else { return }
 
         let localIcon = resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+            ?? (item.title != item.appName ? resolveIcon(bundleIdentifier: nil, appName: item.title) : nil)
         onNotificationReceived?(item, localIcon, bannerEl)
 
         // If no local Mac icon exists (common for iPhone mirrored apps) and Screen Recording is granted,
-        // asynchronously capture just the tiny 40x40 icon region from the live NotificationCenter banner.
-        if localIcon == nil && CGPreflightScreenCaptureAccess(), let bannerFrame = Self.axWindowFrame(bannerEl) {
+        // wait briefly for macOS's banner slide-in animation to settle, re-read its final AX rect on @MainActor,
+        // and crop just the 38pt icon.
+        if localIcon == nil && CGPreflightScreenCaptureAccess() {
             let itemID = item.id
             let ncPID = watchedNCPID
-            Task { [weak self] in
-                guard let cropped = await Self.captureBannerIcon(ncPID: ncPID, expectedFrame: bannerFrame) else { return }
+            let fallbackFrame = Self.axWindowFrame(bannerEl)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
                 guard let self, self.mode == .accessibilityBanner else { return }
+                let settledFrame = Self.axWindowFrame(bannerEl) ?? fallbackFrame
+                guard let bannerFrame = settledFrame else { return }
+                guard let cropped = await Self.captureBannerIcon(ncPID: ncPID, expectedFrame: bannerFrame) else { return }
+                guard self.mode == .accessibilityBanner else { return }
                 self.cacheIcon(cropped, forKey: item.appName.lowercased())
                 self.onIconUpdated?(itemID, cropped)
             }
@@ -545,13 +584,18 @@ final class NotchNotificationMonitor {
             cfg.backgroundColor = .clear
 
             let fullImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
-            // Compute banner's local coordinates inside `target.frame` (works for both full-screen and standalone windows).
+            // Compute actual pixel scale dynamically from the captured bitmap vs window frame geometry.
+            let scaleX = target.frame.width > 0 ? CGFloat(fullImage.width) / target.frame.width : scale
+            let scaleY = target.frame.height > 0 ? CGFloat(fullImage.height) / target.frame.height : scale
             let relMinX = max(0, expectedFrame.minX - target.frame.minX)
             let relMinY = max(0, expectedFrame.minY - target.frame.minY)
-            let iconSidePx = min(Int(40 * scale), min(fullImage.width, fullImage.height))
-            let cropX = min(max(0, Int((relMinX + 13) * scale)), max(0, fullImage.width - iconSidePx))
-            let cropY = min(max(0, Int((relMinY + (expectedFrame.height - 40) * 0.5) * scale)), max(0, fullImage.height - iconSidePx))
-            let cropRect = CGRect(x: cropX, y: cropY, width: iconSidePx, height: iconSidePx)
+            // macOS 15/26 notification banner app icon sits at ~12pt left inset, ~38pt square, vertically centered.
+            let iconPt: CGFloat = min(38, max(24, expectedFrame.height - 16))
+            let iconW = min(Int((iconPt * scaleX).rounded()), fullImage.width)
+            let iconH = min(Int((iconPt * scaleY).rounded()), fullImage.height)
+            let cropX = min(max(0, Int(((relMinX + 12) * scaleX).rounded())), max(0, fullImage.width - iconW))
+            let cropY = min(max(0, Int(((relMinY + (expectedFrame.height - iconPt) * 0.5) * scaleY).rounded())), max(0, fullImage.height - iconH))
+            let cropRect = CGRect(x: cropX, y: cropY, width: iconW, height: iconH)
             guard let cropped = fullImage.cropping(to: cropRect) else { return nil }
             return NSImage(cgImage: cropped, size: NSSize(width: 32, height: 32))
         } catch {
@@ -664,6 +708,7 @@ final class NotchNotificationMonitor {
         dbInitTask = nil
         dbDebounceTask?.cancel()
         dbDebounceTask = nil
+        dbPendingRescan = false
         dbDirSource?.cancel()
         dbDirSource = nil
         dbFileSource?.cancel()
@@ -674,13 +719,24 @@ final class NotchNotificationMonitor {
 
     private func scheduleDBIncrementalRead() {
         guard mode == .notificationDatabase, let dbPath = resolvedDBPath else { return }
-        dbDebounceTask?.cancel()
-        let sinceID = dbHighWaterRecID
-        dbDebounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled, let self, self.mode == .notificationDatabase else { return }
+        // Non-starving leading-edge coalescer: burst WAL/metadata writes mark a trailing rescan
+        // without delaying the first notification read.
+        if dbDebounceTask != nil {
+            dbPendingRescan = true
+            return
+        }
+        dbDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(35))
+            guard !Task.isCancelled, let self, self.mode == .notificationDatabase else {
+                self?.dbDebounceTask = nil
+                return
+            }
+            let sinceID = self.dbHighWaterRecID
             let rows = await Self.fetchNewRecordsAsync(dbPath: dbPath, afterRecID: sinceID, queue: self.dbQueue)
-            guard !Task.isCancelled, self.mode == .notificationDatabase else { return }
+            guard !Task.isCancelled, self.mode == .notificationDatabase else {
+                self.dbDebounceTask = nil
+                return
+            }
             for row in rows {
                 if row.recID > self.dbHighWaterRecID {
                     self.dbHighWaterRecID = row.recID
@@ -721,6 +777,11 @@ final class NotchNotificationMonitor {
                     let icon = self.resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
                     self.onNotificationReceived?(item, icon, nil)
                 }
+            }
+            self.dbDebounceTask = nil
+            if self.dbPendingRescan {
+                self.dbPendingRescan = false
+                self.scheduleDBIncrementalRead()
             }
         }
     }

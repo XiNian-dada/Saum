@@ -3062,16 +3062,14 @@ private struct NotchNotificationRowView: View {
             ZStack(alignment: .bottomTrailing) {
                 Group {
                     if let icon {
+                        // Native macOS `.icns` icons already carry Apple's squircle mask & margin; render centered
+                        // with `.fit` and no conflicting outer border box so icons align cleanly with text baselines.
                         Image(nsImage: icon)
                             .resizable()
                             .interpolation(.high)
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 32, height: 32)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 34, height: 34)
                             .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-                            )
                     } else {
                         ZStack {
                             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
