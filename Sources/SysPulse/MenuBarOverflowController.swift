@@ -12,6 +12,44 @@ struct CapturedOverflowItem: Identifiable {
     let image: NSImage?
     let fallbackAppIcon: NSImage?
     let fallbackSymbolName: String?
+    let resolvedAppName: String?
+    let resolvedPID: pid_t?
+    let axMenuBarItem: AXUIElement?
+
+    var displayTitle: String {
+        if let name = resolvedAppName, !name.isEmpty {
+            return name
+        }
+        return snapshot.displayName
+    }
+}
+
+/// Bridges native `NSMenuItem` clicks directly to the target third-party app's live `AXMenuItem`
+/// so standard status bar menus pop up in-place directly beneath our floating bar without collapsing the top bar.
+@MainActor
+private final class OverflowAXMenuActionProxy: NSObject {
+    private var mapping: [ObjectIdentifier: AXUIElement] = [:]
+    private(set) var didInvoke = false
+    private(set) var didFail = false
+
+    func register(_ menuItem: NSMenuItem, axElement: AXUIElement) {
+        mapping[ObjectIdentifier(menuItem)] = axElement
+    }
+
+    @objc func invoke(_ sender: NSMenuItem) {
+        didInvoke = true
+        guard let axEl = mapping[ObjectIdentifier(sender)] else {
+            didFail = true
+            return
+        }
+        let err = AXUIElementPerformAction(axEl, kAXPressAction as CFString)
+        if err != .success {
+            let pickErr = AXUIElementPerformAction(axEl, kAXPickAction as CFString)
+            didFail = (pickErr != .success)
+        } else {
+            didFail = false
+        }
+    }
 }
 
 /// Manages macOS status bar overflow discovery, ScreenCaptureKit icon snapshots, the floating Liquid Glass
@@ -36,6 +74,7 @@ final class MenuBarOverflowController {
     private var closeAnimTask: Task<Void, Never>?
     private var cachedImages: [UInt32: (image: NSImage, capturedAt: Date)] = [:]
     private var isLoading = false
+    private var isShowingInlineMenu = false
     private var capturedItems: [CapturedOverflowItem] = []
 
     var isShown: Bool {
@@ -225,10 +264,12 @@ final class MenuBarOverflowController {
             }
 
             guard !Task.isCancelled else { return }
+            let resolvedExtras = Self.resolveExtraMenuBarItems()
             let now = Date()
             var built: [CapturedOverflowItem] = []
             built.reserveCapacity(snapshots.count)
             for snap in snapshots {
+                let matchedExtra = Self.matchExtraItem(for: snap, in: resolvedExtras)
                 let resolved: NSImage?
                 if let fresh = imagesByID[snap.windowID] {
                     self.cachedImages[snap.windowID] = (fresh, now)
@@ -239,13 +280,20 @@ final class MenuBarOverflowController {
                 } else {
                     resolved = nil
                 }
-                let fallback = resolved == nil ? Self.resolveFallbackBadge(for: snap) : (nil, nil)
+                let fallback: (NSImage?, String?) = {
+                    if resolved != nil { return (nil, nil) }
+                    if let appIcon = matchedExtra?.appIcon { return (appIcon, nil) }
+                    return Self.resolveFallbackBadge(for: snap)
+                }()
                 built.append(
                     CapturedOverflowItem(
                         snapshot: snap,
                         image: resolved,
                         fallbackAppIcon: fallback.0,
-                        fallbackSymbolName: fallback.1
+                        fallbackSymbolName: fallback.1,
+                        resolvedAppName: matchedExtra?.appName,
+                        resolvedPID: matchedExtra?.pid,
+                        axMenuBarItem: matchedExtra?.axItem
                     )
                 )
             }
@@ -411,12 +459,215 @@ final class MenuBarOverflowController {
         return (nil, nil)
     }
 
-    // MARK: - Click Forwarding & Smart Menu-Close Auto-Restore
+    // MARK: - macOS 26 AXExtrasMenuBar Resolution & In-Place Menu Mirroring
 
-    private func forwardClick(to item: CapturedOverflowItem, isRightClick: Bool) {
-        close(animated: true)
+    private struct ResolvedExtraItem {
+        let pid: pid_t
+        let appName: String
+        let appIcon: NSImage?
+        let frame: CGRect
+        let axItem: AXUIElement
+    }
 
+    /// Resolves real owning apps and live `AXMenuBarItem` elements for status bar items (essential on macOS 26 where
+    /// `CGWindowListCopyWindowInfo` attributes all third-party status windows to `ControlCenter`).
+    private static func resolveExtraMenuBarItems() -> [ResolvedExtraItem] {
+        guard hasAccessibilityPermission else { return [] }
+        let ownPID = getpid()
+        var results: [ResolvedExtraItem] = []
+        results.reserveCapacity(16)
+
+        for app in NSWorkspace.shared.runningApplications {
+            let pid = app.processIdentifier
+            guard pid > 0, pid != ownPID else { continue }
+            let bid = app.bundleIdentifier ?? ""
+            if bid == "com.apple.controlcenter" || bid == "com.apple.systemuiserver" {
+                continue
+            }
+
+            let appEl = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appEl, 0.03)
+
+            var mbRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(appEl, kAXExtrasMenuBarAttribute as CFString, &mbRef) == .success,
+                  let mb = mbRef else {
+                continue
+            }
+            var chRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(mb as! AXUIElement, kAXChildrenAttribute as CFString, &chRef) == .success,
+                  let children = chRef as? [AXUIElement], !children.isEmpty else {
+                continue
+            }
+
+            let appName = app.localizedName ?? bid
+            let appIcon: NSImage? = app.icon.map { src in
+                let copy = (src.copy() as? NSImage) ?? src
+                copy.size = NSSize(width: 20, height: 20)
+                return copy
+            }
+
+            for child in children {
+                guard let rect = axRect(of: child),
+                      rect.width >= 4, rect.width <= 420,
+                      rect.minY >= -8, rect.minY <= 60 else {
+                    continue
+                }
+                results.append(
+                    ResolvedExtraItem(
+                        pid: pid,
+                        appName: appName,
+                        appIcon: appIcon,
+                        frame: rect,
+                        axItem: child
+                    )
+                )
+            }
+        }
+        return results
+    }
+
+    private static func matchExtraItem(
+        for snap: StatusBarWindowSnapshot,
+        in extras: [ResolvedExtraItem]
+    ) -> ResolvedExtraItem? {
+        var best: ResolvedExtraItem?
+        var bestDist = CGFloat.greatestFiniteMagnitude
+        for extra in extras {
+            let dist = abs(extra.frame.midX - snap.bounds.midX)
+            if dist <= 16.0 && dist < bestDist {
+                bestDist = dist
+                best = extra
+            }
+        }
+        return best
+    }
+
+    private static func axRect(of element: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posRef, let sizeRef,
+              CFGetTypeID(posRef) == AXValueGetTypeID(),
+              CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
+            return nil
+        }
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
+              AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) else {
+            return nil
+        }
+        return CGRect(origin: pt, size: sz)
+    }
+
+    private static func axString(_ element: AXUIElement, _ attr: String) -> String? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attr as CFString, &ref) == .success else { return nil }
+        return ref as? String
+    }
+
+    private static func axBool(_ element: AXUIElement, _ attr: String, default fallback: Bool) -> Bool {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attr as CFString, &ref) == .success else { return fallback }
+        if let num = ref as? NSNumber { return num.boolValue }
+        return fallback
+    }
+
+    /// Builds a native macOS `NSMenu` mirroring the target status bar item's live `AXMenu` hierarchy
+    /// (titles, separators, disabled status rows, checkmarks, and submenus). Returns `nil` for custom-popover apps.
+    private static func buildMirroredMenu(
+        from axMenuBarItem: AXUIElement,
+        proxy: OverflowAXMenuActionProxy
+    ) -> NSMenu? {
+        AXUIElementSetMessagingTimeout(axMenuBarItem, 0.08)
+        var chRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axMenuBarItem, kAXChildrenAttribute as CFString, &chRef) == .success,
+              let children = chRef as? [AXUIElement] else {
+            return nil
+        }
+        guard let axMenu = children.first(where: { axString($0, kAXRoleAttribute) == (kAXMenuRole as String) }) else {
+            return nil
+        }
+        let menu = populateMenu(from: axMenu, proxy: proxy, depth: 0)
+        guard menu.items.contains(where: { !$0.isSeparatorItem }) else {
+            return nil
+        }
+        return menu
+    }
+
+    private static func populateMenu(
+        from axMenu: AXUIElement,
+        proxy: OverflowAXMenuActionProxy,
+        depth: Int
+    ) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        guard depth <= 3 else { return menu }
+
+        var chRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axMenu, kAXChildrenAttribute as CFString, &chRef) == .success,
+              let items = chRef as? [AXUIElement] else {
+            return menu
+        }
+
+        for axChild in items.prefix(48) {
+            let role = axString(axChild, kAXRoleAttribute)
+            guard role == (kAXMenuItemRole as String) else { continue }
+
+            let title = axString(axChild, kAXTitleAttribute) ?? ""
+            var subMenuElement: AXUIElement?
+            var subChRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axChild, kAXChildrenAttribute as CFString, &subChRef) == .success,
+               let subCh = subChRef as? [AXUIElement] {
+                subMenuElement = subCh.first(where: { axString($0, kAXRoleAttribute) == (kAXMenuRole as String) })
+            }
+
+            if title.isEmpty && subMenuElement == nil {
+                if !menu.items.isEmpty && !(menu.items.last?.isSeparatorItem ?? false) {
+                    menu.addItem(.separator())
+                }
+                continue
+            }
+
+            let enabled = axBool(axChild, kAXEnabledAttribute, default: true)
+            let nsItem = NSMenuItem(
+                title: title,
+                action: subMenuElement == nil ? #selector(OverflowAXMenuActionProxy.invoke(_:)) : nil,
+                keyEquivalent: ""
+            )
+            nsItem.isEnabled = enabled
+            if let mark = axString(axChild, kAXMenuItemMarkCharAttribute), !mark.isEmpty {
+                if mark == "-" || mark == "–" {
+                    nsItem.state = .mixed
+                } else {
+                    nsItem.state = .on
+                }
+            }
+
+            if let subEl = subMenuElement {
+                let sub = populateMenu(from: subEl, proxy: proxy, depth: depth + 1)
+                if !sub.items.isEmpty {
+                    nsItem.submenu = sub
+                }
+            } else {
+                nsItem.target = proxy
+                proxy.register(nsItem, axElement: axChild)
+            }
+            menu.addItem(nsItem)
+        }
+
+        while menu.items.last?.isSeparatorItem == true {
+            menu.removeItem(at: menu.items.count - 1)
+        }
+        return menu
+    }
+
+    // MARK: - Click Forwarding (In-Place Native Menu First, Settled Top-Bar Fallback for Custom Popovers)
+
+    private func forwardClick(to item: CapturedOverflowItem, isRightClick: Bool, anchorView: NSView?) {
         guard Self.hasAccessibilityPermission else {
+            close(animated: true)
             // Seamless zero-dead-end fallback: reveal the native menu bar directly so the user can click it now.
             onRequestYieldSpace?(true, true)
             state.actionFeedback = state.t("overflow.feedback.accessibility_fallback")
@@ -424,43 +675,96 @@ final class MenuBarOverflowController {
             return
         }
 
+        // Path A: For standard `NSStatusItem.menu` apps (Antigravity, Sunlogin, Cleaner, etc.),
+        // pop up a native macOS `NSMenu` directly beneath the clicked icon inside our floating bar
+        // WITHOUT collapsing SysPulse into `>>` and WITHOUT closing the floating bar while browsing.
+        if let anchorView, !isShowingInlineMenu {
+            let liveAXItem: AXUIElement? = {
+                if let cached = item.axMenuBarItem { return cached }
+                let fresh = Self.resolveExtraMenuBarItems()
+                return Self.matchExtraItem(for: item.snapshot, in: fresh)?.axItem
+            }()
+            if let axItem = liveAXItem {
+                let proxy = OverflowAXMenuActionProxy()
+                if let mirroredMenu = Self.buildMirroredMenu(from: axItem, proxy: proxy) {
+                    isShowingInlineMenu = true
+                    removeDismissMonitors()
+                    // Anchor menu directly below the Liquid Glass capsule aligned with the clicked icon's left edge.
+                    _ = mirroredMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: -10), in: anchorView)
+                    isShowingInlineMenu = false
+
+                    if proxy.didInvoke && proxy.didFail {
+                        // Rare app that rejected headless `AXPress` -> fall through cleanly to Path B.
+                        forwardSyntheticTopBarClick(to: item, isRightClick: isRightClick)
+                    } else {
+                        close(animated: true)
+                    }
+                    return
+                }
+            }
+        }
+
+        // Path B: Custom-popover / non-NSMenu status items (e.g. OneDrive, ControlCenter Wi-Fi/Battery).
+        forwardSyntheticTopBarClick(to: item, isRightClick: isRightClick)
+    }
+
+    private func forwardSyntheticTopBarClick(to item: CapturedOverflowItem, isRightClick: Bool) {
+        close(animated: true)
+
         Task { @MainActor [weak self] in
             guard let self else { return }
             let screen = self.activeMenuBarScreen()
             let auxRightMinX = screen?.auxiliaryTopRightArea?.minX ?? 0
 
             var targetBounds = item.snapshot.bounds
-            let needsYieldToReach = !item.snapshot.isOnscreen || (auxRightMinX > 0 && targetBounds.minX < auxRightMinX + 4)
+            let needsYieldToReach = !item.snapshot.isOnscreen || (auxRightMinX > 0 && targetBounds.minX < auxRightMinX + 2)
 
             if needsYieldToReach {
-                // Disable fixed 8s timer while menu is open; smart post-click monitor restores right when menu closes.
+                // Disable fixed 8s timer while popover/menu is open; smart post-click monitor restores right when it closes.
                 self.onRequestYieldSpace?(true, false)
-                try? await Task.sleep(for: .milliseconds(105))
-                if let refreshed = self.scanRawStatusWindows().first(where: { $0.windowID == item.snapshot.windowID }) {
-                    targetBounds = refreshed.bounds
+
+                // Poll until macOS 26 ControlCenter actually moves the window onscreen clear of the notch and stabilizes.
+                var lastMinX: CGFloat = .nan
+                var stableCount = 0
+                for _ in 0..<25 {
+                    try? await Task.sleep(for: .milliseconds(20))
+                    if let refreshed = self.scanRawStatusWindows().first(where: { $0.windowID == item.snapshot.windowID }) {
+                        targetBounds = refreshed.bounds
+                        let clearOfNotch = refreshed.isOnscreen && (auxRightMinX <= 0 || refreshed.bounds.minX >= auxRightMinX + 2)
+                        if clearOfNotch {
+                            if lastMinX.isFinite && abs(refreshed.bounds.minX - lastMinX) < 1.0 {
+                                stableCount += 1
+                                if stableCount >= 2 { break }
+                            } else {
+                                stableCount = 0
+                            }
+                            lastMinX = refreshed.bounds.minX
+                        }
+                    }
+                }
+                // Allow macOS 26 ControlCenter -> owning app XPC status-item frame sync to finish before clicking.
+                try? await Task.sleep(for: .milliseconds(140))
+                if let finalSnap = self.scanRawStatusWindows().first(where: { $0.windowID == item.snapshot.windowID }) {
+                    targetBounds = finalSnap.bounds
                 }
             }
 
             let clickPoint = CGPoint(x: targetBounds.midX, y: targetBounds.midY)
-            let savedCursor = CGEvent(source: nil)?.location
-
             let downType: CGEventType = isRightClick ? .rightMouseDown : .leftMouseDown
             let upType: CGEventType = isRightClick ? .rightMouseUp : .leftMouseUp
             let button: CGMouseButton = isRightClick ? .right : .left
 
+            // Warp directly to the settled icon center and keep cursor there so async/Electron popovers anchor
+            // accurately under the icon and the user's pointer is immediately positioned to interact with it.
+            CGWarpMouseCursorPosition(clickPoint)
+            CGAssociateMouseAndMouseCursorPosition(1)
+
             if let source = CGEventSource(stateID: .hidSystemState) {
-                let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: clickPoint, mouseButton: button)
                 let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: clickPoint, mouseButton: button)
                 let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: clickPoint, mouseButton: button)
-                move?.post(tap: .cghidEventTap)
                 down?.post(tap: .cghidEventTap)
+                try? await Task.sleep(for: .milliseconds(24))
                 up?.post(tap: .cghidEventTap)
-
-                if let savedCursor {
-                    try? await Task.sleep(for: .milliseconds(45))
-                    let restore = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: savedCursor, mouseButton: .left)
-                    restore?.post(tap: .cghidEventTap)
-                }
             }
 
             if needsYieldToReach {
@@ -571,7 +875,9 @@ final class MenuBarOverflowController {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
-        p.level = .popUpMenu
+        // Sit above the status bar (25) and Notch Island (28), while staying cleanly below native `NSMenu` (.popUpMenu = 101)
+        // so in-place dropdown menus always render crisp in front of the floating Liquid Glass capsule.
+        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 4)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         p.hidesOnDeactivate = false
         p.isMovable = false
@@ -587,8 +893,8 @@ final class MenuBarOverflowController {
             isLoading: isLoading,
             hasScreenRecording: Self.hasScreenRecordingPermission,
             hasAccessibility: Self.hasAccessibilityPermission,
-            onClickItem: { [weak self] item, isRight in
-                self?.forwardClick(to: item, isRightClick: isRight)
+            onClickItem: { [weak self] item, isRight, anchorView in
+                self?.forwardClick(to: item, isRightClick: isRight, anchorView: anchorView)
             },
             onYieldNativeBar: { [weak self] in
                 self?.close(animated: true)
@@ -706,7 +1012,7 @@ private struct OverflowShelfPanelView: View {
     let isLoading: Bool
     let hasScreenRecording: Bool
     let hasAccessibility: Bool
-    let onClickItem: (CapturedOverflowItem, Bool) -> Void
+    let onClickItem: (CapturedOverflowItem, Bool, NSView?) -> Void
     let onYieldNativeBar: () -> Void
     let onRefresh: () -> Void
     let onOpenSettings: () -> Void
@@ -736,8 +1042,8 @@ private struct OverflowShelfPanelView: View {
                             ForEach(items) { item in
                                 OverflowIconTile(
                                     item: item,
-                                    onClick: { isRight in
-                                        onClickItem(item, isRight)
+                                    onClick: { isRight, anchorView in
+                                        onClickItem(item, isRight, anchorView)
                                     }
                                 )
                             }
@@ -832,7 +1138,7 @@ private struct OverflowShelfPanelView: View {
 
 private struct OverflowIconTile: View {
     let item: CapturedOverflowItem
-    let onClick: (Bool) -> Void
+    let onClick: (Bool, NSView?) -> Void
 
     var body: some View {
         let tileWidth = min(max(item.snapshot.bounds.width, 28), 64)
@@ -865,12 +1171,12 @@ private struct OverflowIconTile: View {
         .overlay(
             OverflowClickCatcher(onClick: onClick)
         )
-        .help(item.snapshot.displayName)
+        .help(item.displayTitle)
     }
 }
 
 private struct OverflowClickCatcher: NSViewRepresentable {
-    let onClick: (Bool) -> Void
+    let onClick: (Bool, NSView?) -> Void
 
     func makeNSView(context: Context) -> OverflowClickCatcherNSView {
         let view = OverflowClickCatcherNSView()
@@ -885,16 +1191,16 @@ private struct OverflowClickCatcher: NSViewRepresentable {
 
 @MainActor
 private final class OverflowClickCatcherNSView: NSView {
-    var onClick: ((Bool) -> Void)?
+    var onClick: ((Bool, NSView?) -> Void)?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         let isRight = event.modifierFlags.contains(.control)
-        onClick?(isRight)
+        onClick?(isRight, self)
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        onClick?(true)
+        onClick?(true, self)
     }
 }
