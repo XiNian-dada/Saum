@@ -71,12 +71,52 @@ public enum MenuBarOverflowPlanner {
         return (Double(clamped) / 10.0).rounded() * 10.0
     }
 
+    /// Computes the leftmost `NSStatusItem Preferred Position` among visible macOS system menu bar suites
+    /// (Control Center, TextInputMenuAgent, SystemUIServer, Spotlight, Siri) so Clean Minimal mode can anchor
+    /// SysPulse and its hide barrier directly to the left of all system icons with zero synthetic dragging.
+    public static func systemLeftBoundaryPreferredPosition(
+        fromSuites suites: [[String: Any]],
+        fallback: Double = 360.0
+    ) -> Double {
+        let prefix = "NSStatusItem Preferred Position "
+        var maxPos: Double = 0
+        for dict in suites {
+            for (key, rawValue) in dict where key.hasPrefix(prefix) {
+                let itemName = String(key.dropFirst(prefix.count))
+                // Respect Control Center's explicit visibility flags when present (`VisibleCC <item> == 0` -> hidden).
+                if let visibleFlag = dict["NSStatusItem VisibleCC \(itemName)"] as? NSNumber,
+                   visibleFlag.intValue == 0 {
+                    continue
+                }
+                if let visibleFlag = dict["NSStatusItem Visible \(itemName)"] as? NSNumber,
+                   visibleFlag.intValue == 0 {
+                    continue
+                }
+                let pos: Double? = (rawValue as? NSNumber)?.doubleValue
+                if let pos, pos.isFinite, pos > 20, pos <= 900 {
+                    maxPos = max(maxPos, pos)
+                }
+            }
+        }
+        return maxPos > 0 ? maxPos : fallback
+    }
+
+    /// Computes tightly paired `NSStatusItem Preferred Position` values for Clean Minimal mode:
+    /// `primary` snaps immediately left of the leftmost macOS system icon, and `barrier` snaps immediately
+    /// left of `primary` (with only a 2pt sort-key gap so no third-party icon can wedge between them).
+    public static func cleanMinimalAnchorPositions(
+        systemLeftBoundary: Double
+    ) -> (primary: Double, barrier: Double) {
+        let clamped = min(max(systemLeftBoundary.isFinite ? systemLeftBoundary : 360.0, 120.0), 900.0)
+        return (primary: clamped + 3.0, barrier: clamped + 5.0)
+    }
+
     /// Selects status bar item windows that should be collected into the Bartender-style overflow shelf:
     /// - Filters strictly to top menu bar strip items (`layer == 25`, status bar height & y band).
     /// - Excludes SysPulse's own primary item and hide-barrier item (works on both macOS 14/15 direct ownership
     ///   and macOS 26 ControlCenter-hosted proxy windows via geometric frame matching).
-    /// - Includes any item that is off-screen (`!isOnscreen`, e.g. pushed behind the notch/barrier) OR whose left
-    ///   edge extends further from the right edge of the display than `rightSafeZoneWidth`.
+    /// - Includes any item that is off-screen (`!isOnscreen`, e.g. pushed behind the notch or a `10_000pt` barrier)
+    ///   OR whose left edge extends further from the right edge of the display than `rightSafeZoneWidth`.
     public static func selectOverflowWindows(
         from candidates: [StatusBarWindowSnapshot],
         displayBounds: CGRect,
@@ -100,7 +140,8 @@ public enum MenuBarOverflowPlanner {
             guard rect.height >= 14.0 && rect.height <= 48.0 else { continue }
             guard rect.width >= 6.0 && rect.width <= 420.0 else { continue }
             guard rect.minY >= menuBarTopMinY && rect.minY <= menuBarTopMaxY else { continue }
-            guard rect.maxX >= displayBounds.minX - 600.0 && rect.minX <= displayBounds.maxX + 4.0 else { continue }
+            // Allow far-left offscreen coordinates (`x ≈ -10_000`) created when the `10_000pt` hide barrier is active.
+            guard rect.maxX >= displayBounds.minX - 24_000.0 && rect.minX <= displayBounds.maxX + 4.0 else { continue }
 
             // Exclude SysPulse's own status items even when hosted by macOS 26 ControlCenter.
             if excludedRects.contains(where: { rectsRoughlyMatch($0, rect) }) {

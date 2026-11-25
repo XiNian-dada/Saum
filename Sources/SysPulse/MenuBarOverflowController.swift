@@ -62,6 +62,8 @@ final class MenuBarOverflowController {
 
     /// `(active, useFixedTimerAutoRestore)`
     var onRequestYieldSpace: ((Bool, Bool) -> Void)?
+    /// Temporarily unfolds ONLY the `10_000pt` hide barrier without collapsing SysPulse into `>>`.
+    var onRequestBarrierOnlyUnfold: ((Bool) -> Void)?
     var onOpenOverflowSettings: (() -> Void)?
 
     private var panel: NSPanel?
@@ -251,15 +253,24 @@ final class MenuBarOverflowController {
                 // currently yielding, perform one brief yield-and-capture pass and restore immediately.
                 let missing = snapshots.filter { imagesByID[$0.windowID] == nil }
                 if allowBriefYieldFallback && !missing.isEmpty && !self.state.isYieldingMenuBarSpace {
-                    self.onRequestYieldSpace?(true, false)
-                    try? await Task.sleep(for: .milliseconds(110))
+                    let canUnfoldBarrierOnly = (self.barrierStatusItem != nil && self.state.hideBarrierPlacedSafely)
+                    if canUnfoldBarrierOnly {
+                        self.onRequestBarrierOnlyUnfold?(true)
+                    } else {
+                        self.onRequestYieldSpace?(true, false)
+                    }
+                    try? await Task.sleep(for: .milliseconds(120))
                     if !Task.isCancelled {
                         let retryImages = await Self.captureImages(for: missing, scale: scale)
                         for (wid, img) in retryImages {
                             imagesByID[wid] = img
                         }
                     }
-                    self.onRequestYieldSpace?(false, false)
+                    if canUnfoldBarrierOnly {
+                        self.onRequestBarrierOnlyUnfold?(false)
+                    } else {
+                        self.onRequestYieldSpace?(false, false)
+                    }
                 }
             }
 
@@ -709,6 +720,7 @@ final class MenuBarOverflowController {
     }
 
     private func forwardSyntheticTopBarClick(to item: CapturedOverflowItem, isRightClick: Bool) {
+        let snapshot = item.snapshot
         close(animated: true)
 
         Task { @MainActor [weak self] in
@@ -716,25 +728,24 @@ final class MenuBarOverflowController {
             let screen = self.activeMenuBarScreen()
             let auxRightMinX = screen?.auxiliaryTopRightArea?.minX ?? 0
 
-            var targetBounds = item.snapshot.bounds
-            let needsYieldToReach = !item.snapshot.isOnscreen || (auxRightMinX > 0 && targetBounds.minX < auxRightMinX + 2)
+            var targetBounds = snapshot.bounds
+            let needsYieldToReach = !snapshot.isOnscreen || (auxRightMinX > 0 && targetBounds.minX < auxRightMinX + 2)
+            var usedBarrierOnlyUnfold = false
+            var usedFullYield = false
 
-            if needsYieldToReach {
-                // Disable fixed 8s timer while popover/menu is open; smart post-click monitor restores right when it closes.
-                self.onRequestYieldSpace?(true, false)
-
-                // Poll until macOS 26 ControlCenter actually moves the window onscreen clear of the notch and stabilizes.
+            @MainActor
+            func pollUntilOnscreenAndSettled(maxIterations: Int) async -> Bool {
                 var lastMinX: CGFloat = .nan
                 var stableCount = 0
-                for _ in 0..<25 {
+                for _ in 0..<maxIterations {
                     try? await Task.sleep(for: .milliseconds(20))
-                    if let refreshed = self.scanRawStatusWindows().first(where: { $0.windowID == item.snapshot.windowID }) {
+                    if let refreshed = self.scanRawStatusWindows().first(where: { $0.windowID == snapshot.windowID }) {
                         targetBounds = refreshed.bounds
                         let clearOfNotch = refreshed.isOnscreen && (auxRightMinX <= 0 || refreshed.bounds.minX >= auxRightMinX + 2)
                         if clearOfNotch {
                             if lastMinX.isFinite && abs(refreshed.bounds.minX - lastMinX) < 1.0 {
                                 stableCount += 1
-                                if stableCount >= 2 { break }
+                                if stableCount >= 2 { return true }
                             } else {
                                 stableCount = 0
                             }
@@ -742,9 +753,29 @@ final class MenuBarOverflowController {
                         }
                     }
                 }
+                return false
+            }
+
+            if needsYieldToReach {
+                // Stage 1: If a hide barrier is active (e.g. Clean Bar mode), unfold ONLY the barrier first so
+                // SysPulse stays full-width without collapsing into `>>` whenever the icon fits in the revealed gap.
+                var reachedOnscreen = false
+                if self.barrierStatusItem != nil && self.state.hideBarrierPlacedSafely {
+                    self.onRequestBarrierOnlyUnfold?(true)
+                    usedBarrierOnlyUnfold = true
+                    reachedOnscreen = await pollUntilOnscreenAndSettled(maxIterations: 15)
+                }
+
+                // Stage 2: Only collapse SysPulse temporarily if the icon is still hidden behind the notch.
+                if !reachedOnscreen {
+                    self.onRequestYieldSpace?(true, false)
+                    usedFullYield = true
+                    _ = await pollUntilOnscreenAndSettled(maxIterations: 25)
+                }
+
                 // Allow macOS 26 ControlCenter -> owning app XPC status-item frame sync to finish before clicking.
                 try? await Task.sleep(for: .milliseconds(140))
-                if let finalSnap = self.scanRawStatusWindows().first(where: { $0.windowID == item.snapshot.windowID }) {
+                if let finalSnap = self.scanRawStatusWindows().first(where: { $0.windowID == snapshot.windowID }) {
                     targetBounds = finalSnap.bounds
                 }
             }
@@ -767,20 +798,32 @@ final class MenuBarOverflowController {
                 up?.post(tap: .cghidEventTap)
             }
 
-            if needsYieldToReach {
-                self.armPostClickRestoreAfterMenuCloses()
+            if usedFullYield {
+                self.armPostClickRestoreAfterMenuCloses(barrierOnly: false)
+            } else if usedBarrierOnlyUnfold {
+                self.armPostClickRestoreAfterMenuCloses(barrierOnly: true)
             }
         }
     }
 
-    /// Restores the top menu bar immediately after the user finishes with the opened third-party menu
-    /// (on next mouse release or Escape/Return key), with a 20s ceiling so the bar can never stay stuck yielded.
-    private func armPostClickRestoreAfterMenuCloses() {
+    /// Restores the top menu bar immediately after the user finishes with the opened third-party popover/menu
+    /// (on next mouse release or Escape/Return key), with a 20s ceiling so the bar can never stay stuck open.
+    private func armPostClickRestoreAfterMenuCloses(barrierOnly: Bool) {
         cancelPostClickRestoreMonitors()
         postClickRestoreCeilingTask = Task { [weak self] in
             // Let the synthetic click settle before listening for menu selection / dismissal.
             try? await Task.sleep(for: .milliseconds(320))
-            guard !Task.isCancelled, let self, self.state.isYieldingMenuBarSpace else { return }
+            guard !Task.isCancelled, let self else { return }
+            if !barrierOnly && !self.state.isYieldingMenuBarSpace { return }
+
+            let restoreNow: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
+                if barrierOnly {
+                    self.onRequestBarrierOnlyUnfold?(false)
+                } else {
+                    self.onRequestYieldSpace?(false, false)
+                }
+            }
 
             let triggerRestore: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
@@ -788,7 +831,7 @@ final class MenuBarOverflowController {
                 self.postClickRestoreCeilingTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(220))
                     guard !Task.isCancelled, let self, !self.isShown else { return }
-                    self.onRequestYieldSpace?(false, false)
+                    restoreNow()
                 }
             }
 
@@ -806,9 +849,9 @@ final class MenuBarOverflowController {
 
             // Safety ceiling (20s) in case the clicked item toggled a silent action with no menu.
             try? await Task.sleep(for: .seconds(20))
-            guard !Task.isCancelled, self.state.isYieldingMenuBarSpace, !self.isShown else { return }
+            guard !Task.isCancelled, !self.isShown else { return }
             self.cancelPostClickRestoreMonitors()
-            self.onRequestYieldSpace?(false, false)
+            restoreNow()
         }
     }
 
@@ -918,7 +961,7 @@ final class MenuBarOverflowController {
         let hosting = NSHostingController(rootView: rootView)
         p.contentViewController = hosting
         let fitting = hosting.view.fittingSize
-        let width = min(max(fitting.width, 200), 680)
+        let width = min(max(fitting.width, 200), 760)
         let height = min(max(fitting.height, 36), 170)
         p.setContentSize(NSSize(width: width, height: height))
         positionPanel(p)
@@ -1050,7 +1093,7 @@ private struct OverflowShelfPanelView: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    .frame(maxWidth: 540, maxHeight: 30)
+                    .frame(maxWidth: 620, maxHeight: 30)
                 }
 
                 Rectangle()

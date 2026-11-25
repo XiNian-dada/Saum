@@ -480,6 +480,14 @@
 "settings.shelf.mode.off" = "关闭";
 "settings.shelf.mode.yield" = "临时让位";
 "settings.shelf.mode.bartender" = "扩展栏";
+"settings.shelf.layout_style" = "顶栏收纳风格";
+"settings.shelf.style.append" = "追加模式";
+"settings.shelf.style.clean" = "简洁顶栏";
+"settings.shelf.style.desc.append" = "保留现有顶栏图标顺序，仅收纳被刘海遮挡或超出右侧保留区的图标。";
+"settings.shelf.style.desc.clean" = "自动将 SysPulse 对齐至系统图标旁并隐藏其余第三方图标，顶栏仅保留系统图标与 SysPulse，所有第三方应用统一收进扩展栏。";
+"settings.shelf.clean_ready" = "简洁顶栏已生效：顶栏仅保留系统图标与 SysPulse，第三方图标已收入扩展栏";
+"settings.shelf.clean_needs_align" = "隐藏推杆位置已偏移，点击「重新对齐」即可自动归位至系统图标左侧";
+"settings.shelf.realign" = "重新对齐";
 "settings.shelf.desc.off" = "关闭菜单栏收纳。轻按图标正常打开主面板。";
 "settings.shelf.desc.yield" = "重按或右键点击菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
 "settings.shelf.desc.bartender" = "重按或右键点击菜单栏项目，在下方扩展栏中集中展示被遮挡的图标。";

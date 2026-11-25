@@ -235,6 +235,7 @@ public final class AppState {
     @ObservationIgnored public var onRequestScreenRecordingPermission: (() -> Void)?
     @ObservationIgnored public var onRequestAccessibilityPermission: (() -> Void)?
     @ObservationIgnored public var onAutoFitRightZone: (() -> Void)?
+    @ObservationIgnored public var onRealignCleanMenuBar: (() -> Void)?
     @ObservationIgnored public var onPreviewNotchExpand: (() -> Void)?
     @ObservationIgnored public var onPreviewNotchFocusHUD: (() -> Void)?
     @ObservationIgnored public var onPreviewNotchSchedulePeek: (() -> Void)?

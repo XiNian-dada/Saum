@@ -57,7 +57,9 @@ final class MenuBarOverflowTests: XCTestCase {
             StatusBarWindowSnapshot(windowID: 2400, ownerPID: controlCenterPID, ownerName: "ControlCenter", bounds: CGRect(x: 980, y: 0, width: 34, height: 33), isOnscreen: true),
             // Offscreen behind notch (onscreen = false) -> INCLUDED
             StatusBarWindowSnapshot(windowID: 2308, ownerPID: controlCenterPID, ownerName: "ControlCenter", bounds: CGRect(x: 936, y: 0, width: 38, height: 33), isOnscreen: false),
-            StatusBarWindowSnapshot(windowID: 90, ownerPID: controlCenterPID, ownerName: "ControlCenter", bounds: CGRect(x: 802, y: 0, width: 34, height: 33), isOnscreen: false)
+            StatusBarWindowSnapshot(windowID: 90, ownerPID: controlCenterPID, ownerName: "ControlCenter", bounds: CGRect(x: 802, y: 0, width: 34, height: 33), isOnscreen: false),
+            // Far-left offscreen behind a 10,000pt Clean Bar divider (x = -9120) -> INCLUDED
+            StatusBarWindowSnapshot(windowID: 44, ownerPID: controlCenterPID, ownerName: "ControlCenter", bounds: CGRect(x: -9120, y: 0, width: 36, height: 33), isOnscreen: false)
         ]
 
         let selected = MenuBarOverflowPlanner.selectOverflowWindows(
@@ -68,20 +70,50 @@ final class MenuBarOverflowTests: XCTestCase {
             excludedRects: [sysPulseRect]
         )
 
-        // Sorted left-to-right: 90 (x=802), 2308 (x=936), 2400 (x=980)
-        XCTAssertEqual(selected.map(\.windowID), [90, 2308, 2400])
+        // Sorted left-to-right: 44 (x=-9120), 90 (x=802), 2308 (x=936), 2400 (x=980)
+        XCTAssertEqual(selected.map(\.windowID), [44, 90, 2308, 2400])
+    }
+
+    func testCleanMinimalSystemBoundaryAndAnchorPositions() {
+        let suites: [[String: Any]] = [
+            [
+                "NSStatusItem Preferred Position BentoBox-0": 151.0,
+                "NSStatusItem VisibleCC BentoBox-0": 1,
+                "NSStatusItem Preferred Position WiFi": 339.0,
+                "NSStatusItem VisibleCC WiFi": 1,
+                "NSStatusItem Preferred Position HiddenIcon": 620.0,
+                "NSStatusItem VisibleCC HiddenIcon": 0
+            ],
+            [
+                "NSStatusItem Preferred Position Item-0": 428.0,
+                "NSStatusItem VisibleCC Item-0": 1
+            ]
+        ]
+
+        let boundary = MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: suites)
+        XCTAssertEqual(boundary, 428.0, accuracy: 0.01)
+
+        let anchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(systemLeftBoundary: boundary)
+        XCTAssertEqual(anchors.primary, 431.0, accuracy: 0.01)
+        XCTAssertEqual(anchors.barrier, 433.0, accuracy: 0.01)
+        XCTAssertGreaterThan(anchors.barrier, anchors.primary)
+
+        // Empty suites gracefully fall back to 360pt
+        XCTAssertEqual(MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: []), 360.0, accuracy: 0.01)
     }
 
     func testUserPreferencesMenuBarShelfBackwardCompatibility() throws {
         let legacyJSON = #"{"menuBarDotOnly":false,"showMenuBarCPU":true}"#
         let decodedLegacy = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(decodedLegacy.menuBarShelfMode, .yieldSpace)
+        XCTAssertEqual(decodedLegacy.menuBarLayoutStyle, .append)
         XCTAssertEqual(decodedLegacy.menuBarYieldAutoRestoreSeconds, 8)
         XCTAssertFalse(decodedLegacy.menuBarUseHideBarrier)
         XCTAssertEqual(decodedLegacy.menuBarOverflowRightZonePt, 640)
 
         var prefs = UserPreferences()
         prefs.menuBarShelfMode = .bartenderBar
+        prefs.menuBarLayoutStyle = .cleanMinimal
         prefs.menuBarYieldAutoRestoreSeconds = 15
         prefs.menuBarUseHideBarrier = true
         prefs.menuBarOverflowRightZonePt = 580
@@ -89,6 +121,7 @@ final class MenuBarOverflowTests: XCTestCase {
         let encoded = try JSONEncoder().encode(prefs)
         let roundTrip = try JSONDecoder().decode(UserPreferences.self, from: encoded)
         XCTAssertEqual(roundTrip.menuBarShelfMode, .bartenderBar)
+        XCTAssertEqual(roundTrip.menuBarLayoutStyle, .cleanMinimal)
         XCTAssertEqual(roundTrip.menuBarYieldAutoRestoreSeconds, 15)
         XCTAssertTrue(roundTrip.menuBarUseHideBarrier)
         XCTAssertEqual(roundTrip.menuBarOverflowRightZonePt, 580)

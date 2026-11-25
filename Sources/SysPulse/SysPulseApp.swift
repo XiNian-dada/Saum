@@ -8,11 +8,19 @@ import SysPulseCore
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private static let primaryAutosaveName = "SysPulse.Primary"
+    private static let barrierAutosaveName = "SysPulse.Barrier"
+    private static let savedAppendPrimaryPosKey = "SysPulse.savedAppendPrimaryPosition"
+
     private var appState: AppState?
     private var statusItem: NSStatusItem?
     private var forceTouchOverlay: StatusBarForceTouchOverlayView?
     private var barrierStatusItem: NSStatusItem?
-    private var lastBarrierVisualState: (safeLeft: Bool, yielding: Bool)?
+    private var lastBarrierVisualState: (safeLeft: Bool, unfolded: Bool)?
+    private var isBarrierTemporarilyUnfolded = false
+    private var lastAppliedCleanMinimalActive: Bool?
+    private var isAligningCleanMinimal = false
+    private var cleanMinimalAlignTask: Task<Void, Never>?
     private var barrierMoveObserver: NSObjectProtocol?
     private var mainStatusMoveObserver: NSObjectProtocol?
     private var overflowController: MenuBarOverflowController?
@@ -37,44 +45,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        let benchArg = CommandLine.arguments.first(where: { $0 == "--ui-bench" || $0.hasPrefix("--ui-bench=") })
+        isBenchMode = (benchArg != nil)
+
         let state = AppState()
+        if isBenchMode {
+            state.suppressPreferencesPersistence = true
+        }
         self.appState = state
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = item.button {
-            button.imagePosition = .imageOnly
-            button.imageScaling = .scaleNone
-
-            let overlay = StatusBarForceTouchOverlayView(frame: button.bounds)
-            overlay.autoresizingMask = [.width, .height]
-            overlay.hostButton = button
-            overlay.onPrimaryClick = { [weak self] in
-                self?.handlePrimaryStatusBarClick()
-            }
-            overlay.onForceOrSecondaryClick = { [weak self] in
-                self?.handleSecondaryStatusBarClick()
-            }
-            button.addSubview(overlay)
-            self.forceTouchOverlay = overlay
-
-            if let win = button.window {
-                mainStatusMoveObserver = NotificationCenter.default.addObserver(
-                    forName: NSWindow.didMoveNotification,
-                    object: win,
-                    queue: .main
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        self?.handleMainStatusWindowMoved()
-                    }
+        let initialCleanMinimal = (state.prefs.menuBarShelfMode != .off) && (state.prefs.menuBarLayoutStyle == .cleanMinimal)
+        lastAppliedCleanMinimalActive = initialCleanMinimal
+        if initialCleanMinimal && !isBenchMode {
+            seedCleanMinimalPreferredPositions(saveExistingPrimary: false)
+            isAligningCleanMinimal = true
+            cleanMinimalAlignTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(260))
+                guard !Task.isCancelled, let self else { return }
+                self.isAligningCleanMinimal = false
+                if let st = self.appState,
+                   st.prefs.menuBarShelfMode != .off,
+                   st.prefs.menuBarLayoutStyle == .cleanMinimal {
+                    self.syncHideBarrier(enabled: true)
                 }
             }
         }
+
+        let item = buildPrimaryStatusItem()
         self.statusItem = item
 
         let overflow = MenuBarOverflowController(state: state)
         overflow.attach(statusItem: item, barrierStatusItem: nil)
         overflow.onRequestYieldSpace = { [weak self] active, scheduleAutoRestore in
             self?.setYieldMenuBarSpace(active, scheduleAutoRestore: active && scheduleAutoRestore)
+        }
+        overflow.onRequestBarrierOnlyUnfold = { [weak self] unfolded in
+            self?.setBarrierTemporarilyUnfolded(unfolded)
         }
         overflow.onOpenOverflowSettings = { [weak self] in
             guard let self, let st = self.appState else { return }
@@ -101,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         state.onAutoFitRightZone = { [weak self] in
             self?.overflowController?.autoFitRightZoneWidth()
+        }
+        state.onRealignCleanMenuBar = { [weak self] in
+            self?.applyCleanMinimalLayout(reopenPopoverIfWasOpen: true)
         }
         overflow.refreshPermissionAndScreenInfo()
 
@@ -162,25 +171,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notch.refreshPermissions()
         notch.syncEnabledState()
 
-        if let button = item.button {
-            appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                Task { @MainActor [weak self] in
-                    self?.refreshStatusBarImageNow()
-                }
-            }
-        } else {
-            appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                Task { @MainActor [weak self] in
-                    self?.refreshStatusBarImageNow()
-                }
-            }
-        }
+        observeAppearance(for: item)
 
         startStatusBarObservation()
 
-        if let benchArg = CommandLine.arguments.first(where: { $0 == "--ui-bench" || $0.hasPrefix("--ui-bench=") }) {
-            isBenchMode = true
-            state.suppressPreferencesPersistence = true
+        if let benchArg {
             let filter: String? = benchArg.hasPrefix("--ui-bench=")
                 ? String(benchArg.dropFirst("--ui-bench=".count))
                 : nil
@@ -320,7 +315,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if overflowController?.isShown == true {
             overflowController?.close()
         }
-        if state.isYieldingMenuBarSpace {
+        if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
+            isBarrierTemporarilyUnfolded = false
             setYieldMenuBarSpace(false, scheduleAutoRestore: false)
             return
         }
@@ -338,7 +334,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             toggleYieldMenuBarSpace()
         case .bartenderBar:
             popover?.performClose(nil)
-            if state.isYieldingMenuBarSpace {
+            if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
+                isBarrierTemporarilyUnfolded = false
                 setYieldMenuBarSpace(false, scheduleAutoRestore: false)
             }
             overflowController?.toggle()
@@ -350,6 +347,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setYieldMenuBarSpace(!state.isYieldingMenuBarSpace, scheduleAutoRestore: !state.isYieldingMenuBarSpace)
     }
 
+    private func setBarrierTemporarilyUnfolded(_ unfolded: Bool) {
+        guard isBarrierTemporarilyUnfolded != unfolded else { return }
+        isBarrierTemporarilyUnfolded = unfolded
+        updateHideBarrierLayout()
+    }
+
     private func setYieldMenuBarSpace(_ active: Bool, scheduleAutoRestore: Bool) {
         guard let state = appState else { return }
         yieldRestoreTask?.cancel()
@@ -357,6 +360,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if active {
             popover?.performClose(nil)
+        } else {
+            isBarrierTemporarilyUnfolded = false
         }
         if state.isYieldingMenuBarSpace != active {
             state.isYieldingMenuBarSpace = active
@@ -375,10 +380,196 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    // MARK: - Primary Status Item & Clean Minimal Auto-Anchor
+
+    private func buildPrimaryStatusItem() -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if !isBenchMode {
+            item.autosaveName = Self.primaryAutosaveName
+        }
+        if let button = item.button {
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
+
+            let overlay = StatusBarForceTouchOverlayView(frame: button.bounds)
+            overlay.autoresizingMask = [.width, .height]
+            overlay.hostButton = button
+            overlay.onPrimaryClick = { [weak self] in
+                self?.handlePrimaryStatusBarClick()
+            }
+            overlay.onForceOrSecondaryClick = { [weak self] in
+                self?.handleSecondaryStatusBarClick()
+            }
+            button.addSubview(overlay)
+            self.forceTouchOverlay = overlay
+
+            if let win = button.window {
+                mainStatusMoveObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didMoveNotification,
+                    object: win,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handleMainStatusWindowMoved()
+                    }
+                }
+            }
+        }
+        return item
+    }
+
+    private func observeAppearance(for item: NSStatusItem) {
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        if let button = item.button {
+            appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshStatusBarImageNow()
+                }
+            }
+        } else {
+            appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshStatusBarImageNow()
+                }
+            }
+        }
+    }
+
+    private func recreatePrimaryStatusItem() {
+        if let obs = mainStatusMoveObserver {
+            NotificationCenter.default.removeObserver(obs)
+            mainStatusMoveObserver = nil
+        }
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        forceTouchOverlay?.removeFromSuperview()
+        forceTouchOverlay = nil
+        if let old = statusItem {
+            NSStatusBar.system.removeStatusItem(old)
+            statusItem = nil
+        }
+        lastRenderedImage = nil
+
+        let fresh = buildPrimaryStatusItem()
+        statusItem = fresh
+        observeAppearance(for: fresh)
+        overflowController?.attach(statusItem: fresh, barrierStatusItem: barrierStatusItem)
+        refreshStatusBarImageNow()
+    }
+
+    private func readSystemMenuBarSuites() -> [[String: Any]] {
+        let suiteNames = [
+            "com.apple.controlcenter",
+            "com.apple.TextInputMenuAgent",
+            "com.apple.systemuiserver",
+            "com.apple.Spotlight",
+            "com.apple.Siri"
+        ]
+        return suiteNames.compactMap { UserDefaults(suiteName: $0)?.dictionaryRepresentation() }
+    }
+
+    private func seedCleanMinimalPreferredPositions(saveExistingPrimary: Bool) {
+        let defaults = UserDefaults.standard
+        let primaryPosKey = "NSStatusItem Preferred Position \(Self.primaryAutosaveName)"
+        let barrierPosKey = "NSStatusItem Preferred Position \(Self.barrierAutosaveName)"
+
+        if saveExistingPrimary && defaults.object(forKey: Self.savedAppendPrimaryPosKey) == nil,
+           let existing = defaults.object(forKey: primaryPosKey) {
+            defaults.set(existing, forKey: Self.savedAppendPrimaryPosKey)
+        }
+
+        let boundary = MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: readSystemMenuBarSuites())
+        let anchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(systemLeftBoundary: boundary)
+        defaults.set(anchors.primary, forKey: primaryPosKey)
+        defaults.set(anchors.barrier, forKey: barrierPosKey)
+    }
+
+    private func applyCleanMinimalLayout(reopenPopoverIfWasOpen: Bool) {
+        cleanMinimalAlignTask?.cancel()
+        cleanMinimalAlignTask = nil
+
+        guard !isBenchMode else {
+            syncHideBarrier(enabled: true)
+            return
+        }
+
+        let wasPopoverOpen = reopenPopoverIfWasOpen && (popover?.isShown ?? false)
+        if wasPopoverOpen {
+            popover?.performClose(nil)
+        }
+        overflowController?.close()
+
+        isAligningCleanMinimal = true
+        removeHideBarrier()
+        seedCleanMinimalPreferredPositions(saveExistingPrimary: true)
+        recreatePrimaryStatusItem()
+
+        cleanMinimalAlignTask = Task { [weak self] in
+            // Let macOS ControlCenter place `SysPulse.Primary` right beside the system icons before snapping `SysPulse.Barrier` left of it.
+            try? await Task.sleep(for: .milliseconds(240))
+            guard !Task.isCancelled, let self else { return }
+            self.isAligningCleanMinimal = false
+            self.syncHideBarrier(enabled: true)
+
+            if wasPopoverOpen {
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled else { return }
+                self.openPopoverProgrammatically(activateApp: true)
+            }
+        }
+    }
+
+    private func restoreAppendLayout(reopenPopoverIfWasOpen: Bool) {
+        cleanMinimalAlignTask?.cancel()
+        cleanMinimalAlignTask = nil
+        isAligningCleanMinimal = false
+
+        guard !isBenchMode else {
+            let keepBarrier = (appState?.prefs.menuBarShelfMode != .off) && (appState?.prefs.menuBarUseHideBarrier == true)
+            syncHideBarrier(enabled: keepBarrier)
+            return
+        }
+
+        let wasPopoverOpen = reopenPopoverIfWasOpen && (popover?.isShown ?? false)
+        if wasPopoverOpen {
+            popover?.performClose(nil)
+        }
+        overflowController?.close()
+
+        removeHideBarrier()
+        let defaults = UserDefaults.standard
+        let primaryPosKey = "NSStatusItem Preferred Position \(Self.primaryAutosaveName)"
+        let barrierPosKey = "NSStatusItem Preferred Position \(Self.barrierAutosaveName)"
+        defaults.removeObject(forKey: barrierPosKey)
+        if let saved = defaults.object(forKey: Self.savedAppendPrimaryPosKey) {
+            defaults.set(saved, forKey: primaryPosKey)
+            defaults.removeObject(forKey: Self.savedAppendPrimaryPosKey)
+        } else {
+            defaults.removeObject(forKey: primaryPosKey)
+        }
+        recreatePrimaryStatusItem()
+
+        let keepBarrier = (appState?.prefs.menuBarShelfMode != .off) && (appState?.prefs.menuBarUseHideBarrier == true)
+        if keepBarrier {
+            syncHideBarrier(enabled: true)
+        }
+        if wasPopoverOpen {
+            cleanMinimalAlignTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard !Task.isCancelled, let self else { return }
+                self.openPopoverProgrammatically(activateApp: true)
+            }
+        }
+    }
+
     private func syncHideBarrier(enabled: Bool) {
         if enabled {
             if barrierStatusItem == nil {
                 let barrier = NSStatusBar.system.statusItem(withLength: 22)
+                if !isBenchMode {
+                    barrier.autosaveName = Self.barrierAutosaveName
+                }
                 if let btn = barrier.button {
                     btn.target = self
                     btn.action = #selector(barrierClicked(_:))
@@ -410,6 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func removeHideBarrier() {
+        isBarrierTemporarilyUnfolded = false
         if let obs = barrierMoveObserver {
             NotificationCenter.default.removeObserver(obs)
             barrierMoveObserver = nil
@@ -445,14 +637,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
-        let nextVisual = (safeLeft: safeLeft, yielding: state.isYieldingMenuBarSpace)
-        if let prev = lastBarrierVisualState, prev.safeLeft == nextVisual.safeLeft && prev.yielding == nextVisual.yielding {
+        let unfolded = state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded
+        let nextVisual = (safeLeft: safeLeft, unfolded: unfolded)
+        if let prev = lastBarrierVisualState, prev.safeLeft == nextVisual.safeLeft && prev.unfolded == nextVisual.unfolded {
             return
         }
         lastBarrierVisualState = nextVisual
 
         if safeLeft {
-            if state.isYieldingMenuBarSpace {
+            if unfolded {
                 barrier.length = 18
                 btn.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?
                     .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold))
@@ -607,7 +800,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let secondaryEnabled = state.prefs.menuBarShelfMode != .off
         forceTouchOverlay?.isSecondaryActionEnabled = secondaryEnabled
-        syncHideBarrier(enabled: state.prefs.menuBarUseHideBarrier)
+        let cleanMinimalActive = secondaryEnabled && (state.prefs.menuBarLayoutStyle == .cleanMinimal)
+        let shouldUseBarrier = secondaryEnabled && (cleanMinimalActive || state.prefs.menuBarUseHideBarrier)
+        if lastAppliedCleanMinimalActive != cleanMinimalActive {
+            lastAppliedCleanMinimalActive = cleanMinimalActive
+            let targetClean = cleanMinimalActive
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if targetClean {
+                    self.applyCleanMinimalLayout(reopenPopoverIfWasOpen: true)
+                } else {
+                    self.restoreAppendLayout(reopenPopoverIfWasOpen: true)
+                }
+            }
+        } else if !isAligningCleanMinimal {
+            syncHideBarrier(enabled: shouldUseBarrier)
+        }
         _ = state.prefs.notchIslandEnabled
         _ = state.prefs.notchHoverToExpand
         _ = state.prefs.notchShowFocusPrompts

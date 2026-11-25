@@ -27,6 +27,17 @@ public enum MenuBarShelfMode: String, Codable, CaseIterable, Identifiable, Senda
     public var id: String { rawValue }
 }
 
+/// Top menu bar organization style:
+/// - `append`: Keeps existing menu bar icons in place and collects only overflow/obscured icons.
+/// - `cleanMinimal`: Auto-anchors SysPulse + hide barrier beside macOS system icons so only system icons
+///   and SysPulse stay on the top bar while all third-party app icons move cleanly into the floating bar.
+public enum MenuBarLayoutStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case append
+    case cleanMinimal
+
+    public var id: String { rawValue }
+}
+
 /// Data source driving transient Apple-style notifications inside the Notch Island.
 public enum NotchNotificationMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case off
@@ -52,6 +63,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
 
     // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
     public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
+    public var menuBarLayoutStyle: MenuBarLayoutStyle = .append
     public var menuBarYieldAutoRestoreSeconds: Double = 8
     public var menuBarUseHideBarrier: Bool = false
     public var menuBarOverflowRightZonePt: Double = 640
@@ -122,6 +134,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.showMenuBarFanRPM = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarFanRPM) ?? d.showMenuBarFanRPM
 
         self.menuBarShelfMode = try c.decodeIfPresent(MenuBarShelfMode.self, forKey: .menuBarShelfMode) ?? d.menuBarShelfMode
+        self.menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? d.menuBarLayoutStyle
         self.menuBarYieldAutoRestoreSeconds = try c.decodeIfPresent(Double.self, forKey: .menuBarYieldAutoRestoreSeconds) ?? d.menuBarYieldAutoRestoreSeconds
         self.menuBarUseHideBarrier = try c.decodeIfPresent(Bool.self, forKey: .menuBarUseHideBarrier) ?? d.menuBarUseHideBarrier
         self.menuBarOverflowRightZonePt = try c.decodeIfPresent(Double.self, forKey: .menuBarOverflowRightZonePt) ?? d.menuBarOverflowRightZonePt

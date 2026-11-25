@@ -480,6 +480,14 @@
 "settings.shelf.mode.off" = "Off";
 "settings.shelf.mode.yield" = "Temp Yield";
 "settings.shelf.mode.bartender" = "Overflow Bar";
+"settings.shelf.layout_style" = "Top Bar Style";
+"settings.shelf.style.append" = "Append";
+"settings.shelf.style.clean" = "Clean Bar";
+"settings.shelf.style.desc.append" = "Keep your existing top bar layout and collect only icons hidden by the notch or outside the right safe zone.";
+"settings.shelf.style.desc.clean" = "Auto-anchor SysPulse beside macOS system icons and tuck all other third-party app icons into the floating bar for a minimal top bar.";
+"settings.shelf.clean_ready" = "Clean Bar active: only system icons & SysPulse remain on top; third-party icons live in the overflow bar";
+"settings.shelf.clean_needs_align" = "Divider shifted out of position — click Re-align to snap back beside system icons";
+"settings.shelf.realign" = "Re-align";
 "settings.shelf.desc.off" = "Disable shelf actions. Click SysPulse normally to open the main panel.";
 "settings.shelf.desc.yield" = "Force Click or right-click SysPulse to temporarily yield space for hidden native icons.";
 "settings.shelf.desc.bartender" = "Force Click or right-click SysPulse to show hidden menu bar icons in a floating overflow bar.";

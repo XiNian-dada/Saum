@@ -564,58 +564,102 @@ struct SettingsView: View {
                         }
                     }
 
-                    alignedSwitchRow(
-                        state.t("settings.shelf.hide_barrier"),
-                        subtitle: state.t("settings.shelf.hide_barrier.subtitle"),
-                        isOn: $state.prefs.menuBarUseHideBarrier
-                    )
-                    .help(state.t("settings.shelf.hide_barrier.help"))
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text(state.t("settings.shelf.layout_style"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            Spacer(minLength: 8)
+                            Picker(state.t("settings.shelf.layout_style"), selection: $state.prefs.menuBarLayoutStyle) {
+                                Text(state.t("settings.shelf.style.append")).tag(MenuBarLayoutStyle.append)
+                                Text(state.t("settings.shelf.style.clean")).tag(MenuBarLayoutStyle.cleanMinimal)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .fixedSize()
+                        }
 
-                    if state.prefs.menuBarUseHideBarrier {
-                        HStack(spacing: 6) {
+                        Text(state.t(state.prefs.menuBarLayoutStyle == .cleanMinimal
+                            ? "settings.shelf.style.desc.clean"
+                            : "settings.shelf.style.desc.append"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if state.prefs.menuBarLayoutStyle == .cleanMinimal {
+                        HStack(spacing: 8) {
                             Image(systemName: state.hideBarrierPlacedSafely ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(state.hideBarrierPlacedSafely ? Color.green : Color.orange)
-                            Text(state.t(state.hideBarrierPlacedSafely ? "settings.shelf.barrier_ready" : "settings.shelf.barrier_place_hint"))
+                            Text(state.t(state.hideBarrierPlacedSafely ? "settings.shelf.clean_ready" : "settings.shelf.clean_needs_align"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(state.hideBarrierPlacedSafely ? Color.readableSecondary : .orange)
                                 .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button(state.t("settings.shelf.realign")) {
+                                state.onRealignCleanMenuBar?()
+                            }
+                            .compactPillButton(.neutral)
                         }
-                        .padding(.vertical, 2)
+                        .padding(9)
+                        .background(Color.primary.opacity(0.04))
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    } else {
+                        alignedSwitchRow(
+                            state.t("settings.shelf.hide_barrier"),
+                            subtitle: state.t("settings.shelf.hide_barrier.subtitle"),
+                            isOn: $state.prefs.menuBarUseHideBarrier
+                        )
+                        .help(state.t("settings.shelf.hide_barrier.help"))
+
+                        if state.prefs.menuBarUseHideBarrier {
+                            HStack(spacing: 6) {
+                                Image(systemName: state.hideBarrierPlacedSafely ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(state.hideBarrierPlacedSafely ? Color.green : Color.orange)
+                                Text(state.t(state.hideBarrierPlacedSafely ? "settings.shelf.barrier_ready" : "settings.shelf.barrier_place_hint"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(state.hideBarrierPlacedSafely ? Color.readableSecondary : .orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.vertical, 2)
+                        }
                     }
 
                     if state.prefs.menuBarShelfMode == .bartenderBar {
                         rowDivider
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .monospacedDigit()
-                                Spacer()
-                                if let detected = state.detectedRightSafeZonePt {
-                                    Text(state.f("settings.shelf.notch_ref_fmt", Int(detected.rounded())))
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(Color.readableSecondary)
+                        if state.prefs.menuBarLayoutStyle == .append {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
+                                        .font(.system(size: 12.5, weight: .medium))
                                         .monospacedDigit()
+                                    Spacer()
+                                    if let detected = state.detectedRightSafeZonePt {
+                                        Text(state.f("settings.shelf.notch_ref_fmt", Int(detected.rounded())))
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Color.readableSecondary)
+                                            .monospacedDigit()
+                                    }
+                                    Button(state.t("settings.shelf.auto_fit")) {
+                                        state.onAutoFitRightZone?()
+                                    }
+                                    .compactPillButton(.neutral)
                                 }
-                                Button(state.t("settings.shelf.auto_fit")) {
-                                    state.onAutoFitRightZone?()
-                                }
-                                .compactPillButton(.neutral)
+
+                                Slider(
+                                    value: $state.prefs.menuBarOverflowRightZonePt,
+                                    in: 360...1100,
+                                    step: 10
+                                )
+                                .controlSize(.small)
+
+                                Text(state.t("settings.shelf.right_zone.subtitle"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-
-                            Slider(
-                                value: $state.prefs.menuBarOverflowRightZonePt,
-                                in: 360...1100,
-                                step: 10
-                            )
-                            .controlSize(.small)
-
-                            Text(state.t("settings.shelf.right_zone.subtitle"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.readableSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         VStack(spacing: 8) {
@@ -673,6 +717,7 @@ struct SettingsView: View {
             }
         }
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarShelfMode)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarLayoutStyle)
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarUseHideBarrier)
     }
 
