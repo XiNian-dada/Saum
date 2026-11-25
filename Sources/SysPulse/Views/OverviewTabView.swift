@@ -678,6 +678,9 @@ private struct OverviewPrimaryVitalsSection: View {
             if bat.isAdapterInhibitedSMC || state.isDischargeActive {
                 return state.t("overview.battery_discharging")
             }
+            if !bat.isExternalConnected {
+                return state.t("overview.battery_on_battery")
+            }
             if bat.isCharging {
                 return state.t("overview.battery_charging")
             }
@@ -686,7 +689,19 @@ private struct OverviewPrimaryVitalsSection: View {
             }
             return state.t("overview.battery_ac")
         }()
-        let tintColor: Color = (bat.isAdapterInhibitedSMC || state.isDischargeActive)
+        let badgeColor: Color = {
+            if bat.isAdapterInhibitedSMC || state.isDischargeActive {
+                return .orange
+            }
+            if !bat.isExternalConnected {
+                return bat.chargePercent <= 20 ? .orange : .secondary
+            }
+            if bat.isCharging {
+                return .green
+            }
+            return bat.isChargingInhibitedSMC ? .accentColor : .secondary
+        }()
+        let tintColor: Color = (bat.isAdapterInhibitedSMC || state.isDischargeActive || (!bat.isExternalConnected && bat.chargePercent <= 20))
             ? .orange
             : (bat.isCharging ? .green : .accentColor)
 
@@ -704,7 +719,7 @@ private struct OverviewPrimaryVitalsSection: View {
                         Spacer()
                         StatusBadge(
                             text: statusText,
-                            color: (bat.isAdapterInhibitedSMC || state.isDischargeActive) ? .orange : (bat.isCharging ? .green : .secondary)
+                            color: badgeColor
                         )
                     }
 

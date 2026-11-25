@@ -269,6 +269,7 @@
 "overview.battery_charging" = "充电中";
 "overview.battery_paused" = "已暂停";
 "overview.battery_discharging" = "放电中";
+"overview.battery_on_battery" = "使用电池";
 "overview.battery_ac" = "电源供电";
 "overview.soc_temp_fmt" = "芯片 %.0f°C";
 "overview.power_fmt" = "%.1f W";
@@ -279,16 +280,17 @@
 "battery.limit.enable" = "启用限充";
 "battery.limit.pill_fmt" = "限制：%d%%";
 "battery.limit.presets" = "快捷档位";
-"battery.limit.hysteresis_fmt" = "电量掉至 %d%% 以下自动回充（-%d%% 回差）";
+"battery.limit.hysteresis_fmt" = "达到 %d%% 后暂停充电并保持电源直供；自然跌至 %d%% 以下再自动回充";
 "battery.action.discharge" = "放电模式";
 "battery.action.stop_discharge" = "停止放电";
 "battery.action.topup" = "充满 100%";
 "battery.action.stop_topup" = "停止充满";
-"battery.status.paused" = "已暂停充电";
+"battery.status.paused" = "已限充 · 电源直供";
 "battery.status.normal" = "正常";
 "battery.status.charging" = "正在充电";
 "battery.status.discharging" = "放电中（已切断适配器供电）";
 "battery.status.topup" = "正在充满至 100%";
+"battery.status.on_battery" = "使用电池";
 "battery.status.on_ac" = "电源直供";
 "battery.power.title" = "实时功耗流向";
 "battery.power.adapter" = "适配器";

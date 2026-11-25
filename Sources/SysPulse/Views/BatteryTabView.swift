@@ -93,6 +93,9 @@ struct BatteryTabView: View {
             if state.isDischargeActive || bat.isAdapterInhibitedSMC {
                 return state.t("battery.status.discharging")
             }
+            if !bat.isExternalConnected {
+                return state.t("battery.status.on_battery")
+            }
             if state.isTopUpActive {
                 return state.t("battery.status.topup")
             }
@@ -105,13 +108,31 @@ struct BatteryTabView: View {
             return state.t("battery.status.on_ac")
         }()
 
-        let statusColor: Color = (state.isDischargeActive || bat.isAdapterInhibitedSMC)
-            ? .orange
-            : (bat.isCharging ? .green : .secondary)
+        let statusColor: Color = {
+            if state.isDischargeActive || bat.isAdapterInhibitedSMC {
+                return .orange
+            }
+            if !bat.isExternalConnected {
+                return bat.chargePercent <= 20 ? .orange : .secondary
+            }
+            if bat.isCharging || state.isTopUpActive {
+                return .green
+            }
+            if bat.isChargingInhibitedSMC {
+                return .accentColor
+            }
+            return .secondary
+        }()
 
-        let gaugeTint: Color = (state.isDischargeActive || bat.isAdapterInhibitedSMC)
-            ? .orange
-            : (bat.isCharging ? .green : .accentColor)
+        let gaugeTint: Color = {
+            if state.isDischargeActive || bat.isAdapterInhibitedSMC {
+                return .orange
+            }
+            if !bat.isExternalConnected && bat.chargePercent <= 20 {
+                return .orange
+            }
+            return bat.isCharging ? .green : .accentColor
+        }()
 
         let editorExpanded = state.prefs.chargeLimitEnabled || showLimitEditor
 
@@ -234,7 +255,7 @@ struct BatteryTabView: View {
 
                         if state.prefs.chargeLimitEnabled {
                             let resumePct = max(20, state.prefs.chargeLimitPercent - state.prefs.chargeHysteresisPercent)
-                            Text(state.f("battery.limit.hysteresis_fmt", resumePct, state.prefs.chargeHysteresisPercent))
+                            Text(state.f("battery.limit.hysteresis_fmt", state.prefs.chargeLimitPercent, resumePct))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Color.readableSecondary)
                         }
@@ -296,11 +317,9 @@ struct BatteryTabView: View {
 
                 Menu {
                     Section(state.t("battery.energy.threshold_section")) {
-                        Picker("", selection: $state.prefs.highEnergyThreshold) {
-                            Text(state.t("battery.energy.threshold.low")).tag(HighEnergyThreshold.low)
-                            Text(state.t("battery.energy.threshold.medium")).tag(HighEnergyThreshold.medium)
-                            Text(state.t("battery.energy.threshold.high")).tag(HighEnergyThreshold.high)
-                        }
+                        thresholdMenuToggle(.low, titleKey: "battery.energy.threshold.low")
+                        thresholdMenuToggle(.medium, titleKey: "battery.energy.threshold.medium")
+                        thresholdMenuToggle(.high, titleKey: "battery.energy.threshold.high")
                     }
 
                     Divider()
@@ -379,6 +398,20 @@ struct BatteryTabView: View {
                 }
             }
         }
+    }
+
+    private func thresholdMenuToggle(_ threshold: HighEnergyThreshold, titleKey: String) -> some View {
+        Toggle(
+            state.t(titleKey),
+            isOn: Binding(
+                get: { state.prefs.highEnergyThreshold == threshold },
+                set: { selected in
+                    if selected {
+                        state.prefs.highEnergyThreshold = threshold
+                    }
+                }
+            )
+        )
     }
 
     private func thresholdShortLabel(_ threshold: HighEnergyThreshold) -> String {

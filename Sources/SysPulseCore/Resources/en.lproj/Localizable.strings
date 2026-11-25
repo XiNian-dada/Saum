@@ -269,6 +269,7 @@
 "overview.battery_charging" = "Charging";
 "overview.battery_paused" = "Paused";
 "overview.battery_discharging" = "Discharging";
+"overview.battery_on_battery" = "On Battery";
 "overview.battery_ac" = "On AC";
 "overview.soc_temp_fmt" = "SoC %.0f°C";
 "overview.power_fmt" = "%.1f W";
@@ -279,16 +280,17 @@
 "battery.limit.enable" = "Enable";
 "battery.limit.pill_fmt" = "Limit: %d%%";
 "battery.limit.presets" = "Presets";
-"battery.limit.hysteresis_fmt" = "Resumes charging below %d%% (-%d%%)";
+"battery.limit.hysteresis_fmt" = "Holds AC direct power at %d%%; resumes charging only if naturally below %d%%";
 "battery.action.discharge" = "Discharge";
 "battery.action.stop_discharge" = "Stop Discharge";
 "battery.action.topup" = "Top Up 100%";
 "battery.action.stop_topup" = "Stop Top Up";
-"battery.status.paused" = "Charging Paused";
+"battery.status.paused" = "Limit Held · AC Power";
 "battery.status.normal" = "Normal";
 "battery.status.charging" = "Charging";
 "battery.status.discharging" = "Discharging (AC Bypassed)";
 "battery.status.topup" = "Topping Up to 100%";
+"battery.status.on_battery" = "On Battery";
 "battery.status.on_ac" = "AC Power";
 "battery.power.title" = "Live Power Flow";
 "battery.power.adapter" = "Adapter";
