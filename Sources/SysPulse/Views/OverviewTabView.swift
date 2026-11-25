@@ -750,6 +750,7 @@ private struct OverviewPrimaryVitalsSection: View {
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(statusTextColor)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .frame(height: 18)
 

@@ -9,6 +9,7 @@ struct PowerFlowView: View {
     let isDischargeActive: Bool
     let isPopoverOpen: Bool
     let adapterTitle: String
+    let adapterRatedFormat: String
     let batteryTitle: String
     let systemTitle: String
 
@@ -40,6 +41,19 @@ struct PowerFlowView: View {
         return 0
     }
 
+    private var liveDischargeWatts: Double? {
+        if let sysW = telemetry.systemPowerW {
+            return sysW
+        }
+        if let batW = telemetry.batteryPowerW {
+            return abs(batW)
+        }
+        if telemetry.batteryAmperageMa < 0 && telemetry.batteryVoltageMv > 0 {
+            return abs((Double(telemetry.batteryAmperageMa) * Double(telemetry.batteryVoltageMv)) / 1_000_000.0)
+        }
+        return nil
+    }
+
     private var isDualChargingMode: Bool {
         telemetry.isExternalConnected
             && !isDischargingMode
@@ -52,7 +66,6 @@ struct PowerFlowView: View {
                 dualChargingCircuit
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else if isDischargingMode {
-                let flowW = telemetry.systemPowerW ?? abs(telemetry.batteryPowerW ?? 0)
                 singleCircuit(
                     sourceIcon: "battery.75",
                     sourceColor: .orange,
@@ -60,19 +73,21 @@ struct PowerFlowView: View {
                     sourceNumericValue: Double(telemetry.chargePercent),
                     sourceCaption: batteryTitle,
                     pulseColor: .orange,
-                    systemWatts: flowW
+                    systemWatts: liveDischargeWatts
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
-                let flowW = telemetry.systemPowerW ?? telemetry.adapterPowerW ?? 0
+                // Keep live SMC adapter input strictly separated from USB-PD rated max wattage.
+                let liveInputW = telemetry.adapterPowerW
+                let liveSystemW = telemetry.systemPowerW ?? liveInputW
                 singleCircuit(
                     sourceIcon: "powerplug.fill",
                     sourceColor: .primary,
-                    sourceValue: adapterValueLabel,
-                    sourceNumericValue: (telemetry.adapterPowerW ?? Double(telemetry.adapterWatts ?? 0)).rounded(),
-                    sourceCaption: adapterTitle,
+                    sourceValue: liveInputW.map { String(format: "%.0f\u{00A0}W", $0) } ?? "—",
+                    sourceNumericValue: liveInputW?.rounded(),
+                    sourceCaption: adapterSourceCaption(hasLiveInput: liveInputW != nil),
                     pulseColor: Color(red: 0.25, green: 0.68, blue: 0.98),
-                    systemWatts: flowW
+                    systemWatts: liveSystemW
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
@@ -81,22 +96,29 @@ struct PowerFlowView: View {
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: isDischargingMode)
     }
 
-    private var adapterValueLabel: String {
-        if let adapterW = telemetry.adapterPowerW {
-            return String(format: "%.0f W", adapterW)
+    private func adapterSourceCaption(hasLiveInput: Bool) -> String {
+        if hasLiveInput {
+            return adapterTitle
         }
         if let ratedW = telemetry.adapterWatts {
-            return "\(ratedW) W"
+            return String(format: adapterRatedFormat, ratedW)
         }
-        return telemetry.isExternalConnected ? "AC" : "0 W"
+        return adapterTitle
     }
 
     private var dualChargingCircuit: some View {
         let chargeW = batteryChargeWatts
-        let systemW = telemetry.systemPowerW ?? max(0, (telemetry.adapterPowerW ?? 0) - chargeW)
-        let totalW = max(0.1, chargeW + systemW)
-        let adapterTotalW = max(telemetry.adapterPowerW ?? 0, chargeW + systemW)
-        let sourceText = adapterTotalW > 0.5 ? String(format: "%.0f W", adapterTotalW) : adapterValueLabel
+        let systemW: Double? = telemetry.systemPowerW ?? telemetry.adapterPowerW.map { max(0, $0 - chargeW) }
+        let liveAdapterW: Double? = {
+            if let adpW = telemetry.adapterPowerW {
+                return max(adpW, chargeW + (systemW ?? 0))
+            }
+            if let sysW = systemW {
+                return chargeW + sysW
+            }
+            return nil
+        }()
+        let totalW = max(0.1, chargeW + (systemW ?? 0))
 
         let chargeColor = Color(red: 0.24, green: 0.82, blue: 0.44)
         let systemColor = Color(red: 0.25, green: 0.68, blue: 0.98)
@@ -105,9 +127,9 @@ struct PowerFlowView: View {
             sourceTile(
                 icon: "powerplug.fill",
                 iconColor: .primary,
-                value: sourceText,
-                numericValue: adapterTotalW.rounded(),
-                caption: adapterTitle,
+                value: liveAdapterW.map { String(format: "%.0f\u{00A0}W", $0) } ?? "—",
+                numericValue: liveAdapterW?.rounded(),
+                caption: adapterSourceCaption(hasLiveInput: liveAdapterW != nil),
                 height: 108
             )
 
@@ -116,9 +138,9 @@ struct PowerFlowView: View {
                 upperColor: NSColor(red: 0.24, green: 0.82, blue: 0.44, alpha: 1.0),
                 lowerColor: NSColor(red: 0.25, green: 0.68, blue: 0.98, alpha: 1.0),
                 upperWatts: chargeW,
-                lowerWatts: systemW,
+                lowerWatts: systemW ?? 0,
                 isDark: colorScheme == .dark,
-                isAnimating: isPopoverOpen && !reduceMotion
+                isAnimating: isPopoverOpen && !reduceMotion && (chargeW >= 0.5 || (systemW ?? 0) >= 0.5)
             )
             .frame(height: 108)
 
@@ -136,7 +158,7 @@ struct PowerFlowView: View {
                     accentColor: systemColor,
                     title: systemTitle,
                     watts: systemW,
-                    share: min(1.0, max(0.0, systemW / totalW))
+                    share: systemW.map { min(1.0, max(0.0, $0 / totalW)) } ?? 0
                 )
             }
             .frame(width: 164)
@@ -147,10 +169,10 @@ struct PowerFlowView: View {
         sourceIcon: String,
         sourceColor: Color,
         sourceValue: String,
-        sourceNumericValue: Double,
+        sourceNumericValue: Double?,
         sourceCaption: String,
         pulseColor: Color,
-        systemWatts: Double
+        systemWatts: Double?
     ) -> some View {
         let nsPulseColor: NSColor = (sourceColor == .orange)
             ? NSColor(red: 0.98, green: 0.58, blue: 0.16, alpha: 1.0)
@@ -170,10 +192,10 @@ struct PowerFlowView: View {
                 isDual: false,
                 upperColor: nsPulseColor,
                 lowerColor: nsPulseColor,
-                upperWatts: systemWatts,
+                upperWatts: systemWatts ?? 0,
                 lowerWatts: 0,
                 isDark: colorScheme == .dark,
-                isAnimating: isPopoverOpen && !reduceMotion && systemWatts >= 0.5
+                isAnimating: isPopoverOpen && !reduceMotion && (systemWatts ?? 0) >= 0.5
             )
             .frame(height: 66)
 
@@ -191,7 +213,7 @@ struct PowerFlowView: View {
         icon: String,
         iconColor: Color,
         value: String,
-        numericValue: Double,
+        numericValue: Double?,
         caption: String,
         height: CGFloat
     ) -> some View {
@@ -199,17 +221,26 @@ struct PowerFlowView: View {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(iconColor)
-            Text(value)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .appleNumericRoll(value: numericValue)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            if let numericValue {
+                Text(value)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .appleNumericRoll(value: numericValue)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            } else {
+                Text(value)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.readableSecondary)
+                    .lineLimit(1)
+            }
             Text(caption)
                 .font(.system(size: 10.5))
                 .foregroundStyle(Color.readableSecondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .frame(width: 80, height: height)
+        .padding(.horizontal, 4)
+        .frame(width: 86, height: height)
         .background(tileFill)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
@@ -222,7 +253,7 @@ struct PowerFlowView: View {
         icon: String,
         accentColor: Color,
         title: String,
-        watts: Double,
+        watts: Double?,
         share: Double
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -236,12 +267,20 @@ struct PowerFlowView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
-                Text(String(format: "%.1f\u{00A0}W", watts))
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                    .appleNumericRoll(value: (watts * 10).rounded() / 10)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize()
+                if let watts {
+                    Text(String(format: "%.1f\u{00A0}W", watts))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .appleNumericRoll(value: (watts * 10).rounded() / 10)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
+                    Text("—")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.readableSecondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
 
             AnimatedGaugeBar(progress: share, tint: accentColor, height: 3.5)
@@ -261,7 +300,7 @@ struct PowerFlowView: View {
         icon: String,
         accentColor: Color,
         title: String,
-        watts: Double
+        watts: Double?
     ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
@@ -273,12 +312,20 @@ struct PowerFlowView: View {
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
             }
-            Text(String(format: "%.1f\u{00A0}W", watts))
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .appleNumericRoll(value: (watts * 10).rounded() / 10)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .fixedSize()
+            if let watts {
+                Text(String(format: "%.1f\u{00A0}W", watts))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .appleNumericRoll(value: (watts * 10).rounded() / 10)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize()
+            } else {
+                Text("—")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.readableSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: 66)

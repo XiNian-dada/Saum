@@ -323,6 +323,7 @@ struct BatteryTabView: View {
                     isDischargeActive: state.isDischargeActive,
                     isPopoverOpen: state.isPopoverOpen && state.selectedTab == .battery,
                     adapterTitle: state.t("battery.power.adapter"),
+                    adapterRatedFormat: state.t("battery.power.adapter_rated_fmt"),
                     batteryTitle: state.t("battery.power.battery"),
                     systemTitle: state.t("battery.power.system")
                 )
@@ -529,7 +530,7 @@ struct BatteryTabView: View {
 
                         detailRow(state.t("battery.elec.current"), String(format: "%.2f A", Double(bat.batteryAmperageMa) / 1000.0))
                         detailRow(state.t("battery.elec.voltage"), String(format: "%.2f V", Double(bat.batteryVoltageMv) / 1000.0))
-                        detailRow(state.t("battery.elec.power"), bat.batteryPowerW.map { String(format: "%.2f W", $0) } ?? "0 W")
+                        detailRow(state.t("battery.elec.power"), bat.batteryPowerW.map { String(format: "%.2f W", $0) } ?? "—")
                         detailRow(state.t("battery.elec.system_load"), bat.systemPowerW.map { String(format: "%.2f W", $0) } ?? "—")
                         detailRow(state.t("battery.elec.low_power"), bat.isLowPowerModeEnabled ? state.t("battery.elec.low_power_on") : state.t("battery.elec.low_power_off"))
 
