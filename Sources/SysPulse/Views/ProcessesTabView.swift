@@ -84,21 +84,25 @@ struct ProcessesTabView: View {
                         Text(state.t("processes.mode.flat")).tag(AppState.ProcessViewMode.flat)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 112)
+                    .frame(width: 118)
+
+                    Spacer()
 
                     Picker("", selection: $state.processSortMode) {
                         Text(state.t("processes.sort.cpu")).tag(AppState.ProcessSortMode.cpu)
                         Text(state.t("processes.sort.ram")).tag(AppState.ProcessSortMode.ram)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 112)
+                    .frame(width: 118)
+                }
 
-                    Spacer()
-
+                HStack {
                     Text(state.f("processes.count_summary_fmt", matchedCount, totalProcessCount))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
+                        .lineLimit(1)
+                    Spacer()
                 }
             }
         }
@@ -109,32 +113,82 @@ struct ProcessesTabView: View {
         let isTreeMode = (state.processViewMode == .tree)
 
         return SurfaceCard(padding: 10) {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(display.rows) { row in
-                    ProcessRowCell(
-                        row: row,
-                        inspectTooltip: inspectTooltip,
-                        onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
-                        onToggleInspect: { state.toggleProcessInspected(pid: row.id) }
-                    )
-                    .equatable()
+            VStack(alignment: .leading, spacing: 4) {
+                // Activity Monitor-style column header anchoring Name | CPU | RAM comparison columns.
+                HStack(spacing: 6) {
+                    Text(state.t("processes.col.name"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                        .padding(.leading, 28)
 
-                    if row.isInspected, let entry = display.inspectedEntry, entry.pid == row.id {
-                        ProcessInspectorDrawer(
-                            entry: entry,
-                            chain: state.ancestorChainByPID[entry.pid] ?? [entry],
-                            state: state,
-                            processPendingTermination: $processPendingTermination
-                        )
-                        .padding(.leading, isTreeMode ? CGFloat(min(row.depth, 5) * 14 + 26) : 0)
-                        .padding(.vertical, 2)
+                    Spacer()
+
+                    Button {
+                        state.processSortMode = .cpu
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(state.t("processes.sort.cpu"))
+                            if state.processSortMode == .cpu {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                            }
+                        }
+                        .font(.system(size: 11, weight: state.processSortMode == .cpu ? .semibold : .medium))
+                        .foregroundStyle(state.processSortMode == .cpu ? .primary : Color.readableSecondary)
+                        .frame(width: 54, alignment: .trailing)
                     }
+                    .buttonStyle(.plain)
 
-                    if row.showDividerAfter {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
-                            .padding(.leading, 40)
+                    Button {
+                        state.processSortMode = .ram
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(state.t("processes.sort.ram"))
+                            if state.processSortMode == .ram {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                            }
+                        }
+                        .font(.system(size: 11, weight: state.processSortMode == .ram ? .semibold : .medium))
+                        .foregroundStyle(state.processSortMode == .ram ? .primary : Color.readableSecondary)
+                        .frame(width: 64, alignment: .trailing)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 2)
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 0.7)
+
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(display.rows) { row in
+                        ProcessRowCell(
+                            row: row,
+                            inspectTooltip: inspectTooltip,
+                            onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
+                            onToggleInspect: { state.toggleProcessInspected(pid: row.id) }
+                        )
+                        .equatable()
+
+                        if row.isInspected, let entry = display.inspectedEntry, entry.pid == row.id {
+                            ProcessInspectorDrawer(
+                                entry: entry,
+                                chain: state.ancestorChainByPID[entry.pid] ?? [entry],
+                                state: state,
+                                processPendingTermination: $processPendingTermination
+                            )
+                            .padding(.leading, isTreeMode ? CGFloat(min(row.depth, 5) * 14 + 26) : 0)
+                            .padding(.vertical, 2)
+                        }
+
+                        if row.showDividerAfter {
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.06))
+                                .frame(height: 0.7)
+                                .padding(.leading, 40)
+                        }
                     }
                 }
             }
@@ -179,56 +233,68 @@ private struct ProcessRowCell: View, Equatable {
                 Color.clear.frame(width: 22, height: 22)
             }
 
-            Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: row.executablePath))
-                .resizable()
-                .frame(width: 18, height: 18)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(row.title)
-                        .font(.system(size: 12.5, weight: row.depth == 0 ? .semibold : .regular))
-                        .lineLimit(1)
-                    if let childBadge = row.childBadge {
-                        StatusBadge(text: childBadge, color: .secondary)
-                    }
-                    if let hotBadge = row.hotBadge {
-                        StatusBadge(text: hotBadge, color: .orange)
-                    }
-                }
-                Text(row.subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color.readableSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer()
-
-            Text(row.cpuText)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(row.isHighCPU ? .orange : .primary)
-                .frame(width: 48, alignment: .trailing)
-
-            Text(row.rssText)
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(Color.readableSecondary)
-                .frame(width: 58, alignment: .trailing)
-
             Button(action: onToggleInspect) {
-                Image(systemName: row.isInspected ? "info.circle.fill" : "info.circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(row.isInspected ? Color.accentColor : Color.readableSecondary)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: row.executablePath))
+                        .resizable()
+                        .frame(width: 18, height: 18)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(row.title)
+                                .font(.system(size: 12.5, weight: row.depth == 0 ? .semibold : .regular))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if let childBadge = row.childBadge {
+                                Text("· \(childBadge)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
+                            if let hotBadge = row.hotBadge {
+                                Text(hotBadge)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.orange)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Text(row.subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(row.cpuText)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(row.isHighCPU ? .orange : .primary)
+                        .frame(width: 54, alignment: .trailing)
+
+                    Text(row.rssText)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.readableSecondary)
+                        .frame(width: 64, alignment: .trailing)
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(inspectTooltip)
+            .accessibilityHint(inspectTooltip)
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 6)
         .padding(.leading, CGFloat(min(row.depth, 5) * 14))
+        .background(
+            row.isInspected
+                ? RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.09))
+                : nil
+        )
         .interactiveRow(cornerRadius: 10)
     }
 }

@@ -63,6 +63,7 @@
 "processes.mode.flat" = "平铺";
 "processes.sort.cpu" = "CPU";
 "processes.sort.ram" = "内存";
+"processes.col.name" = "进程";
 "processes.empty" = "没有匹配的进程。";
 "processes.count_summary_fmt" = "%d 个应用/根组 · 共 %d 个进程";
 "processes.root_sys" = "系统/root";

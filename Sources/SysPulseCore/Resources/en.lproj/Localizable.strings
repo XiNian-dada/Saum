@@ -63,6 +63,7 @@
 "processes.mode.flat" = "Flat";
 "processes.sort.cpu" = "CPU";
 "processes.sort.ram" = "RAM";
+"processes.col.name" = "Process";
 "processes.empty" = "No matching processes.";
 "processes.count_summary_fmt" = "%d groups · %d processes";
 "processes.root_sys" = "root/sys";
