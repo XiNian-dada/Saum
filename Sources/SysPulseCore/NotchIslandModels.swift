@@ -383,4 +383,48 @@ public enum NotchSchedulePlanner {
         }
         return (false, 136, 28)
     }
+
+    /// Computes a Cocoa global-screen hit rect for the active Notch Island silhouette with generous
+    /// top overhang above `panelTopY` so pointers pinned at `NSEvent.mouseLocation.y == screen.frame.maxY`
+    /// (top screen bezel) are ALWAYS strictly contained despite `CGRect.contains` half-open `maxY` semantics.
+    public static func interactiveScreenRect(
+        panelMidX: CGFloat,
+        panelTopY: CGFloat,
+        islandWidth: CGFloat,
+        islandHeight: CGFloat,
+        horizontalMargin: CGFloat,
+        bottomMargin: CGFloat,
+        topOverhang: CGFloat = 16
+    ) -> CGRect {
+        let width = islandWidth + horizontalMargin * 2
+        let height = islandHeight + bottomMargin + topOverhang
+        let minX = panelMidX - width * 0.5
+        let minY = panelTopY - islandHeight - bottomMargin
+        return CGRect(x: minX, y: minY, width: width, height: height)
+    }
+
+    /// Evaluates whether a global Cocoa pointer coordinate lies inside the Notch Island using
+    /// asymmetric enter/stay hysteresis to prevent boundary jitter and preserve menu bar pass-through.
+    public static func isPointerInsideIsland(
+        point: CGPoint,
+        panelMidX: CGFloat,
+        panelTopY: CGFloat,
+        islandWidth: CGFloat,
+        islandHeight: CGFloat,
+        currentlyInside: Bool,
+        isCollapsed: Bool
+    ) -> Bool {
+        let hMargin: CGFloat = currentlyInside ? 14 : (isCollapsed ? 2 : 6)
+        let bMargin: CGFloat = currentlyInside ? 14 : (isCollapsed ? 3 : 6)
+        let rect = interactiveScreenRect(
+            panelMidX: panelMidX,
+            panelTopY: panelTopY,
+            islandWidth: islandWidth,
+            islandHeight: islandHeight,
+            horizontalMargin: hMargin,
+            bottomMargin: bMargin,
+            topOverhang: 16
+        )
+        return rect.contains(point)
+    }
 }

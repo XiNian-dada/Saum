@@ -215,4 +215,58 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertEqual(SysPulseFormat.remainingMinutes(72 * 60, language: .zhHans), "1小时12分")
         XCTAssertEqual(SysPulseFormat.remainingMinutes(120 * 60, language: .en), "2h")
     }
+
+    func testPointerHitTestingIncludesTopScreenBezelAndEnforcesHysteresis() {
+        // 16" MacBook Pro geometry: 1728x1117, notch centered at x=864, topY=1117, collapsed 186x32
+        let midX: CGFloat = 864
+        let topY: CGFloat = 1117
+        let w: CGFloat = 186
+        let h: CGFloat = 32
+
+        // Exact top screen edge (NSEvent.mouseLocation.y == screen.frame.maxY) MUST be inside!
+        XCTAssertTrue(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: CGPoint(x: 864, y: 1117.0),
+                panelMidX: midX, panelTopY: topY, islandWidth: w, islandHeight: h,
+                currentlyInside: false, isCollapsed: true
+            ),
+            "Pointer pinned at exact top bezel (y == screen.maxY) must trigger hover"
+        )
+
+        // Subpixel top overshoot MUST also stay inside (prevents top-edge jitter)
+        XCTAssertTrue(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: CGPoint(x: 864, y: 1117.5),
+                panelMidX: midX, panelTopY: topY, islandWidth: w, islandHeight: h,
+                currentlyInside: true, isCollapsed: false
+            )
+        )
+
+        // Menu bar status items far to the right (SysPulse button at x=1050) MUST remain outside (Force Touch passthrough!)
+        XCTAssertFalse(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: CGPoint(x: 1050, y: 1105),
+                panelMidX: midX, panelTopY: topY, islandWidth: w, islandHeight: h,
+                currentlyInside: false, isCollapsed: true
+            )
+        )
+
+        // Strict enter vs stay hysteresis: a point 8pt below the collapsed notch does not enter,
+        // but once inside it remains inside (prevents boundary oscillation / jitter).
+        let borderPoint = CGPoint(x: 864, y: topY - h - 8)
+        XCTAssertFalse(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: borderPoint,
+                panelMidX: midX, panelTopY: topY, islandWidth: w, islandHeight: h,
+                currentlyInside: false, isCollapsed: true
+            )
+        )
+        XCTAssertTrue(
+            NotchSchedulePlanner.isPointerInsideIsland(
+                point: borderPoint,
+                panelMidX: midX, panelTopY: topY, islandWidth: w, islandHeight: h,
+                currentlyInside: true, isCollapsed: false
+            )
+        )
+    }
 }

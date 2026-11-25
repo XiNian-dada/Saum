@@ -56,7 +56,8 @@ final class NotchIslandModel {
     var currentWidth: CGFloat {
         switch phase {
         case .expanded:
-            return max(436, notchWidth + 236)
+            // Wide enough to flank the hardware notch with symmetrical ~118pt ears + 10pt bezel clearance even at 100%.
+            return max(492, notchWidth + 298)
         case .schedulePeek:
             return max(342, notchWidth + 148)
         case .focusHUD:
@@ -85,15 +86,16 @@ final class NotchIslandModel {
     var currentHeight: CGFloat {
         switch phase {
         case .expanded:
-            let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 6, 36) : 14
-            let headerAndFooter: CGFloat = 78
+            // Top bar now lives directly in the left/right ears flanking the hardware notch (zero wasted top void).
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            let footerAndChrome: CGFloat = 58
             let calendarHeight: CGFloat = {
                 guard showCalendarSection else { return 0 }
-                if visibleEventCount >= 2 { return 96 }
-                if visibleEventCount == 1 { return 64 }
-                return 48
+                if visibleEventCount >= 2 { return 94 }
+                if visibleEventCount == 1 { return 60 }
+                return 46
             }()
-            return topPad + headerAndFooter + calendarHeight
+            return topBarHeight + footerAndChrome + calendarHeight
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 32) : 10
             return topPad + 56
@@ -112,8 +114,8 @@ final class NotchIslandModel {
 /// the pointer is outside the active notch bounds so Force Touch on the menu bar is never intercepted).
 @MainActor
 final class NotchIslandController {
-    static let canvasWidth: CGFloat = 488
-    static let canvasHeight: CGFloat = 258
+    static let canvasWidth: CGFloat = 524
+    static let canvasHeight: CGFloat = 240
 
     // Apple-inspired fluid spring curves (calm, organic, interruptible).
     private static let hoverPeekSpring: Animation = .spring(response: 0.34, dampingFraction: 0.78)
@@ -135,8 +137,10 @@ final class NotchIslandController {
     private var screenObserver: NSObjectProtocol?
     private var globalMouseMoveMonitor: Any?
     private var localMouseMoveMonitor: Any?
+    private var globalNotchClickMonitor: Any?
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
+    private var hoverEnterTask: Task<Void, Never>?
     private var hoverAutoExpandTask: Task<Void, Never>?
     private var hoverLeaveTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
@@ -147,6 +151,7 @@ final class NotchIslandController {
     private var lastSyncedLanguage: AppLanguage?
     private var lastObservedExternalPower: Bool?
     private var lastScrollGestureAt: CFAbsoluteTime = 0
+    private var suppressHoverUntil: CFAbsoluteTime = 0
     private var cachedPanelMidX: CGFloat = 0
     private var cachedPanelTopY: CGFloat = 0
 
@@ -407,6 +412,11 @@ final class NotchIslandController {
         p.onVerticalSwipeDelta = { [weak self] deltaY in
             self?.handleScrollGesture(deltaY: deltaY)
         }
+        p.onDirectNotchClick = { [weak self] in
+            guard let self, self.isStarted, self.model.phase != .expanded else { return }
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            self.expand()
+        }
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
@@ -443,7 +453,7 @@ final class NotchIslandController {
                 self?.requestCalendarAccess()
             },
             onCollapse: { [weak self] in
-                self?.collapse()
+                self?.collapse(userInitiated: true)
             }
         )
 
@@ -470,9 +480,13 @@ final class NotchIslandController {
         guard let p = panel, let screen = targetNotchScreen() else { return }
         let originX = round(screen.frame.midX - Self.canvasWidth * 0.5)
         let originY = round(screen.frame.maxY - Self.canvasHeight)
-        p.setFrameOrigin(NSPoint(x: originX, y: originY))
-        cachedPanelMidX = originX + Self.canvasWidth * 0.5
-        cachedPanelTopY = originY + Self.canvasHeight
+        p.setFrame(
+            NSRect(x: originX, y: originY, width: Self.canvasWidth, height: Self.canvasHeight),
+            display: false
+        )
+        // Read back actual frame coordinates (constrainFrameRect is bypassed by NotchGesturePanel)
+        cachedPanelMidX = p.frame.midX
+        cachedPanelTopY = p.frame.maxY
     }
 
     private func targetNotchScreen() -> NSScreen? {
@@ -482,7 +496,7 @@ final class NotchIslandController {
         return NSScreen.main ?? NSScreen.screens.first
     }
 
-    // MARK: - Pointer Tracking (Zero Menu Bar Interference)
+    // MARK: - Pointer Tracking (Top-Bezel Safe, Zero Jitter, Zero Menu Bar Interference)
 
     private func installPointerMonitors() {
         removePointerMonitors()
@@ -496,6 +510,18 @@ final class NotchIslandController {
             self?.evaluatePointerLocation()
             return event
         }
+        // Fallback for clicks pinned at the absolute top bezel row (y == screen.maxY) if WindowServer routes to menu bar.
+        globalNotchClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isStarted, self.model.phase != .expanded else { return }
+                let mouse = NSEvent.mouseLocation
+                guard mouse.y >= self.cachedPanelTopY - Self.canvasHeight - 24 else { return }
+                if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    self.expand()
+                }
+            }
+        }
     }
 
     private func removePointerMonitors() {
@@ -507,16 +533,24 @@ final class NotchIslandController {
             NSEvent.removeMonitor(l)
             localMouseMoveMonitor = nil
         }
+        if let c = globalNotchClickMonitor {
+            NSEvent.removeMonitor(c)
+            globalNotchClickMonitor = nil
+        }
     }
 
-    /// Computes the exact active interactive rect of the black island in global Cocoa screen coordinates.
-    private func activeIslandScreenRect(margin: CGFloat) -> CGRect {
-        guard panel != nil else { return .zero }
-        let w = model.currentWidth + margin * 2
-        let h = model.currentHeight + margin
-        let x = cachedPanelMidX - w * 0.5
-        let y = cachedPanelTopY - h
-        return CGRect(x: x, y: y, width: w, height: h)
+    /// Evaluates hit geometry with +16pt top overhang so cursor pinned at `screen.frame.maxY` is ALWAYS inside.
+    private func isPointInsideIsland(_ point: CGPoint, currentlyInside: Bool) -> Bool {
+        guard panel != nil else { return false }
+        return NotchSchedulePlanner.isPointerInsideIsland(
+            point: point,
+            panelMidX: cachedPanelMidX,
+            panelTopY: cachedPanelTopY,
+            islandWidth: model.currentWidth,
+            islandHeight: model.currentHeight,
+            currentlyInside: currentlyInside,
+            isCollapsed: model.phase == .collapsed
+        )
     }
 
     private func evaluatePointerLocation() {
@@ -535,10 +569,10 @@ final class NotchIslandController {
             return
         }
 
-        // Hysteresis margin: tighter to enter (zero accidental hits from menu bar items), forgiving to stay inside.
-        let hitMargin: CGFloat = isPointerInsideIsland ? 12 : (model.phase == .collapsed ? 2 : 6)
-        let inside = activeIslandScreenRect(margin: hitMargin).contains(mouse)
+        let inside = isPointInsideIsland(mouse, currentlyInside: isPointerInsideIsland)
 
+        // Flip pass-through immediately so intentional clicks on the notch never fall through,
+        // while menu bar items outside the notch remain 100% transparent to Force Touch & clicks.
         if p.ignoresMouseEvents == inside {
             p.ignoresMouseEvents = !inside
         }
@@ -560,15 +594,14 @@ final class NotchIslandController {
             return
         }
         let mouse = NSEvent.mouseLocation
-        let margin: CGFloat = isPointerInsideIsland ? 12 : 2
-        let inside = activeIslandScreenRect(margin: margin).contains(mouse)
-        isPointerInsideIsland = inside
+        let inside = isPointInsideIsland(mouse, currentlyInside: isPointerInsideIsland)
+        // Update WindowServer pass-through cleanly without stomping hover state machine transitions.
         if p.ignoresMouseEvents == inside {
             p.ignoresMouseEvents = !inside
         }
     }
 
-    // MARK: - Two-Stage Hover Peek -> Click Expand State Machine
+    // MARK: - Two-Stage Hover Peek -> Click Expand State Machine (Debounced & Anti-Jitter)
 
     private func handlePointerEnteredIsland() {
         hoverLeaveTask?.cancel()
@@ -576,15 +609,25 @@ final class NotchIslandController {
 
         switch model.phase {
         case .collapsed:
-            // Stage 1: Always give a gentle, subtle "alive" hover enlargement first so accidental passes never hijack focus.
-            enterHoverPeek()
-            // Stage 2 (opt-in only): If user explicitly enabled hover-to-expand, wait gracefully before opening fully.
-            if appState.prefs.notchHoverToExpand {
-                hoverAutoExpandTask?.cancel()
-                hoverAutoExpandTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(320))
-                    guard !Task.isCancelled, let self, self.isStarted, self.isPointerInsideIsland else { return }
-                    self.expand()
+            // Respect brief post-collapse cooldown so clicking Collapse / swiping up never bounces right back.
+            let now = CFAbsoluteTimeGetCurrent()
+            guard now >= suppressHoverUntil else { return }
+
+            // Short 70ms dwell eliminates rapid edge jitter and accidental cursor fly-bys while still feeling instant.
+            hoverEnterTask?.cancel()
+            hoverEnterTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled, let self, self.isStarted, self.isPointerInsideIsland, self.model.phase == .collapsed else { return }
+                self.enterHoverPeek()
+
+                // Stage 2 (opt-in only): If user explicitly enabled hover-to-expand, wait gracefully before opening fully.
+                if self.appState.prefs.notchHoverToExpand {
+                    self.hoverAutoExpandTask?.cancel()
+                    self.hoverAutoExpandTask = Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(300))
+                        guard !Task.isCancelled, let self, self.isStarted, self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
+                        self.expand()
+                    }
                 }
             }
         case .schedulePeek:
@@ -597,6 +640,8 @@ final class NotchIslandController {
     }
 
     private func handlePointerExitedIsland() {
+        hoverEnterTask?.cancel()
+        hoverEnterTask = nil
         hoverAutoExpandTask?.cancel()
         hoverAutoExpandTask = nil
 
@@ -604,7 +649,7 @@ final class NotchIslandController {
         case .hoverPeek:
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(140))
+                try? await Task.sleep(for: .milliseconds(220))
                 guard !Task.isCancelled, let self, self.isStarted, !self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
                 self.collapse()
             }
@@ -614,7 +659,7 @@ final class NotchIslandController {
         case .expanded:
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .milliseconds(360))
                 guard !Task.isCancelled, let self, self.isStarted, !self.isPointerInsideIsland, self.model.phase == .expanded else { return }
                 self.collapse()
             }
@@ -632,6 +677,7 @@ final class NotchIslandController {
     }
 
     private func expand() {
+        hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
@@ -647,11 +693,17 @@ final class NotchIslandController {
         installDismissMonitors()
     }
 
-    private func collapse() {
+    private func collapse(userInitiated: Bool = false) {
+        hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
         removeDismissMonitors()
+
+        if userInitiated {
+            suppressHoverUntil = CFAbsoluteTimeGetCurrent() + 0.35
+            isPointerInsideIsland = false
+        }
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
@@ -674,7 +726,7 @@ final class NotchIslandController {
             expand()
         } else if deltaY > 14 && model.phase == .expanded {
             lastScrollGestureAt = now
-            collapse()
+            collapse(userInitiated: true)
         }
     }
 
@@ -795,17 +847,17 @@ final class NotchIslandController {
     private func installDismissMonitors() {
         removeDismissMonitors()
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 let mouse = NSEvent.mouseLocation
-                if !self.activeIslandScreenRect(margin: 4).contains(mouse) {
-                    self.collapse()
+                if !self.isPointInsideIsland(mouse, currentlyInside: false) {
+                    self.collapse(userInitiated: true)
                 }
             }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             if event.keyCode == 53 { // Escape
-                self?.collapse()
+                self?.collapse(userInitiated: true)
                 return nil
             }
             return event
@@ -824,6 +876,8 @@ final class NotchIslandController {
     }
 
     private func cancelPendingTimers() {
+        hoverEnterTask?.cancel()
+        hoverEnterTask = nil
         hoverAutoExpandTask?.cancel()
         hoverAutoExpandTask = nil
         hoverLeaveTask?.cancel()
@@ -849,6 +903,17 @@ final class NotchIslandController {
 @MainActor
 private final class NotchGesturePanel: NSPanel {
     var onVerticalSwipeDelta: ((CGFloat) -> Void)?
+    var onDirectNotchClick: (() -> Void)?
+
+    // Allow placing flush with the absolute top edge of the display above the menu bar.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onDirectNotchClick?()
+        super.mouseDown(with: event)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         super.scrollWheel(with: event)
@@ -1014,7 +1079,7 @@ private struct NotchIslandSurfaceView: View {
             }
             .frame(width: width, height: height)
             .clipShape(shape)
-            .contentShape(shape)
+            .contentShape(Rectangle())
             .onTapGesture {
                 if model.phase != .expanded {
                     onTapNotch()
@@ -1190,71 +1255,130 @@ private struct NotchIslandSurfaceView: View {
         .padding(.bottom, 12)
     }
 
-    // MARK: - Expanded Minimalist Peninsula (Airy 2-Tier Layout, Zero Truncation)
+    // MARK: - Expanded Minimalist Peninsula (Hardware-Notch Flanking Header + Airy Content)
 
     private var expandedContent: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            // Tier 1: Clean single header bar with Focus/Date on left & non-truncating icon vitals on right
-            HStack(spacing: 8) {
-                if model.focusState.isActive {
-                    let tint = NotchIslandController.color(for: model.focusState.tint)
-                    HStack(spacing: 5) {
-                        Image(systemName: model.focusState.symbolName)
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(model.focusState.displayName)
-                            .font(.system(size: 11.5, weight: .semibold))
+        let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 30
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // Tier 1: Flanking the hardware notch directly in the top-left & top-right ears (zero wasted top void)
+            HStack(spacing: 0) {
+                // Top-Left Ear: Active Focus pill or concise date
+                HStack(spacing: 5) {
+                    if model.focusState.isActive {
+                        let tint = NotchIslandController.color(for: model.focusState.tint)
+                        HStack(spacing: 4.5) {
+                            Image(systemName: model.focusState.symbolName)
+                                .symbolRenderingMode(.monochrome)
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(model.focusState.displayName)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(tint.opacity(0.18))
+                        .clipShape(Capsule())
+                    } else {
+                        Text(formattedShortDate)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.76))
                             .lineLimit(1)
+                            .fixedSize()
                     }
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 8.5)
-                    .padding(.vertical, 3.5)
-                    .background(tint.opacity(0.18))
-                    .clipShape(Capsule())
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if model.hasHardwareNotch {
+                    Spacer()
+                        .frame(width: model.notchWidth + 20)
                 } else {
-                    Text(formattedShortDate)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.68))
-                        .lineLimit(1)
-                        .fixedSize()
+                    Spacer(minLength: 8)
                 }
 
-                Spacer(minLength: 6)
-
-                if appState.prefs.notchShowSystemPulse {
-                    Button(action: onOpenMainPopover) {
-                        HStack(spacing: 7) {
-                            if let v = appState.vitals {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "cpu")
-                                        .symbolRenderingMode(.monochrome)
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.55))
-                                    Text(String(format: "%.0f%%", v.cpuTotalPercent))
-                                }
-                                HStack(spacing: 3) {
-                                    Image(systemName: "memorychip")
-                                        .symbolRenderingMode(.monochrome)
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.55))
-                                    Text(String(format: "%.0f%%", v.memoryUsedPercent))
-                                }
+                // Top-Right Ear: Battery pill + Settings + Collapse
+                HStack(spacing: 5) {
+                    if appState.prefs.notchShowSystemPulse, let bat = appState.battery {
+                        Button(action: onOpenMainPopover) {
+                            HStack(spacing: 3) {
+                                Image(systemName: Self.batterySymbolName(for: bat))
+                                    .symbolRenderingMode(.palette)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(
+                                        bat.isCharging ? Color.green : .white.opacity(0.88),
+                                        .white.opacity(0.45)
+                                    )
+                                Text("\(bat.chargePercent)%")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.84))
+                                    .monospacedDigit()
                             }
-                            if let bat = appState.battery {
-                                HStack(spacing: 3) {
-                                    Image(systemName: Self.batterySymbolName(for: bat))
-                                        .symbolRenderingMode(.palette)
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(
-                                            bat.isCharging ? Color.green : .white.opacity(0.88),
-                                            .white.opacity(0.45)
-                                        )
-                                    Text("\(bat.chargePercent)%")
-                                }
+                            .fixedSize()
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.08))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(appState.t("notch.action.open_syspulse"))
+                    }
+
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.66))
+                            .frame(width: 22, height: 22)
+                            .background(Color.white.opacity(0.09))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(appState.t("header.settings.help"))
+
+                    Button(action: onCollapse) {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.60))
+                            .frame(width: 22, height: 22)
+                            .background(Color.white.opacity(0.09))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(appState.t("notch.action.collapse"))
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(height: topBarHeight)
+            .padding(.top, model.hasHardwareNotch ? 0 : 6)
+
+            // Tier 2: Airy Schedule Card (Hero current/next event + circular end countdown ring + quiet secondary line)
+            if appState.prefs.notchShowCalendar {
+                calendarCard
+            }
+
+            // Tier 3: Clean Single Footer Strip (CPU/RAM pulse + inline Alerts + Menu Bar Shelf trigger)
+            HStack(spacing: 8) {
+                if appState.prefs.notchShowSystemPulse, let v = appState.vitals {
+                    Button(action: onOpenMainPopover) {
+                        HStack(spacing: 8) {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "cpu")
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.55))
+                                Text(String(format: "%.0f%%", v.cpuTotalPercent))
+                            }
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "memorychip")
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.55))
+                                Text(String(format: "%.0f%%", v.memoryUsedPercent))
                             }
                         }
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(.white.opacity(0.84))
                         .monospacedDigit()
                         .fixedSize()
                         .padding(.horizontal, 9)
@@ -1266,48 +1390,38 @@ private struct NotchIslandSurfaceView: View {
                     .help(appState.t("notch.action.open_syspulse"))
                 }
 
-                Button(action: onOpenSettings) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.62))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(appState.t("header.settings.help"))
-            }
-
-            // Tier 2: Airy Schedule Card (Hero current/next event + circular end countdown ring + quiet secondary line)
-            if appState.prefs.notchShowCalendar {
-                calendarCard
-            }
-
-            // Subtle Single Footer Strip (absorbs alerts cleanly without extra stacked banners)
-            HStack(spacing: 8) {
-                Button(action: onOpenMainPopover) {
-                    HStack(spacing: 6) {
-                        if let topAlert = appState.anomalies.first {
+                if let topAlert = appState.anomalies.first {
+                    Button(action: onOpenMainPopover) {
+                        HStack(spacing: 5.5) {
                             Circle()
                                 .fill(topAlert.severity == .critical ? Color.red : Color.orange)
                                 .frame(width: 6, height: 6)
                             Text(alertSummaryText)
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.84))
+                                .foregroundStyle(.white.opacity(0.86))
                                 .lineLimit(1)
-                        } else {
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background((topAlert.severity == .critical ? Color.red : Color.orange).opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if !appState.prefs.notchShowSystemPulse {
+                    Button(action: onOpenMainPopover) {
+                        HStack(spacing: 5) {
                             Image(systemName: "waveform.path.ecg")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.65))
                             Text(appState.t("notch.action.open_syspulse"))
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.70))
+                                .foregroundStyle(.white.opacity(0.72))
                         }
                     }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if appState.prefs.menuBarShelfMode != .off {
                     Button(action: onTriggerMenuBarShelf) {
@@ -1317,7 +1431,7 @@ private struct NotchIslandSurfaceView: View {
                             Text(shelfActionTitle)
                                 .font(.system(size: 11, weight: .medium))
                         }
-                        .foregroundStyle(.white.opacity(0.80))
+                        .foregroundStyle(.white.opacity(0.82))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(Color.white.opacity(0.10))
@@ -1325,22 +1439,10 @@ private struct NotchIslandSurfaceView: View {
                     }
                     .buttonStyle(.plain)
                 }
-
-                Button(action: onCollapse) {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(appState.t("notch.action.collapse"))
             }
         }
-        .padding(.top, model.hasHardwareNotch ? max(model.notchHeight + 6, 36) : 14)
-        .padding(.horizontal, earRadius + 16)
-        .padding(.bottom, 14)
+        .padding(.horizontal, earRadius + 14)
+        .padding(.bottom, 12)
     }
 
     @ViewBuilder
