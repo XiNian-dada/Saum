@@ -85,9 +85,9 @@
 "startup.count_summary_fmt" = "%d items · %d issues";
 "startup.empty_issues" = "No startup issues detected";
 "startup.empty_all" = "No third-party LaunchAgents or LaunchDaemons found";
-"startup.scope.user" = "User";
+"startup.scope.user" = "User Agent";
 "startup.scope.global_agent" = "System Agent";
-"startup.scope.daemon" = "Daemon";
+"startup.scope.daemon" = "System Daemon";
 "startup.badge.crash_loop_fmt" = "Crash Loop ×%d (%d)";
 "startup.badge.broken" = "Broken Plist";
 "startup.badge.missing" = "Missing Binary";

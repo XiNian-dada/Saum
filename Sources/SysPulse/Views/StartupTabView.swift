@@ -89,6 +89,9 @@ struct StartupTabView: View {
 
     private func startupRow(_ item: StartupItem) -> some View {
         let isExpanded = expandedItemIDs.contains(item.id)
+        let titleInfo = displayNameAndIdentifier(for: item)
+        let scopeText = item.scope.localizedDisplayName(language: state.language)
+        let normalStatus = normalStatusLabel(for: item)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
@@ -99,40 +102,63 @@ struct StartupTabView: View {
                         expandedItemIDs.insert(item.id)
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
-                            .frame(width: 22, height: 22)
+                            .frame(width: 20, height: 20)
 
-                        Text(item.label)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(titleInfo.title)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(item.isDisabled ? Color.readableSecondary : .primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+
+                            Text("\(scopeText) · \(normalStatus)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.readableSecondary)
+                                .lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
-                StatusBadge(text: item.scope.localizedDisplayName(language: state.language), color: .secondary)
-                statusBadge(for: item)
-
-                if item.canToggleInUserDomain {
-                    if item.isDisabled {
-                        Button(state.t("startup.enable")) {
-                            itemPendingToggle = item
-                        }
-                        .compactPillButton(.positive)
-                    } else {
-                        Button(state.t("startup.disable"), role: .destructive) {
-                            itemPendingToggle = item
-                        }
-                        .compactPillButton(.destructive)
-                    }
+                if let issueBadge = problemBadge(for: item) {
+                    StatusBadge(text: issueBadge.text, color: issueBadge.color)
                 }
+
+                Menu {
+                    if item.canToggleInUserDomain {
+                        if item.isDisabled {
+                            Button(state.t("startup.enable")) {
+                                itemPendingToggle = item
+                            }
+                        } else {
+                            Button("\(state.t("startup.disable"))…", role: .destructive) {
+                                itemPendingToggle = item
+                            }
+                        }
+                        Divider()
+                    }
+                    Button(state.t("startup.reveal_plist")) {
+                        SystemActions.revealInFinder(path: item.plistPath)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.readableSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel(state.t("footer.more"))
             }
 
             if case .brokenPlist(let reason) = item.issue {
@@ -140,17 +166,26 @@ struct StartupTabView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
                     .lineLimit(2)
-                    .padding(.leading, 28)
+                    .padding(.leading, 26)
             } else if case .missingExecutable(let path) = item.issue {
                 Text(state.f("startup.missing_binary_fmt", path))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
                     .lineLimit(1)
-                    .padding(.leading, 28)
+                    .padding(.leading, 26)
             }
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let fullIdentifier = titleInfo.identifier {
+                        Text(fullIdentifier)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color.readableSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+
                     if let exec = item.executablePath {
                         Text(exec)
                             .font(.system(size: 11.5))
@@ -195,41 +230,72 @@ struct StartupTabView: View {
                             SystemActions.revealInFinder(path: item.plistPath)
                         }
                         .compactPillButton(.neutral)
+
+                        if item.canToggleInUserDomain {
+                            if item.isDisabled {
+                                Button(state.t("startup.enable")) {
+                                    itemPendingToggle = item
+                                }
+                                .compactPillButton(.neutral)
+                            } else {
+                                Button("\(state.t("startup.disable"))…", role: .destructive) {
+                                    itemPendingToggle = item
+                                }
+                                .compactPillButton(.destructive)
+                            }
+                        }
                     }
                 }
                 .padding(10)
                 .background(Color.primary.opacity(0.045))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.leading, 28)
+                .padding(.leading, 26)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
         .padding(.horizontal, 6)
         .interactiveRow(cornerRadius: 10)
     }
 
-    @ViewBuilder
-    private func statusBadge(for item: StartupItem) -> some View {
+    private func displayNameAndIdentifier(for item: StartupItem) -> (title: String, identifier: String?) {
+        if let exec = item.executablePath {
+            let parts = exec.split(separator: "/")
+            if let appPart = parts.first(where: { $0.hasSuffix(".app") }) {
+                let appName = String(appPart.dropLast(4))
+                if !appName.isEmpty && appName.caseInsensitiveCompare(item.label) != .orderedSame {
+                    return (appName, item.label)
+                }
+            }
+        }
+        return (item.label, nil)
+    }
+
+    private func normalStatusLabel(for item: StartupItem) -> String {
+        if item.isDisabled {
+            return state.t("startup.badge.disabled")
+        }
+        if item.isRunning {
+            return state.t("startup.badge.running")
+        }
+        if item.isLoaded {
+            return state.t("startup.badge.loaded")
+        }
+        return state.t("startup.badge.idle")
+    }
+
+    private func problemBadge(for item: StartupItem) -> (text: String, color: Color)? {
         switch item.issue {
         case .crashLoop(let runs, let exitCode):
-            StatusBadge(text: state.f("startup.badge.crash_loop_fmt", runs, exitCode), color: .red)
+            return (state.f("startup.badge.crash_loop_fmt", runs, exitCode), .red)
         case .brokenPlist:
-            StatusBadge(text: state.t("startup.badge.broken"), color: .orange)
+            return (state.t("startup.badge.broken"), .orange)
         case .missingExecutable:
-            StatusBadge(text: state.t("startup.badge.missing"), color: .orange)
+            return (state.t("startup.badge.missing"), .orange)
         case .nonZeroExit(let code):
-            StatusBadge(text: state.f("startup.badge.exit_fmt", code), color: code == -9 ? .secondary : .orange)
+            return code == -9 ? nil : (state.f("startup.badge.exit_fmt", code), .orange)
         case .none:
-            if item.isDisabled {
-                StatusBadge(text: state.t("startup.badge.disabled"), color: .red)
-            } else if item.isRunning {
-                StatusBadge(text: state.t("startup.badge.running"), color: .green)
-            } else if item.isLoaded {
-                StatusBadge(text: state.t("startup.badge.loaded"), color: .blue)
-            } else {
-                StatusBadge(text: state.t("startup.badge.idle"), color: .secondary)
-            }
+            return nil
         }
     }
 

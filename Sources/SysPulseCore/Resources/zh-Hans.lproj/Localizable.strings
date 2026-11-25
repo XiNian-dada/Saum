@@ -85,9 +85,9 @@
 "startup.count_summary_fmt" = "%d 项 · %d 处异常";
 "startup.empty_issues" = "未发现异常自启项";
 "startup.empty_all" = "未发现第三方 LaunchAgent 或 LaunchDaemon";
-"startup.scope.user" = "用户";
-"startup.scope.global_agent" = "系统 Agent";
-"startup.scope.daemon" = "守护 Daemon";
+"startup.scope.user" = "用户代理";
+"startup.scope.global_agent" = "系统代理";
+"startup.scope.daemon" = "系统守护进程";
 "startup.badge.crash_loop_fmt" = "崩溃循环 ×%d (%d)";
 "startup.badge.broken" = "plist 损坏";
 "startup.badge.missing" = "文件缺失";
