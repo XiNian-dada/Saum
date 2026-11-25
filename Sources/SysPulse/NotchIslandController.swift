@@ -22,6 +22,8 @@ enum NotchIslandPhase: Equatable {
     case focusHUD
     /// Compact drop-down card just below the notch announcing an imminent calendar event with full title & countdown.
     case schedulePeek
+    /// Vertically expanding Apple-style notification stack anchored seamlessly beneath the hardware notch.
+    case notificationStack
     /// Full breathing-room minimalist expanded peninsula.
     case expanded
 }
@@ -55,6 +57,16 @@ final class NotchIslandModel {
     var visibleEventCount: Int = 0
     /// Updated on 60s schedule ticks, expansion, and 1s ticks ONLY while the persistent 3-minute countdown strip is visible.
     var clockTick: Date = Date()
+    /// Top-most active notifications rendered vertically beneath the notch (newest first, max 3 visible).
+    var visibleNotifications: [NotchNotificationItem] = []
+    /// Number of queued burst notifications beyond the visible 3-row cap.
+    var notificationOverflowCount: Int = 0
+    /// Optional resolved app/mirrored icons keyed by notification ID (cleared on dismiss/collapse).
+    var notificationIcons: [String: NSImage] = [:]
+    /// True while the cursor rests on the notification stack (pauses auto-dismiss and reveals privacy-hidden previews).
+    var isNotificationStackHovered: Bool = false
+    /// Mirrors `prefs.notchNotificationHidePreview` so height estimation adapts cleanly without cross-store churn.
+    var hideNotificationPreview: Bool = false
 
     /// Resolved agenda for the currently selected day offset, falling back cleanly if empty.
     var currentDayAgenda: NotchDayAgenda {
@@ -111,6 +123,7 @@ final class NotchIslandModel {
     var currentEarRadius: CGFloat {
         switch phase {
         case .expanded: return 13
+        case .notificationStack: return 11
         case .schedulePeek: return 10
         case .hoverPeek: return 7
         case .focusHUD: return 8
@@ -129,6 +142,9 @@ final class NotchIslandModel {
         case .expanded:
             // Wide enough to flank the hardware notch with symmetrical ~118pt ears + 10pt bezel clearance even at 100%.
             return max(492, notchWidth + 298)
+        case .notificationStack:
+            // Refined Apple notification card width anchored seamlessly to the physical notch.
+            return max(396, notchWidth + 206)
         case .schedulePeek:
             return max(336, notchWidth + 144)
         case .focusHUD:
@@ -151,7 +167,7 @@ final class NotchIslandModel {
         switch phase {
         case .collapsed, .hoverPeek:
             return hardwareNotchCenterOffset + (collapsedRightEarExtension - collapsedLeftEarExtension) * 0.5
-        case .expanded, .schedulePeek, .focusHUD:
+        case .expanded, .schedulePeek, .focusHUD, .notificationStack:
             return hardwareNotchCenterOffset
         }
     }
@@ -166,6 +182,18 @@ final class NotchIslandModel {
         if count == 2 { return 88 + dividerExtra }
         if count == 3 { return 128 + dividerExtra }
         return 154
+    }
+
+    /// Estimated compact row height for a notification item so vertical stack expansion animates cleanly with zero clipping.
+    func estimatedNotificationRowHeight(_ item: NotchNotificationItem) -> CGFloat {
+        if hideNotificationPreview && !isNotificationStackHovered {
+            return 52
+        }
+        let body = item.displayBody
+        if body.isEmpty {
+            return 48
+        }
+        return body.count > 26 ? 66 : 54
     }
 
     /// Logical island height in points for the current presentation phase.
@@ -184,6 +212,15 @@ final class NotchIslandModel {
                 return 54 + expandedEventListHeight
             }()
             return topBarHeight + footerAndChrome + calendarHeight
+        case .notificationStack:
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 10
+            let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
+                acc + estimatedNotificationRowHeight(item)
+            }
+            let dividersHeight = CGFloat(max(0, visibleNotifications.count - 1)) * 5
+            let overflowHeight: CGFloat = notificationOverflowCount > 0 ? 22 : 0
+            let bottomPad: CGFloat = 10
+            return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(52, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 48
@@ -217,9 +254,15 @@ final class NotchIslandController {
     var onOpenMainPopover: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onTriggerMenuBarShelf: (() -> Void)?
+    var onNotificationAccessChanged: ((_ axGranted: Bool, _ dbGranted: Bool) -> Void)?
 
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
+    private let notificationMonitor = NotchNotificationMonitor()
+    private var notificationQueue = NotchNotificationQueue()
+    private var axBannerByNotificationID: [String: AXUIElement] = [:]
+    private var notificationExpiryTask: Task<Void, Never>?
+    private var lastSyncedNotificationMode: NotchNotificationMode?
 
     private var panel: NSPanel?
     private var screenObserver: NSObjectProtocol?
@@ -312,6 +355,19 @@ final class NotchIslandController {
             }
             self.updateScheduleDigest(from: events)
         }
+
+        notificationMonitor.onAccessStatusChanged = { [weak self] axGranted, dbGranted in
+            self?.onNotificationAccessChanged?(axGranted, dbGranted)
+        }
+        notificationMonitor.onNotificationReceived = { [weak self] item, icon, axBanner in
+            self?.handleIncomingNotification(item, icon: icon, axBanner: axBanner)
+        }
+        notificationMonitor.onIconUpdated = { [weak self] id, icon in
+            guard let self else { return }
+            if self.model.visibleNotifications.contains(where: { $0.id == id }) {
+                self.model.notificationIcons[id] = icon
+            }
+        }
     }
 
     func syncEnabledState() {
@@ -324,14 +380,26 @@ final class NotchIslandController {
         if shouldRun {
             let showCal = appState.prefs.notchShowCalendar
             let lang = appState.language
+            let notifMode = appState.prefs.notchNotificationMode
+            model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
             if !isStarted {
                 lastSyncedShowCalendar = showCal
                 lastSyncedLanguage = lang
+                lastSyncedNotificationMode = notifMode
                 start()
             } else {
                 if lastSyncedLanguage != lang {
                     lastSyncedLanguage = lang
                     focusMonitor.setLanguage(lang)
+                }
+                if lastSyncedNotificationMode != notifMode {
+                    lastSyncedNotificationMode = notifMode
+                    if isSurfaceActive {
+                        notificationMonitor.setMode(notifMode)
+                        if notifMode == .off && model.phase == .notificationStack {
+                            dismissAllNotifications(userInitiated: false)
+                        }
+                    }
                 }
                 if lastSyncedShowCalendar != showCal {
                     lastSyncedShowCalendar = showCal
@@ -358,6 +426,7 @@ final class NotchIslandController {
         } else if isStarted {
             lastSyncedShowCalendar = nil
             lastSyncedLanguage = nil
+            lastSyncedNotificationMode = nil
             stop()
         }
     }
@@ -379,6 +448,8 @@ final class NotchIslandController {
         if appState.hasHardwareNotchScreen != hasNotch {
             appState.hasHardwareNotchScreen = hasNotch
         }
+        notificationMonitor.refreshPermissionsAndRestartIfNeeded()
+        onNotificationAccessChanged?(notificationMonitor.hasAccessibilityAccess, notificationMonitor.hasNotificationDBAccess)
         guard appState.prefs.notchIslandEnabled else { return }
         if appState.prefs.notchShowCalendar {
             let calStatus = CalendarEventMonitor.currentAccessStatus()
@@ -482,6 +553,97 @@ final class NotchIslandController {
         selectDayOffset(offset, haptic: false)
     }
 
+    /// Previews a single crisp Apple-style notification banner inside the Notch Island.
+    func previewSingleNotification() {
+        guard isSurfaceActive else { return }
+        let sample = NotchNotificationItem(
+            id: "preview-single-\(UUID().uuidString)",
+            source: .accessibilityBanner,
+            bundleIdentifier: Bundle.main.bundleIdentifier,
+            appName: "Antigravity",
+            title: "Antigravity",
+            body: appState.t("notch.notif.preview_single_body"),
+            isMirroredFromPhone: false
+        )
+        handleIncomingNotification(sample, icon: nil, axBanner: nil, bypassMuteAndMode: true)
+    }
+
+    /// Previews a burst of stacked notifications (expanding vertically up to 3 rows + overflow, with accelerated dismissal).
+    func previewStackedNotifications() {
+        guard isSurfaceActive else { return }
+        dismissAllNotifications(userInitiated: false)
+        let now = Date()
+        let samples: [NotchNotificationItem] = [
+            NotchNotificationItem(
+                id: "preview-stack-1-\(UUID().uuidString)",
+                source: .notificationDatabase,
+                appName: appState.t("notch.notif.preview_meituan_app"),
+                title: appState.t("notch.notif.preview_meituan_title"),
+                body: appState.t("notch.notif.preview_meituan_body"),
+                isMirroredFromPhone: true,
+                receivedAt: now.addingTimeInterval(-0.6)
+            ),
+            NotchNotificationItem(
+                id: "preview-stack-2-\(UUID().uuidString)",
+                source: .notificationDatabase,
+                appName: "QQ",
+                title: appState.t("notch.notif.preview_chat_title"),
+                body: appState.t("notch.notif.preview_chat_body"),
+                isMirroredFromPhone: true,
+                receivedAt: now.addingTimeInterval(-0.4)
+            ),
+            NotchNotificationItem(
+                id: "preview-stack-3-\(UUID().uuidString)",
+                source: .notificationDatabase,
+                appName: "bilibili",
+                title: "HOMOLAB",
+                body: appState.t("notch.notif.preview_video_body"),
+                isMirroredFromPhone: true,
+                receivedAt: now.addingTimeInterval(-0.2)
+            ),
+            NotchNotificationItem(
+                id: "preview-stack-4-\(UUID().uuidString)",
+                source: .accessibilityBanner,
+                appName: "Antigravity",
+                title: "Antigravity",
+                body: appState.t("notch.notif.preview_single_body"),
+                isMirroredFromPhone: false,
+                receivedAt: now
+            )
+        ]
+        for item in samples {
+            handleIncomingNotification(item, icon: nil, axBanner: nil, bypassMuteAndMode: true)
+        }
+    }
+
+    /// Deterministic notification fixture injector for UI benchmarks and visual audits.
+    func injectBenchNotificationStack(count: Int) {
+        guard isSurfaceActive else { return }
+        dismissAllNotifications(userInitiated: false)
+        if count <= 1 {
+            previewSingleNotification()
+        } else {
+            previewStackedNotifications()
+        }
+    }
+
+    /// Presents a SysPulse-originated system alert in the Notch Island when notification response is enabled.
+    func presentSysPulseAlert(_ anomaly: Anomaly) {
+        guard isSurfaceActive, appState.prefs.notchNotificationMode != .off else { return }
+        let item = NotchNotificationItem(
+            id: "syspulse-alert-\(anomaly.id)",
+            source: .sysPulse,
+            bundleIdentifier: Bundle.main.bundleIdentifier,
+            appName: "SysPulse",
+            title: anomaly.title,
+            body: anomaly.detail,
+            isMirroredFromPhone: false,
+            severity: anomaly.severity,
+            fingerprint: "syspulse|\(anomaly.id)|\(anomaly.detail)"
+        )
+        handleIncomingNotification(item, icon: nil, axBanner: nil, bypassMuteAndMode: anomaly.severity == .critical)
+    }
+
     func stop() {
         guard isStarted else { return }
         isStarted = false
@@ -559,6 +721,9 @@ final class NotchIslandController {
         let initialCaps = CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
         lastObservedCapsLock = initialCaps
         model.isCapsLockActive = initialCaps
+        model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
+        notificationMonitor.setMode(appState.prefs.notchNotificationMode)
+        onNotificationAccessChanged?(notificationMonitor.hasAccessibilityAccess, notificationMonitor.hasNotificationDBAccess)
         positionPanel(on: screen)
         installPointerMonitors()
         syncPanelMousePassThrough()
@@ -574,6 +739,9 @@ final class NotchIslandController {
         removeDismissMonitors()
         focusMonitor.stop()
         calendarMonitor.stop()
+        notificationMonitor.stop()
+        notificationQueue.clearAll()
+        axBannerByNotificationID.removeAll(keepingCapacity: false)
 
         panel?.orderOut(nil)
         panel?.contentViewController = nil
@@ -584,6 +752,10 @@ final class NotchIslandController {
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
         model.isCapsLockActive = false
+        model.visibleNotifications = []
+        model.notificationOverflowCount = 0
+        model.notificationIcons.removeAll(keepingCapacity: false)
+        model.isNotificationStackHovered = false
         model.scheduleDigest = .empty
         model.dayAgendas = []
         model.selectedDayOffset = 0
@@ -614,13 +786,20 @@ final class NotchIslandController {
         }
         p.onDirectNotchClick = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
-            // Never hijack clicks inside `.expanded` or `.schedulePeek` (which host interactive Join / Dismiss buttons).
+            // Never hijack clicks inside `.expanded`, `.schedulePeek`, or `.notificationStack`.
             switch self.model.phase {
             case .collapsed, .hoverPeek, .focusHUD:
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.expand()
-            case .schedulePeek, .expanded:
+            case .schedulePeek, .notificationStack, .expanded:
                 break
+            }
+        }
+        p.onRightClickDismiss = { [weak self] in
+            guard let self, self.isSurfaceActive else { return }
+            if self.model.phase == .notificationStack {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                self.dismissAllNotifications(userInitiated: true)
             }
         }
         p.isOpaque = false
@@ -642,7 +821,7 @@ final class NotchIslandController {
                 case .collapsed, .hoverPeek, .focusHUD:
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     self.expand()
-                case .schedulePeek, .expanded:
+                case .schedulePeek, .notificationStack, .expanded:
                     break
                 }
             },
@@ -666,6 +845,15 @@ final class NotchIslandController {
             },
             onSelectDayOffset: { [weak self] offset in
                 self?.selectDayOffset(offset, haptic: true)
+            },
+            onOpenNotification: { [weak self] item in
+                self?.openNotificationItem(item)
+            },
+            onDismissNotification: { [weak self] id in
+                self?.dismissNotificationItem(id: id)
+            },
+            onDismissAllNotifications: { [weak self] in
+                self?.dismissAllNotifications(userInitiated: true)
             },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
@@ -772,7 +960,7 @@ final class NotchIslandController {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         self.expand()
                     }
-                case .schedulePeek, .expanded:
+                case .schedulePeek, .notificationStack, .expanded:
                     break
                 }
             }
@@ -826,7 +1014,7 @@ final class NotchIslandController {
     }
 
     private func presentCapsLockHUD(enabled: Bool) {
-        guard isSurfaceActive, model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
+        guard isSurfaceActive, model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -957,6 +1145,8 @@ final class NotchIslandController {
                 hudDismissTask?.cancel()
                 hudDismissTask = nil
             }
+        case .notificationStack:
+            pauseNotificationExpirationForHover()
         case .hoverPeek, .focusHUD, .expanded:
             break
         }
@@ -982,6 +1172,8 @@ final class NotchIslandController {
             if !model.isPersistentSchedulePeek {
                 schedulePreviewAutoDismiss(afterSeconds: 1.6)
             }
+        case .notificationStack:
+            resumeNotificationExpirationAfterHover()
         case .expanded:
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
@@ -1009,8 +1201,16 @@ final class NotchIslandController {
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
+        notificationQueue.clearAll()
+        axBannerByNotificationID.removeAll(keepingCapacity: false)
+        model.visibleNotifications = []
+        model.notificationOverflowCount = 0
+        model.notificationIcons.removeAll(keepingCapacity: false)
+        model.isNotificationStackHovered = false
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1039,6 +1239,8 @@ final class NotchIslandController {
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
         removeDismissMonitors()
@@ -1048,10 +1250,17 @@ final class NotchIslandController {
             isPointerInsideIsland = false
         }
 
+        notificationQueue.clearAll()
+        axBannerByNotificationID.removeAll(keepingCapacity: false)
+
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
             model.phase = .collapsed
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
         }
+        model.notificationIcons.removeAll(keepingCapacity: false)
         model.selectedDayOffset = 0
         model.focusHUD = nil
         model.previewEvent = nil
@@ -1086,7 +1295,7 @@ final class NotchIslandController {
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastScrollGestureAt > 0.35 else { return }
 
-        // Two-finger swipe down expands; swipe up dismisses sub-notch schedule peek.
+        // Two-finger swipe down expands; swipe up dismisses sub-notch schedule peek or notification stack.
         if deltaY < -14 {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -1094,11 +1303,15 @@ final class NotchIslandController {
         } else if deltaY > 14 && model.phase == .schedulePeek {
             lastScrollGestureAt = now
             dismissSchedulePeek(suppressPersistent: true)
+        } else if deltaY > 14 && model.phase == .notificationStack {
+            lastScrollGestureAt = now
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            dismissAllNotifications(userInitiated: true)
         }
     }
 
     private func presentPowerChangeHUD(connected: Bool, percent: Int) {
-        guard isSurfaceActive, model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
+        guard isSurfaceActive, model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -1128,7 +1341,7 @@ final class NotchIslandController {
     }
 
     private func presentFocusHUD(for focus: FocusModeState) {
-        guard isSurfaceActive, model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
+        guard isSurfaceActive, model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -1338,6 +1551,148 @@ final class NotchIslandController {
         }
     }
 
+    // MARK: - Vertically Expanding Notification Stack (Burst-Accelerated Expiration & Hover Pause)
+
+    private func handleIncomingNotification(
+        _ item: NotchNotificationItem,
+        icon: NSImage?,
+        axBanner: AXUIElement?,
+        bypassMuteAndMode: Bool = false
+    ) {
+        guard isSurfaceActive else { return }
+        if !bypassMuteAndMode {
+            guard appState.prefs.notchNotificationMode != .off else { return }
+            if appState.prefs.notchNotificationMuteInFocus && model.focusState.isActive {
+                return
+            }
+        }
+        // Respect active manual inspection (`.expanded`) and pinned final-3-minute countdowns.
+        guard model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
+
+        let now = Date()
+        guard notificationQueue.enqueue(item, now: now) else { return }
+
+        if let icon {
+            model.notificationIcons[item.id] = icon
+        }
+        if let axBanner {
+            axBannerByNotificationID[item.id] = axBanner
+        }
+
+        hudDismissTask?.cancel()
+        hudDismissTask = nil
+        model.focusHUD = nil
+        model.previewEvent = nil
+        model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
+
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.visibleNotifications = notificationQueue.visibleItems
+            model.notificationOverflowCount = notificationQueue.overflowCount
+            model.phase = .notificationStack
+        }
+        syncPanelMousePassThrough()
+        if isPointerInsideIsland {
+            pauseNotificationExpirationForHover()
+        } else {
+            scheduleNextNotificationExpiration()
+        }
+    }
+
+    private func scheduleNextNotificationExpiration() {
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
+
+        guard let nextExpiry = notificationQueue.nextExpirationDate else { return }
+        let delay = max(0.04, nextExpiry.timeIntervalSinceNow)
+        notificationExpiryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.isSurfaceActive else { return }
+            let removed = self.notificationQueue.pruneExpired(now: Date())
+            for id in removed {
+                self.model.notificationIcons.removeValue(forKey: id)
+                self.axBannerByNotificationID.removeValue(forKey: id)
+            }
+            if self.notificationQueue.isEmpty {
+                if self.model.phase == .notificationStack {
+                    self.collapse(userInitiated: false)
+                }
+            } else {
+                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+                    self.model.visibleNotifications = self.notificationQueue.visibleItems
+                    self.model.notificationOverflowCount = self.notificationQueue.overflowCount
+                }
+                self.syncPanelMousePassThrough()
+                self.scheduleNextNotificationExpiration()
+            }
+        }
+    }
+
+    private func pauseNotificationExpirationForHover() {
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
+        notificationQueue.pauseForHover(at: Date())
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16)) {
+            model.isNotificationStackHovered = true
+        }
+    }
+
+    private func resumeNotificationExpirationAfterHover() {
+        notificationQueue.resumeAfterHoverExit(at: Date())
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16)) {
+            model.isNotificationStackHovered = false
+        }
+        scheduleNextNotificationExpiration()
+    }
+
+    private func openNotificationItem(_ item: NotchNotificationItem) {
+        let axBanner = axBannerByNotificationID[item.id]
+        dismissNotificationItem(id: item.id)
+        if item.source == .sysPulse {
+            onOpenMainPopover?()
+        } else {
+            NotchNotificationMonitor.activateNotification(item, axBanner: axBanner)
+        }
+    }
+
+    private func dismissNotificationItem(id: String) {
+        _ = notificationQueue.dismiss(id: id)
+        model.notificationIcons.removeValue(forKey: id)
+        axBannerByNotificationID.removeValue(forKey: id)
+
+        if notificationQueue.isEmpty {
+            collapse(userInitiated: true)
+            return
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.visibleNotifications = notificationQueue.visibleItems
+            model.notificationOverflowCount = notificationQueue.overflowCount
+        }
+        syncPanelMousePassThrough()
+        if !notificationQueue.isPausedForHover {
+            scheduleNextNotificationExpiration()
+        }
+    }
+
+    private func dismissAllNotifications(userInitiated: Bool) {
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
+        notificationQueue.clearAll()
+        axBannerByNotificationID.removeAll(keepingCapacity: false)
+        model.notificationIcons.removeAll(keepingCapacity: false)
+        if model.phase == .notificationStack {
+            collapse(userInitiated: userInitiated)
+        } else {
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
+        }
+    }
+
     private func cancelPendingTimers() {
         hoverEnterTask?.cancel()
         hoverEnterTask = nil
@@ -1347,6 +1702,8 @@ final class NotchIslandController {
         hoverLeaveTask = nil
         hudDismissTask?.cancel()
         hudDismissTask = nil
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
     }
@@ -1371,6 +1728,7 @@ private final class NotchGesturePanel: NSPanel {
     var onHorizontalDayStep: ((Int) -> Void)?
     var isExpandedProvider: (() -> Bool)?
     var onDirectNotchClick: (() -> Void)?
+    var onRightClickDismiss: (() -> Void)?
 
     private var horizontalAccumulatedX: CGFloat = 0
     private var horizontalConsumedInGesture = false
@@ -1384,6 +1742,11 @@ private final class NotchGesturePanel: NSPanel {
     override func mouseDown(with event: NSEvent) {
         onDirectNotchClick?()
         super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onRightClickDismiss?()
+        super.rightMouseDown(with: event)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -1523,6 +1886,9 @@ private struct NotchIslandSurfaceView: View {
     let onRequestCalendarAccess: () -> Void
     let onDismissSchedulePeek: () -> Void
     let onSelectDayOffset: (Int) -> Void
+    let onOpenNotification: (NotchNotificationItem) -> Void
+    let onDismissNotification: (String) -> Void
+    let onDismissAllNotifications: () -> Void
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
@@ -1532,6 +1898,7 @@ private struct NotchIslandSurfaceView: View {
     private var bottomRadius: CGFloat {
         switch model.phase {
         case .expanded: return 24
+        case .notificationStack: return 20
         case .schedulePeek: return 17
         case .hoverPeek: return 13
         case .focusHUD: return 14
@@ -1543,7 +1910,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .collapsed: return 0.0
         case .hoverPeek: return 0.14
-        case .focusHUD, .schedulePeek: return 0.13
+        case .focusHUD, .schedulePeek, .notificationStack: return 0.14
         case .expanded: return 0.12
         }
     }
@@ -1581,6 +1948,9 @@ private struct NotchIslandSurfaceView: View {
                         subNotchSchedulePeek(event)
                             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     }
+                case .notificationStack:
+                    notificationStackContent
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 case .expanded:
                     expandedContent
                         .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
@@ -1589,17 +1959,17 @@ private struct NotchIslandSurfaceView: View {
             .frame(width: width, height: height)
             .clipShape(shape)
             .shadow(
-                color: .black.opacity(model.phase == .collapsed ? 0.0 : (model.phase == .hoverPeek ? 0.48 : 0.45)),
-                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded ? 18 : (model.phase == .schedulePeek ? 13 : 10)),
+                color: .black.opacity(model.phase == .collapsed ? 0.0 : (model.phase == .hoverPeek ? 0.48 : 0.46)),
+                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
                 x: 0,
-                y: model.phase == .collapsed ? 0 : (model.phase == .expanded ? 6 : 4)
+                y: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .notificationStack ? 6 : 4)
             )
             .contentShape(Rectangle())
             .onTapGesture {
                 switch model.phase {
                 case .collapsed, .hoverPeek, .focusHUD:
                     onTapNotch()
-                case .schedulePeek, .expanded:
+                case .schedulePeek, .notificationStack, .expanded:
                     break
                 }
             }
@@ -1934,6 +2304,109 @@ private struct NotchIslandSurfaceView: View {
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 10)
             .padding(.horizontal, earRadius + 13)
+            .padding(.bottom, 10)
+        }
+    }
+
+    // MARK: - Apple-Style Vertically Expanding Notification Stack
+
+    private var notificationStackContent: some View {
+        let items = model.visibleNotifications
+        let totalCount = items.count + model.notificationOverflowCount
+        let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
+        let hidePreview = model.hideNotificationPreview && !model.isNotificationStackHovered
+        let headerBellColor: Color = {
+            if let sev = items.first?.severity {
+                return sev == .critical ? .red : (sev == .warning ? .orange : .accentColor)
+            }
+            return .white.opacity(0.84)
+        }()
+
+        return VStack(spacing: 0) {
+            if model.hasHardwareNotch {
+                HStack(spacing: 0) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bell.badge.fill")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(headerBellColor)
+                        if totalCount >= 2 {
+                            Text("\(totalCount)")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.86))
+                                .monospacedDigit()
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, earRadius + 12)
+
+                    Spacer()
+                        .frame(width: model.notchWidth)
+
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Button(action: onDismissAllNotifications) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.65))
+                                .frame(width: 18, height: 18)
+                                .background(Color.white.opacity(0.12))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(appState.t("notch.notif.clear_all"))
+                        .accessibilityLabel(appState.t("notch.notif.clear_all"))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, earRadius + 11)
+                }
+                .frame(height: topBarHeight)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    NotchNotificationRowView(
+                        item: item,
+                        icon: model.notificationIcons[item.id],
+                        justNowLabel: appState.t("notch.notif.just_now"),
+                        hiddenPreviewLabel: appState.t("notch.notif.hidden_preview"),
+                        dismissLabel: appState.t("notch.notif.dismiss_one"),
+                        hidePreview: hidePreview,
+                        onOpen: { onOpenNotification(item) },
+                        onDismiss: { onDismissNotification(item.id) }
+                    )
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .opacity.combined(with: .move(edge: .top)),
+                                removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+                            )
+                    )
+
+                    if index < items.count - 1 {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.08))
+                            .frame(height: 0.6)
+                            .padding(.leading, 48)
+                            .padding(.vertical, 2)
+                    }
+                }
+
+                if model.notificationOverflowCount > 0 {
+                    Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.50))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
+                }
+            }
+            .padding(.top, model.hasHardwareNotch ? 2 : 8)
+            .padding(.horizontal, earRadius + 10)
             .padding(.bottom, 10)
         }
     }
@@ -2527,5 +3000,151 @@ private struct NotchIslandSurfaceView: View {
             return "\(range)\(locSuffix) · \(appState.f("notch.calendar.in_minutes_fmt", max(1, mins)))"
         }
         return range + locSuffix
+    }
+}
+
+/// Single Apple-style notification row rendered inside the Notch Island vertical stack.
+private struct NotchNotificationRowView: View {
+    let item: NotchNotificationItem
+    let icon: NSImage?
+    let justNowLabel: String
+    let hiddenPreviewLabel: String
+    let dismissLabel: String
+    let hidePreview: Bool
+    let onOpen: () -> Void
+    let onDismiss: () -> Void
+
+    @State private var isHovered = false
+
+    private var fallbackTint: Color {
+        if let severity = item.severity {
+            return severity == .critical ? .red : (severity == .warning ? .orange : .accentColor)
+        }
+        return item.isMirroredFromPhone
+            ? Color(red: 0.28, green: 0.62, blue: 0.98)
+            : Color.white.opacity(0.24)
+    }
+
+    private var fallbackGlyph: String {
+        if item.source == .sysPulse {
+            return item.severity == .critical ? "exclamationmark.octagon.fill" : "waveform.path.ecg"
+        }
+        return item.isMirroredFromPhone ? "iphone.gen3" : "app.badge.fill"
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let icon {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 32, height: 32)
+                            .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                            )
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [fallbackTint.opacity(0.88), fallbackTint.opacity(0.55)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            Image(systemName: fallbackGlyph)
+                                .symbolRenderingMode(.monochrome)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.95))
+                        }
+                        .frame(width: 32, height: 32)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                        )
+                    }
+                }
+
+                if item.isMirroredFromPhone {
+                    ZStack {
+                        Circle()
+                            .fill(Color(white: 0.24))
+                            .frame(width: 14, height: 14)
+                        Image(systemName: "iphone")
+                            .font(.system(size: 7.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                    .overlay(
+                        Circle()
+                            .stroke(Color.black, lineWidth: 1.6)
+                    )
+                    .offset(x: 3, y: 3)
+                }
+            }
+            .frame(width: 34, height: 34)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(item.displayHeadline)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.96))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 4)
+
+                    if isHovered {
+                        Button(action: onDismiss) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .frame(width: 16, height: 16)
+                                .background(Color.white.opacity(0.14), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(dismissLabel)
+                        .accessibilityLabel(dismissLabel)
+                    } else {
+                        Text(item.secondaryAppTag ?? justNowLabel)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.46))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+
+                if hidePreview {
+                    Text(hiddenPreviewLabel)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                } else if !item.displayBody.isEmpty {
+                    Text(item.displayBody)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isHovered ? Color.white.opacity(0.085) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .onTapGesture {
+            onOpen()
+        }
     }
 }

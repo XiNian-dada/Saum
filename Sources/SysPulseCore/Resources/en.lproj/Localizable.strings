@@ -548,6 +548,18 @@
 "notch.action.collapse" = "Collapse Notch Island";
 "notch.action.overflow_bar" = "Overflow Bar";
 "notch.action.yield_bar" = "Yield Bar";
+"notch.notif.just_now" = "now";
+"notch.notif.hidden_preview" = "New notification · Hover to read";
+"notch.notif.more_fmt" = "+%d more notifications";
+"notch.notif.clear_all" = "Clear all notifications";
+"notch.notif.dismiss_one" = "Dismiss notification";
+"notch.notif.preview_single_body" = "Agent finished: SysPulse Notch notifications ready";
+"notch.notif.preview_video_body" = "New video: SK Hynix SSD benchmark review";
+"notch.notif.preview_chat_title" = "Alex Chen";
+"notch.notif.preview_chat_body" = "Bot: Notification channel setup reminder";
+"notch.notif.preview_meituan_app" = "Delivery";
+"notch.notif.preview_meituan_title" = "Limited dinner offer unlocked";
+"notch.notif.preview_meituan_body" = "Burst notifications expand vertically and dismiss briskly";
 
 "settings.section.notch" = "Notch Island";
 "settings.notch.enable" = "Enable Notch Island";

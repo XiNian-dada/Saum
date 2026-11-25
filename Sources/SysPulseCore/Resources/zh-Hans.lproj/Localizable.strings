@@ -548,6 +548,18 @@
 "notch.action.collapse" = "收起灵动半岛";
 "notch.action.overflow_bar" = "扩展顶栏";
 "notch.action.yield_bar" = "顶栏让位";
+"notch.notif.just_now" = "刚刚";
+"notch.notif.hidden_preview" = "收到 1 条通知 · 悬停查看";
+"notch.notif.more_fmt" = "还有 +%d 条通知";
+"notch.notif.clear_all" = "清除全部通知";
+"notch.notif.dismiss_one" = "收起此通知";
+"notch.notif.preview_single_body" = "Agent finished: SysPulse 灵动半岛通知已就绪";
+"notch.notif.preview_video_body" = "发了视频：让无缓再次伟大 · SK Hynix 实测报告";
+"notch.notif.preview_chat_title" = "海若青空";
+"notch.notif.preview_chat_body" = "消息机器人：消息通道配置提醒";
+"notch.notif.preview_meituan_app" = "美团";
+"notch.notif.preview_meituan_title" = "您获得了【烤肉自助】低价购买资格";
+"notch.notif.preview_meituan_body" = "专享折扣待领取，多条通知会自动纵向扩展并加速消退";
 
 "settings.section.notch" = "灵动半岛";
 "settings.notch.enable" = "启用灵动半岛";
