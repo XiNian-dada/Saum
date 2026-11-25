@@ -45,23 +45,23 @@ private struct OverviewAnomaliesSection: View {
     var body: some View {
         if !state.anomalies.isEmpty {
             let currentUser = NSUserName()
-            SurfaceCard(padding: 14, tint: state.healthLevel == .critical ? .red : .orange) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Label(state.t("overview.alerts"), systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(state.healthLevel == .critical ? .red : .orange)
-
-                        if !summaryBreakdown.isEmpty {
-                            Text("· \(summaryBreakdown)")
-                                .font(.system(size: 11.5, weight: .medium))
+            SurfaceCard(padding: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !state.suppressedAnomalies.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(state.t("overview.alerts"))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                        }
 
-                        Spacer()
+                            if !summaryBreakdown.isEmpty {
+                                Text("· \(summaryBreakdown)")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .monospacedDigit()
+                            }
 
-                        if !state.suppressedAnomalies.isEmpty {
+                            Spacer()
+
                             Button {
                                 withAnimation(SysPulseMotion.snappy) {
                                     showSuppressed.toggle()
@@ -76,11 +76,8 @@ private struct OverviewAnomaliesSection: View {
                                     .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
-                        } else {
-                            Text(state.t("overview.click_to_handle"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.readableSecondary)
                         }
+                        .padding(.horizontal, 4)
                     }
 
                     VStack(spacing: 4) {
@@ -517,7 +514,7 @@ private struct OverviewPrimaryVitalsSection: View {
     private var cpuCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.cpu"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
@@ -529,40 +526,50 @@ private struct OverviewPrimaryVitalsSection: View {
                             .appleNumericRoll(value: temp.rounded())
                     }
                 }
+                .frame(height: 18)
 
-                if let v = state.vitals {
-                    Text(String(format: "%.1f%%", v.cpuTotalPercent))
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
-                        .appleNumericRoll(value: (v.cpuTotalPercent * 10).rounded() / 10)
-                } else {
-                    Text("—")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                Group {
+                    if let v = state.vitals {
+                        Text(String(format: "%.1f%%", v.cpuTotalPercent))
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .appleNumericRoll(value: (v.cpuTotalPercent * 10).rounded() / 10)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    }
                 }
+                .frame(height: 24, alignment: .leading)
 
-                if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
-                    SparklineView(
-                        values: state.cpuHistory,
-                        maxValue: 100,
-                        color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
-                    )
-                } else {
-                    AnimatedGaugeBar(
-                        progress: (state.vitals?.cpuTotalPercent ?? 0) / 100.0,
-                        tint: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
-                    )
+                Group {
+                    if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
+                        SparklineView(
+                            values: state.cpuHistory,
+                            maxValue: 100,
+                            color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                        )
+                    } else {
+                        AnimatedGaugeBar(
+                            progress: (state.vitals?.cpuTotalPercent ?? 0) / 100.0,
+                            tint: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                        )
+                    }
                 }
+                .frame(height: 28, alignment: .center)
 
-                if let v = state.vitals {
-                    Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                } else {
-                    Text("—")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
                 }
+                .frame(height: 15, alignment: .leading)
             }
         }
     }
@@ -570,58 +577,67 @@ private struct OverviewPrimaryVitalsSection: View {
     private var memoryCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.memory"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let v = state.vitals {
-                        StatusBadge(
-                            text: v.memoryPressure.localizedLabel(language: state.language),
-                            color: pressureColor(v.memoryPressure)
+                        Text(v.memoryPressure.localizedLabel(language: state.language))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(v.memoryPressure == .normal ? Color.readableSecondary : pressureColor(v.memoryPressure))
+                    }
+                }
+                .frame(height: 18)
+
+                Group {
+                    if let v = state.vitals {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(SysPulseFormat.bytes(v.memoryUsedBytes))
+                                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                                .appleNumericRoll(value: SysPulseFormat.bytesDisplayValue(v.memoryUsedBytes))
+                            Text("/ \(SysPulseFormat.bytes(v.memoryTotalBytes))")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text("—")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    }
+                }
+                .frame(height: 24, alignment: .leading)
+
+                Group {
+                    if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
+                        SparklineView(
+                            values: state.memoryHistory,
+                            maxValue: 100,
+                            color: pressureColor(state.vitals?.memoryPressure ?? .normal)
+                        )
+                    } else {
+                        AnimatedGaugeBar(
+                            progress: (state.vitals?.memoryUsedPercent ?? 0) / 100.0,
+                            tint: pressureColor(state.vitals?.memoryPressure ?? .normal)
                         )
                     }
                 }
+                .frame(height: 28, alignment: .center)
 
-                if let v = state.vitals {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(SysPulseFormat.bytes(v.memoryUsedBytes))
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
-                            .appleNumericRoll(value: SysPulseFormat.bytesDisplayValue(v.memoryUsedBytes))
-                        Text("/ \(SysPulseFormat.bytes(v.memoryTotalBytes))")
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.comp_swap_fmt", SysPulseFormat.bytes(v.memoryCompressedBytes), SysPulseFormat.bytes(v.swapUsedBytes)))
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
                             .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
                     }
-                } else {
-                    Text("—")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
                 }
-
-                if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
-                    SparklineView(
-                        values: state.memoryHistory,
-                        maxValue: 100,
-                        color: pressureColor(state.vitals?.memoryPressure ?? .normal)
-                    )
-                } else {
-                    AnimatedGaugeBar(
-                        progress: (state.vitals?.memoryUsedPercent ?? 0) / 100.0,
-                        tint: pressureColor(state.vitals?.memoryPressure ?? .normal)
-                    )
-                }
-
-                if let v = state.vitals {
-                    Text(state.f("overview.comp_swap_fmt", SysPulseFormat.bytes(v.memoryCompressedBytes), SysPulseFormat.bytes(v.swapUsedBytes)))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                } else {
-                    Text("—")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
-                }
+                .frame(height: 15, alignment: .leading)
             }
         }
     }
@@ -629,7 +645,7 @@ private struct OverviewPrimaryVitalsSection: View {
     private var diskCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.disk"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
@@ -642,33 +658,41 @@ private struct OverviewPrimaryVitalsSection: View {
                             .lineLimit(1)
                     }
                 }
+                .frame(height: 18)
 
-                if let v = state.vitals {
-                    Text(state.f("overview.free_fmt", SysPulseFormat.bytes(v.diskFreeBytes)))
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
-                        .appleNumericRoll(value: SysPulseFormat.bytesDisplayValue(v.diskFreeBytes))
-                        .lineLimit(1)
-                } else {
-                    Text("—")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.free_fmt", SysPulseFormat.bytes(v.diskFreeBytes)))
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .appleNumericRoll(value: SysPulseFormat.bytesDisplayValue(v.diskFreeBytes))
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    }
                 }
+                .frame(height: 24, alignment: .leading)
 
                 AnimatedGaugeBar(
                     progress: (state.vitals?.diskUsedPercent ?? 0) / 100.0,
                     tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? .orange : .accentColor
                 )
+                .frame(height: 10, alignment: .center)
 
-                if let v = state.vitals {
-                    Text(state.f("overview.disk_io_fmt", SysPulseFormat.rate(v.diskReadBytesPerSec), SysPulseFormat.rate(v.diskWriteBytesPerSec)))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                } else {
-                    Text("—")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.disk_io_fmt", SysPulseFormat.rate(v.diskReadBytesPerSec), SysPulseFormat.rate(v.diskWriteBytesPerSec)))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
                 }
+                .frame(height: 15, alignment: .leading)
             }
         }
     }
@@ -689,17 +713,17 @@ private struct OverviewPrimaryVitalsSection: View {
             }
             return state.t("overview.battery_ac")
         }()
-        let badgeColor: Color = {
+        let statusTextColor: Color = {
             if bat.isAdapterInhibitedSMC || state.isDischargeActive {
                 return .orange
             }
             if !bat.isExternalConnected {
-                return bat.chargePercent <= 20 ? .orange : .secondary
+                return bat.chargePercent <= 20 ? .orange : Color.readableSecondary
             }
             if bat.isCharging {
                 return .green
             }
-            return bat.isChargingInhibitedSMC ? .accentColor : .secondary
+            return Color.readableSecondary
         }()
         let tintColor: Color = (bat.isAdapterInhibitedSMC || state.isDischargeActive || (!bat.isExternalConnected && bat.chargePercent <= 20))
             ? .orange
@@ -712,16 +736,17 @@ private struct OverviewPrimaryVitalsSection: View {
         } label: {
             SurfaceCard(padding: 14) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
+                    HStack(alignment: .firstTextBaseline) {
                         Text(state.t("overview.battery"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color.readableSecondary)
                         Spacer()
-                        StatusBadge(
-                            text: statusText,
-                            color: badgeColor
-                        )
+                        Text(statusText)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(statusTextColor)
+                            .lineLimit(1)
                     }
+                    .frame(height: 18)
 
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(bat.chargePercent)%")
@@ -735,29 +760,34 @@ private struct OverviewPrimaryVitalsSection: View {
                                 .appleNumericRoll(value: (sysW * 10).rounded() / 10)
                         }
                     }
+                    .frame(height: 24, alignment: .leading)
 
                     AnimatedGaugeBar(
                         progress: Double(bat.chargePercent) / 100.0,
                         tint: tintColor
                     )
+                    .frame(height: 10, alignment: .center)
 
-                    if state.prefs.chargeLimitEnabled {
-                        Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.readableSecondary)
-                            .lineLimit(1)
-                    } else if let temp = bat.batteryTempC {
-                        Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    } else {
-                        Text("\(bat.cycleCount)")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
+                    Group {
+                        if state.prefs.chargeLimitEnabled {
+                            Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .lineLimit(1)
+                        } else if let temp = bat.batteryTempC {
+                            Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        } else {
+                            Text(verbatim: "\(bat.cycleCount)")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
+                        }
                     }
+                    .frame(height: 15, alignment: .leading)
                 }
             }
             .interactiveRow(cornerRadius: 16)
@@ -825,10 +855,9 @@ private struct OverviewNetAndFansSection: View {
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(state.hasManualFans ? .orange : Color.readableSecondary)
                                 if !state.fans.isEmpty {
-                                    StatusBadge(
-                                        text: (state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language),
-                                        color: state.hasManualFans ? .orange : .green
-                                    )
+                                    Text((state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(state.hasManualFans ? .orange : Color.readableSecondary)
                                 }
                             }
                             Text(fanSummaryText)
