@@ -474,6 +474,8 @@
 "overflow.perm.grant_screen" = "Screen Rec";
 "overflow.perm.grant_ax" = "Accessibility";
 "overflow.feedback.accessibility_fallback" = "Yielded menu bar space so you can click the icon directly (grant Accessibility for one-click forwarding).";
+"overflow.feedback.native_click_unavailable" = "Could not open %@ from the shelf.";
+"overflow.feedback.menu_action_failed" = "Could not complete the selected action for %@.";
 
 "settings.section.shelf" = "Menu Bar Shelf";
 "settings.shelf.trigger_badge" = "Force Click / Right-Click";

@@ -474,6 +474,8 @@
 "overflow.perm.grant_screen" = "屏幕录制";
 "overflow.perm.grant_ax" = "辅助功能";
 "overflow.feedback.accessibility_fallback" = "已自动让出顶栏空间，请直接点击上方露出的图标（授予辅助功能权限后支持扩展栏直点）。";
+"overflow.feedback.native_click_unavailable" = "无法从扩展栏打开 %@。";
+"overflow.feedback.menu_action_failed" = "无法执行 %@ 的所选菜单操作。";
 
 "settings.section.shelf" = "菜单栏收纳";
 "settings.shelf.trigger_badge" = "重按 / 右键";

@@ -200,6 +200,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     overflowPanelViewProvider: { [weak self] in
                         self?.overflowController?.panelContentViewForBench
                     },
+                    verifyUnavailableOverflowTarget: { [weak self] in
+                        await self?.overflowController?.verifyUnavailableTargetForBench() ?? false
+                    },
                     syncNotchState: { [weak self] in
                         self?.notchIslandController?.syncEnabledState()
                     },

@@ -102,6 +102,73 @@ final class MenuBarOverflowTests: XCTestCase {
         XCTAssertEqual(MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: []), 360.0, accuracy: 0.01)
     }
 
+    func testNativeClickUsesTheRefreshedWindowOnTheCorrectDisplay() {
+        let display = CGRect(x: -1440, y: -300, width: 1440, height: 900)
+        let hidden = statusWindow(at: CGRect(x: -10_000, y: -300, width: 28, height: 33), onscreen: false)
+        let revealed = statusWindow(at: CGRect(x: -420, y: -300, width: 28, height: 33))
+
+        XCTAssertEqual(
+            MenuBarOverflowPlanner.nativeClickPoint(
+                original: hidden, current: revealed, displayBounds: display, notchRightEdge: -500
+            ),
+            CGPoint(x: -406, y: -283.5)
+        )
+    }
+
+    func testNativeClickRejectsMissingHiddenAndWrongWindows() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let frame = CGRect(x: 1040, y: 0, width: 28, height: 33)
+        let original = statusWindow(at: frame)
+        let candidates: [StatusBarWindowSnapshot?] = [
+            nil,
+            statusWindow(at: frame, onscreen: false),
+            statusWindow(at: frame, id: 91),
+            statusWindow(at: frame, ownerPID: 12),
+            statusWindow(at: frame, layer: 0)
+        ]
+
+        for candidate in candidates {
+            XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
+                original: original, current: candidate, displayBounds: display, notchRightEdge: 956
+            ))
+        }
+    }
+
+    func testNativeClickRejectsOffscreenNotchAndNonMenuBarFramesEvenWhenMarkedVisible() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let original = statusWindow(at: CGRect(x: 1040, y: 0, width: 28, height: 33))
+        let frames = [
+            CGRect(x: -10_000, y: 0, width: 28, height: 33),
+            CGRect(x: 0, y: 0, width: 28, height: 33),
+            CGRect(x: 950, y: 0, width: 28, height: 33),
+            CGRect(x: 1710, y: 0, width: 28, height: 33),
+            CGRect(x: 1040, y: 65, width: 28, height: 33),
+            CGRect(x: 1040, y: 0, width: 0, height: 33)
+        ]
+
+        for frame in frames {
+            XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
+                original: original, current: statusWindow(at: frame), displayBounds: display, notchRightEdge: 956
+            ), "Unexpected click in \(frame)")
+        }
+        XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
+            original: original, current: statusWindow(at: frames[1]), displayBounds: display, notchRightEdge: nil
+        ))
+    }
+
+    private func statusWindow(
+        at bounds: CGRect,
+        id: UInt32 = 90,
+        ownerPID: Int32 = 34,
+        onscreen: Bool = true,
+        layer: Int = MenuBarOverflowPlanner.statusWindowLayer
+    ) -> StatusBarWindowSnapshot {
+        StatusBarWindowSnapshot(
+            windowID: id, ownerPID: ownerPID, ownerName: "Test status item",
+            bounds: bounds, isOnscreen: onscreen, layer: layer
+        )
+    }
+
     func testUserPreferencesMenuBarShelfBackwardCompatibility() throws {
         let legacyJSON = #"{"menuBarDotOnly":false,"showMenuBarCPU":true}"#
         let decodedLegacy = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))

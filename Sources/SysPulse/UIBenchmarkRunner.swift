@@ -54,6 +54,7 @@ final class UIBenchmarkRunner {
         let showOverflowBar: () -> Void
         let closeOverflowBar: () -> Void
         let overflowPanelViewProvider: () -> NSView?
+        let verifyUnavailableOverflowTarget: () async -> Bool
         let syncNotchState: () -> Void
         let isNotchPanelAlive: () -> Bool
         let isNotchIgnoringMouseEvents: () -> Bool
@@ -545,6 +546,7 @@ final class UIBenchmarkRunner {
         if shouldRun("menubar_shelf"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
             var yieldVerified = false
+            var fallbackVerified = false
             await measure("10_menubar_shelf_yield_and_bar") {
                 appState.prefs.notchIslandEnabled = false
                 hooks.syncNotchState()
@@ -584,6 +586,10 @@ final class UIBenchmarkRunner {
                             barView.window?.layoutIfNeeded()
                             barView.window?.displayIfNeeded()
                             captureViewSnapshot(barView, filename: "03_overflow_bar.png")
+                            fallbackVerified = await hooks.verifyUnavailableOverflowTarget()
+                            if let feedbackView = hooks.overflowPanelViewProvider() {
+                                captureViewSnapshot(feedbackView, filename: "03b_overflow_click_unavailable.png")
+                            }
                         }
                     }
                     hooks.closeOverflowBar()
@@ -594,15 +600,20 @@ final class UIBenchmarkRunner {
                 appState.prefs = savedPrefs
                 hooks.setYieldSpace(false)
                 return String(
-                    format: "normalW=%.0f yieldW=%.0f restoredW=%.0f yieldOK=%@ barOpen=%@ barReleased=%@",
+                    format: "normalW=%.0f yieldW=%.0f restoredW=%.0f yieldOK=%@ barOpen=%@ barReleased=%@ fallbackVerified=%@",
                     normalWidth, minYieldWidth, restoredWidth,
                     yieldVerified ? "true" : "false",
                     barOpen ? "true" : "false",
-                    barReleased ? "true" : "false"
+                    barReleased ? "true" : "false",
+                    fallbackVerified ? "true" : "false"
                 )
             }
             if !yieldVerified {
                 log("UI_BENCH_ASSERT_FAIL menubar_shelf yield width did not shrink as expected")
+                exitStatus = 2
+            }
+            if !fallbackVerified {
+                log("UI_BENCH_ASSERT_FAIL menubar_shelf unavailable icon did not keep the shelf open with feedback")
                 exitStatus = 2
             }
         }

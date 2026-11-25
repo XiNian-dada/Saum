@@ -163,6 +163,39 @@ public enum MenuBarOverflowPlanner {
         }
     }
 
+    /// Resolves a click from a fresh WindowServer snapshot on the shelf's display.
+    public static func nativeClickPoint(
+        original: StatusBarWindowSnapshot,
+        current: StatusBarWindowSnapshot?,
+        displayBounds: CGRect,
+        notchRightEdge: CGFloat?
+    ) -> CGPoint? {
+        guard let current,
+              current.windowID == original.windowID,
+              current.ownerPID > 0,
+              current.ownerPID == original.ownerPID,
+              current.layer == statusWindowLayer,
+              current.isOnscreen else {
+            return nil
+        }
+
+        let frame = current.bounds
+        guard (6...420).contains(frame.width),
+              (14...48).contains(frame.height),
+              frame.minY >= displayBounds.minY - 6,
+              frame.minY <= displayBounds.minY + 12,
+              frame.minX > displayBounds.minX + 1,
+              frame.maxX <= displayBounds.maxX else {
+            return nil
+        }
+        // A window behind the notch can still be marked onscreen.
+        if let notchRightEdge, frame.minX < notchRightEdge + 2 {
+            return nil
+        }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        return displayBounds.contains(center) ? center : nil
+    }
+
     private static func rectsRoughlyMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
         guard !lhs.isEmpty && !rhs.isEmpty else { return false }
         let xClose = abs(lhs.minX - rhs.minX) <= 6.0
