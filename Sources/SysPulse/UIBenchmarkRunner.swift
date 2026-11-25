@@ -1161,22 +1161,33 @@ final class UIBenchmarkRunner {
         setAppearance(darkApp)
         await capturePopover("va_02_battery_dark_en.png", bg: darkBg)
 
-        // 3. Fans: 4-digit RPM stress (Fan 0: 3842/4200 RPM, Fan 1: 0/1499 RPM, range 1499–5900 RPM) in ZH & EN
-        let stressFans = [
-            FanInfo(index: 0, name: "Left Fan", actualRPM: 3842, minRPM: 1499, maxRPM: 5900, targetRPM: 4200, mode: .auto, rpmDataType: "flt "),
-            FanInfo(index: 1, name: "Right Fan", actualRPM: 0, minRPM: 1499, maxRPM: 5900, targetRPM: 1499, mode: .auto, rpmDataType: "flt ")
+        // 3. Fans: 4-digit RPM stress with real asymmetric MBP ranges (1499–4296 & 1499–4744 RPM)
+        // in System Auto (ZH & EN) AND Manual Active (ZH)
+        let stressFansAuto = [
+            FanInfo(index: 0, name: "Left Fan", actualRPM: 3842, minRPM: 1499, maxRPM: 4296, targetRPM: 4200, mode: .auto, rpmDataType: "flt "),
+            FanInfo(index: 1, name: "Right Fan", actualRPM: 0, minRPM: 1499, maxRPM: 4744, targetRPM: 1499, mode: .auto, rpmDataType: "flt ")
         ]
-        appState.fans = stressFans
+        let stressFansManual = [
+            FanInfo(index: 0, name: "Left Fan", actualRPM: 3842, minRPM: 1499, maxRPM: 4296, targetRPM: 4200, mode: .manual, rpmDataType: "flt "),
+            FanInfo(index: 1, name: "Right Fan", actualRPM: 4185, minRPM: 1499, maxRPM: 4744, targetRPM: 4200, mode: .manual, rpmDataType: "flt ")
+        ]
+        appState.fans = stressFansAuto
         appState.selectedTab = .fans
         appState.language = .zhHans
         setAppearance(darkApp)
         await capturePopover("va_03_fans_stress_zh.png", bg: darkBg) {
-            self.appState.fans = stressFans
+            self.appState.fans = stressFansAuto
         }
         appState.language = .en
         await capturePopover("va_03_fans_stress_en.png", bg: darkBg) {
-            self.appState.fans = stressFans
+            self.appState.fans = stressFansAuto
         }
+        appState.language = .zhHans
+        appState.fans = stressFansManual
+        await capturePopover("va_03_fans_manual_zh.png", bg: darkBg) {
+            self.appState.fans = stressFansManual
+        }
+        appState.fans = stressFansAuto
 
         // 4. Processes: EN top + scrolled to bottom
         appState.selectedTab = .processes

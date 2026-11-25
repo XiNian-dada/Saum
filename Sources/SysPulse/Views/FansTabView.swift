@@ -6,10 +6,32 @@ struct FansTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var syncAllFans = true
-    @State private var sharedPercent: Double = 50.0
+    @State private var sharedPercent: Double = 35.0
     @State private var draftRPMByIndex: [Int: Double] = [:]
     @State private var initializedDrafts = false
+    @State private var isEditingManual = false
     @State private var userEditedDraft = false
+
+    private var showingManualEditor: Bool {
+        state.hasManualFans || isEditingManual
+    }
+
+    private var syncedRPMRange: ClosedRange<Double> {
+        guard let first = state.fans.first else { return 1200...5000 }
+        let commonMin = state.fans.map(\.minRPM).max() ?? first.minRPM
+        let commonMax = state.fans.map(\.maxRPM).min() ?? first.maxRPM
+        if commonMax > commonMin {
+            return commonMin...commonMax
+        }
+        return first.minRPM...max(first.minRPM + 1, first.maxRPM)
+    }
+
+    private var fansHaveDifferentRanges: Bool {
+        guard state.fans.count > 1 else { return false }
+        let mins = Set(state.fans.map { Int($0.minRPM.rounded()) })
+        let maxs = Set(state.fans.map { Int($0.maxRPM.rounded()) })
+        return mins.count > 1 || maxs.count > 1
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -45,6 +67,7 @@ struct FansTabView: View {
             }
         }
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.hasManualFans)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: isEditingManual)
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.isSMCHelperInstalled)
         .onAppear {
             syncDraftsFromHardware(force: !initializedDrafts)
@@ -52,15 +75,25 @@ struct FansTabView: View {
         .onChange(of: state.fans.count) { _, _ in
             syncDraftsFromHardware(force: true)
         }
+        .onChange(of: state.hasManualFans) { _, isManual in
+            if isManual {
+                syncDraftsFromHardware(force: true)
+                userEditedDraft = false
+            } else {
+                isEditingManual = false
+                userEditedDraft = false
+            }
+        }
     }
 
     private var hasPendingManualChanges: Bool {
         guard !state.fans.isEmpty else { return false }
         if !state.hasManualFans {
-            return userEditedDraft
+            return isEditingManual
         }
-        if syncAllFans, let ref = state.fans.first {
-            let pendingRPM = rpmForPercent(sharedPercent, min: ref.minRPM, max: ref.maxRPM)
+        if syncAllFans || state.fans.count == 1 {
+            let range = syncedRPMRange
+            let pendingRPM = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
             return state.fans.contains { abs($0.targetRPM - pendingRPM) >= 25 }
         }
         return state.fans.contains { fan in
@@ -165,29 +198,72 @@ struct FansTabView: View {
         let tint: Color = fan.mode == .manual ? .orange : .accentColor
 
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
+            if fan.mode == .manual {
                 Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.readableSecondary)
-                Spacer()
-                Text(String(format: "%.0f RPM", fan.actualRPM))
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .appleNumericRoll(value: fan.actualRPM.rounded())
-                    .lineLimit(1)
-            }
 
-            AnimatedGaugeBar(progress: progress, tint: tint, height: 6)
+                // Manual active state: place Actual RPM and Target RPM side-by-side unambiguously.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(state.t("fans.actual_label"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.readableSecondary)
+                        Text(String(format: "%.0f RPM", fan.actualRPM))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .appleNumericRoll(value: fan.actualRPM.rounded())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    Spacer(minLength: 4)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(state.t("fans.target_label"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.orange)
+                        Text(String(format: "%.0f RPM", fan.targetRPM))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.orange)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                }
 
-            // Stack Target and full Range on separate lines so 4-digit RPMs never truncate in narrow side-by-side columns.
-            VStack(alignment: .leading, spacing: 2) {
-                Text(state.f("fans.target_fmt", fan.targetRPM))
-                    .lineLimit(1)
+                AnimatedGaugeBar(progress: progress, tint: tint, height: 6)
+
                 Text(state.f("fans.range_fmt", fan.minRPM, fan.maxRPM))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.readableSecondary)
+                    .monospacedDigit()
                     .lineLimit(1)
+            } else {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.readableSecondary)
+                    Spacer()
+                    Text(String(format: "%.0f RPM", fan.actualRPM))
+                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .appleNumericRoll(value: fan.actualRPM.rounded())
+                        .lineLimit(1)
+                }
+
+                AnimatedGaugeBar(progress: progress, tint: tint, height: 6)
+
+                // In System Auto, show Range always, and show System Target only when actually spinning
+                // so idle 0 RPM fans do not show a contradictory 1499 RPM target floor.
+                VStack(alignment: .leading, spacing: 2) {
+                    if fan.actualRPM >= 100 && fan.targetRPM > 0 {
+                        Text(state.f("fans.target_fmt", fan.targetRPM))
+                            .lineLimit(1)
+                    }
+                    Text(state.f("fans.range_fmt", fan.minRPM, fan.maxRPM))
+                        .lineLimit(1)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Color.readableSecondary)
+                .monospacedDigit()
             }
-            .font(.system(size: 11))
-            .foregroundStyle(Color.readableSecondary)
-            .monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -200,126 +276,173 @@ struct FansTabView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Toggle(
-                        state.t("fans.control.sync_all"),
-                        isOn: reduceMotion ? $syncAllFans : $syncAllFans.animation(SysPulseMotion.smooth)
-                    )
+                    if !showingManualEditor {
+                        Text(state.t("fans.control.auto_badge"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                    } else if state.fans.count > 1 {
+                        Toggle(
+                            state.t("fans.control.sync_all"),
+                            isOn: reduceMotion ? $syncAllFans : $syncAllFans.animation(SysPulseMotion.smooth)
+                        )
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12))
+                    }
                 }
 
-                HStack(spacing: 6) {
-                    Button(state.t("fans.control.auto")) {
-                        state.applyFanRequest(.restoreAuto(fanIndex: nil))
-                    }
-                    .compactPillButton(!state.hasManualFans ? .prominent : .neutral, fullWidth: true)
-                    .disabled(state.isApplyingFan)
+                if !showingManualEditor {
+                    // State 1: System Auto — show calm entry points without any unapplied pending target or Apply CTA.
+                    Text(state.t("fans.control.auto_hint"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                    ForEach([35, 60, 85, 100], id: \.self) { pct in
-                        Button(pct == 100 ? state.t("fans.control.max") : "\(pct)%") {
-                            applyPresetPercent(Double(pct))
+                    HStack(spacing: 6) {
+                        ForEach([35, 60, 85, 100], id: \.self) { pct in
+                            Button(pct == 100 ? state.t("fans.control.max") : "\(pct)%") {
+                                stagePresetPercent(Double(pct))
+                            }
+                            .compactPillButton(.neutral, fullWidth: true)
+                            .disabled(state.isApplyingFan)
+                        }
+                        Button(state.t("fans.control.custom")) {
+                            enterCustomEditing()
                         }
                         .compactPillButton(.neutral, fullWidth: true)
                         .disabled(state.isApplyingFan)
                     }
-                }
+                } else {
+                    // State 2 (Editing Draft) & State 3 (Manual Active)
+                    HStack(spacing: 6) {
+                        ForEach([35, 60, 85, 100], id: \.self) { pct in
+                            Button(pct == 100 ? state.t("fans.control.max") : "\(pct)%") {
+                                stagePresetPercent(Double(pct))
+                            }
+                            .compactPillButton(.neutral, fullWidth: true)
+                            .disabled(state.isApplyingFan)
+                        }
+                    }
 
-                if syncAllFans, let refFan = state.fans.first {
-                    let rpm = rpmForPercent(sharedPercent, min: refFan.minRPM, max: refFan.maxRPM)
-                    let isAtMin = sharedPercent <= 0.5
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(state.t("fans.control.pending_target"))
-                                .font(.system(size: 12.5))
-                            Spacer()
-                            HStack(spacing: 5) {
-                                Text(String(format: "%.0f RPM", rpm))
-                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                    .monospacedDigit()
-                                Text(isAtMin ? "(\(state.t("fans.control.min_manual")))" : String(format: "(%.0f%%)", sharedPercent))
+                    if syncAllFans || state.fans.count == 1 {
+                        let range = syncedRPMRange
+                        let rpm = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
+                        let isAtMin = sharedPercent <= 0.5
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(
+                                    hasPendingManualChanges
+                                        ? state.f("fans.control.pending_rpm_fmt", rpm)
+                                        : state.f("fans.control.active_rpm_fmt", rpm)
+                                )
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(hasPendingManualChanges ? Color.orange : Color.primary)
+                                .monospacedDigit()
+                                Spacer()
+                                Text(isAtMin ? state.t("fans.control.min_manual") : String(format: "%.0f%%", sharedPercent))
                                     .font(.system(size: 11))
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                             }
+                            Slider(
+                                value: Binding(
+                                    get: { sharedPercent },
+                                    set: {
+                                        sharedPercent = $0
+                                        userEditedDraft = true
+                                    }
+                                ),
+                                in: 0...100,
+                                step: 1
+                            )
+                            Text(syncedScaleNote(range: range))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Slider(
-                            value: Binding(
-                                get: { sharedPercent },
-                                set: {
-                                    sharedPercent = $0
-                                    userEditedDraft = true
-                                }
-                            ),
-                            in: 0...100,
-                            step: 1
-                        )
-                        Text(state.f("fans.control.scale_note_fmt", refFan.minRPM, refFan.maxRPM))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
-                    }
-                    .transition(.opacity)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(state.fans) { fan in
-                            let currentDraft = draftRPMByIndex[fan.index] ?? fan.targetRPM
-                            let isAtMin = currentDraft <= fan.minRPM + 1
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
-                                        .font(.system(size: 12.5))
-                                    Spacer()
-                                    HStack(spacing: 5) {
-                                        Text(String(format: "%.0f RPM", currentDraft))
+                        .transition(.opacity)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(state.fans) { fan in
+                                let currentDraft = draftRPMByIndex[fan.index] ?? fan.targetRPM
+                                let isAtMin = currentDraft <= fan.minRPM + 1
+                                let fanPending = !state.hasManualFans || abs(fan.targetRPM - currentDraft) >= 25
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
+                                            .font(.system(size: 12.5))
+                                        Spacer()
+                                        HStack(spacing: 5) {
+                                            Text(
+                                                fanPending
+                                                    ? state.f("fans.control.pending_rpm_fmt", currentDraft)
+                                                    : String(format: "%.0f RPM", currentDraft)
+                                            )
                                             .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(fanPending ? Color.orange : Color.primary)
                                             .monospacedDigit()
-                                        if isAtMin {
-                                            Text("(\(state.t("fans.control.min_manual")))")
-                                                .font(.system(size: 11))
-                                                .foregroundStyle(Color.readableSecondary)
+                                            if isAtMin {
+                                                Text("(\(state.t("fans.control.min_manual")))")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(Color.readableSecondary)
+                                            }
                                         }
                                     }
+                                    Slider(
+                                        value: Binding(
+                                            get: { draftRPMByIndex[fan.index] ?? fan.targetRPM },
+                                            set: {
+                                                draftRPMByIndex[fan.index] = $0
+                                                userEditedDraft = true
+                                            }
+                                        ),
+                                        in: fan.minRPM...max(fan.minRPM + 1, fan.maxRPM),
+                                        step: 50
+                                    )
                                 }
-                                Slider(
-                                    value: Binding(
-                                        get: { draftRPMByIndex[fan.index] ?? fan.targetRPM },
-                                        set: {
-                                            draftRPMByIndex[fan.index] = $0
-                                            userEditedDraft = true
-                                        }
-                                    ),
-                                    in: fan.minRPM...max(fan.minRPM + 1, fan.maxRPM),
-                                    step: 50
-                                )
                             }
                         }
+                        .transition(.opacity)
                     }
-                    .transition(.opacity)
-                }
 
-                HStack(spacing: 8) {
-                    Button {
-                        applySliders()
-                    } label: {
-                        HStack(spacing: 5) {
-                            if state.isApplyingFan {
-                                ProgressView()
-                                    .controlSize(.mini)
+                    HStack(spacing: 8) {
+                        Button {
+                            applySliders()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if state.isApplyingFan {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                }
+                                Text(state.t("fans.control.apply"))
                             }
-                            Text(state.t("fans.control.apply"))
                         }
-                    }
-                    .compactPillButton(hasPendingManualChanges ? .prominent : .neutral)
-                    .disabled(state.isApplyingFan)
+                        .compactPillButton(hasPendingManualChanges ? .prominent : .neutral)
+                        .disabled(state.isApplyingFan || !hasPendingManualChanges)
 
-                    Spacer()
+                        if state.hasManualFans {
+                            Button(state.t("fans.restore_auto")) {
+                                state.applyFanRequest(.restoreAuto(fanIndex: nil))
+                            }
+                            .compactPillButton(.neutral)
+                            .disabled(state.isApplyingFan)
+                        } else {
+                            Button(state.t("fans.control.cancel")) {
+                                cancelDraftEditing()
+                            }
+                            .compactPillButton(.neutral)
+                            .disabled(state.isApplyingFan)
+                        }
 
-                    if !state.isSMCHelperInstalled {
-                        Text(state.t("fans.helper.note_prompt"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.readableSecondary)
-                            .multilineTextAlignment(.trailing)
+                        Spacer()
+
+                        if !state.isSMCHelperInstalled {
+                            Text(state.t("fans.helper.note_prompt"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.readableSecondary)
+                                .multilineTextAlignment(.trailing)
+                        }
                     }
                 }
 
@@ -357,6 +480,17 @@ struct FansTabView: View {
             }
         }
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: syncAllFans)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: showingManualEditor)
+    }
+
+    private func syncedScaleNote(range: ClosedRange<Double>) -> String {
+        if state.fans.count <= 1 {
+            return state.f("fans.control.single_scale_note_fmt", range.lowerBound, range.upperBound)
+        }
+        if fansHaveDifferentRanges {
+            return state.f("fans.control.synced_diff_max_note_fmt", range.lowerBound, range.upperBound)
+        }
+        return state.f("fans.control.synced_scale_note_fmt", range.lowerBound, range.upperBound)
     }
 
     private var autoCurveCard: some View {
@@ -434,31 +568,55 @@ struct FansTabView: View {
         for fan in state.fans {
             draftRPMByIndex[fan.index] = SMCClient.clampRPM(fan.targetRPM, min: fan.minRPM, max: fan.maxRPM)
         }
-        if let first = state.fans.first, first.maxRPM > first.minRPM {
-            let pct = (first.targetRPM - first.minRPM) / (first.maxRPM - first.minRPM) * 100.0
+        let range = syncedRPMRange
+        if let first = state.fans.first, range.upperBound > range.lowerBound {
+            let referenceRPM = state.hasManualFans ? first.targetRPM : max(first.actualRPM, range.lowerBound)
+            let pct = (referenceRPM - range.lowerBound) / (range.upperBound - range.lowerBound) * 100.0
             sharedPercent = min(100, max(0, pct.rounded()))
         }
     }
 
-    private func applyPresetPercent(_ pct: Double) {
-        if syncAllFans {
-            sharedPercent = pct
-            guard let ref = state.fans.first else { return }
-            let target = rpmForPercent(pct, min: ref.minRPM, max: ref.maxRPM)
-            state.applyFanRequest(.setTargetRPM(fanIndex: nil, rpm: target))
-        } else {
-            for fan in state.fans {
-                draftRPMByIndex[fan.index] = rpmForPercent(pct, min: fan.minRPM, max: fan.maxRPM)
-            }
-            applyPerFan()
+    private func stagePresetPercent(_ pct: Double) {
+        isEditingManual = true
+        userEditedDraft = true
+        sharedPercent = pct
+        let range = syncedRPMRange
+        let syncedRPM = rpmForPercent(pct, min: range.lowerBound, max: range.upperBound)
+        for fan in state.fans {
+            draftRPMByIndex[fan.index] = syncAllFans
+                ? SMCClient.clampRPM(syncedRPM, min: fan.minRPM, max: fan.maxRPM)
+                : rpmForPercent(pct, min: fan.minRPM, max: fan.maxRPM)
         }
+    }
+
+    private func enterCustomEditing() {
+        isEditingManual = true
+        userEditedDraft = true
+        let range = syncedRPMRange
+        let anySpinning = state.fans.contains { $0.actualRPM >= 100 }
+        if anySpinning, let ref = state.fans.first, range.upperBound > range.lowerBound {
+            let pct = (ref.actualRPM - range.lowerBound) / (range.upperBound - range.lowerBound) * 100.0
+            sharedPercent = min(100, max(0, pct.rounded()))
+        } else {
+            sharedPercent = 35.0
+        }
+        let syncedRPM = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
+        for fan in state.fans {
+            draftRPMByIndex[fan.index] = SMCClient.clampRPM(syncedRPM, min: fan.minRPM, max: fan.maxRPM)
+        }
+    }
+
+    private func cancelDraftEditing() {
+        isEditingManual = false
+        userEditedDraft = false
+        syncDraftsFromHardware(force: true)
     }
 
     private func applySliders() {
         userEditedDraft = false
-        if syncAllFans {
-            guard let ref = state.fans.first else { return }
-            let target = rpmForPercent(sharedPercent, min: ref.minRPM, max: ref.maxRPM)
+        if syncAllFans || state.fans.count == 1 {
+            let range = syncedRPMRange
+            let target = rpmForPercent(sharedPercent, min: range.lowerBound, max: range.upperBound)
             state.applyFanRequest(.setTargetRPM(fanIndex: nil, rpm: target))
         } else {
             applyPerFan()
