@@ -33,7 +33,8 @@
 "footer.sampling" = "采样中...";
 "footer.copy_report" = "复制报告";
 "footer.copied" = "已复制";
-"footer.quit" = "退出";
+"footer.quit" = "退出 SysPulse";
+"footer.more" = "更多操作";
 
 "quit_guard.title" = "风扇处于手动模式，退出前是否恢复自动控速？";
 "quit_guard.restore_and_quit" = "恢复自动并退出";
@@ -238,7 +239,7 @@
 "quit_guard.both_title" = "风扇手动控速或电池放电模式生效中，退出前是否恢复默认？";
 "quit_guard.restore_safe" = "恢复默认并退出";
 
-"settings.title" = "客制化显示与偏好";
+"settings.title" = "设置";
 "settings.done" = "完成";
 "settings.section.general" = "通用与通知";
 "settings.section.menubar" = "菜单栏显示项";

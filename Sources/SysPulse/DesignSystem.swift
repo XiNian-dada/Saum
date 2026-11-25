@@ -202,6 +202,7 @@ struct HealthPill: View {
 }
 
 struct AnimatedGaugeBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let progress: Double
     let tint: Color
     var height: CGFloat = 6
@@ -224,7 +225,7 @@ struct AnimatedGaugeBar: View {
                         )
                     )
                     .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
-                    .animation(SysPulseMotion.metric, value: clampedProgress)
+                    .animation(reduceMotion ? nil : SysPulseMotion.metric, value: clampedProgress)
                     .clipShape(Capsule())
             }
         }

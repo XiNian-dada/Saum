@@ -33,7 +33,8 @@
 "footer.sampling" = "Sampling...";
 "footer.copy_report" = "Copy Report";
 "footer.copied" = "Copied";
-"footer.quit" = "Quit";
+"footer.quit" = "Quit SysPulse";
+"footer.more" = "More Actions";
 
 "quit_guard.title" = "Manual fan speed is active. Restore Auto before quitting?";
 "quit_guard.restore_and_quit" = "Restore Auto & Quit";
@@ -238,7 +239,7 @@
 "quit_guard.both_title" = "Manual fan or battery discharge overrides are active. Restore safe defaults before quitting?";
 "quit_guard.restore_safe" = "Restore & Quit";
 
-"settings.title" = "Customize SysPulse";
+"settings.title" = "Settings";
 "settings.done" = "Done";
 "settings.section.general" = "General & Alerts";
 "settings.section.menubar" = "Menu Bar Items";

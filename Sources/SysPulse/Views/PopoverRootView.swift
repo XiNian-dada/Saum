@@ -5,6 +5,7 @@ import SysPulseCore
 
 struct PopoverRootView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -16,7 +17,7 @@ struct PopoverRootView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.16), value: state.showSettings)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.showSettings)
         .popoverWindowBackdrop()
     }
 
@@ -48,6 +49,7 @@ struct PopoverRootView: View {
 
 private struct PopoverHeaderBar: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var refreshSpinCount = 0
 
     var body: some View {
@@ -74,21 +76,24 @@ private struct PopoverHeaderBar: View {
             LiquidGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
-                        withAnimation(.spring(response: 0.50, dampingFraction: 0.76)) {
-                            refreshSpinCount += 1
+                        if !reduceMotion {
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.80)) {
+                                refreshSpinCount += 1
+                            }
                         }
                         state.refreshAllNow()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(Double(refreshSpinCount) * 360))
+                            .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
                     }
                     .sysPulseGlassButton()
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
                     .help(state.t("header.refresh.help"))
+                    .accessibilityLabel(state.t("header.refresh.help"))
 
                     Button {
-                        withAnimation(.easeOut(duration: 0.16)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                             state.showSettings = true
                         }
                     } label: {
@@ -97,7 +102,8 @@ private struct PopoverHeaderBar: View {
                     .sysPulseGlassButton()
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
-                    .help(state.t("header.settings.help"))
+                    .help(state.t("settings.title"))
+                    .accessibilityLabel(state.t("settings.title"))
                 }
             }
         }
@@ -275,14 +281,11 @@ private struct PopoverTabBar: View {
 
     private func tabIndicatorColor(for tab: AppState.Tab) -> Color? {
         switch tab {
-        case .overview:
+        case .overview, .battery, .fans:
+            // Reserve tab warning/critical dots strictly for real anomalies, not user-chosen modes like manual fans or charge limits.
             return nil
         case .processes:
             return indicatorColor(for: state.processesAlertLevel)
-        case .battery:
-            return state.hasActiveBatteryOverride ? .orange : nil
-        case .fans:
-            return state.hasManualFans ? .orange : nil
         case .startup:
             return indicatorColor(for: state.startupAlertLevel)
         case .ports:
@@ -545,6 +548,7 @@ final class AppKitTabDeckNSView: NSView {
 
 private struct PopoverFooterBar: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedRecently = false
 
     var body: some View {
@@ -557,12 +561,12 @@ private struct PopoverFooterBar: View {
                 HStack(spacing: 8) {
                     Button {
                         state.copyDiagnosticReport()
-                        withAnimation(SysPulseMotion.snappy) {
+                        withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
                             copiedRecently = true
                         }
                         Task {
                             try? await Task.sleep(for: .seconds(1.5))
-                            withAnimation(SysPulseMotion.snappy) {
+                            withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
                                 copiedRecently = false
                             }
                         }
@@ -577,14 +581,29 @@ private struct PopoverFooterBar: View {
                     .sysPulseGlassButton()
                     .controlSize(.regular)
 
-                    Button {
-                        state.requestQuit()
+                    Menu {
+                        Button(state.t("settings.title")) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                state.showSettings = true
+                            }
+                        }
+                        Divider()
+                        Button(state.t("footer.quit"), role: .destructive) {
+                            state.requestQuit()
+                        }
                     } label: {
-                        Text(state.t("footer.quit"))
+                        Image(systemName: "ellipsis")
                             .font(.system(size: 12, weight: .medium))
+                            .frame(width: 14, height: 14)
                     }
-                    .sysPulseGlassButton()
-                    .controlSize(.regular)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    .help(state.t("footer.more"))
+                    .accessibilityLabel(state.t("footer.more"))
                 }
             }
         }
