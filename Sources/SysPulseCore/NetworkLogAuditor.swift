@@ -13,22 +13,32 @@ public enum NetworkLogAuditor {
     ]
 
     public static func auditListeningPorts() async -> [ListeningPort] {
+        await auditListeningPortsSnapshot().entries
+    }
+
+    public static func auditListeningPortsSnapshot() async -> AuditSnapshot<ListeningPort> {
         let result = await CommandRunner.run(
             executable: "/usr/sbin/lsof",
             arguments: ["-nP", "-iTCP", "-sTCP:LISTEN"],
             timeout: 4.0
         )
-        guard result.exitCode == 0 || !result.stdout.isEmpty else {
-            return []
-        }
-        return parseLsofListening(result.stdout, resolvePIDName: { pid in
+        // lsof returns 1 without diagnostics when a valid selection matches nothing.
+        let noMatches = result.exitCode == 1 && result.stdout.isEmpty && result.stderr.isEmpty
+        let complete = !result.timedOut && !result.cancelled && !result.truncated
+            && (result.exitCode == 0 || noMatches)
+        let entries = parseLsofListening(result.stdout, resolvePIDName: { pid in
             ProcessMonitor.resolveDisplayName(forPID: pid)
         })
+        return AuditSnapshot(entries: entries, isComplete: complete)
     }
 
     public static func scanUserLargeLogs(minSizeBytes: UInt64 = 50 * 1024 * 1024) -> [LargeLogEntry] {
+        scanUserLargeLogsSnapshot(minSizeBytes: minSizeBytes).entries
+    }
+
+    public static func scanUserLargeLogsSnapshot(minSizeBytes: UInt64 = 50 * 1024 * 1024) -> AuditSnapshot<LargeLogEntry> {
         let logsURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
-        return scanLargeLogs(in: logsURL, minSizeBytes: minSizeBytes)
+        return scanLargeLogsSnapshot(in: logsURL, minSizeBytes: minSizeBytes)
     }
 
     /// Scans regular files in `directory` (up to depth 2) with size `>= minSizeBytes`.
@@ -36,9 +46,15 @@ public enum NetworkLogAuditor {
         in directory: URL,
         minSizeBytes: UInt64 = 50 * 1024 * 1024
     ) -> [LargeLogEntry] {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: directory.path) else { return [] }
+        scanLargeLogsSnapshot(in: directory, minSizeBytes: minSizeBytes).entries
+    }
 
+    public static func scanLargeLogsSnapshot(
+        in directory: URL,
+        minSizeBytes: UInt64 = 50 * 1024 * 1024
+    ) -> AuditSnapshot<LargeLogEntry> {
+        let fm = FileManager.default
+        var complete = true
         var results: [LargeLogEntry] = []
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey,
@@ -49,17 +65,23 @@ public enum NetworkLogAuditor {
         ]
 
         func scanDir(_ dirURL: URL, depth: Int) {
-            guard depth <= 2,
-                  let children = try? fm.contentsOfDirectory(
-                    at: dirURL,
-                    includingPropertiesForKeys: Array(keys),
-                    options: [.skipsHiddenFiles]
-                  ) else {
+            let children: [URL]
+            do {
+                children = try fm.contentsOfDirectory(
+                    at: dirURL, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+                )
+            } catch let error as NSError {
+                if error.domain != NSCocoaErrorDomain || error.code != NSFileReadNoSuchFileError {
+                    complete = false
+                }
                 return
             }
 
             for child in children {
-                guard let vals = try? child.resourceValues(forKeys: keys) else { continue }
+                guard let vals = try? child.resourceValues(forKeys: keys) else {
+                    complete = false
+                    continue
+                }
                 if vals.isSymbolicLink == true { continue }
 
                 if vals.isRegularFile == true {
@@ -81,7 +103,7 @@ public enum NetworkLogAuditor {
         }
 
         scanDir(directory, depth: 1)
-        return results.sorted { $0.sizeBytes > $1.sizeBytes }
+        return AuditSnapshot(entries: results.sorted { $0.sizeBytes > $1.sizeBytes }, isComplete: complete)
     }
 
     /// On-demand scan of common macOS developer cache directories (`>= minSizeBytes`) with cancellation, progress reporting,

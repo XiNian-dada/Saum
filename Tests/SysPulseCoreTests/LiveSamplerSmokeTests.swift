@@ -66,6 +66,21 @@ final class LiveSamplerSmokeTests: XCTestCase {
         XCTAssertEqual(scanned.first?.sizeBytes, 4096)
     }
 
+    func testLargeLogSnapshotDistinguishesInvalidDirectoryFromEmptyDirectory() throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("syspulse-audit-\(UUID().uuidString)")
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: directory) }
+        let empty = NetworkLogAuditor.scanLargeLogsSnapshot(in: directory)
+        XCTAssertTrue(empty.isComplete)
+        XCTAssertTrue(empty.entries.isEmpty)
+        let invalid = directory.appendingPathComponent("file")
+        try Data().write(to: invalid)
+        let unreadable = NetworkLogAuditor.scanLargeLogsSnapshot(in: invalid)
+        XCTAssertFalse(unreadable.isComplete)
+        XCTAssertTrue(unreadable.entries.isEmpty)
+    }
+
     func testListAllPIDsMatchesReadableHostPIDCoverage() {
         let byteCapacity = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
         XCTAssertGreaterThan(byteCapacity, 0)

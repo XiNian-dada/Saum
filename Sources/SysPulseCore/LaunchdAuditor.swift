@@ -44,6 +44,10 @@ public enum ParsedPlist: Sendable, Equatable {
 /// Audits LaunchAgents and LaunchDaemons across user and system directories.
 public enum LaunchdAuditor {
     public static func audit(printBudgetSeconds: TimeInterval = 3.5) async -> [StartupItem] {
+        await auditSnapshot(printBudgetSeconds: printBudgetSeconds).entries
+    }
+
+    public static func auditSnapshot(printBudgetSeconds: TimeInterval = 3.5) async -> AuditSnapshot<StartupItem> {
         let uid = getuid()
         let home = FileManager.default.homeDirectoryForCurrentUser.path
 
@@ -68,15 +72,16 @@ public enum LaunchdAuditor {
         let listRes = await listResult
         let guiRes = await guiDisabledResult
         let sysRes = await sysDisabledResult
-        let listMap = (!listRes.timedOut && !listRes.cancelled && !listRes.truncated)
-            ? parseLaunchctlList(listRes.stdout)
-            : [:]
-        let guiDisabled = (!guiRes.timedOut && !guiRes.cancelled && !guiRes.truncated)
-            ? parseDisabledServices(guiRes.stdout)
-            : [:]
-        let sysDisabled = (!sysRes.timedOut && !sysRes.cancelled && !sysRes.truncated)
-            ? parseDisabledServices(sysRes.stdout)
-            : [:]
+        func succeeded(_ result: CommandResult) -> Bool {
+            result.exitCode == 0 && !result.timedOut && !result.cancelled && !result.truncated
+        }
+        let listOK = succeeded(listRes)
+        let guiOK = succeeded(guiRes)
+        let systemOK = succeeded(sysRes)
+        var complete = listOK && guiOK && systemOK
+        let listMap = listOK ? parseLaunchctlList(listRes.stdout) : [:]
+        let guiDisabled = guiOK ? parseDisabledServices(guiRes.stdout) : [:]
+        let sysDisabled = systemOK ? parseDisabledServices(sysRes.stdout) : [:]
 
         let fm = FileManager.default
         let fileExists: (String) -> Bool = { path in
@@ -103,10 +108,21 @@ public enum LaunchdAuditor {
         var prelims: [Preliminary] = []
 
         for dir in directories {
-            guard let files = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
+            let files: [String]
+            do {
+                files = try fm.contentsOfDirectory(atPath: dir.path)
+            } catch let error as NSError {
+                if error.domain != NSCocoaErrorDomain || error.code != NSFileReadNoSuchFileError {
+                    complete = false
+                }
+                continue
+            }
             for file in files.sorted() where file.hasSuffix(".plist") {
                 let fullPath = "\(dir.path)/\(file)"
-                guard let data = try? Data(contentsOf: URL(fileURLWithPath: fullPath)) else { continue }
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: fullPath)) else {
+                    complete = false
+                    continue
+                }
                 let parsed = parsePlistData(data, path: fullPath, scope: dir.scope, fileExists: fileExists)
 
                 switch parsed {
@@ -199,8 +215,10 @@ public enum LaunchdAuditor {
                 arguments: ["print", "gui/\(uid)/\(item.label)"],
                 timeout: min(2.0, remaining)
             )
-            if res.exitCode == 0 && !res.timedOut && !res.cancelled && !res.truncated {
+            if succeeded(res) {
                 printSummaries[item.label] = parseLaunchctlPrintSummary(res.stdout)
+            } else {
+                complete = false
             }
         }
 
@@ -247,12 +265,13 @@ public enum LaunchdAuditor {
             )
         }
 
-        return items.sorted { lhs, rhs in
+        let sorted = items.sorted { lhs, rhs in
             let lRank = sortRank(lhs)
             let rRank = sortRank(rhs)
             if lRank != rRank { return lRank < rRank }
             return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
         }
+        return AuditSnapshot(entries: sorted, isComplete: complete)
     }
 
     /// Classifies a LaunchAgent or LaunchDaemon's operational status.

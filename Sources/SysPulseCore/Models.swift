@@ -788,3 +788,14 @@ public enum FanControlRequest: Sendable, Equatable {
     case restoreAuto(fanIndex: Int?)
     case setTargetRPM(fanIndex: Int?, rpm: Double)
 }
+
+/// Audit results can contain useful entries even when a source was unavailable.
+public struct AuditSnapshot<Entry: Sendable>: Sendable {
+    public let entries: [Entry]
+    public let isComplete: Bool
+
+    public init(entries: [Entry], isComplete: Bool) {
+        self.entries = entries
+        self.isComplete = isComplete
+    }
+}
