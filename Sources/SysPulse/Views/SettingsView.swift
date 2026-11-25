@@ -3,6 +3,7 @@ import SysPulseCore
 
 struct SettingsView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -11,11 +12,15 @@ struct SettingsView: View {
                     .font(.system(size: 14.5, weight: .semibold))
                 Spacer()
                 Button(state.t("settings.done")) {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    if reduceMotion {
                         state.showSettings = false
+                    } else {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            state.showSettings = false
+                        }
                     }
                 }
-                .sysPulseGlassButton(prominent: true)
+                .buttonStyle(.bordered)
                 .controlSize(.regular)
             }
             .padding(.horizontal, 16)
@@ -28,9 +33,11 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     generalCard
+                    alertsCard
                     if state.totalSavedSuppressionRulesCount > 0 {
                         suppressedAlertsCard
                     }
+                    energyCard
                     notchIslandCard
                     menuBarCard
                     menuBarShelfCard
@@ -47,104 +54,126 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - General
+
     private var generalCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(state.t("settings.section.general"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                sectionHeader(state.t("settings.section.general"))
 
-                HStack {
+                HStack(spacing: 8) {
                     Text(state.t("settings.language"))
                         .font(.system(size: 12.5))
-                    Spacer()
-                    Picker("", selection: $state.language) {
+                    Spacer(minLength: 8)
+                    Picker(state.t("settings.language"), selection: $state.language) {
                         Text(state.t("settings.language.system")).tag(AppLanguage.system)
                         Text(state.t("settings.language.zhHans")).tag(AppLanguage.zhHans)
                         Text(state.t("settings.language.en")).tag(AppLanguage.en)
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 225)
+                    .frame(width: 210)
                 }
 
-                Toggle(isOn: Binding(
-                    get: { state.launchAtLogin },
-                    set: { state.setLaunchAtLogin($0) }
-                )) {
-                    Text(state.t("settings.launch_at_login"))
-                        .font(.system(size: 12.5))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                alignedSwitchRow(
+                    state.t("settings.launch_at_login"),
+                    isOn: Binding(
+                        get: { state.launchAtLogin },
+                        set: { state.setLaunchAtLogin($0) }
+                    )
+                )
+            }
+        }
+    }
 
-                Toggle(isOn: Binding(
-                    get: { state.prefs.notificationsEnabled },
-                    set: { state.setNotificationsEnabled($0) }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.t("settings.notifications"))
-                            .font(.system(size: 12.5))
-                        Text(state.t("settings.notifications.subtitle"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+    // MARK: - Alerts & Notifications
 
-                HStack {
+    private var alertsCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(state.t("settings.section.alerts"))
+
+                alignedSwitchRow(
+                    state.t("settings.notifications"),
+                    subtitle: state.t("settings.notifications.subtitle"),
+                    isOn: Binding(
+                        get: { state.prefs.notificationsEnabled },
+                        set: { state.setNotificationsEnabled($0) }
+                    )
+                )
+
+                rowDivider
+
+                HStack(spacing: 8) {
                     Text(state.t("settings.runaway_threshold"))
                         .font(.system(size: 12.5))
-                    Spacer()
-                    Picker("", selection: $state.prefs.runawayThresholdSeconds) {
-                        Text("60s").tag(TimeInterval(60))
-                        Text("180s").tag(TimeInterval(180))
-                        Text("600s").tag(TimeInterval(600))
+                    Spacer(minLength: 8)
+                    Picker(state.t("settings.runaway_threshold"), selection: $state.prefs.runawayThresholdSeconds) {
+                        Text(state.t("settings.runaway_threshold.1m")).tag(TimeInterval(60))
+                        Text(state.t("settings.runaway_threshold.3m")).tag(TimeInterval(180))
+                        Text(state.t("settings.runaway_threshold.10m")).tag(TimeInterval(600))
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 170)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
                 }
 
-                HStack {
+                HStack(spacing: 8) {
                     Text(state.t("settings.disk_write_threshold"))
                         .font(.system(size: 12.5))
-                    Spacer()
-                    Picker("", selection: $state.prefs.highDiskWriteAlertMBPerSec) {
+                    Spacer(minLength: 8)
+                    Picker(state.t("settings.disk_write_threshold"), selection: $state.prefs.highDiskWriteAlertMBPerSec) {
                         Text("80 MB/s").tag(80.0)
                         Text("120 MB/s").tag(120.0)
                         Text("250 MB/s").tag(250.0)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 210)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
                 }
 
-                HStack {
-                    Text(state.t("settings.energy_threshold"))
-                        .font(.system(size: 12.5))
-                    Spacer()
-                    Picker("", selection: $state.prefs.highEnergyThreshold) {
-                        Text(state.t("battery.energy.threshold.short.low")).tag(HighEnergyThreshold.low)
-                        Text(state.t("battery.energy.threshold.short.medium")).tag(HighEnergyThreshold.medium)
-                        Text(state.t("battery.energy.threshold.short.high")).tag(HighEnergyThreshold.high)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 210)
-                }
-
-                Toggle(isOn: $state.prefs.includeSystemInHighEnergy) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.t("settings.energy_include_system"))
-                            .font(.system(size: 12.5))
-                        Text(state.t("settings.energy_include_system.subtitle"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                Text(state.t("settings.alerts.thresholds_note"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+
+    // MARK: - Energy List
+
+    private var energyCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(state.t("settings.section.energy"))
+
+                HStack(spacing: 8) {
+                    Text(state.t("settings.energy_threshold"))
+                        .font(.system(size: 12.5))
+                    Spacer(minLength: 8)
+                    Picker(state.t("settings.energy_threshold"), selection: $state.prefs.highEnergyThreshold) {
+                        Text(state.t("battery.energy.threshold.low")).tag(HighEnergyThreshold.low)
+                        Text(state.t("battery.energy.threshold.medium")).tag(HighEnergyThreshold.medium)
+                        Text(state.t("battery.energy.threshold.high")).tag(HighEnergyThreshold.high)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+
+                alignedSwitchRow(
+                    state.t("settings.energy_include_system"),
+                    subtitle: state.t("settings.energy_include_system.subtitle"),
+                    isOn: $state.prefs.includeSystemInHighEnergy
+                )
+            }
+        }
+    }
+
+    // MARK: - Suppressed Alerts
 
     private var suppressedAlertsCard: some View {
         let now = Date()
@@ -156,9 +185,7 @@ struct SettingsView: View {
         return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(state.t("settings.section.suppressed_alerts"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                    sectionHeader(state.t("settings.section.suppressed_alerts"))
                     Spacer()
                     Button(state.t("alerts.restore_all")) {
                         state.restoreAllSuppressedAnomalies()
@@ -239,12 +266,12 @@ struct SettingsView: View {
         return key
     }
 
+    // MARK: - Notch Island (Enable -> Content -> Permissions -> Preview)
+
     private var notchIslandCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(state.t("settings.section.notch"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                sectionHeader(state.t("settings.section.notch"))
 
                 if state.isAtollRunning {
                     HStack(alignment: .top, spacing: 7) {
@@ -278,80 +305,75 @@ struct SettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
-                Toggle(isOn: $state.prefs.notchIslandEnabled.animation(SysPulseMotion.smooth)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.t("settings.notch.enable"))
-                            .font(.system(size: 12.5))
-                        Text(state.t("settings.notch.enable.subtitle"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                alignedSwitchRow(
+                    state.t("settings.notch.enable"),
+                    subtitle: state.t("settings.notch.enable.subtitle"),
+                    isOn: reduceMotion
+                        ? $state.prefs.notchIslandEnabled
+                        : $state.prefs.notchIslandEnabled.animation(SysPulseMotion.smooth)
+                )
 
                 if state.prefs.notchIslandEnabled {
                     VStack(alignment: .leading, spacing: 10) {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
+                        rowDivider
 
-                        let cols = [GridItem(.flexible()), GridItem(.flexible())]
+                        let cols = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
                         LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                            settingToggle(state.t("settings.notch.hover_expand"), isOn: $state.prefs.notchHoverToExpand)
-                            settingToggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
-                            settingToggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
-                            settingToggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
+                            alignedColumnToggle(state.t("settings.notch.hover_expand"), isOn: $state.prefs.notchHoverToExpand)
+                            alignedColumnToggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
+                            alignedColumnToggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
+                            alignedColumnToggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
                         }
 
-                        VStack(spacing: 6) {
-                            if state.prefs.notchShowCalendar {
-                                permissionStatusRow(
-                                    title: state.t("settings.notch.perm.calendar"),
-                                    granted: state.calendarAccessStatus == .authorized,
-                                    action: { state.onRequestCalendarAccess?() }
-                                )
-                            }
-                            if state.prefs.notchShowFocusPrompts {
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(state.hasDetailedFocusAccess ? Color.green : Color.blue)
-                                        .frame(width: 6, height: 6)
-                                    Text(state.t("settings.notch.perm.focus_detail"))
-                                        .font(.system(size: 12))
-                                    Spacer()
-                                    if state.hasDetailedFocusAccess {
-                                        StatusBadge(text: state.t("settings.shelf.perm.granted"), color: .green)
-                                    } else {
-                                        Button(state.t("settings.notch.perm.focus_basic")) {
-                                            SystemActions.openFullDiskAccessSettings()
-                                        }
-                                        .compactPillButton(.neutral)
-                                    }
+                        if state.prefs.notchShowCalendar || state.prefs.notchShowFocusPrompts {
+                            VStack(spacing: 8) {
+                                if state.prefs.notchShowCalendar {
+                                    capabilityPermissionRow(
+                                        title: state.t("settings.notch.perm.calendar"),
+                                        subtitle: state.t(state.calendarAccessStatus == .authorized
+                                            ? "settings.notch.perm.calendar.granted"
+                                            : "settings.notch.perm.calendar.missing"),
+                                        granted: state.calendarAccessStatus == .authorized,
+                                        action: { state.onRequestCalendarAccess?() }
+                                    )
+                                }
+                                if state.prefs.notchShowFocusPrompts {
+                                    capabilityPermissionRow(
+                                        title: state.t("settings.notch.perm.focus_detail"),
+                                        subtitle: state.t(state.hasDetailedFocusAccess
+                                            ? "settings.notch.perm.focus_granted"
+                                            : "settings.notch.perm.focus_basic"),
+                                        granted: state.hasDetailedFocusAccess,
+                                        optional: true,
+                                        action: { SystemActions.openFullDiskAccessSettings() }
+                                    )
                                 }
                             }
+                            .padding(10)
+                            .background(Color.primary.opacity(0.04))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .padding(9)
-                        .background(Color.primary.opacity(0.045))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                        HStack(spacing: 6) {
-                            Button(state.t("settings.notch.preview_expand")) {
-                                state.onPreviewNotchExpand?()
+                        HStack(spacing: 8) {
+                            Menu {
+                                Button(state.t("settings.notch.preview_expand")) {
+                                    state.onPreviewNotchExpand?()
+                                }
+                                Button(state.t("settings.notch.preview_focus")) {
+                                    state.onPreviewNotchFocusHUD?()
+                                }
+                                Button(state.t("settings.notch.preview_schedule")) {
+                                    state.onPreviewNotchSchedulePeek?()
+                                }
+                            } label: {
+                                Label(state.t("settings.notch.preview_menu"), systemImage: "eye")
+                                    .font(.system(size: 11.5, weight: .medium))
                             }
-                            .compactPillButton(.prominent)
-                            .disabled(!state.hasHardwareNotchScreen)
-
-                            Button(state.t("settings.notch.preview_focus")) {
-                                state.onPreviewNotchFocusHUD?()
-                            }
-                            .compactPillButton(.neutral)
-                            .disabled(!state.hasHardwareNotchScreen)
-
-                            Button(state.t("settings.notch.preview_schedule")) {
-                                state.onPreviewNotchSchedulePeek?()
-                            }
-                            .compactPillButton(.neutral)
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.065), in: Capsule())
                             .disabled(!state.hasHardwareNotchScreen)
 
                             Spacer()
@@ -359,61 +381,65 @@ struct SettingsView: View {
                             Button {
                                 state.onRefreshNotchStatus?()
                             } label: {
-                                Image(systemName: "arrow.clockwise")
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 10.5))
+                                    Text(state.t("settings.notch.refresh_status"))
+                                }
                             }
                             .compactPillButton(.neutral)
-                            .help(state.t("settings.shelf.refresh_perms"))
+                            .help(state.t("settings.notch.refresh_status.help"))
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.prefs.notchIslandEnabled)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.notchIslandEnabled)
     }
+
+    // MARK: - Menu Bar Items
 
     private var menuBarCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(state.t("settings.section.menubar"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                sectionHeader(state.t("settings.section.menubar"))
 
-                settingToggle(
+                alignedSwitchRow(
                     state.t("settings.menubar.dot_only"),
-                    isOn: $state.prefs.menuBarDotOnly.animation(SysPulseMotion.smooth)
+                    isOn: reduceMotion
+                        ? $state.prefs.menuBarDotOnly
+                        : $state.prefs.menuBarDotOnly.animation(SysPulseMotion.smooth)
                 )
 
                 if !state.prefs.menuBarDotOnly {
                     VStack(alignment: .leading, spacing: 10) {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
+                        rowDivider
 
-                        let cols = [GridItem(.flexible()), GridItem(.flexible())]
+                        let cols = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
                         LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                            settingToggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
-                            settingToggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
-                            settingToggle(state.t("settings.menubar.battery"), isOn: $state.prefs.showMenuBarBattery)
-                            settingToggle(state.t("settings.menubar.power"), isOn: $state.prefs.showMenuBarPowerWatts)
-                            settingToggle(state.t("settings.menubar.temp"), isOn: $state.prefs.showMenuBarTemp)
-                            settingToggle(state.t("settings.menubar.fan"), isOn: $state.prefs.showMenuBarFanRPM)
+                            alignedColumnToggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
+                            alignedColumnToggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
+                            alignedColumnToggle(state.t("settings.menubar.battery"), isOn: $state.prefs.showMenuBarBattery)
+                            alignedColumnToggle(state.t("settings.menubar.power"), isOn: $state.prefs.showMenuBarPowerWatts)
+                            alignedColumnToggle(state.t("settings.menubar.temp"), isOn: $state.prefs.showMenuBarTemp)
+                            alignedColumnToggle(state.t("settings.menubar.fan"), isOn: $state.prefs.showMenuBarFanRPM)
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.prefs.menuBarDotOnly)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarDotOnly)
     }
+
+    // MARK: - Menu Bar Shelf
 
     private var menuBarShelfCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(state.t("settings.section.shelf"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                    sectionHeader(state.t("settings.section.shelf"))
                     Spacer()
                     if state.prefs.menuBarShelfMode != .off {
                         Text(state.t("settings.shelf.trigger_badge"))
@@ -422,11 +448,12 @@ struct SettingsView: View {
                     }
                 }
 
-                Picker("", selection: $state.prefs.menuBarShelfMode) {
+                Picker(state.t("settings.section.shelf"), selection: $state.prefs.menuBarShelfMode) {
                     Text(state.t("settings.shelf.mode.off")).tag(MenuBarShelfMode.off)
                     Text(state.t("settings.shelf.mode.yield")).tag(MenuBarShelfMode.yieldSpace)
                     Text(state.t("settings.shelf.mode.bartender")).tag(MenuBarShelfMode.bartenderBar)
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
 
                 Text(shelfModeDescription)
@@ -435,37 +462,32 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 if state.prefs.menuBarShelfMode != .off {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.06))
-                        .frame(height: 0.7)
+                    rowDivider
 
                     if state.prefs.menuBarShelfMode == .yieldSpace {
-                        HStack {
+                        HStack(spacing: 8) {
                             Text(state.t("settings.shelf.auto_restore"))
                                 .font(.system(size: 12.5))
-                            Spacer()
-                            Picker("", selection: $state.prefs.menuBarYieldAutoRestoreSeconds) {
+                            Spacer(minLength: 8)
+                            Picker(state.t("settings.shelf.auto_restore"), selection: $state.prefs.menuBarYieldAutoRestoreSeconds) {
                                 Text(state.t("settings.shelf.restore.5s")).tag(5.0)
                                 Text(state.t("settings.shelf.restore.8s")).tag(8.0)
                                 Text(state.t("settings.shelf.restore.15s")).tag(15.0)
                                 Text(state.t("settings.shelf.restore.manual")).tag(0.0)
                             }
-                            .pickerStyle(.segmented)
-                            .frame(width: 215)
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .controlSize(.small)
+                            .fixedSize()
                         }
                     }
 
-                    Toggle(isOn: $state.prefs.menuBarUseHideBarrier) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(state.t("settings.shelf.hide_barrier"))
-                                .font(.system(size: 12.5))
-                            Text(state.t("settings.shelf.hide_barrier.subtitle"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.readableSecondary)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                    alignedSwitchRow(
+                        state.t("settings.shelf.hide_barrier"),
+                        subtitle: state.t("settings.shelf.hide_barrier.subtitle"),
+                        isOn: $state.prefs.menuBarUseHideBarrier
+                    )
+                    .help(state.t("settings.shelf.hide_barrier.help"))
 
                     if state.prefs.menuBarUseHideBarrier {
                         HStack(spacing: 6) {
@@ -481,9 +503,7 @@ struct SettingsView: View {
                     }
 
                     if state.prefs.menuBarShelfMode == .bartenderBar {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
+                        rowDivider
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
@@ -516,27 +536,29 @@ struct SettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
-                        VStack(spacing: 6) {
-                            permissionStatusRow(
+                        VStack(spacing: 8) {
+                            capabilityPermissionRow(
                                 title: state.t("settings.shelf.perm.screen"),
+                                subtitle: state.t("settings.shelf.perm.screen.subtitle"),
                                 granted: state.hasScreenRecordingPermission,
                                 action: { state.onRequestScreenRecordingPermission?() }
                             )
-                            permissionStatusRow(
+                            capabilityPermissionRow(
                                 title: state.t("settings.shelf.perm.accessibility"),
+                                subtitle: state.t("settings.shelf.perm.accessibility.subtitle"),
                                 granted: state.hasAccessibilityPermission,
                                 action: { state.onRequestAccessibilityPermission?() }
                             )
                         }
-                        .padding(9)
-                        .background(Color.primary.opacity(0.045))
+                        .padding(10)
+                        .background(Color.primary.opacity(0.04))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                         HStack(spacing: 8) {
                             Button(state.t("settings.shelf.preview_bar")) {
                                 state.onPreviewOverflowBar?()
                             }
-                            .compactPillButton(.prominent)
+                            .compactPillButton(.neutral)
 
                             Button(state.t("settings.shelf.test_yield")) {
                                 state.onToggleYieldSpace?()
@@ -548,10 +570,13 @@ struct SettingsView: View {
                             Button {
                                 state.onRefreshOverflowPermissions?()
                             } label: {
-                                Image(systemName: "arrow.clockwise")
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 10.5))
+                                    Text(state.t("settings.shelf.refresh_perms"))
+                                }
                             }
                             .compactPillButton(.neutral)
-                            .help(state.t("settings.shelf.refresh_perms"))
                         }
                     } else {
                         HStack {
@@ -565,8 +590,8 @@ struct SettingsView: View {
                 }
             }
         }
-        .animation(SysPulseMotion.smooth, value: state.prefs.menuBarShelfMode)
-        .animation(SysPulseMotion.smooth, value: state.prefs.menuBarUseHideBarrier)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarShelfMode)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.menuBarUseHideBarrier)
     }
 
     private var shelfModeDescription: String {
@@ -580,73 +605,139 @@ struct SettingsView: View {
         }
     }
 
-    private func permissionStatusRow(title: String, granted: Bool, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(granted ? Color.green : Color.orange)
-                .frame(width: 6, height: 6)
+    // MARK: - Visible Tabs & Ports Options
+
+    private var tabsCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(state.t("settings.section.tabs"))
+
+                let cols = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
+                    checkboxRow(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
+                    checkboxRow(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
+                    checkboxRow(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
+                    checkboxRow(state.t("settings.tabs.startup"), isOn: $state.prefs.showStartupTab)
+                    checkboxRow(state.t("settings.tabs.ports"), isOn: $state.prefs.showPortsTab)
+                }
+
+                if state.prefs.showPortsTab {
+                    rowDivider
+                    checkboxRow(state.t("settings.overview.caches"), isOn: $state.prefs.showCacheScannerInPorts)
+                }
+            }
+        }
+    }
+
+    // MARK: - Overview Cards
+
+    private var overviewCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(state.t("settings.section.overview"))
+
+                let cols = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
+                    checkboxRow(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
+                    checkboxRow(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
+                    checkboxRow(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
+                    checkboxRow(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
+                    checkboxRow(state.t("settings.overview.net_fans"), isOn: $state.prefs.showOverviewNetFans)
+                    checkboxRow(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)
+                }
+
+                rowDivider
+
+                checkboxRow(state.t("settings.overview.sparklines"), isOn: $state.prefs.showOverviewSparklines)
+            }
+        }
+    }
+
+    // MARK: - Shared Aligned Controls
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Color.readableSecondary)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.06))
+            .frame(height: 0.7)
+    }
+
+    private func alignedSwitchRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: subtitle == nil ? .center : .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.readableSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityLabel(title)
+        }
+    }
+
+    private func alignedColumnToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 6) {
             Text(title)
                 .font(.system(size: 12))
-            Spacer()
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityLabel(title)
+        }
+    }
+
+    private func checkboxRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .toggleStyle(.checkbox)
+            .controlSize(.small)
+            .font(.system(size: 12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func capabilityPermissionRow(
+        title: String,
+        subtitle: String,
+        granted: Bool,
+        optional: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Circle()
+                .fill(granted ? Color.green : (optional ? Color.secondary.opacity(0.55) : Color.orange))
+                .frame(width: 6, height: 6)
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
             if granted {
-                StatusBadge(text: state.t("settings.shelf.perm.granted"), color: .green)
+                Text(state.t("settings.shelf.perm.granted"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.readableSecondary)
             } else {
                 Button(state.t("settings.shelf.perm.authorize"), action: action)
                     .compactPillButton(.neutral)
             }
         }
-    }
-
-    private var tabsCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(state.t("settings.section.tabs"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.readableSecondary)
-
-                let cols = [GridItem(.flexible()), GridItem(.flexible())]
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                    settingToggle(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
-                    settingToggle(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
-                    settingToggle(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
-                    settingToggle(state.t("settings.tabs.startup"), isOn: $state.prefs.showStartupTab)
-                    settingToggle(state.t("settings.tabs.ports"), isOn: $state.prefs.showPortsTab)
-                }
-            }
-        }
-    }
-
-    private var overviewCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(state.t("settings.section.overview"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.readableSecondary)
-
-                let cols = [GridItem(.flexible()), GridItem(.flexible())]
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                    settingToggle(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
-                    settingToggle(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
-                    settingToggle(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
-                    settingToggle(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
-                    settingToggle(state.t("settings.overview.net_fans"), isOn: $state.prefs.showOverviewNetFans)
-                    settingToggle(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)
-                }
-
-                Rectangle()
-                    .fill(Color.primary.opacity(0.06))
-                    .frame(height: 0.7)
-
-                settingToggle(state.t("settings.overview.sparklines"), isOn: $state.prefs.showOverviewSparklines)
-                settingToggle(state.t("settings.overview.caches"), isOn: $state.prefs.showCacheScannerInPorts)
-            }
-        }
-    }
-
-    private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(title, isOn: isOn)
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .font(.system(size: 12.5))
     }
 }
