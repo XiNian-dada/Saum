@@ -615,6 +615,10 @@ final class NotchNotificationMonitor {
 
     // MARK: - Bounded Local App Icon Resolution
 
+    func resolveLocalAppIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
+        resolveIcon(bundleIdentifier: bundleIdentifier, appName: appName)
+    }
+
     private func resolveIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
         let cacheKey = (bundleIdentifier?.isEmpty == false ? bundleIdentifier! : appName).lowercased()
         if !cacheKey.isEmpty, let cached = iconCache[cacheKey] {

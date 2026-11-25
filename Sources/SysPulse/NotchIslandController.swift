@@ -184,16 +184,21 @@ final class NotchIslandModel {
         return 154
     }
 
-    /// Estimated compact row height for a notification item so vertical stack expansion animates cleanly with zero clipping.
+    /// Estimated compact row height for a notification item using CJK/ASCII visual width so the
+    /// bottom curve hugs 1-line and 2-line stacks cleanly with zero excess black void.
     func estimatedNotificationRowHeight(_ item: NotchNotificationItem) -> CGFloat {
         if hideNotificationPreview && !isNotificationStackHovered {
-            return 52
+            return 46
         }
         let body = item.displayBody
         if body.isEmpty {
-            return 48
+            return 42
         }
-        return body.count > 26 ? 66 : 54
+        var visualUnits: Double = 0
+        for scalar in body.unicodeScalars {
+            visualUnits += scalar.isASCII ? 1.0 : 1.8
+        }
+        return visualUnits > 46 ? 62 : 47
     }
 
     /// Logical island height in points for the current presentation phase.
@@ -219,8 +224,8 @@ final class NotchIslandModel {
             }
             let dividersHeight = CGFloat(max(0, visibleNotifications.count - 1)) * 5
             let overflowHeight: CGFloat = notificationOverflowCount > 0 ? 22 : 0
-            let bottomPad: CGFloat = 10
-            return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(52, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
+            let bottomPad: CGFloat = 12
+            return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(48, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 48
@@ -559,13 +564,14 @@ final class NotchIslandController {
         let sample = NotchNotificationItem(
             id: "preview-single-\(UUID().uuidString)",
             source: .accessibilityBanner,
-            bundleIdentifier: Bundle.main.bundleIdentifier,
+            bundleIdentifier: nil,
             appName: "Antigravity",
             title: "Antigravity",
             body: appState.t("notch.notif.preview_single_body"),
             isMirroredFromPhone: false
         )
-        handleIncomingNotification(sample, icon: nil, axBanner: nil, bypassMuteAndMode: true)
+        let icon = notificationMonitor.resolveLocalAppIcon(bundleIdentifier: nil, appName: "Antigravity")
+        handleIncomingNotification(sample, icon: icon, axBanner: nil, bypassMuteAndMode: true)
     }
 
     /// Previews a burst of stacked notifications (expanding vertically up to 3 rows + overflow, with accelerated dismissal).
@@ -612,7 +618,8 @@ final class NotchIslandController {
             )
         ]
         for item in samples {
-            handleIncomingNotification(item, icon: nil, axBanner: nil, bypassMuteAndMode: true)
+            let icon = notificationMonitor.resolveLocalAppIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+            handleIncomingNotification(item, icon: icon, axBanner: nil, bypassMuteAndMode: true)
         }
     }
 
@@ -3023,16 +3030,31 @@ private struct NotchNotificationRowView: View {
         if let severity = item.severity {
             return severity == .critical ? .red : (severity == .warning ? .orange : .accentColor)
         }
-        return item.isMirroredFromPhone
-            ? Color(red: 0.28, green: 0.62, blue: 0.98)
-            : Color.white.opacity(0.24)
+        // Tasteful deterministic Apple palette tint per app name so fallback monograms feel distinct yet calm.
+        let palette: [Color] = [
+            Color(red: 0.24, green: 0.58, blue: 0.96),
+            Color(red: 0.94, green: 0.44, blue: 0.56),
+            Color(red: 0.30, green: 0.76, blue: 0.54),
+            Color(red: 0.58, green: 0.44, blue: 0.94),
+            Color(red: 0.94, green: 0.62, blue: 0.24)
+        ]
+        let key = item.appName.isEmpty ? item.displayHeadline : item.appName
+        let hash = key.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return palette[abs(hash) % palette.count]
+    }
+
+    private var fallbackMonogram: String? {
+        guard item.source != .sysPulse else { return nil }
+        let sourceText = item.appName.isEmpty ? item.displayHeadline : item.appName
+        guard let first = sourceText.trimmingCharacters(in: .whitespacesAndNewlines).first else { return nil }
+        return String(first).uppercased()
     }
 
     private var fallbackGlyph: String {
         if item.source == .sysPulse {
             return item.severity == .critical ? "exclamationmark.octagon.fill" : "waveform.path.ecg"
         }
-        return item.isMirroredFromPhone ? "iphone.gen3" : "app.badge.fill"
+        return "app.badge.fill"
     }
 
     var body: some View {
@@ -3055,15 +3077,21 @@ private struct NotchNotificationRowView: View {
                             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                                 .fill(
                                     LinearGradient(
-                                        colors: [fallbackTint.opacity(0.88), fallbackTint.opacity(0.55)],
+                                        colors: [fallbackTint.opacity(0.92), fallbackTint.opacity(0.62)],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     )
                                 )
-                            Image(systemName: fallbackGlyph)
-                                .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.95))
+                            if let monogram = fallbackMonogram {
+                                Text(monogram)
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.96))
+                            } else {
+                                Image(systemName: fallbackGlyph)
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.95))
+                            }
                         }
                         .frame(width: 32, height: 32)
                         .overlay(
