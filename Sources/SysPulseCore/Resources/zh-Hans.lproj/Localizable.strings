@@ -466,6 +466,7 @@
 "overflow.loading" = "正在扫描溢出顶栏图标...";
 "overflow.empty" = "当前没有超出右侧保留区的顶栏图标";
 "overflow.action.yield_native" = "临时让位露出原生顶栏";
+"overflow.action.open_original" = "打开原始菜单";
 "overflow.action.refresh" = "重新扫描图标";
 "overflow.action.settings" = "调整收纳阈值与权限";
 "overflow.perm.hint_both" = "屏幕录制用于显示真实图标，辅助功能用于在扩展栏中打开菜单。";

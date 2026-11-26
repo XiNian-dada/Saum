@@ -236,20 +236,19 @@ final class MenuBarOverflowTests: XCTestCase {
         XCTAssertFalse(MenuBarOverflowPlanner.isCursor(CGPoint(x: 0, y: 0), atNativeClickPoint: point))
     }
 
-    func testNativeRevealWaitsForSlowPopoverAndSurvivesOneMissingSample() {
-        var lifetime = MenuBarOverflowRevealLifetime()
-        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(1750)))
-        XCTAssertFalse(lifetime.shouldRestore(isPresent: true, elapsed: .seconds(2)))
-        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(2250)))
-        XCTAssertFalse(lifetime.shouldRestore(isPresent: true, elapsed: .milliseconds(2500)))
-        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(2750)))
-        XCTAssertTrue(lifetime.shouldRestore(isPresent: false, elapsed: .seconds(3)))
+    func testShelfPanelClampsToClickedDisplay() {
+        let display = CGRect(x: -1400, y: -875, width: 1400, height: 850)
+        let size = CGSize(width: 320, height: 400)
+        XCTAssertEqual(MenuBarOverflowPlanner.panelOrigin(at: CGPoint(x: -890, y: -820), size: size, visibleBounds: display),
+                       CGPoint(x: -890, y: -820))
+        XCTAssertEqual(MenuBarOverflowPlanner.panelOrigin(at: CGPoint(x: -10, y: -80), size: size, visibleBounds: display),
+                       CGPoint(x: -320, y: -425))
     }
 
-    func testNativeRevealRestoresForAnActionThatDoesNotOpenAPopover() {
-        var lifetime = MenuBarOverflowRevealLifetime()
-        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(1999)))
-        XCTAssertTrue(lifetime.shouldRestore(isPresent: false, elapsed: .seconds(2)))
+    func testSystemWiFiMatchesInsetAccessibilityButton() {
+        XCTAssertTrue(MenuBarOverflowPlanner.matchesAccessibilityFrame(
+            CGRect(x: -3853, y: 5.5, width: 22, height: 22),
+            windowFrame: CGRect(x: -3861, y: 0, width: 38, height: 33)))
     }
 
     func testRevealTracksOnlyWindowsNearTheNativeItem() {

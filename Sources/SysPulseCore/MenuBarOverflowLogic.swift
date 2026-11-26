@@ -167,8 +167,8 @@ public enum MenuBarOverflowPlanner {
     public static func matchesAccessibilityFrame(_ axFrame: CGRect, windowFrame: CGRect) -> Bool {
         guard !axFrame.isEmpty, !windowFrame.isEmpty else { return false }
         return abs(axFrame.midX - windowFrame.midX) <= 6
-            && abs(axFrame.minY - windowFrame.minY) <= 4
-            && abs(axFrame.width - windowFrame.width) <= 12
+            && abs(axFrame.midY - windowFrame.midY) <= 5
+            && abs(axFrame.width - windowFrame.width) <= 16
     }
 
     /// Control Center draws a separate copy on each display. Only match an item whose offset
@@ -261,6 +261,12 @@ public enum MenuBarOverflowPlanner {
         return displayBounds.contains(center) ? center : nil
     }
 
+    /// Both the shelf anchor and the usable display bounds use Quartz global coordinates.
+    public static func panelOrigin(at anchor: CGPoint, size: CGSize, visibleBounds: CGRect) -> CGPoint {
+        CGPoint(x: max(visibleBounds.minX, min(anchor.x, visibleBounds.maxX - size.width)),
+                y: max(visibleBounds.minY, min(anchor.y, visibleBounds.maxY - size.height)))
+    }
+
     /// Allows for WindowServer's coordinate rounding without mistaking user movement for our warp.
     public static func isCursor(_ cursor: CGPoint, atNativeClickPoint point: CGPoint) -> Bool {
         let dx = cursor.x - point.x
@@ -298,26 +304,5 @@ public enum MenuBarOverflowPlanner {
             return true
         }
         return false
-    }
-}
-
-/// Keeps a temporary reveal until the anchored interface closes or the app runs without opening one.
-public struct MenuBarOverflowRevealLifetime: Sendable {
-    private var observedPresentation = false
-    private var consecutiveMissingSamples = 0
-
-    public init() {}
-
-    public mutating func shouldRestore(isPresent: Bool, elapsed: Duration) -> Bool {
-        if isPresent {
-            observedPresentation = true
-            consecutiveMissingSamples = 0
-            return false
-        }
-        if observedPresentation {
-            consecutiveMissingSamples += 1
-            return consecutiveMissingSamples >= 2
-        }
-        return elapsed >= .seconds(2)
     }
 }

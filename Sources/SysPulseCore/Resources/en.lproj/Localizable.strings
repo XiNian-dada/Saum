@@ -466,6 +466,7 @@
 "overflow.loading" = "Scanning overflow menu bar items...";
 "overflow.empty" = "No menu bar icons outside the right safe zone";
 "overflow.action.yield_native" = "Temporarily yield space for native bar";
+"overflow.action.open_original" = "Open Original Menu";
 "overflow.action.refresh" = "Rescan overflow items";
 "overflow.action.settings" = "Configure overflow threshold & permissions";
 "overflow.perm.hint_both" = "Enable Screen Recording for live icons and Accessibility to open menus here.";
