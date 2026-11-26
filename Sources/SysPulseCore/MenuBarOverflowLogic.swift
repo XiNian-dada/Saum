@@ -261,6 +261,12 @@ public enum MenuBarOverflowPlanner {
         return displayBounds.contains(center) ? center : nil
     }
 
+    /// Reserve the whole shelf and a small gap, even when the system panel grows taller than the remaining space.
+    public static func areaBelowShelf(_ shelf: CGRect, on display: CGRect) -> CGRect {
+        let top = min(display.maxY, max(display.minY, shelf.maxY + 4))
+        return CGRect(x: display.minX + 4, y: top, width: max(0, display.width - 8), height: display.maxY - top)
+    }
+
     /// Both the shelf anchor and the usable display bounds use Quartz global coordinates.
     public static func panelOrigin(at anchor: CGPoint, size: CGSize, visibleBounds: CGRect) -> CGPoint {
         CGPoint(x: max(visibleBounds.minX, min(anchor.x, visibleBounds.maxX - size.width)),

@@ -944,8 +944,9 @@ final class MenuBarOverflowController {
         let bounds = anchor.bounds
         let mouse = anchor.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
         let x = bounds.contains(mouse) ? mouse.x : bounds.midX
-        let bottom = anchor.isFlipped ? bounds.maxY + 3 : bounds.minY - 3
-        menu.popUp(positioning: nil, at: NSPoint(x: x, y: bottom), in: anchor)
+        let shelfBottom = panel.convertPoint(fromScreen: NSPoint(x: panel.frame.midX, y: panel.frame.minY - 4))
+        let menuY = anchor.convert(shelfBottom, from: nil).y
+        menu.popUp(positioning: nil, at: NSPoint(x: x, y: menuY), in: anchor)
         inlineMenu = nil
 
         guard self.panel === panel, panel.isVisible else { return true }
@@ -1247,7 +1248,8 @@ final class MenuBarOverflowController {
         let tile = cocoaToQuartz(window.convertToScreen(view.convert(view.bounds, to: nil)))
         let cursor = CGEvent(source: nil)?.location
         let x = cursor.flatMap { tile.contains($0) ? $0.x : nil } ?? tile.midX
-        return PanelAnchor(point: CGPoint(x: x, y: tile.maxY + 3), visibleBounds: cocoaToQuartz(screen.visibleFrame))
+        let available = MenuBarOverflowPlanner.areaBelowShelf(cocoaToQuartz(window.frame), on: cocoaToQuartz(screen.visibleFrame))
+        return PanelAnchor(point: CGPoint(x: x, y: available.minY), visibleBounds: available)
     }
 
     private static func windows(of pid: pid_t) -> [AXUIElement] {
@@ -1288,7 +1290,10 @@ final class MenuBarOverflowController {
                     guard controls.contains(where: { Self.axString($0, kAXIdentifierAttribute) == "wifi-header" }) else { continue }
                     // Tahoe's hosting window includes a large transparent margin around the controls.
                     let bounds = controls.compactMap(Self.axRect).reduce(CGRect.null) { $0.union($1) }
-                    if !bounds.isEmpty { return (window, bounds) }
+                    if !bounds.isEmpty {
+                        // The card extends above the Wi-Fi switch and below the last button.
+                        return (window, bounds.insetBy(dx: 0, dy: -12))
+                    }
                 }
             }
             return nil
