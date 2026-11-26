@@ -8,13 +8,13 @@ import SysPulseCore
 final class NotchUSBMonitor {
     static let log = Logger(subsystem: "com.bernard.SysPulse", category: "USB")
     var onNotice: ((USBConnectionNotice) -> Void)?
-    var onUnmount: ((UInt64) -> Void)?
 
     private var started = false
     private var port: IONotificationPortRef?
     private var arrivals: io_iterator_t = 0
     private var removals: io_iterator_t = 0
     private var diskSession: DASession?
+    private var unmountRequests: [String: ContinuousClock.Instant] = [:]
     private var connections = USBConnections()
     private var pending: [UInt64: Task<Void, Never>] = [:]
 
@@ -55,9 +55,19 @@ final class NotchUSBMonitor {
             guard let context else { return }
             MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().readVolume(disk) }
         }, context)
+        DARegisterDiskUnmountApprovalCallback(session, nil, { disk, context in
+            if let context, let bsd = DADiskGetBSDName(disk) {
+                MainActor.assumeIsolated {
+                    let monitor = Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue()
+                    let key = String(cString: bsd)
+                    if monitor.connections.deviceID(forDisk: key) != nil { monitor.unmountRequests[key] = .now }
+                }
+            }
+            return nil
+        }, context)
         DARegisterDiskDisappearedCallback(session, nil, { disk, context in
             guard let context, let bsd = DADiskGetBSDName(disk) else { return }
-            MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().unmount(String(cString: bsd)) }
+            MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().unmount(String(cString: bsd), confirmed: false) }
         }, context)
         DASessionSetDispatchQueue(session, .main)
         Self.log.notice("Disk Arbitration listening")
@@ -68,6 +78,7 @@ final class NotchUSBMonitor {
         started = false
         if let diskSession { DASessionSetDispatchQueue(diskSession, nil) }
         diskSession = nil
+        unmountRequests.removeAll()
         if let port { IONotificationPortSetDispatchQueue(port, nil) }
         if arrivals != 0 { IOObjectRelease(arrivals); arrivals = 0 }
         if removals != 0 { IOObjectRelease(removals); removals = 0 }
@@ -151,14 +162,32 @@ final class NotchUSBMonitor {
         return false
     }
 
-    private func unmount(_ disk: String) {
-        if let id = connections.unmount(disk: disk) { onUnmount?(id) }
+    private func unmount(_ disk: String, confirmed: Bool) {
+        let request = unmountRequests.removeValue(forKey: disk)
+        let requested = request.map { $0.duration(to: .now) < .seconds(15) } ?? false
+        var clean = confirmed
+        if !clean, requested, let id = connections.deviceID(forDisk: disk) {
+            let device = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
+            if device != 0 { clean = true; IOObjectRelease(device) }
+        }
+        if let notice = connections.unmount(disk: disk, confirmed: clean) {
+            Self.log.notice("Volume unmounted id=\(notice.id)")
+            onNotice?(notice)
+        }
     }
 
     private func readVolume(_ disk: DADisk, existing: Bool = false) {
         guard started, let bsd = DADiskGetBSDName(disk), let info = DADiskCopyDescription(disk) as? [String: Any] else { return }
         let key = String(cString: bsd)
-        guard info[kDADiskDescriptionVolumePathKey as String] is URL else { unmount(key); return }
+        guard let url = info[kDADiskDescriptionVolumePathKey as String] as? URL else {
+            guard let id = connections.deviceID(forDisk: key) else { return }
+            // A successful logical unmount still has a live physical USB device. A cleanup
+            // notification after the hardware disappeared must not be labelled a safe eject.
+            let physical = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
+            if physical != 0 { IOObjectRelease(physical) }
+            unmount(key, confirmed: physical != 0)
+            return
+        }
         guard info[kDADiskDescriptionDeviceInternalKey as String] as? Bool != true,
               let name = info[kDADiskDescriptionVolumeNameKey as String] as? String, !name.isEmpty,
               let device = Self.usbAncestor(of: disk) else { return }
@@ -172,7 +201,13 @@ final class NotchUSBMonitor {
         if !existing, let attach = connections.announceDevice(id: id, name: Self.productName(device), isStorage: true) {
             onNotice?(attach)
         }
-        if let notice = connections.mount(id: id, disk: key, name: name, existing: existing) {
+        var usage: USBConnectionNotice.Usage?
+        if !existing, connections.deviceID(forDisk: key) != id,
+           let values = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]),
+           let total = values.volumeTotalCapacity, let free = values.volumeAvailableCapacity {
+            usage = USBConnectionNotice.Usage(total: Int64(total), available: Int64(free))
+        }
+        if let notice = connections.mount(id: id, disk: key, name: name, existing: existing, usage: usage) {
             Self.log.notice("Volume ready id=\(id)")
             onNotice?(notice)
         }

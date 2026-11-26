@@ -34,8 +34,8 @@ final class USBConnectionTests: XCTestCase {
         XCTAssertNil(devices.mount(id: 42, disk: "disk4s2", name: "Archive", existing: true))
         XCTAssertNil(devices.mount(id: 42, disk: "disk4s2", name: "Archive"))
         XCTAssertNil(devices.mount(id: 42, disk: "disk4s3", name: "Backup"))
-        XCTAssertNil(devices.unmount(disk: "disk4s2"))
-        XCTAssertEqual(devices.unmount(disk: "disk4s3"), 42)
+        XCTAssertNil(devices.unmount(disk: "disk4s2", confirmed: true))
+        XCTAssertEqual(devices.unmount(disk: "disk4s3", confirmed: true)?.id, 42)
         XCTAssertEqual(devices.mount(id: 42, disk: "disk4s2", name: "New Card")?.name, "New Card")
         devices.detach(id: 42)
         XCTAssertTrue(devices.attach(id: 43))
@@ -46,7 +46,7 @@ final class USBConnectionTests: XCTestCase {
         var devices = USBConnections()
         XCTAssertFalse(devices.attach(id: 7, existing: true))
         XCTAssertNil(devices.mount(id: 7, disk: "disk7", name: "其它", existing: true))
-        XCTAssertEqual(devices.unmount(disk: "disk7"), 7)
+        XCTAssertEqual(devices.unmount(disk: "disk7", confirmed: true)?.kind, .ejected)
         XCTAssertEqual(devices.detach(id: 7), USBConnectionNotice(id: 7, name: "其它", kind: .disconnected))
         XCTAssertNil(devices.detach(id: 7))
         XCTAssertNil(devices.detach(id: 100))
@@ -85,6 +85,46 @@ final class USBConnectionTests: XCTestCase {
         XCTAssertNil(devices.detach(id: 10))
         XCTAssertEqual(devices.announceDevice(id: 11, name: "ESP32-S3", isStorage: false),
                        USBConnectionNotice(id: 11, name: "ESP32-S3", kind: .accessory, port: 7))
+    }
+
+    func testStorageRemovalDistinguishesUnmountFromMissingMediaInEitherOrder() {
+        for mediaDisappearedFirst in [true, false] {
+            var devices = USBConnections()
+            _ = devices.attach(id: 3)
+            _ = devices.mount(id: 3, disk: "disk6s1", name: "Archive", existing: true)
+            if mediaDisappearedFirst { XCTAssertNil(devices.unmount(disk: "disk6s1", confirmed: false)) }
+            XCTAssertEqual(devices.detach(id: 3), USBConnectionNotice(id: 3, name: "Archive", kind: .unsafeRemoval))
+            XCTAssertNil(devices.unmount(disk: "disk6s1", confirmed: false))
+        }
+        var devices = USBConnections()
+        _ = devices.attach(id: 4)
+        _ = devices.mount(id: 4, disk: "disk7", name: "One")
+        _ = devices.mount(id: 4, disk: "disk8", name: "Two")
+        XCTAssertNil(devices.unmount(disk: "disk7", confirmed: false))
+        XCTAssertNil(devices.unmount(disk: "disk8", confirmed: true))
+        XCTAssertEqual(devices.detach(id: 4)?.kind, .unsafeRemoval)
+    }
+
+    func testUsageBoundsAndFinderVolumeTotals() {
+        XCTAssertNil(USBConnectionNotice.Usage(total: 0, available: 0))
+        XCTAssertNil(USBConnectionNotice.Usage(total: 9, available: 10))
+        let usage = USBConnectionNotice.Usage(total: 253_181_952_000, available: 251_587_592_192)
+        XCTAssertEqual(usage?.used, 1_594_359_808)
+        XCTAssertEqual(usage?.fraction ?? 0, 0.006297, accuracy: 0.00001)
+        XCTAssertEqual(USBConnectionNotice.Usage(total: 256, available: 0)?.fraction, 1)
+    }
+
+    func testDisplaysOnlyReportTopologyChangesAndRememberDisconnectedName() {
+        var displays = ExternalDisplayConnections()
+        XCTAssertTrue(displays.update([1: "27G2R"]).isEmpty)
+        XCTAssertTrue(displays.update([1: "27G2R"]).isEmpty)
+        let added = displays.update([1: "27G2R", 2: "Studio Display"])
+        XCTAssertEqual(added.map(\.kind), [.displayConnected])
+        XCTAssertEqual(added.first?.name, "Studio Display")
+        XCTAssertEqual(displays.update([2: "Studio Display"]).first?.name, "27G2R")
+        let removed = displays.update([:])
+        XCTAssertEqual(removed.first?.kind, .displayDisconnected)
+        XCTAssertEqual(removed.first?.id, added.first?.id)
     }
 
     func testEmptyReaderPresentAtStartupAndDisconnectBeforeAnnouncement() {
