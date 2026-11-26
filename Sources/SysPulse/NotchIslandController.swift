@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import OSLog
 import SwiftUI
 import SysPulseCore
 
@@ -53,7 +54,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case notification, notificationPair, notificationBurst, alert
     case schedule, countdown
     case powerConnected, powerDisconnected, capsOn, capsOff
-    case usbDrive, usbDevice
+    case usbDrive, usbDevice, usbDisconnect
 
     var titleKey: String {
         switch self {
@@ -313,6 +314,12 @@ final class NotchIslandController {
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
     private let usbMonitor = NotchUSBMonitor()
+    private var pendingUSB: [(notice: USBConnectionNotice, expiry: ContinuousClock.Instant)] = []
+    private var usbShownAt: ContinuousClock.Instant?
+    private var usbUnmountTask: Task<Void, Never>?
+    private var usbUpdateTask: Task<Void, Never>?
+    private var usbPreviewMountTask: Task<Void, Never>?
+    private var delayedNotificationTask: Task<Void, Never>?
     private let notificationMonitor = NotchNotificationMonitor()
     private var notificationQueue = NotchNotificationQueue()
     private var notificationIcons: [String: NSImage] = [:]
@@ -387,13 +394,8 @@ final class NotchIslandController {
         guard !isPreviewSurface else { return }
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
-        usbMonitor.onConnect = { [weak self] notice, renameOnly in
-            self?.presentUSBConnection(notice, renameOnly: renameOnly)
-        }
-        usbMonitor.onDisconnect = { [weak self] id in
-            guard let self, model.phase == .usbConnection, model.usbNotice?.id == id else { return }
-            collapse()
-        }
+        usbMonitor.onNotice = { [weak self] notice in self?.presentUSBConnection(notice) }
+        usbMonitor.onUnmount = { [weak self] id in self?.removeUSBConnection(id) }
         focusMonitor.onDetailedAccessChanged = { [weak self] granted in
             guard let self else { return }
             if self.appState.hasDetailedFocusAccess != granted {
@@ -472,7 +474,7 @@ final class NotchIslandController {
                     lastSyncedNotificationMode = notifMode
                     if isSurfaceActive {
                         notificationMonitor.setMode(notifMode)
-                        if notifMode == .off && model.phase == .notificationStack {
+                        if notifMode == .off && !notificationQueue.isEmpty {
                             dismissAllNotifications(userInitiated: false)
                         }
                     }
@@ -584,7 +586,8 @@ final class NotchIslandController {
             let duration: Duration = switch effect {
             case .focusWork, .focusOff, .focusDND, .notification: .milliseconds(3400)
             case .notificationPair, .notificationBurst, .powerConnected, .powerDisconnected: .milliseconds(2800)
-            case .usbDrive, .usbDevice: .seconds(3)
+            case .usbDrive: .seconds(6)
+            case .usbDevice, .usbDisconnect: .seconds(5)
             case .capsOn, .capsOff, .hover: .milliseconds(1600)
             case .collapse: .zero
             case .expand, .schedule, .countdown, .alert: .seconds(5)
@@ -610,6 +613,7 @@ final class NotchIslandController {
         if isSurfaceActive {
             panel?.orderFrontRegardless()
             syncPanelMousePassThrough()
+            showPendingUSBIfPossible()
         }
     }
 
@@ -637,10 +641,17 @@ final class NotchIslandController {
         case .powerConnected, .powerDisconnected:
             presentPowerChangeHUD(connected: effect == .powerConnected, percent: appState.battery?.chargePercent ?? 80)
         case .capsOn, .capsOff: presentCapsLockHUD(enabled: effect == .capsOn)
-        case .usbDrive, .usbDevice:
-            let drive = effect == .usbDrive
-            let name = appState.t(drive ? "notch.usb.sample_drive" : "notch.usb.sample_device")
-            presentUSBConnection(USBConnectionNotice(id: 1, name: name, isVolume: drive))
+        case .usbDisconnect:
+            presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .disconnected))
+        case .usbDevice:
+            presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_device"), kind: .accessory))
+        case .usbDrive:
+            presentUSBConnection(USBConnectionNotice(id: 1, kind: .storageConnected))
+            usbPreviewMountTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(780))
+                guard !Task.isCancelled, let self else { return }
+                presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady))
+            }
         }
     }
 
@@ -935,6 +946,7 @@ final class NotchIslandController {
         focusMonitor.stop()
         calendarMonitor.stop()
         usbMonitor.stop()
+        pendingUSB.removeAll()
         notificationMonitor.stop()
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
@@ -1405,6 +1417,7 @@ final class NotchIslandController {
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
+        delayedNotificationTask?.cancel()
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
         model.visibleNotifications = []
@@ -1435,6 +1448,14 @@ final class NotchIslandController {
     }
 
     private func collapse(userInitiated: Bool = false) {
+        usbPreviewMountTask?.cancel()
+        usbUpdateTask?.cancel()
+        delayedNotificationTask?.cancel()
+        // Deliver notifications accepted during the USB card's minimum reading time.
+        if model.phase == .usbConnection, !notificationQueue.isEmpty {
+            revealNotificationStack()
+            return
+        }
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
@@ -1455,17 +1476,21 @@ final class NotchIslandController {
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
-            model.phase = .collapsed
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
         }
         notificationIcons.removeAll(keepingCapacity: false)
         model.selectedDayOffset = 0
-        model.usbNotice = nil
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
+        if settingsPreview == nil, let next = takePendingUSB() {
+            showUSB(next)
+        } else {
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) { model.phase = .collapsed }
+            model.usbNotice = nil
+        }
         syncPanelMousePassThrough()
     }
 
@@ -1519,29 +1544,93 @@ final class NotchIslandController {
             usbMonitor.start()
         } else {
             usbMonitor.stop()
+            pendingUSB.removeAll()
             if model.phase == .usbConnection { collapse() }
         }
     }
 
-    private func presentUSBConnection(_ notice: USBConnectionNotice, renameOnly: Bool = false) {
-        guard isSurfaceActive else { return }
-        if renameOnly {
-            if model.phase == .usbConnection, model.usbNotice?.id == notice.id { model.usbNotice = notice }
-            return
+    func removeUSBConnection(_ id: UInt64) {
+        pendingUSB.removeAll { $0.notice.id == id && $0.notice.kind != .disconnected }
+        guard model.phase == .usbConnection, model.usbNotice?.id == id, model.usbNotice?.kind != .disconnected else { return }
+        usbUpdateTask?.cancel()
+        usbUnmountTask?.cancel()
+        // On unplug, DA often reports unmount immediately before IOKit reports termination.
+        // Keep the silhouette for the handoff; an ordinary Finder unmount only clears "ready".
+        usbUnmountTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self, model.phase == .usbConnection, model.usbNotice?.id == id else { return }
+            collapse()
         }
-        guard model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+    }
+
+    private func takePendingUSB() -> USBConnectionNotice? {
+        pendingUSB.removeAll { $0.expiry <= .now }
+        return pendingUSB.isEmpty ? nil : pendingUSB.removeFirst().notice
+    }
+
+    private func showPendingUSBIfPossible() {
+        guard settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek,
+              let next = takePendingUSB() else { return }
+        showUSB(next)
+    }
+
+    func presentUSBConnection(_ notice: USBConnectionNotice) {
+        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowUSBConnections else { return }
+        if settingsPreview == nil, model.phase == .usbConnection, model.usbNotice?.id == notice.id {
+            guard model.usbNotice != notice else { return }
+            usbUnmountTask?.cancel()
+            usbUpdateTask?.cancel()
+            if notice.kind == .disconnected {
+                showUSB(notice)
+                return
+            }
+            guard notice.isVolume else { return }
+            let earliest = (usbShownAt ?? .now).advanced(by: .milliseconds(600))
+            if ContinuousClock.now < earliest {
+                usbUpdateTask = Task { [weak self] in
+                    try? await Task.sleep(until: earliest, clock: .continuous)
+                    guard !Task.isCancelled, let self else { return }
+                    presentUSBConnection(notice)
+                }
+            } else {
+                showUSB(notice)
+            }
+        } else if settingsPreview == nil, [.collapsed, .hoverPeek].contains(model.phase) {
+            showUSB(notice)
+        } else {
+            pendingUSB.removeAll { $0.expiry <= .now }
+            let entry = (notice, ContinuousClock.now.advanced(by: .seconds(15)))
+            if let index = pendingUSB.firstIndex(where: { $0.notice.id == notice.id }) {
+                pendingUSB[index] = entry
+            } else {
+                if pendingUSB.count == 8 { pendingUSB.removeFirst() }
+                pendingUSB.append(entry)
+            }
+            NotchUSBMonitor.log.notice("Deferred id=\(notice.id) state=\(String(describing: notice.kind), privacy: .public)")
+        }
+    }
+
+    private func showUSB(_ notice: USBConnectionNotice) {
         hudDismissTask?.cancel()
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        usbUnmountTask?.cancel()
+        usbShownAt = .now
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.96)) {
+        let updating = model.phase == .usbConnection && model.usbNotice?.id == notice.id
+        let animation: Animation = reduceMotion ? .easeOut(duration: 0.14)
+            : (updating ? .easeInOut(duration: 0.24) : Self.collapseSpring)
+        withAnimation(animation) {
             model.usbNotice = notice
             model.phase = .usbConnection
         }
+        if !notificationQueue.isEmpty { scheduleNotificationsAfterUSB() }
+        NotchUSBMonitor.log.notice("Shown id=\(notice.id) state=\(String(describing: notice.kind), privacy: .public) updated=\(updating)")
         syncPanelMousePassThrough()
         hudDismissTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, let self, model.phase == .usbConnection, model.usbNotice?.id == notice.id else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, model.phase == .usbConnection, model.usbNotice == notice else { return }
             collapse()
         }
     }
@@ -1822,6 +1911,30 @@ final class NotchIslandController {
             axBannerByNotificationID[item.id] = axBanner
         }
 
+        if item.severity == .critical || model.phase != .usbConnection {
+            revealNotificationStack()
+        } else {
+            scheduleNotificationsAfterUSB()
+        }
+    }
+
+    private func scheduleNotificationsAfterUSB() {
+        guard !notificationQueue.isEmpty, let usbShownAt else { return }
+        let earliest = usbShownAt.advanced(by: .milliseconds(1250))
+        delayedNotificationTask?.cancel()
+        if ContinuousClock.now >= earliest {
+            revealNotificationStack()
+        } else {
+            delayedNotificationTask = Task { [weak self] in
+                try? await Task.sleep(until: earliest, clock: .continuous)
+                guard !Task.isCancelled, let self, isSurfaceActive, model.phase == .usbConnection, !notificationQueue.isEmpty else { return }
+                revealNotificationStack()
+            }
+        }
+    }
+
+    private func revealNotificationStack() {
+        delayedNotificationTask?.cancel()
         hudDismissTask?.cancel()
         hudDismissTask = nil
         model.focusHUD = nil
@@ -1938,6 +2051,10 @@ final class NotchIslandController {
     }
 
     private func cancelPendingTimers() {
+        usbUnmountTask?.cancel()
+        usbPreviewMountTask?.cancel()
+        usbUpdateTask?.cancel()
+        delayedNotificationTask?.cancel()
         hoverEnterTask?.cancel()
         hoverEnterTask = nil
         hoverAutoExpandTask?.cancel()
@@ -2189,7 +2306,9 @@ private struct NotchIslandSurfaceView: View {
                     }
                 case .usbConnection:
                     if let device = model.usbNotice {
-                        usbConnectionCard(device).transition(.opacity)
+                        usbConnectionCard(device)
+                            .id(device.id)
+                            .transition(.opacity)
                     }
                 case .schedulePeek:
                     if let event = model.previewEvent {
@@ -2231,19 +2350,33 @@ private struct NotchIslandSurfaceView: View {
 
     private func usbConnectionCard(_ device: USBConnectionNotice) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: device.isVolume ? "externaldrive" : "cable.connector")
+            Image(systemName: device.kind == .disconnected ? "eject.circle" : (device.kind == .accessory ? "cable.connector" : "externaldrive"))
                 .font(.system(size: 22, weight: .medium))
-                .frame(width: 30)
+                .frame(width: 30, height: 30)
+                .overlay(alignment: .bottomTrailing) {
+                    if device.isVolume {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.black, .green)
+                            .background(Circle().fill(.black).padding(-1))
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
+                    }
+                }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(device.name.isEmpty ? appState.t("notch.usb.unnamed") : device.name)
+                Text(device.kind == .storageConnected ? appState.t("notch.usb.storage")
+                    : (device.name.isEmpty ? appState.t("notch.usb.unnamed") : device.name))
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(appState.t(device.isVolume ? "notch.usb.mounted" : "notch.usb.connected"))
+                Text(appState.t(device.kind == .disconnected ? "notch.usb.disconnected" : (device.isVolume ? "notch.usb.mounted" : "notch.usb.connected")))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
+            .id(device)
+            .transition(.opacity.animation(.easeInOut(duration: reduceMotion ? 0.14 : 0.22)
+                    .delay(device.isVolume && !reduceMotion ? 0.07 : 0)))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 22)

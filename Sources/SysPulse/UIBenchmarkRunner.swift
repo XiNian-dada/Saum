@@ -61,6 +61,7 @@ final class UIBenchmarkRunner {
         let isNotchPanelAlive: () -> Bool
         let isNotchIgnoringMouseEvents: () -> Bool
         let notchPanelViewProvider: () -> NSView?
+        let notchController: () -> NotchIslandController?
         let settingsPreviewPhase: () -> NotchIslandPhase?
         let settingsPreviewController: () -> NotchIslandController?
         let endSettingsPreview: () -> Void
@@ -576,7 +577,7 @@ final class UIBenchmarkRunner {
                         case .expand: .expanded
                         case .collapse: .collapsed
                         case .schedule, .countdown: .schedulePeek
-                        case .usbDrive, .usbDevice: .usbConnection
+                        case .usbDrive, .usbDevice, .usbDisconnect: .usbConnection
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -588,7 +589,14 @@ final class UIBenchmarkRunner {
                             log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) shown=\(popoverProvider()?.isShown == true)")
                             exitStatus = 2
                         }
-                        if effect == .usbDrive || effect == .usbDevice, let preview = hooks.settingsPreviewController() {
+                        if [.usbDrive, .usbDevice, .usbDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
+                            if effect == .usbDrive {
+                                guard preview.model.usbNotice?.kind == .storageConnected else { exitStatus = 2; continue }
+                                let readyDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+                                while preview.model.usbNotice?.isVolume != true, ContinuousClock.now < readyDeadline {
+                                    try? await Task.sleep(for: .milliseconds(25))
+                                }
+                            }
                             guard preview.model.usbNotice?.isVolume == (effect == .usbDrive) else { exitStatus = 2; continue }
                             try? await Task.sleep(for: .milliseconds(320))
                             if let view = preview.panelContentViewForBench {
@@ -598,7 +606,7 @@ final class UIBenchmarkRunner {
                         try? await Task.sleep(for: .milliseconds(50))
                     }
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
-                    let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(4))
+                    let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                     while hooks.settingsPreviewPhase() == .usbConnection, ContinuousClock.now < dismissDeadline {
                         try? await Task.sleep(for: .milliseconds(80))
                     }
@@ -724,6 +732,53 @@ final class UIBenchmarkRunner {
                 log("UI_BENCH_ASSERT_FAIL menubar_shelf unavailable icon did not keep the shelf open with feedback")
                 exitStatus = 2
             }
+        }
+
+        if shouldRun("usb_handoff"), let hooks = featureHooks, appState.hasHardwareNotchScreen {
+            let savedPrefs = appState.prefs
+            appState.prefs.notchIslandEnabled = true
+            appState.prefs.notchShowUSBConnections = true
+            hooks.syncNotchState()
+            await measure("10b_usb_notification_handoff") {
+                guard let controller = hooks.notchController() else { exitStatus = 2; return "missing_controller" }
+                controller.previewCollapse()
+                let id = UInt64.max - 1
+                let connected = USBConnectionNotice(id: id, kind: .storageConnected)
+                let ready = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady)
+                controller.presentUSBConnection(connected)
+                try? await Task.sleep(for: .milliseconds(300))
+                if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_connected.png") }
+                controller.presentUSBConnection(ready)
+                let held = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
+                try? await Task.sleep(for: .milliseconds(630))
+                let mounted = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
+                if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_ready.png") }
+                controller.previewSingleNotification()
+                let readable = controller.model.phase == .usbConnection
+                try? await Task.sleep(for: .milliseconds(1100))
+                let notificationShown = controller.model.phase == .notificationStack
+                controller.presentUSBConnection(connected)
+                controller.presentUSBConnection(ready)
+                let queued = controller.model.phase == .notificationStack
+                controller.previewCollapse()
+                let handedOff = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
+                controller.removeUSBConnection(id)
+                let unplugged = USBConnectionNotice(id: id, name: ready.name, kind: .disconnected)
+                controller.presentUSBConnection(unplugged)
+                try? await Task.sleep(for: .milliseconds(420))
+                let removed = controller.model.phase == .usbConnection && controller.model.usbNotice == unplugged
+                if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_disconnected.png") }
+                controller.previewCollapse()
+                controller.previewExpand()
+                controller.presentUSBConnection(connected)
+                controller.removeUSBConnection(id)
+                controller.previewCollapse()
+                let cancelled = controller.model.phase == .collapsed
+                if !(held && mounted && readable && notificationShown && queued && handedOff && removed && cancelled) { exitStatus = 2 }
+                return "held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) handedOff=\(handedOff) removed=\(removed) cancelled=\(cancelled)"
+            }
+            appState.prefs = savedPrefs
+            hooks.syncNotchState()
         }
 
         // 11. Minimalist Notch Island: ring countdown, hover peek, Focus HUD, sub-notch schedule peek, expand/collapse & passthrough guard

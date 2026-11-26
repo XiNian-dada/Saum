@@ -594,7 +594,10 @@
 "settings.notch.usb" = "USB 设备";
 "settings.notch.preview.usbDrive" = "U 盘";
 "settings.notch.preview.usbDevice" = "其他设备";
+"settings.notch.preview.usbDisconnect" = "拔出";
+"notch.usb.disconnected" = "USB 设备已断开";
 "notch.usb.connected" = "USB 设备已连接";
+"notch.usb.storage" = "外置存储";
 "notch.usb.mounted" = "USB 存储已就绪";
 "notch.usb.unnamed" = "USB 配件";
 "notch.usb.sample_drive" = "旅行照片";

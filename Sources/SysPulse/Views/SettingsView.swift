@@ -306,7 +306,7 @@ struct SettingsView: View {
                 previewRow("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert])
                 previewRow("settings.notch.preview.agenda", [.schedule, .countdown])
                 previewRow("settings.notch.preview.power", [.powerConnected, .powerDisconnected])
-                previewRow("settings.notch.usb", [.usbDrive, .usbDevice])
+                previewRow("settings.notch.usb", [.usbDrive, .usbDevice, .usbDisconnect])
                 previewRow("notch.capslock.title", [.capsOn, .capsOff])
             }
         }

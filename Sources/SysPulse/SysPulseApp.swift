@@ -208,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     notchPanelViewProvider: { [weak self] in
                         self?.notchIslandController?.panelContentViewForBench
                     },
+                    notchController: { [weak notch] in notch },
                     settingsPreviewPhase: { [weak notch] in notch?.settingsPreviewPhase },
                     settingsPreviewController: { [weak notch] in notch?.settingsPreview },
                     endSettingsPreview: { [weak notch] in notch?.endSettingsPreview() },
