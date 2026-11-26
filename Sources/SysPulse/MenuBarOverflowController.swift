@@ -280,6 +280,7 @@ final class MenuBarOverflowController {
         activeLoadTask?.cancel()
         activeLoadTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.activeLoadTask = nil } }
             guard let screen = self.activeMenuBarScreen() else {
                 self.capturedItems = []
                 self.lastScan = nil
@@ -619,7 +620,17 @@ final class MenuBarOverflowController {
     /// `CGWindowListCopyWindowInfo` attributes all third-party status windows to `ControlCenter`).
     nonisolated private static func discoverExtras(enabled: Bool) async -> sending [ResolvedExtraItem] {
         guard enabled, !Task.isCancelled else { return [] }
-        return resolveExtraMenuBarItems(in: NSWorkspace.shared.runningApplications)
+        return await discoverExtras(in: NSWorkspace.shared.runningApplications, parallelism: 4)
+    }
+
+    /// Separate PIDs may stall independently. Limit concurrent AX requests and preserve app traversal order.
+    nonisolated private static func discoverExtras(in apps: [NSRunningApplication], parallelism: Int) async -> sending [ResolvedExtraItem] {
+        guard !Task.isCancelled else { return [] }
+        guard parallelism > 1, apps.count >= 8 else { return resolveExtraMenuBarItems(in: apps) }
+        let middle = apps.count / 2
+        async let first = discoverExtras(in: Array(apps[..<middle]), parallelism: parallelism / 2)
+        let last = await discoverExtras(in: Array(apps[middle...]), parallelism: parallelism / 2)
+        return await first + last
     }
 
     nonisolated private static func resolveExtraMenuBarItems(in apps: [NSRunningApplication]) -> sending [ResolvedExtraItem] {
@@ -882,6 +893,21 @@ final class MenuBarOverflowController {
             return
         }
 
+        // Tahoe can expose several unrelated apps as Control Center's "Item-0". A cold click
+        // on such an icon should still open its own mirrored menu after its owner is identified.
+        if item.resolvedPID == nil, initialWindow.windowTitle.hasPrefix("Item-"),
+           state.hasAccessibilityPermission, let load = activeLoadTask {
+            forwardingTask = Task { [weak self, weak anchor] in
+                await load.value
+                guard let self, !Task.isCancelled else { return }
+                self.forwardingTask = nil
+                guard self.isShown, let updated = self.capturedItems.first(where: {
+                    $0.id == item.id && $0.snapshot.ownerPID == initialWindow.ownerPID
+                }) else { return }
+                self.activateItem(updated, isRightClick: isRightClick, anchoredTo: anchor)
+            }
+            return
+        }
         let initialAXTarget = Self.hasAccessibilityPermission ? currentMenuBarItem(for: item, in: windows) : nil
         if !isRightClick, let initialAXTarget,
            Self.axString(initialAXTarget, kAXIdentifierAttribute) == "com.apple.menuextra.wifi",
