@@ -636,8 +636,13 @@ extension View {
     }
 
     @ViewBuilder
-    func popoverWindowBackdrop() -> some View {
-        if #available(macOS 26.0, *) {
+    func popoverWindowBackdrop(colorScheme: ColorScheme, reduceTransparency: Bool) -> some View {
+        if reduceTransparency {
+            self.background(Color(nsColor: .windowBackgroundColor))
+        } else if #available(macOS 26.0, *), colorScheme == .light {
+            // The system popover can sample a dark desktop behind its light-mode text.
+            self.background(Color(nsColor: .windowBackgroundColor).opacity(0.90))
+        } else if #available(macOS 26.0, *) {
             self.background(Color.clear)
         } else {
             self.background(.ultraThinMaterial)

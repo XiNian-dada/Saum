@@ -5,6 +5,8 @@ import SysPulseCore
 
 struct PopoverRootView: View {
     @Bindable var state: AppState
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var showingReport = false
@@ -26,7 +28,7 @@ struct PopoverRootView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.showSettings)
-        .popoverWindowBackdrop()
+        .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
     }
 
     private var mainBody: some View {
