@@ -591,6 +591,14 @@
 "settings.notch.perm.focus_granted" = "已显示专注状态与具体模式名称";
 "settings.notch.preview_menu" = "动画预览";
 "settings.notch.preview_hint" = "选择一个示例，在屏幕顶部的刘海播放。";
+"settings.notch.usb" = "USB 设备";
+"settings.notch.preview.usbDrive" = "U 盘";
+"settings.notch.preview.usbDevice" = "其他设备";
+"notch.usb.connected" = "USB 设备已连接";
+"notch.usb.mounted" = "USB 存储已就绪";
+"notch.usb.unnamed" = "USB 配件";
+"notch.usb.sample_drive" = "旅行照片";
+"notch.usb.sample_device" = "视频采集卡";
 "settings.notch.preview.agenda" = "日程";
 "settings.notch.preview.island" = "半岛";
 "settings.notch.preview.focus" = "专注模式";

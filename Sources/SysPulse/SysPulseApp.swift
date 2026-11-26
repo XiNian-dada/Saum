@@ -890,6 +890,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchIslandEnabled
         _ = state.prefs.notchHoverToExpand
         _ = state.prefs.notchShowFocusPrompts
+        _ = state.prefs.notchShowUSBConnections
         _ = state.prefs.notchShowCalendar
         _ = state.prefs.notchShowSystemPulse
         _ = state.prefs.notchNotificationMode

@@ -576,6 +576,7 @@ final class UIBenchmarkRunner {
                         case .expand: .expanded
                         case .collapse: .collapsed
                         case .schedule, .countdown: .schedulePeek
+                        case .usbDrive, .usbDevice: .usbConnection
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -587,9 +588,23 @@ final class UIBenchmarkRunner {
                             log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) shown=\(popoverProvider()?.isShown == true)")
                             exitStatus = 2
                         }
+                        if effect == .usbDrive || effect == .usbDevice, let preview = hooks.settingsPreviewController() {
+                            guard preview.model.usbNotice?.isVolume == (effect == .usbDrive) else { exitStatus = 2; continue }
+                            try? await Task.sleep(for: .milliseconds(320))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_usb_\(effect.rawValue).png")
+                            }
+                        }
                         try? await Task.sleep(for: .milliseconds(50))
                     }
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
+                    let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(4))
+                    while hooks.settingsPreviewPhase() == .usbConnection, ContinuousClock.now < dismissDeadline {
+                        try? await Task.sleep(for: .milliseconds(80))
+                    }
+                    let usbDismissed = hooks.settingsPreviewPhase() == nil || hooks.settingsPreviewPhase() == .collapsed
+                    log("USB_PREVIEW dismissed=\(usbDismissed) settingsOpen=\(appState.showSettings && popoverProvider()?.isShown == true)")
+                    if !usbDismissed || !appState.showSettings || popoverProvider()?.isShown != true { exitStatus = 2 }
                 }
                 appState.selectedSettingsSection = savedSection
                 appState.onPreviewOverflowBar?()

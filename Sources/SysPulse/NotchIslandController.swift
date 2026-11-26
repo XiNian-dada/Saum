@@ -40,6 +40,7 @@ enum NotchIslandPhase: Equatable {
     case focusHUD
     /// Compact drop-down card just below the notch announcing an imminent calendar event with full title & countdown.
     case schedulePeek
+    case usbConnection
     /// Vertically expanding Apple-style notification stack anchored seamlessly beneath the hardware notch.
     case notificationStack
     /// Full breathing-room minimalist expanded peninsula.
@@ -52,6 +53,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case notification, notificationPair, notificationBurst, alert
     case schedule, countdown
     case powerConnected, powerDisconnected, capsOn, capsOff
+    case usbDrive, usbDevice
 
     var titleKey: String {
         switch self {
@@ -95,6 +97,7 @@ final class NotchIslandModel {
     /// Horizontal slide direction (`+1` moving forward in days, `-1` moving backward) for directional day transitions.
     var daySlideDirection: Int = 1
     var calendarAccess: CalendarAccessStatus = .notDetermined
+    var usbNotice: USBConnectionNotice?
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -169,7 +172,7 @@ final class NotchIslandModel {
         switch phase {
         case .expanded: return 13
         case .notificationStack: return 11
-        case .schedulePeek: return 10
+        case .schedulePeek, .usbConnection: return 10
         case .hoverPeek: return 7
         case .focusHUD: return 8
         case .collapsed: return 6
@@ -190,6 +193,7 @@ final class NotchIslandModel {
         case .notificationStack:
             // Refined Apple notification card width anchored seamlessly to the physical notch.
             return max(396, notchWidth + 206)
+        case .usbConnection: return max(244, notchWidth + 60)
         case .schedulePeek:
             return max(336, notchWidth + 144)
         case .focusHUD:
@@ -211,7 +215,7 @@ final class NotchIslandModel {
         switch phase {
         case .collapsed, .hoverPeek:
             return hardwareNotchCenterOffset + (collapsedRightEarExtension - collapsedLeftEarExtension) * 0.5
-        case .expanded, .schedulePeek, .focusHUD, .notificationStack:
+        case .expanded, .schedulePeek, .focusHUD, .notificationStack, .usbConnection:
             return hardwareNotchCenterOffset
         }
     }
@@ -270,6 +274,7 @@ final class NotchIslandModel {
             let overflowHeight: CGFloat = notificationOverflowCount > 0 ? 22 : 0
             let bottomPad: CGFloat = 12
             return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(48, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
+        case .usbConnection: return notchHeight + 49
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 48
@@ -307,6 +312,7 @@ final class NotchIslandController {
 
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
+    private let usbMonitor = NotchUSBMonitor()
     private let notificationMonitor = NotchNotificationMonitor()
     private var notificationQueue = NotchNotificationQueue()
     private var notificationIcons: [String: NSImage] = [:]
@@ -381,6 +387,13 @@ final class NotchIslandController {
         guard !isPreviewSurface else { return }
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
+        usbMonitor.onConnect = { [weak self] notice, renameOnly in
+            self?.presentUSBConnection(notice, renameOnly: renameOnly)
+        }
+        usbMonitor.onDisconnect = { [weak self] id in
+            guard let self, model.phase == .usbConnection, model.usbNotice?.id == id else { return }
+            collapse()
+        }
         focusMonitor.onDetailedAccessChanged = { [weak self] granted in
             guard let self else { return }
             if self.appState.hasDetailedFocusAccess != granted {
@@ -450,6 +463,7 @@ final class NotchIslandController {
                 lastSyncedNotificationMode = notifMode
                 start()
             } else {
+                if isSurfaceActive { syncUSBMonitor() }
                 if lastSyncedLanguage != lang {
                     lastSyncedLanguage = lang
                     focusMonitor.setLanguage(lang)
@@ -570,6 +584,7 @@ final class NotchIslandController {
             let duration: Duration = switch effect {
             case .focusWork, .focusOff, .focusDND, .notification: .milliseconds(3400)
             case .notificationPair, .notificationBurst, .powerConnected, .powerDisconnected: .milliseconds(2800)
+            case .usbDrive, .usbDevice: .seconds(3)
             case .capsOn, .capsOff, .hover: .milliseconds(1600)
             case .collapse: .zero
             case .expand, .schedule, .countdown, .alert: .seconds(5)
@@ -622,6 +637,10 @@ final class NotchIslandController {
         case .powerConnected, .powerDisconnected:
             presentPowerChangeHUD(connected: effect == .powerConnected, percent: appState.battery?.chargePercent ?? 80)
         case .capsOn, .capsOff: presentCapsLockHUD(enabled: effect == .capsOn)
+        case .usbDrive, .usbDevice:
+            let drive = effect == .usbDrive
+            let name = appState.t(drive ? "notch.usb.sample_drive" : "notch.usb.sample_device")
+            presentUSBConnection(USBConnectionNotice(id: 1, name: name, isVolume: drive))
         }
     }
 
@@ -884,6 +903,7 @@ final class NotchIslandController {
         ensurePanel()
         focusMonitor.setLanguage(appState.language)
         focusMonitor.start()
+        syncUSBMonitor()
         model.showCalendarSection = appState.prefs.notchShowCalendar
         if appState.prefs.notchShowCalendar {
             calendarMonitor.start()
@@ -914,6 +934,7 @@ final class NotchIslandController {
         removeDismissMonitors()
         focusMonitor.stop()
         calendarMonitor.stop()
+        usbMonitor.stop()
         notificationMonitor.stop()
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
@@ -923,6 +944,7 @@ final class NotchIslandController {
         panel?.contentView = nil
         panel = nil
         model.phase = .collapsed
+        model.usbNotice = nil
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -967,7 +989,7 @@ final class NotchIslandController {
             case .collapsed, .hoverPeek, .focusHUD:
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.expand()
-            case .schedulePeek, .notificationStack, .expanded:
+            case .schedulePeek, .notificationStack, .expanded, .usbConnection:
                 break
             }
         }
@@ -976,6 +998,8 @@ final class NotchIslandController {
             if self.model.phase == .notificationStack {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.dismissAllNotifications(userInitiated: true)
+            } else if self.model.phase == .usbConnection {
+                self.collapse(userInitiated: true)
             }
         }
         p.isOpaque = false
@@ -997,7 +1021,7 @@ final class NotchIslandController {
                 case .collapsed, .hoverPeek, .focusHUD:
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     self.expand()
-                case .schedulePeek, .notificationStack, .expanded:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection:
                     break
                 }
             },
@@ -1136,7 +1160,7 @@ final class NotchIslandController {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         self.expand()
                     }
-                case .schedulePeek, .notificationStack, .expanded:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection:
                     break
                 }
             }
@@ -1323,7 +1347,7 @@ final class NotchIslandController {
             }
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .expanded:
+        case .hoverPeek, .focusHUD, .expanded, .usbConnection:
             break
         }
     }
@@ -1357,7 +1381,7 @@ final class NotchIslandController {
                 guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == .expanded else { return }
                 self.collapse()
             }
-        case .collapsed, .focusHUD:
+        case .collapsed, .focusHUD, .usbConnection:
             break
         }
     }
@@ -1438,6 +1462,7 @@ final class NotchIslandController {
         }
         notificationIcons.removeAll(keepingCapacity: false)
         model.selectedDayOffset = 0
+        model.usbNotice = nil
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1476,6 +1501,9 @@ final class NotchIslandController {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
+        } else if deltaY > 14 && model.phase == .usbConnection {
+            lastScrollGestureAt = now
+            collapse(userInitiated: true)
         } else if deltaY > 14 && model.phase == .schedulePeek {
             lastScrollGestureAt = now
             dismissSchedulePeek(suppressPersistent: true)
@@ -1483,6 +1511,38 @@ final class NotchIslandController {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             dismissAllNotifications(userInitiated: true)
+        }
+    }
+
+    private func syncUSBMonitor() {
+        if appState.prefs.notchShowUSBConnections {
+            usbMonitor.start()
+        } else {
+            usbMonitor.stop()
+            if model.phase == .usbConnection { collapse() }
+        }
+    }
+
+    private func presentUSBConnection(_ notice: USBConnectionNotice, renameOnly: Bool = false) {
+        guard isSurfaceActive else { return }
+        if renameOnly {
+            if model.phase == .usbConnection, model.usbNotice?.id == notice.id { model.usbNotice = notice }
+            return
+        }
+        guard model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        hudDismissTask?.cancel()
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.96)) {
+            model.usbNotice = notice
+            model.phase = .usbConnection
+        }
+        syncPanelMousePassThrough()
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self, model.phase == .usbConnection, model.usbNotice?.id == notice.id else { return }
+            collapse()
         }
     }
 
@@ -2083,7 +2143,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .expanded: return 24
         case .notificationStack: return 20
-        case .schedulePeek: return 17
+        case .schedulePeek, .usbConnection: return 17
         case .hoverPeek: return 13
         case .focusHUD: return 14
         case .collapsed: return 11
@@ -2094,7 +2154,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .collapsed: return 0.0
         case .hoverPeek: return 0.14
-        case .focusHUD, .schedulePeek, .notificationStack: return 0.14
+        case .focusHUD, .schedulePeek, .notificationStack, .usbConnection: return 0.14
         case .expanded: return 0.12
         }
     }
@@ -2127,6 +2187,10 @@ private struct NotchIslandSurfaceView: View {
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
                     }
+                case .usbConnection:
+                    if let device = model.usbNotice {
+                        usbConnectionCard(device).transition(.opacity)
+                    }
                 case .schedulePeek:
                     if let event = model.previewEvent {
                         subNotchSchedulePeek(event)
@@ -2153,7 +2217,7 @@ private struct NotchIslandSurfaceView: View {
                 switch model.phase {
                 case .collapsed, .hoverPeek, .focusHUD:
                     onTapNotch()
-                case .schedulePeek, .notificationStack, .expanded:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection:
                     break
                 }
             }
@@ -2163,6 +2227,30 @@ private struct NotchIslandSurfaceView: View {
         }
         .frame(width: NotchIslandController.canvasWidth, height: NotchIslandController.canvasHeight, alignment: .top)
         .environment(\.colorScheme, .dark)
+    }
+
+    private func usbConnectionCard(_ device: USBConnectionNotice) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: device.isVolume ? "externaldrive" : "cable.connector")
+                .font(.system(size: 22, weight: .medium))
+                .frame(width: 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name.isEmpty ? appState.t("notch.usb.unnamed") : device.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(appState.t(device.isVolume ? "notch.usb.mounted" : "notch.usb.connected"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.top, model.notchHeight)
+        .padding(.bottom, 5)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Collapsed Semantic Dual-Ear Wings (Left: 24pt Unit-Labeled Schedule Ring | Right: Slim 22pt Focus / Caps Lock)

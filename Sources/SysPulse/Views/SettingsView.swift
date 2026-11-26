@@ -306,6 +306,7 @@ struct SettingsView: View {
                 previewRow("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert])
                 previewRow("settings.notch.preview.agenda", [.schedule, .countdown])
                 previewRow("settings.notch.preview.power", [.powerConnected, .powerDisconnected])
+                previewRow("settings.notch.usb", [.usbDrive, .usbDevice])
                 previewRow("notch.capslock.title", [.capsOn, .capsOff])
             }
         }
@@ -394,6 +395,7 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
                             alignedColumnToggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
                             alignedColumnToggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
+                            alignedColumnToggle(state.t("settings.notch.usb"), isOn: $state.prefs.notchShowUSBConnections)
                         }
 
                         rowDivider
