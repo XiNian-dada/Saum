@@ -34,14 +34,14 @@ final class NotchNotificationMonitor {
     private var seenBannerUUIDs: [String: Date] = [:]
 
     // MARK: Scheme B (usernoted WAL DispatchSource) state
-    private let dbQueue = DispatchQueue(label: "com.syspulse.notch.usernoted", qos: .utility)
+    private let dbQueue = DispatchQueue(label: "com.syspulse.notch.usernoted", qos: .userInitiated)
     private var dbDirSource: DispatchSourceFileSystemObject?
     private var dbFileSource: DispatchSourceFileSystemObject?
     private var dbWalSource: DispatchSourceFileSystemObject?
     private var dbInitTask: Task<Void, Never>?
-    private var dbDebounceTask: Task<Void, Never>?
+    private var dbReadTask: Task<Void, Never>?
     private var dbPendingRescan = false
-    private var dbHighWaterRecID: Int64 = 0
+    private var dbHighWaterRecID: Int64?
     private var resolvedDBPath: String?
 
     // Bounded icon cache (max 24 small 32x32pt icons; cleared on stop/idle).
@@ -627,10 +627,11 @@ final class NotchNotificationMonitor {
         // `@MainActor`-isolated closure ever executes on a background queue under Swift 6.
         let queue = self.dbQueue
         dbInitTask = Task { [weak self] in
-            let maxID = await Self.readMaxRecordIDAsync(dbPath: dbPath, queue: queue) ?? 0
+            let baseline = await Self.readMaxRecordIDAsync(dbPath: dbPath, queue: queue)
             guard !Task.isCancelled, let self, self.mode == .notificationDatabase else { return }
-            self.dbHighWaterRecID = maxID
+            self.dbHighWaterRecID = baseline
             self.installDBFileWatchers(dbPath: dbPath)
+            self.scheduleDBIncrementalRead()
         }
     }
 
@@ -711,8 +712,8 @@ final class NotchNotificationMonitor {
     private func stopDBBackend() {
         dbInitTask?.cancel()
         dbInitTask = nil
-        dbDebounceTask?.cancel()
-        dbDebounceTask = nil
+        dbReadTask?.cancel()
+        dbReadTask = nil
         dbPendingRescan = false
         dbDirSource?.cancel()
         dbDirSource = nil
@@ -724,77 +725,84 @@ final class NotchNotificationMonitor {
 
     private func scheduleDBIncrementalRead() {
         guard mode == .notificationDatabase, let dbPath = resolvedDBPath else { return }
-        // Non-starving leading-edge coalescer: burst WAL/metadata writes mark a trailing rescan
-        // without delaying the first notification read.
-        if dbDebounceTask != nil {
+        if dbReadTask != nil {
             dbPendingRescan = true
             return
         }
-        dbDebounceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(35))
-            guard !Task.isCancelled, let self, self.mode == .notificationDatabase else {
-                self?.dbDebounceTask = nil
-                return
+        dbReadTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.dbReadTask = nil } }
+            if self.dbHighWaterRecID == nil {
+                let baseline = await Self.readMaxRecordIDAsync(dbPath: dbPath, queue: self.dbQueue)
+                guard !Task.isCancelled, let baseline else { return }
+                self.dbHighWaterRecID = baseline
             }
-            let sinceID = self.dbHighWaterRecID
-            let rows = await Self.fetchNewRecordsAsync(dbPath: dbPath, afterRecID: sinceID, queue: self.dbQueue)
-            guard !Task.isCancelled, self.mode == .notificationDatabase else {
-                self.dbDebounceTask = nil
-                return
-            }
-            for row in rows {
-                if row.recID > self.dbHighWaterRecID {
-                    self.dbHighWaterRecID = row.recID
-                }
-                let localURL: URL? = row.appIdentifier.flatMap { bid in
-                    bid.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
-                }
-                let localInstalled: Bool? = row.appIdentifier.flatMap { bid in
-                    bid.isEmpty ? nil : (localURL != nil)
-                }
-                if var item = UserNotedRecordParser.parseRecordPayload(
-                    recordID: row.recID,
-                    appIdentifier: row.appIdentifier,
-                    data: row.data,
-                    deliveredTimestamp: row.deliveredDate,
-                    isInstalledLocally: localInstalled
-                ) {
-                    if let localURL {
-                        let localizedAppName = FileManager.default.displayName(atPath: localURL.path)
-                            .replacingOccurrences(of: ".app", with: "")
-                        if !localizedAppName.isEmpty && localizedAppName != item.appName {
-                            item = NotchNotificationItem(
-                                id: item.id,
-                                source: item.source,
-                                bundleIdentifier: item.bundleIdentifier,
-                                appName: localizedAppName,
-                                title: item.title,
-                                subtitle: item.subtitle,
-                                body: item.body,
-                                isMirroredFromPhone: item.isMirroredFromPhone,
-                                severity: item.severity,
-                                receivedAt: item.receivedAt,
-                                expiresAt: item.expiresAt,
-                                fingerprint: item.fingerprint
-                            )
-                        }
-                    }
-                    let icon = self.resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
-                    self.onNotificationReceived?(item, icon, nil)
-                }
-            }
-            self.dbDebounceTask = nil
-            if self.dbPendingRescan {
+            // A vnode event can precede SQLite's commit marker. Read immediately, then
+            // recheck once after the burst. There is no timer while the database is idle.
+            var needsCommitCheck = true
+            while let sinceID = self.dbHighWaterRecID {
+                if self.dbPendingRescan { needsCommitCheck = true }
                 self.dbPendingRescan = false
-                self.scheduleDBIncrementalRead()
+                let rows = await Self.fetchNewRecordsAsync(dbPath: dbPath, afterRecID: sinceID, queue: self.dbQueue)
+                guard !Task.isCancelled else { return }
+                for row in rows {
+                    self.dbHighWaterRecID = row.recID
+                    if let data = row.data { self.deliverRecord(row, data: data) }
+                }
+                if rows.count == Self.dbPageSize { continue }
+                if !self.dbPendingRescan && !needsCommitCheck { break }
+                needsCommitCheck = false
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled else { return }
             }
         }
     }
 
+    private func deliverRecord(_ row: RawDBRecord, data: Data) {
+        let localURL: URL? = row.appIdentifier.flatMap { bid in
+            bid.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
+        }
+        let localInstalled: Bool? = row.appIdentifier.flatMap { bid in
+            bid.isEmpty ? nil : (localURL != nil)
+        }
+        if var item = UserNotedRecordParser.parseRecordPayload(
+            recordID: row.recID,
+            appIdentifier: row.appIdentifier,
+            data: data,
+            deliveredTimestamp: row.deliveredDate,
+            isInstalledLocally: localInstalled
+        ) {
+            if let localURL {
+                let localizedAppName = FileManager.default.displayName(atPath: localURL.path)
+                    .replacingOccurrences(of: ".app", with: "")
+                if !localizedAppName.isEmpty && localizedAppName != item.appName {
+                    item = NotchNotificationItem(
+                        id: item.id,
+                        source: item.source,
+                        bundleIdentifier: item.bundleIdentifier,
+                        appName: localizedAppName,
+                        title: item.title,
+                        subtitle: item.subtitle,
+                        body: item.body,
+                        isMirroredFromPhone: item.isMirroredFromPhone,
+                        severity: item.severity,
+                        receivedAt: item.receivedAt,
+                        expiresAt: item.expiresAt,
+                        fingerprint: item.fingerprint
+                    )
+                }
+            }
+            let icon = self.resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName, knownURL: localURL)
+            self.onNotificationReceived?(item, icon, nil)
+        }
+    }
+
+    nonisolated private static let dbPageSize = 8
+
     private struct RawDBRecord: Sendable {
         let recID: Int64
         let appIdentifier: String?
-        let data: Data
+        let data: Data?
         let deliveredDate: Double?
     }
 
@@ -859,7 +867,7 @@ final class NotchNotificationMonitor {
         LEFT JOIN app a ON r.app_id = a.app_id
         WHERE r.rec_id > ?
         ORDER BY r.rec_id ASC
-        LIMIT 8
+        LIMIT \(dbPageSize)
         """
         let fallbackSQL = """
         SELECT r.rec_id, a.identifier, r.data, NULL
@@ -867,7 +875,7 @@ final class NotchNotificationMonitor {
         LEFT JOIN app a ON r.app_id = a.app_id
         WHERE r.rec_id > ?
         ORDER BY r.rec_id ASC
-        LIMIT 8
+        LIMIT \(dbPageSize)
         """
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, primarySQL, -1, &stmt, nil) != SQLITE_OK {
@@ -884,10 +892,8 @@ final class NotchNotificationMonitor {
         while sqlite3_step(stmt) == SQLITE_ROW {
             let recID = sqlite3_column_int64(stmt, 0)
             let identifier: String? = sqlite3_column_text(stmt, 1).map { String(cString: $0) }
-            guard let blobPtr = sqlite3_column_blob(stmt, 2) else { continue }
             let blobLen = Int(sqlite3_column_bytes(stmt, 2))
-            guard blobLen > 0, blobLen <= 512 * 1024 else { continue }
-            let data = Data(bytes: blobPtr, count: blobLen)
+            let data = (1...512 * 1024).contains(blobLen) ? sqlite3_column_blob(stmt, 2).map { Data(bytes: $0, count: blobLen) } : nil
             let delivered: Double? = (sqlite3_column_type(stmt, 3) == SQLITE_NULL) ? nil : sqlite3_column_double(stmt, 3)
             results.append(RawDBRecord(recID: recID, appIdentifier: identifier, data: data, deliveredDate: delivered))
         }
@@ -930,14 +936,14 @@ final class NotchNotificationMonitor {
         resolveIcon(bundleIdentifier: bundleIdentifier, appName: appName)
     }
 
-    private func resolveIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
+    private func resolveIcon(bundleIdentifier: String?, appName: String, knownURL: URL? = nil) -> NSImage? {
         let cacheKey = (bundleIdentifier?.isEmpty == false ? bundleIdentifier! : appName).lowercased()
         if !cacheKey.isEmpty, let cached = iconCache[cacheKey] {
             return cached
         }
 
-        var resolvedURL: URL?
-        if let bid = bundleIdentifier, !bid.isEmpty {
+        var resolvedURL = knownURL
+        if resolvedURL == nil, let bid = bundleIdentifier, !bid.isEmpty {
             resolvedURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
         }
         if resolvedURL == nil && !appName.isEmpty {
