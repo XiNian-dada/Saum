@@ -796,28 +796,28 @@ final class MenuBarOverflowController {
         let children = axChildren(axMenuBarItem)
         let axMenus = children.filter { axString($0, kAXRoleAttribute) == (kAXMenuRole as String) }
         guard axMenus.count <= 1 else { return nil }
-        let menu = populateMenu(items: axMenus.first.map(axChildren) ?? children, proxy: proxy, depth: 0)
-        guard menu.items.contains(where: { !$0.isSeparatorItem }) else {
-            return nil
-        }
-        return menu
+        return populateMenu(items: axMenus.first.map(axChildren) ?? children, proxy: proxy, depth: 0)
     }
 
     private static func populateMenu(
         items: [AXUIElement],
         proxy: OverflowAXMenuActionProxy,
         depth: Int
-    ) -> NSMenu {
+    ) -> NSMenu? {
+        // Let the owning app open any menu we can't represent completely.
+        guard depth <= 3, items.count <= 48 else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        guard depth <= 3 else { return menu }
 
-        for axChild in items.prefix(48) {
+        for axChild in items {
             let role = axString(axChild, kAXRoleAttribute)
-            guard role == (kAXMenuItemRole as String) else { continue }
+            guard role == (kAXMenuItemRole as String) else { return nil }
 
             let title = axString(axChild, kAXTitleAttribute) ?? ""
-            let subMenuElement = axChildren(axChild).first { axString($0, kAXRoleAttribute) == (kAXMenuRole as String) }
+            let children = axChildren(axChild)
+            guard children.count <= 1,
+                  children.allSatisfy({ axString($0, kAXRoleAttribute) == (kAXMenuRole as String) }) else { return nil }
+            let subMenuElement = children.first
 
             if title.isEmpty && subMenuElement == nil {
                 if !menu.items.isEmpty && !(menu.items.last?.isSeparatorItem ?? false) {
@@ -842,12 +842,8 @@ final class MenuBarOverflowController {
             }
 
             if let subEl = subMenuElement {
-                let sub = populateMenu(items: axChildren(subEl), proxy: proxy, depth: depth + 1)
-                if !sub.items.isEmpty {
-                    nsItem.submenu = sub
-                } else {
-                    nsItem.isEnabled = false
-                }
+                guard let sub = populateMenu(items: axChildren(subEl), proxy: proxy, depth: depth + 1) else { return nil }
+                nsItem.submenu = sub
             } else {
                 nsItem.target = proxy
                 proxy.register(nsItem, axElement: axChild)
@@ -858,7 +854,7 @@ final class MenuBarOverflowController {
         while menu.items.last?.isSeparatorItem == true {
             menu.removeItem(at: menu.items.count - 1)
         }
-        return menu
+        return menu.items.isEmpty ? nil : menu
     }
 
     // MARK: - Two-Tier Universal Item Activation
@@ -889,7 +885,7 @@ final class MenuBarOverflowController {
     }
 
     private func activateItem(_ item: CapturedOverflowItem, isRightClick: Bool, anchoredTo anchor: NSView?) {
-        guard let panel, panel.isVisible, inlineMenu == nil else { return }
+        guard panel?.isVisible == true, inlineMenu == nil, forwardingTask == nil else { return }
         cancelForwarding()
         forwardingFeedback = nil
 
@@ -898,52 +894,57 @@ final class MenuBarOverflowController {
             return
         }
 
-        // Tier 1: In-place NSMenu mirroring for standard AXMenu items (zero top-bar movement, zero cursor warp).
-        let proxy = OverflowAXMenuActionProxy()
-        if !isRightClick,
-           Self.hasAccessibilityPermission,
-           let anchor,
-           anchor.window === panel,
-           let target = currentMenuBarItem(for: item),
-           let menu = Self.buildMirroredMenu(from: target, proxy: proxy) {
-            inlineMenu = menu
-            removeDismissMonitors()
-            let bounds = anchor.bounds
-            let bottom = anchor.isFlipped ? bounds.maxY + 5 : bounds.minY - 5
-            menu.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: bottom), in: anchor)
-            inlineMenu = nil
-
-            guard self.panel === panel, panel.isVisible else { return }
-            if let selection = proxy.selectedElement {
-                // Dispatch only after AppKit has finished tracking the local menu.
-                let status = AXUIElementPerformAction(selection, kAXPressAction as CFString)
-                let activated = status == .actionUnsupported
-                    ? AXUIElementPerformAction(selection, kAXPickAction as CFString) == .success
-                    : status == .success
-                if activated {
-                    close(animated: true)
-                    return
-                }
-                showMenuFeedback("overflow.feedback.menu_action_failed", for: item)
-            } else if !panel.isKeyWindow && !panel.frame.contains(NSEvent.mouseLocation) {
-                close(animated: true)
-                return
-            } else if panelNeedsContentUpdate {
-                updatePanelContent()
-            }
-            installDismissMonitors()
+        let initialAXTarget = Self.hasAccessibilityPermission ? currentMenuBarItem(for: item) : nil
+        if !isRightClick, let initialAXTarget, presentMirroredMenu(for: item, target: initialAXTarget, anchoredTo: anchor) {
             return
         }
 
-        // Tier 2: Custom-popover / panel apps (OneDrive, BetterDisplay, Maccy, CleanMyMac, ControlCenter)
-        // and explicit right-clicks -> live reveal + zero-warp AXPress + window-targeted micro-click fallback.
-        activateViaReveal(item: item, initialWindow: initialWindow, isRightClick: isRightClick)
+        activateViaReveal(
+            item: item, initialWindow: initialWindow, initialAXTarget: initialAXTarget,
+            isRightClick: isRightClick, anchoredTo: anchor
+        )
+    }
+
+    private func presentMirroredMenu(for item: CapturedOverflowItem, target: AXUIElement, anchoredTo anchor: NSView?) -> Bool {
+        guard let panel, panel.isVisible, let anchor, anchor.window === panel else { return false }
+        let proxy = OverflowAXMenuActionProxy()
+        guard let menu = Self.buildMirroredMenu(from: target, proxy: proxy) else { return false }
+
+        inlineMenu = menu
+        removeDismissMonitors()
+        let bounds = anchor.bounds
+        let bottom = anchor.isFlipped ? bounds.maxY + 5 : bounds.minY - 5
+        menu.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: bottom), in: anchor)
+        inlineMenu = nil
+
+        guard self.panel === panel, panel.isVisible else { return true }
+        if let selection = proxy.selectedElement {
+            // Dispatch only after AppKit has finished tracking the local menu.
+            let status = AXUIElementPerformAction(selection, kAXPressAction as CFString)
+            let activated = status == .actionUnsupported
+                ? AXUIElementPerformAction(selection, kAXPickAction as CFString) == .success
+                : status == .success
+            if activated {
+                close(animated: true)
+                return true
+            }
+            showMenuFeedback("overflow.feedback.menu_action_failed", for: item)
+        } else if !panel.isKeyWindow && !panel.frame.contains(NSEvent.mouseLocation) {
+            close(animated: true)
+            return true
+        } else if panelNeedsContentUpdate {
+            updatePanelContent()
+        }
+        installDismissMonitors()
+        return true
     }
 
     private func activateViaReveal(
         item: CapturedOverflowItem,
         initialWindow: StatusBarWindowSnapshot,
-        isRightClick: Bool
+        initialAXTarget: AXUIElement?,
+        isRightClick: Bool,
+        anchoredTo anchor: NSView?
     ) {
         guard let screen = activeMenuBarScreen() else {
             showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
@@ -965,6 +966,9 @@ final class MenuBarOverflowController {
 
         forwardingTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
+            defer {
+                if !Task.isCancelled { self.forwardingTask = nil }
+            }
 
             @MainActor
             func waitForSettledWindow(attempts: Int) async -> StatusBarWindowSnapshot? {
@@ -1012,7 +1016,6 @@ final class MenuBarOverflowController {
                 }
             }
 
-            self.forwardingTask = nil
             guard self.activeMenuBarScreen()?.frame == screenFrame,
                   let finalWindow = target,
                   let point = clickPoint(finalWindow) else {
@@ -1032,26 +1035,30 @@ final class MenuBarOverflowController {
                 return [finalWindow.ownerPID]
             }()
             let proxyPID: pid_t? = primaryPIDs.contains(finalWindow.ownerPID) ? nil : finalWindow.ownerPID
-            let axTarget = Self.hasAccessibilityPermission ? self.currentMenuBarItem(for: item) : nil
+            let didReveal = self.forwardingReveal != nil
+            let axTarget = didReveal && Self.hasAccessibilityPermission
+                ? self.currentMenuBarItem(for: item)
+                : initialAXTarget
+            if didReveal, !isRightClick, let axTarget,
+               self.presentMirroredMenu(for: item, target: axTarget, anchoredTo: anchor) {
+                if !Task.isCancelled { self.restoreForwardingReveal() }
+                return
+            }
             let baselineOnScreenIDs = Self.currentOnScreenWindowIDs(excludingPID: getpid())
 
-            self.dismissPanelOnly(animated: false)
-
             var activatedViaAX = false
-            if !isRightClick, let axTarget {
-                AXUIElementSetMessagingTimeout(axTarget, 0.25)
-                let status = AXUIElementPerformAction(axTarget, kAXPressAction as CFString)
-                var reacted = false
+            if let axTarget,
+               let status = Self.performNativeAXAction(on: axTarget, isRightClick: isRightClick),
+               status == .success || status == .cannotComplete {
                 for _ in 0..<20 {
                     if Self.hasOpenedInterface(
                         primaryPIDs: primaryPIDs,
                         proxyPID: proxyPID,
-                        axItem: axTarget,
                         baselineOnScreenIDs: baselineOnScreenIDs,
                         itemWindowID: finalWindow.windowID,
                         baselineItemBounds: finalWindow.bounds
                     ) {
-                        reacted = true
+                        activatedViaAX = true
                         break
                     }
                     try? await Task.sleep(for: .milliseconds(20))
@@ -1060,45 +1067,77 @@ final class MenuBarOverflowController {
                 // Only treat silent AXPress success without an observed UI reaction as activated for Electron apps
                 // (which ignore synthetic CGEvent clicks); native AppKit popovers like BetterDisplay return
                 // kAXErrorSuccess while ignoring AXPress and must fall through to the micro-click.
-                let targetPID = resolvedPID ?? finalWindow.ownerPID
-                activatedViaAX = reacted || (status == .success && Self.isElectronApp(pid: targetPID))
+                if !isRightClick, status == .success, Self.isElectronApp(pid: resolvedPID ?? finalWindow.ownerPID) {
+                    activatedViaAX = true
+                }
             }
 
-            if !activatedViaAX {
-                guard CGPreflightPostEventAccess(),
-                      let events = Self.nativeClickEvents(
-                          at: point,
-                          windowID: finalWindow.windowID,
-                          isRightClick: isRightClick
-                      ) else {
-                    self.restoreForwardingReveal()
-                    return
-                }
-                let savedCursor = CGEvent(source: nil)?.location
-                CGDisplayHideCursor(CGMainDisplayID())
-                defer {
-                    if let savedCursor {
-                        CGWarpMouseCursorPosition(savedCursor)
-                    }
-                    CGDisplayShowCursor(CGMainDisplayID())
-                }
-                CGWarpMouseCursorPosition(point)
-                try? await Task.sleep(for: .milliseconds(12))
+            if activatedViaAX {
+                self.dismissPanelOnly(animated: false)
+            } else if !(await self.postNativeClick(at: point, windowID: finalWindow.windowID, isRightClick: isRightClick, targetStillValid: {
+                self.activeMenuBarScreen()?.frame == screenFrame
+                    && clickPoint(self.currentWindow(for: original)) == point
+            })) {
                 guard !Task.isCancelled else { return }
-                events.down.post(tap: .cgSessionEventTap)
-                events.up.post(tap: .cgSessionEventTap)
-                try? await Task.sleep(for: .milliseconds(8))
+                self.restoreForwardingReveal()
+                self.showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
+                return
             }
 
-            if self.forwardingReveal != nil {
+            if !Task.isCancelled, self.forwardingReveal != nil {
                 self.armPostClickRestore(
                     primaryPIDs: primaryPIDs,
                     proxyPID: proxyPID,
-                    axItem: axTarget,
-                    baselineOnScreenIDs: baselineOnScreenIDs
+                    baselineOnScreenIDs: baselineOnScreenIDs,
+                    itemBounds: finalWindow.bounds
                 )
             }
         }
+    }
+
+    private static func performNativeAXAction(on target: AXUIElement, isRightClick: Bool) -> AXError? {
+        AXUIElementSetMessagingTimeout(target, 0.25)
+        if isRightClick {
+            var names: CFArray?
+            guard AXUIElementCopyActionNames(target, &names) == .success,
+                  (names as? [String])?.contains(kAXShowMenuAction as String) == true else { return nil }
+            return AXUIElementPerformAction(target, kAXShowMenuAction as CFString)
+        }
+        return AXUIElementPerformAction(target, kAXPressAction as CFString)
+    }
+
+    private func postNativeClick(
+        at point: CGPoint,
+        windowID: UInt32,
+        isRightClick: Bool,
+        targetStillValid: () -> Bool
+    ) async -> Bool {
+        guard !Task.isCancelled, targetStillValid(), CGPreflightPostEventAccess(),
+              let events = Self.nativeClickEvents(at: point, windowID: windowID, isRightClick: isRightClick),
+              let savedCursor = CGEvent(source: nil)?.location else { return false }
+
+        let display = CGMainDisplayID()
+        guard CGDisplayHideCursor(display) == .success else { return false }
+        var didWarp = false
+        defer {
+            if didWarp, let current = CGEvent(source: nil)?.location,
+               MenuBarOverflowPlanner.isCursor(current, atNativeClickPoint: point) {
+                CGWarpMouseCursorPosition(savedCursor)
+            }
+            CGDisplayShowCursor(display)
+        }
+
+        guard CGWarpMouseCursorPosition(point) == .success else { return false }
+        didWarp = true
+        try? await Task.sleep(for: .milliseconds(12))
+        guard !Task.isCancelled, targetStillValid(), let current = CGEvent(source: nil)?.location,
+              MenuBarOverflowPlanner.isCursor(current, atNativeClickPoint: point) else { return false }
+
+        dismissPanelOnly(animated: false)
+        events.down.post(tap: .cgSessionEventTap)
+        events.up.post(tap: .cgSessionEventTap)
+        try? await Task.sleep(for: .milliseconds(8))
+        return true
     }
 
     private static func nativeClickEvents(
@@ -1162,10 +1201,10 @@ final class MenuBarOverflowController {
     private static func hasOpenedInterface(
         primaryPIDs: Set<pid_t>,
         proxyPID: pid_t?,
-        axItem: AXUIElement?,
         baselineOnScreenIDs: Set<UInt32>,
         itemWindowID: UInt32? = nil,
-        baselineItemBounds: CGRect? = nil
+        baselineItemBounds: CGRect? = nil,
+        anchoredTo itemBounds: CGRect? = nil
     ) -> Bool {
         if let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] {
@@ -1190,17 +1229,11 @@ final class MenuBarOverflowController {
                     bounds: bounds,
                     baselineOnScreenIDs: baselineOnScreenIDs,
                     primaryPIDs: primaryPIDs,
-                    proxyPID: proxyPID
+                    proxyPID: proxyPID,
+                    anchoredTo: itemBounds
                 ) {
                     return true
                 }
-            }
-        }
-        if let axItem {
-            AXUIElementSetMessagingTimeout(axItem, 0.04)
-            let menus = axChildren(axItem).filter { axString($0, kAXRoleAttribute) == (kAXMenuRole as String) }
-            if menus.contains(where: { !axChildren($0).isEmpty }) {
-                return true
             }
         }
         return false
@@ -1209,40 +1242,30 @@ final class MenuBarOverflowController {
     private func armPostClickRestore(
         primaryPIDs: Set<pid_t>,
         proxyPID: pid_t?,
-        axItem: AXUIElement?,
-        baselineOnScreenIDs: Set<UInt32>
+        baselineOnScreenIDs: Set<UInt32>,
+        itemBounds: CGRect
     ) {
         postClickRestoreTask?.cancel()
         postClickRestoreTask = Task { [weak self] in
             let startedAt = ContinuousClock.now
-            let graceDeadline = startedAt.advanced(by: .milliseconds(2200))
-            let toggleFallbackDeadline = startedAt.advanced(by: .milliseconds(4500))
-            var observedPopup = false
-            var missingCount = 0
+            var lifetime = MenuBarOverflowRevealLifetime()
 
-            for _ in 0..<360 {
-                try? await Task.sleep(for: .milliseconds(350))
+            for _ in 0..<480 {
                 guard !Task.isCancelled, let self else { return }
 
                 let openNow = Self.hasOpenedInterface(
                     primaryPIDs: primaryPIDs,
                     proxyPID: proxyPID,
-                    axItem: axItem,
-                    baselineOnScreenIDs: baselineOnScreenIDs
+                    baselineOnScreenIDs: baselineOnScreenIDs,
+                    anchoredTo: itemBounds
                 )
-                if openNow {
-                    observedPopup = true
-                    missingCount = 0
-                } else {
-                    missingCount += 1
-                    let now = ContinuousClock.now
-                    if (observedPopup && missingCount >= 2) || (!observedPopup && now >= toggleFallbackDeadline && now >= graceDeadline) {
-                        self.restoreForwardingReveal()
-                        return
-                    }
+                if lifetime.shouldRestore(isPresent: openNow, elapsed: startedAt.duration(to: .now)) {
+                    self.restoreForwardingReveal()
+                    return
                 }
+                try? await Task.sleep(for: .milliseconds(250))
             }
-            self?.restoreForwardingReveal()
+            if !Task.isCancelled { self?.restoreForwardingReveal() }
         }
     }
 

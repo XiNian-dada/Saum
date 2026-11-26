@@ -229,6 +229,44 @@ final class MenuBarOverflowTests: XCTestCase {
         ))
     }
 
+    func testNativeClickPointerToleratesRoundingAndRejectsUserMovement() {
+        let point = CGPoint(x: -250.5, y: 16.5)
+        XCTAssertTrue(MenuBarOverflowPlanner.isCursor(CGPoint(x: -251, y: 16), atNativeClickPoint: point))
+        XCTAssertFalse(MenuBarOverflowPlanner.isCursor(CGPoint(x: -256, y: 16), atNativeClickPoint: point))
+        XCTAssertFalse(MenuBarOverflowPlanner.isCursor(CGPoint(x: 0, y: 0), atNativeClickPoint: point))
+    }
+
+    func testNativeRevealWaitsForSlowPopoverAndSurvivesOneMissingSample() {
+        var lifetime = MenuBarOverflowRevealLifetime()
+        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(1750)))
+        XCTAssertFalse(lifetime.shouldRestore(isPresent: true, elapsed: .seconds(2)))
+        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(2250)))
+        XCTAssertFalse(lifetime.shouldRestore(isPresent: true, elapsed: .milliseconds(2500)))
+        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(2750)))
+        XCTAssertTrue(lifetime.shouldRestore(isPresent: false, elapsed: .seconds(3)))
+    }
+
+    func testNativeRevealRestoresForAnActionThatDoesNotOpenAPopover() {
+        var lifetime = MenuBarOverflowRevealLifetime()
+        XCTAssertFalse(lifetime.shouldRestore(isPresent: false, elapsed: .milliseconds(1999)))
+        XCTAssertTrue(lifetime.shouldRestore(isPresent: false, elapsed: .seconds(2)))
+    }
+
+    func testRevealTracksOnlyWindowsNearTheNativeItem() {
+        let icon = CGRect(x: 1050, y: 0, width: 34, height: 33)
+        let panel = CGRect(x: 800, y: 35, width: 310, height: 340)
+        XCTAssertTrue(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 121, ownerPID: 839, layer: 1000, bounds: panel,
+            baselineOnScreenIDs: [], primaryPIDs: [839], proxyPID: nil, anchoredTo: icon
+        ))
+        for unrelated in [panel.offsetBy(dx: 0, dy: 250), panel.offsetBy(dx: -400, dy: 0)] {
+            XCTAssertFalse(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+                windowID: 122, ownerPID: 839, layer: 1000, bounds: unrelated,
+                baselineOnScreenIDs: [], primaryPIDs: [839], proxyPID: nil, anchoredTo: icon
+            ))
+        }
+    }
+
     func testIsOpenedInterfaceWindowDetectsAccessoryPopoversAcrossLayers() {
         let baseline: Set<UInt32> = [100]
         // Excludes baseline windows and 1x1 or menu-bar-height (<= 40pt) helper windows

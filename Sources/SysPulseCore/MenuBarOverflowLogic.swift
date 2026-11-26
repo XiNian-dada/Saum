@@ -261,6 +261,13 @@ public enum MenuBarOverflowPlanner {
         return displayBounds.contains(center) ? center : nil
     }
 
+    /// Allows for WindowServer's coordinate rounding without mistaking user movement for our warp.
+    public static func isCursor(_ cursor: CGPoint, atNativeClickPoint point: CGPoint) -> Bool {
+        let dx = cursor.x - point.x
+        let dy = cursor.y - point.y
+        return dx * dx + dy * dy <= 4
+    }
+
     /// Returns whether an onscreen window newly appeared as a clicked status item's menu, popover, or panel.
     public static func isOpenedInterfaceWindow(
         windowID: UInt32,
@@ -269,12 +276,20 @@ public enum MenuBarOverflowPlanner {
         bounds: CGRect,
         baselineOnScreenIDs: Set<UInt32>,
         primaryPIDs: Set<Int32>,
-        proxyPID: Int32?
+        proxyPID: Int32?,
+        anchoredTo itemBounds: CGRect? = nil
     ) -> Bool {
         guard !baselineOnScreenIDs.contains(windowID),
               bounds.width >= 36,
               bounds.height > 40 else {
             return false
+        }
+        if let itemBounds {
+            // Windows such as Settings can be a click reaction too, but they don't depend on the status item.
+            guard bounds.minY <= itemBounds.maxY + 60,
+                  bounds.minY >= itemBounds.minY - 8,
+                  bounds.maxX >= itemBounds.minX - 32,
+                  bounds.minX <= itemBounds.maxX + 32 else { return false }
         }
         if primaryPIDs.contains(ownerPID) {
             return true
@@ -283,5 +298,26 @@ public enum MenuBarOverflowPlanner {
             return true
         }
         return false
+    }
+}
+
+/// Keeps a temporary reveal until the anchored interface closes or the app runs without opening one.
+public struct MenuBarOverflowRevealLifetime: Sendable {
+    private var observedPresentation = false
+    private var consecutiveMissingSamples = 0
+
+    public init() {}
+
+    public mutating func shouldRestore(isPresent: Bool, elapsed: Duration) -> Bool {
+        if isPresent {
+            observedPresentation = true
+            consecutiveMissingSamples = 0
+            return false
+        }
+        if observedPresentation {
+            consecutiveMissingSamples += 1
+            return consecutiveMissingSamples >= 2
+        }
+        return elapsed >= .seconds(2)
     }
 }
