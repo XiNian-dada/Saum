@@ -1,9 +1,32 @@
 import AppKit
 import CoreText
+import SysPulseCore
 
-/// Renders and caches crisp Retina-ready menu bar status icons + per-metric SF Symbol pairs
-/// with per-item semantic accents and optional corner micro-badges (e.g. battery pause / AC plug / discharge / memory pressure),
-/// using pre-rasterized symbol `CGImage`s and an 8-bit `CGContext` + `CoreText` pipeline.
+/// An outline shared by Settings and the status item. The live fill stays inside its SVG aperture.
+enum MeterGlyph: String, Hashable, Sendable {
+    case processor = "metric-processor"
+    case memory = "metric-memory"
+
+    @MainActor private static let outlines = [Self.processor, .memory].reduce(into: [Self: NSImage]()) { images, glyph in
+        if let url = Bundle.sysPulseResources.url(forResource: glyph.rawValue, withExtension: "svg") {
+            images[glyph] = NSImage(contentsOf: url)
+        }
+    }
+
+    @MainActor var outline: NSImage? { Self.outlines[self] }
+    var fallbackSymbol: String { self == .processor ? "cpu" : "memorychip" }
+
+    // Coordinates use the unflipped bitmap context into which the SVG was drawn.
+    func fillRect(level: Int) -> CGRect {
+        let fraction = CGFloat(level) / 4
+        switch self {
+        case .processor: return CGRect(x: 5.75, y: 5.75, width: 6.5, height: 6.5 * fraction)
+        case .memory: return CGRect(x: 3.5, y: 7.5, width: 15 * fraction, height: 4)
+        }
+    }
+}
+
+/// Draws live values with CoreText, SF Symbols and two small hardware meters.
 @MainActor
 enum MenuBarRenderer {
     enum StatusTone: Int, Equatable, Hashable, Sendable {
@@ -14,19 +37,36 @@ enum MenuBarRenderer {
         case red = 4
     }
 
+    enum MetricMark: Hashable, Sendable {
+        case meter(MeterGlyph, level: Int)
+
+        static func meter(_ glyph: MeterGlyph, percent: Double) -> Self {
+            let level = Int((min(100, max(0, percent)) / 25).rounded())
+            return .meter(glyph, level: level)
+        }
+        case symbol(String)
+    }
+
+    enum ValueFormat: Hashable, Sendable {
+        case percent, watts, degrees, rpm
+    }
+
     struct MetricItem: Equatable, Hashable, Sendable {
-        let symbolName: String
+        let mark: MetricMark
+        let format: ValueFormat
         let overlaySymbol: String?
         let symbolTone: StatusTone
         let text: String
 
         init(
-            symbolName: String,
+            mark: MetricMark,
+            format: ValueFormat,
             overlaySymbol: String? = nil,
             symbolTone: StatusTone = .monochrome,
             text: String
         ) {
-            self.symbolName = symbolName
+            self.mark = mark
+            self.format = format
             self.overlaySymbol = overlaySymbol
             self.symbolTone = symbolTone
             self.text = text
@@ -51,9 +91,9 @@ enum MenuBarRenderer {
     }
 
     private struct SymbolCacheKey: Hashable {
-        let name: String
+        let mark: MetricMark
         let role: Int // 0 = metric, 1 = leading status, 2 = micro overlay, 3 = battery metric, 4 = alert pill symbol
-        let colorKey: Int // 0 = black, 1 = white, 2 = green, 3 = cyan, 4 = orange, 5 = red
+        let colorKey: Int // Distinguishes the semantic tone and effective menu bar appearance.
         let scale: Int
     }
 
@@ -65,6 +105,10 @@ enum MenuBarRenderer {
     /// Matches macOS `NSFont.menuBarFont(ofSize: 0)` (`13pt`, `capHeight = 9.16`) with tabular digits.
     private static let textFont = NSFont.monospacedDigitSystemFont(ofSize: 13.0, weight: .medium)
     private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+    private static let valueWidths: [ValueFormat: CGFloat] = [
+        .percent: "100%", .watts: "888W", .degrees: "888°", .rpm: "88888"
+    ].mapValues { ceil(($0 as NSString).size(withAttributes: [.font: textFont]).width) }
+    private static let badgeCountWidth = ceil(("88" as NSString).size(withAttributes: [.font: badgeFont]).width)
     private static let colorSpace = CGColorSpaceCreateDeviceRGB()
     private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
@@ -112,17 +156,26 @@ enum MenuBarRenderer {
         let primaryColor: NSColor = (primaryColorKey == 1) ? .white : .black
 
         func resolveColor(for itemTone: StatusTone) -> (key: Int, color: NSColor) {
+            let key = itemTone.rawValue * 2 + (isDark ? 1 : 0)
             switch itemTone {
             case .monochrome:
                 return (primaryColorKey, primaryColor)
             case .green:
-                return (2, isDark ? NSColor(red: 0.24, green: 0.86, blue: 0.46, alpha: 1.0) : .systemGreen)
+                return (key, isDark
+                    ? NSColor(srgbRed: 0.24, green: 0.86, blue: 0.46, alpha: 1)
+                    : NSColor(srgbRed: 0.1, green: 0.43, blue: 0.23, alpha: 1))
             case .cyan:
-                return (3, isDark ? NSColor(red: 0.34, green: 0.78, blue: 0.98, alpha: 1.0) : .systemBlue)
+                return (key, isDark
+                    ? NSColor(srgbRed: 0.34, green: 0.78, blue: 0.98, alpha: 1)
+                    : NSColor(srgbRed: 0.08, green: 0.37, blue: 0.64, alpha: 1))
             case .orange:
-                return (4, isDark ? NSColor(red: 1.0, green: 0.67, blue: 0.20, alpha: 1.0) : NSColor(red: 0.82, green: 0.44, blue: 0.0, alpha: 1.0))
+                return (key, isDark
+                    ? NSColor(srgbRed: 1, green: 0.67, blue: 0.2, alpha: 1)
+                    : NSColor(srgbRed: 0.56, green: 0.27, blue: 0, alpha: 1))
             case .red:
-                return (5, isDark ? NSColor(red: 1.0, green: 0.38, blue: 0.36, alpha: 1.0) : NSColor(red: 0.84, green: 0.14, blue: 0.14, alpha: 1.0))
+                return (key, isDark
+                    ? NSColor(srgbRed: 1, green: 0.38, blue: 0.36, alpha: 1)
+                    : NSColor(srgbRed: 0.69, green: 0.11, blue: 0.13, alpha: 1))
             }
         }
 
@@ -147,7 +200,7 @@ enum MenuBarRenderer {
         if let alerts = activeAlerts {
             if alerts.criticalCount > 0 {
                 let tint = resolveColor(for: .red)
-                let sym = cachedSymbol(name: "exclamationmark.octagon.fill", role: 4, colorKey: tint.key, color: tint.color, scale: scale)
+                let sym = cachedSymbol(.symbol("exclamationmark.octagon.fill"), role: 4, colorKey: tint.key, color: tint.color, scale: scale)
                 let attrs: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.criticalCount)", attributes: attrs))
                 var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
@@ -156,7 +209,7 @@ enum MenuBarRenderer {
             }
             if alerts.warningCount > 0 {
                 let tint = resolveColor(for: .orange)
-                let sym = cachedSymbol(name: "exclamationmark.triangle.fill", role: 4, colorKey: tint.key, color: tint.color, scale: scale)
+                let sym = cachedSymbol(.symbol("exclamationmark.triangle.fill"), role: 4, colorKey: tint.key, color: tint.color, scale: scale)
                 let attrs: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.warningCount)", attributes: attrs))
                 var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
@@ -169,7 +222,7 @@ enum MenuBarRenderer {
                     if let sym = seg.symbol {
                         innerW += sym.size.width + alertIconToCountGap
                     }
-                    innerW += seg.textWidth
+                    innerW += max(badgeCountWidth, seg.textWidth)
                     if idx < preparedAlertSegments.count - 1 {
                         innerW += alertSegmentGap
                     }
@@ -181,7 +234,7 @@ enum MenuBarRenderer {
         var totalWidth: CGFloat = horizontalMargin
 
         let resolvedStatus: CachedSymbol? = (activeAlerts == nil)
-            ? statusSymbol.flatMap { cachedSymbol(name: $0, role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale) }
+            ? statusSymbol.flatMap { cachedSymbol(.symbol($0), role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale) }
             : nil
 
         if alertPillWidth > 0 {
@@ -195,37 +248,37 @@ enum MenuBarRenderer {
             let overlay: CachedSymbol?
             let slotWidth: CGFloat
             let line: CTLine
-            let textWidth: CGFloat
-            let ascent: CGFloat
-            let descent: CGFloat
+            let valueWidth: CGFloat
         }
 
         var preparedItems: [PreparedMetric] = []
         preparedItems.reserveCapacity(items.count)
         for item in items {
             let itemTint = resolveColor(for: item.symbolTone)
-            let symRole = item.symbolName.hasPrefix("battery.") ? 3 : 0
-            let sym = cachedSymbol(name: item.symbolName, role: symRole, colorKey: itemTint.key, color: itemTint.color, scale: scale)
-            let ov = item.overlaySymbol.flatMap {
-                cachedSymbol(name: $0, role: 2, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            let battery: Bool
+            let slotW: CGFloat
+            switch item.mark {
+            case let .symbol(name):
+                battery = name.hasPrefix("battery.")
+                slotW = battery ? 30 : 20
+            case let .meter(glyph, _):
+                battery = false
+                slotW = glyph == .memory ? 22 : 18
             }
-            let baseW = sym?.size.width ?? 16
-            let slotW = baseW + (ov != nil ? overlayOverhang : 0)
+            let sym = cachedSymbol(item.mark, role: battery ? 3 : 0, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            let ov = item.overlaySymbol.flatMap {
+                cachedSymbol(.symbol($0), role: 2, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            }
 
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: item.text, attributes: textAttrs))
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            var leading: CGFloat = 0
-            let w = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+            let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
             preparedItems.append(
                 PreparedMetric(
                     symbol: sym,
                     overlay: ov,
                     slotWidth: slotW,
                     line: line,
-                    textWidth: w,
-                    ascent: ascent,
-                    descent: descent
+                    valueWidth: max(valueWidths[item.format] ?? 0, w)
                 )
             )
         }
@@ -236,7 +289,7 @@ enum MenuBarRenderer {
                 totalWidth += statusToItemsGap
             }
             for (idx, metric) in preparedItems.enumerated() {
-                totalWidth += metric.slotWidth + symbolToTextGap + metric.textWidth
+                totalWidth += metric.slotWidth + symbolToTextGap + metric.valueWidth
                 if idx < preparedItems.count - 1 {
                     totalWidth += itemGap
                 }
@@ -295,9 +348,10 @@ enum MenuBarRenderer {
                     ctx.draw(sym.cgImage, in: CGRect(x: segX, y: symY, width: sym.size.width, height: sym.size.height))
                     segX += sym.size.width + alertIconToCountGap
                 }
-                ctx.textPosition = CGPoint(x: segX, y: badgeBaselineY)
+                let countSlot = max(badgeCountWidth, seg.textWidth)
+                ctx.textPosition = CGPoint(x: segX + (countSlot - seg.textWidth) / 2, y: badgeBaselineY)
                 CTLineDraw(seg.line, ctx)
-                segX += seg.textWidth
+                segX += countSlot
                 if idx < preparedAlertSegments.count - 1 {
                     segX += alertSegmentGap
                 }
@@ -316,12 +370,13 @@ enum MenuBarRenderer {
         let digitBaselineY = (canvasHeight - textFont.capHeight) / 2
         for (idx, metric) in preparedItems.enumerated() {
             if let sym = metric.symbol {
+                let symX = x + max(0, (metric.slotWidth - sym.size.width - (metric.overlay != nil ? overlayOverhang : 0)) / 2)
                 let symY = (canvasHeight - sym.size.height) / 2
-                ctx.draw(sym.cgImage, in: CGRect(x: x, y: symY, width: sym.size.width, height: sym.size.height))
+                ctx.draw(sym.cgImage, in: CGRect(x: symX, y: symY, width: sym.size.width, height: sym.size.height))
 
                 if let ov = metric.overlay {
                     // Punch a crisp knockout halo in the bottom-right corner before drawing the micro-badge.
-                    let ovX = x + sym.size.width - ov.size.width + overlayOverhang
+                    let ovX = symX + sym.size.width - ov.size.width + overlayOverhang
                     let ovY = max(0.5, symY - 2.0)
                     let ovRect = CGRect(x: ovX, y: ovY, width: ov.size.width, height: ov.size.height)
                     ctx.saveGState()
@@ -333,9 +388,10 @@ enum MenuBarRenderer {
             }
             x += metric.slotWidth + symbolToTextGap
 
+            // Keep the mark and its value together. Spare digit space separates the next metric.
             ctx.textPosition = CGPoint(x: x, y: digitBaselineY)
             CTLineDraw(metric.line, ctx)
-            x += metric.textWidth
+            x += metric.valueWidth
 
             if idx < preparedItems.count - 1 {
                 x += itemGap
@@ -356,13 +412,13 @@ enum MenuBarRenderer {
     }
 
     private static func cachedSymbol(
-        name: String,
+        _ mark: MetricMark,
         role: Int,
         colorKey: Int,
         color: NSColor,
         scale: CGFloat
     ) -> CachedSymbol? {
-        let key = SymbolCacheKey(name: name, role: role, colorKey: colorKey, scale: Int(scale.rounded()))
+        let key = SymbolCacheKey(mark: mark, role: role, colorKey: colorKey, scale: Int(scale.rounded()))
         if let hit = symbolCache[key] {
             return hit
         }
@@ -372,7 +428,7 @@ enum MenuBarRenderer {
         case 2: 9.5  // bottom-right micro-badge (crisp legible cutout)
         case 3: 15.0 // landscape battery symbol
         case 4: 11.5 // alert pill leading icon (balanced with 11.5pt tabular count)
-        default: 14.5 // standard metric symbol (cpu, memorychip, temp, bolt, fan)
+        default: 14.5 // temperature, power or fan
         }
         let weight: NSFont.Weight = switch role {
         case 1, 4: .semibold
@@ -380,17 +436,20 @@ enum MenuBarRenderer {
         default: .medium
         }
 
-        // Use monochrome rendering + `.sourceIn` alpha tinting so filled SF Symbols
-        // (`exclamationmark.octagon.fill`, `pause.circle.fill`, `exclamationmark.circle.fill`, etc.)
-        // keep true transparent inner cutouts instead of collapsing into solid single-color blobs.
-        let baseConfig = NSImage.SymbolConfiguration(
-            pointSize: ptFontSize,
-            weight: weight
-        ).applying(.preferringMonochrome())
-
-        guard let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(baseConfig) else {
-            return nil
+        let sym: NSImage
+        var fillRect: CGRect?
+        if case let .meter(glyph, level) = mark, let outline = glyph.outline {
+            sym = outline
+            if level > 0 { fillRect = glyph.fillRect(level: level) }
+        } else {
+            let name: String = switch mark {
+            case let .symbol(name): name
+            case let .meter(glyph, _): glyph.fallbackSymbol
+            }
+            let config = NSImage.SymbolConfiguration(pointSize: ptFontSize, weight: weight).applying(.preferringMonochrome())
+            guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+            else { return nil }
+            sym = symbol
         }
 
         let ptSize = sym.size
@@ -417,6 +476,12 @@ enum MenuBarRenderer {
         sym.draw(in: NSRect(origin: .zero, size: ptSize))
         NSGraphicsContext.restoreGraphicsState()
 
+        if let rect = fillRect {
+            let radius = min(0.9, min(rect.width, rect.height) / 2)
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.fillPath()
+        }
         ctx.setBlendMode(.sourceIn)
         ctx.setFillColor(color.cgColor)
         ctx.fill(CGRect(origin: .zero, size: ptSize))

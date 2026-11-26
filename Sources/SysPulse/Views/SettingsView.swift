@@ -552,12 +552,12 @@ struct SettingsView: View {
 
                         let cols = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
                         LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                            alignedColumnToggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
-                            alignedColumnToggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
-                            alignedColumnToggle(state.t("settings.menubar.battery"), isOn: $state.prefs.showMenuBarBattery)
-                            alignedColumnToggle(state.t("settings.menubar.power"), isOn: $state.prefs.showMenuBarPowerWatts)
-                            alignedColumnToggle(state.t("settings.menubar.temp"), isOn: $state.prefs.showMenuBarTemp)
-                            alignedColumnToggle(state.t("settings.menubar.fan"), isOn: $state.prefs.showMenuBarFanRPM)
+                            alignedColumnToggle(state.t("settings.menubar.cpu"), icon: metricIcon(.processor), isOn: $state.prefs.showMenuBarCPU)
+                            alignedColumnToggle(state.t("settings.menubar.memory"), icon: metricIcon(.memory), isOn: $state.prefs.showMenuBarMemory)
+                            alignedColumnToggle(state.t("settings.menubar.battery"), icon: Image(systemName: "battery.75percent"), isOn: $state.prefs.showMenuBarBattery)
+                            alignedColumnToggle(state.t("settings.menubar.power"), icon: Image(systemName: "bolt"), isOn: $state.prefs.showMenuBarPowerWatts)
+                            alignedColumnToggle(state.t("settings.menubar.temp"), icon: Image(systemName: "thermometer.medium"), isOn: $state.prefs.showMenuBarTemp)
+                            alignedColumnToggle(state.t("settings.menubar.fan"), icon: Image(systemName: "fan"), isOn: $state.prefs.showMenuBarFanRPM)
                         }
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
@@ -873,11 +873,24 @@ struct SettingsView: View {
         .accessibilityHint(subtitle ?? "")
     }
 
-    private func alignedColumnToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+    private func metricIcon(_ glyph: MeterGlyph) -> Image {
+        guard let outline = glyph.outline else { return Image(systemName: glyph.fallbackSymbol) }
+        return Image(nsImage: outline).renderingMode(.template).resizable()
+    }
+
+    private func alignedColumnToggle(_ title: String, icon: Image? = nil, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
-            Text(title)
-                .font(.system(size: 12))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                if let icon {
+                    icon.scaledToFit()
+                        .frame(width: 18, height: 18)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+            }
+            .font(.system(size: 12))
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
         .controlSize(.small)

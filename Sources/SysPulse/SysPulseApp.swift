@@ -183,9 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             Task { @MainActor [weak self] in
                 guard let self, let state = self.appState else { return }
                 let featureHooks = UIBenchmarkRunner.FeatureHooks(
-                    statusBarWidthProvider: { [weak self] in
-                        self?.statusItem?.button?.image?.size.width ?? self?.statusItem?.button?.bounds.width ?? 0
-                    },
+                    statusBarButton: { [weak self] in self?.statusItem?.button },
                     setYieldSpace: { [weak self] active in
                         self?.setYieldMenuBarSpace(active, scheduleAutoRestore: false)
                     },
@@ -926,47 +924,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let tip = isAligningCleanMinimal ? state.t("app.title") : state.t("overflow.yield.tooltip")
             if button.toolTip != tip {
                 button.toolTip = tip
+                button.setAccessibilityHelp(tip)
             }
             return
         }
 
         var items: [MenuBarRenderer.MetricItem] = []
+        var readouts: [String] = []
+        func appendMetric(_ titleKey: String, _ item: MenuBarRenderer.MetricItem) {
+            items.append(item)
+            let unit = item.format == .rpm ? " \(state.t("overview.fans_rpm_suffix"))" : ""
+            readouts.append("\(state.t(titleKey)) \(item.text)\(unit)")
+        }
         if !state.prefs.menuBarDotOnly {
             if let v = state.vitals {
                 if state.prefs.showMenuBarCPU {
                     let cpu = v.cpuTotalPercent
-                    let cpuSymbol = cpu >= 60 ? "cpu.fill" : "cpu"
-                    let cpuTone: MenuBarRenderer.StatusTone = cpu >= 85 ? .red : (cpu >= 72 ? .orange : .monochrome)
-                    items.append(.init(
-                        symbolName: cpuSymbol,
-                        symbolTone: cpuTone,
+                    appendMetric("settings.menubar.cpu", .init(
+                        mark: .meter(.processor, percent: cpu), format: .percent,
                         text: String(format: "%.0f%%", cpu)
                     ))
                 }
                 if state.prefs.showMenuBarMemory {
                     let memPct = v.memoryUsedPercent
-                    let memSymbol = (memPct >= 70 || v.memoryPressure != .normal) ? "memorychip.fill" : "memorychip"
-                    let memOverlay: String?
                     let memTone: MenuBarRenderer.StatusTone
                     switch v.memoryPressure {
-                    case .critical:
-                        memOverlay = "exclamationmark.circle.fill"
-                        memTone = .red
-                    case .warning:
-                        memOverlay = "exclamationmark.circle.fill"
-                        memTone = .orange
-                    case .normal, .unknown:
-                        if memPct >= 82 {
-                            memOverlay = "exclamationmark.circle.fill"
-                            memTone = .orange
-                        } else {
-                            memOverlay = nil
-                            memTone = .monochrome
-                        }
+                    case .critical: memTone = .red
+                    case .warning: memTone = .orange
+                    case .normal, .unknown: memTone = .monochrome
                     }
-                    items.append(.init(
-                        symbolName: memSymbol,
-                        overlaySymbol: memOverlay,
+                    appendMetric("settings.menubar.memory", .init(
+                        mark: .meter(.memory, percent: memPct), format: .percent,
                         symbolTone: memTone,
                         text: String(format: "%.0f%%", memPct)
                     ))
@@ -1006,8 +994,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         batTone = bat.chargePercent <= 15 ? .red : (bat.chargePercent <= 25 ? .orange : .monochrome)
                     }
 
-                    items.append(.init(
-                        symbolName: batSym,
+                    appendMetric("settings.menubar.battery", .init(
+                        mark: .symbol(batSym), format: .percent,
                         overlaySymbol: batOverlay,
                         symbolTone: batTone,
                         text: "\(bat.chargePercent)%"
@@ -1016,8 +1004,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 if state.prefs.showMenuBarPowerWatts, let pwr = v.systemPowerW {
                     let pwrSym = pwr >= 20 ? "bolt.fill" : "bolt"
                     let pwrTone: MenuBarRenderer.StatusTone = pwr >= 45 ? .orange : .monochrome
-                    items.append(.init(
-                        symbolName: pwrSym,
+                    appendMetric("settings.menubar.power", .init(
+                        mark: .symbol(pwrSym), format: .watts,
                         symbolTone: pwrTone,
                         text: String(format: "%.0fW", pwr)
                     ))
@@ -1025,8 +1013,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 if state.prefs.showMenuBarTemp, let temp = v.socPeakTempC {
                     let tempSym = temp >= 78 ? "thermometer.high" : (temp >= 60 ? "thermometer.medium" : "thermometer.low")
                     let tempTone: MenuBarRenderer.StatusTone = temp >= 88 ? .red : (temp >= 75 ? .orange : .monochrome)
-                    items.append(.init(
-                        symbolName: tempSym,
+                    appendMetric("settings.menubar.temp", .init(
+                        mark: .symbol(tempSym), format: .degrees,
                         symbolTone: tempTone,
                         text: String(format: "%.0f°", temp)
                     ))
@@ -1036,8 +1024,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 let isManual = state.hasManualFans
                 let fanSym = (isManual || fan.actualRPM >= 2600) ? "fan.fill" : "fan"
                 let fanTone: MenuBarRenderer.StatusTone = isManual ? .orange : .monochrome
-                items.append(.init(
-                    symbolName: fanSym,
+                appendMetric("settings.menubar.fan", .init(
+                    mark: .symbol(fanSym), format: .rpm,
                     symbolTone: fanTone,
                     text: String(format: "%.0f", fan.actualRPM)
                 ))
@@ -1082,19 +1070,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             overlay.frame = button.bounds
         }
 
-        let nextToolTip = Self.buildMenuBarToolTip(from: state)
+        let nextToolTip = Self.buildMenuBarToolTip(from: state, readouts: readouts)
         if button.toolTip != nextToolTip {
             button.toolTip = nextToolTip
+            button.setAccessibilityHelp(nextToolTip)
         }
     }
 
-    private static func buildMenuBarToolTip(from state: AppState) -> String {
+    private static func buildMenuBarToolTip(from state: AppState, readouts: [String]) -> String {
         let appTitle = state.t("app.title")
         let anomalies = state.anomalies
-        guard !anomalies.isEmpty else {
-            return "\(appTitle) · \(state.t("health.healthy"))"
-        }
-
         var parts: [String] = []
         if state.criticalAnomalyCount > 0 {
             parts.append(state.f("health.critical_count", state.criticalAnomalyCount))
@@ -1102,7 +1087,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if state.warningAnomalyCount > 0 {
             parts.append(state.f("health.warning_count", state.warningAnomalyCount))
         }
-        var lines: [String] = ["\(appTitle) · \(parts.joined(separator: " · "))"]
+        if anomalies.isEmpty { parts.append(state.t("health.healthy")) }
+        var lines = ["\(appTitle) · \(parts.joined(separator: " · "))"]
+        if !readouts.isEmpty { lines.append(readouts.joined(separator: " · ")) }
         for anomaly in anomalies.prefix(5) {
             let sev = anomaly.severity.localizedLabel(language: state.language)
             lines.append("• [\(sev)] \(anomaly.title)")

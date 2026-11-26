@@ -1,5 +1,11 @@
 import Foundation
 
+extension Bundle {
+    // SwiftPM executables and the signed .app keep the resource bundle in different locations.
+    package static let sysPulseResources = Bundle.main.url(forResource: "SysPulse_SysPulseCore", withExtension: "bundle")
+        .flatMap(Bundle.init(url:)) ?? Bundle.module
+}
+
 /// User-selectable interface language with system-locale auto detection.
 public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     case system = "system"
@@ -92,7 +98,7 @@ public enum L10n {
 
     private static func stringsFilePath(forCode code: String) -> String? {
         for candidate in candidateCodes(for: code) {
-            if let lproj = Bundle.module.path(forResource: candidate, ofType: "lproj") {
+            if let lproj = Bundle.sysPulseResources.path(forResource: candidate, ofType: "lproj") {
                 let target = (lproj as NSString).appendingPathComponent("Localizable.strings")
                 if FileManager.default.fileExists(atPath: target) {
                     return target

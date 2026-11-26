@@ -49,8 +49,10 @@ final class UIBenchmarkRunner {
         let childSys: Double
     }
 
+    @MainActor
     struct FeatureHooks {
-        let statusBarWidthProvider: () -> CGFloat
+        let statusBarButton: () -> NSStatusBarButton?
+        func statusBarWidthProvider() -> CGFloat { statusBarButton()?.image?.size.width ?? 0 }
         let setYieldSpace: (Bool) -> Void
         let toggleOverflowBar: () -> Void
         let overflowPanelViewProvider: () -> NSView?
@@ -617,6 +619,14 @@ final class UIBenchmarkRunner {
             }
         }
 
+        if shouldRun("menubar_readouts"), let hooks = featureHooks {
+            await measure("9b_menubar_readouts_settings_position") {
+                let (passed, note) = await verifyMenuBarReadouts(hooks)
+                if !passed { exitStatus = 2 }
+                return note
+            }
+        }
+
         // 10. Menu Bar Shelf: Force-Touch yield width reduction, hide barrier lifecycle, and Bartender-style bar
         if shouldRun("menubar_shelf"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
@@ -1036,6 +1046,74 @@ final class UIBenchmarkRunner {
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private func verifyMenuBarReadouts(_ hooks: FeatureHooks) async -> (Bool, String) {
+        let previousVitals = appState.vitals
+        let previousPrefs = appState.prefs
+        let previousSettings = appState.showSettings
+        let previousSection = appState.selectedSettingsSection
+        defer {
+            appState.vitals = previousVitals
+            appState.prefs = previousPrefs
+            appState.selectedSettingsSection = previousSection
+            appState.showSettings = previousSettings
+        }
+        var prefs = previousPrefs
+        prefs.menuBarDotOnly = false
+        prefs.showMenuBarCPU = true
+        prefs.showMenuBarMemory = true
+        prefs.showMenuBarBattery = true
+        prefs.showMenuBarPowerWatts = false
+        prefs.showMenuBarTemp = false
+        prefs.showMenuBarFanRPM = false
+        appState.prefs = prefs
+        openAction()
+        appState.showSettings = true
+        appState.selectedSettingsSection = .menuBar
+        try? await Task.sleep(for: .milliseconds(350))
+        guard let button = hooks.statusBarButton(),
+              let window = popoverProvider()?.contentViewController?.view.window else {
+            return (false, "missing menu bar button or settings window")
+        }
+
+        var widths: [CGFloat] = []
+        var positions: [CGFloat] = []
+        for n in [9, 10, 99, 100, 9] {
+            let sample = SystemVitals(
+                timestamp: .now, cpuTotalPercent: Double(n), cpuUserPercent: Double(n), cpuSystemPercent: 0,
+                load1: 0, load5: 0, load15: 0, logicalCores: 8,
+                memoryTotalBytes: 100, memoryUsedBytes: UInt64(n), memoryAppBytes: 0,
+                memoryWiredBytes: 0, memoryCompressedBytes: 0, memoryCachedBytes: 0, swapUsedBytes: 0,
+                swapTotalBytes: 0, memoryPressure: n == 100 ? .critical : .normal,
+                diskTotalBytes: 100, diskFreeBytes: 50, diskImportantFreeBytes: 50, diskMountPath: "/",
+                netRxBytesPerSec: 0, netTxBytesPerSec: 0, uptimeSeconds: 600
+            )
+            let cpu = "\(appState.t("settings.menubar.cpu")) \(n)%"
+            let memory = "\(appState.t("settings.menubar.memory")) \(n)%"
+            // A live sampler may publish between frames. Measure frames displaying the requested sample.
+            var frames = 0
+            for _ in 0..<24 {
+                if appState.vitals != sample { appState.vitals = sample }
+                try? await Task.sleep(for: .milliseconds(15))
+                guard let help = button.accessibilityHelp(), help.contains(cpu), help.contains(memory) else { continue }
+                guard popoverProvider()?.isShown == true, appState.showSettings, window.isVisible,
+                      let width = button.image?.size.width, width > 0 else { return (false, "settings closed or missing readout") }
+                widths.append(width)
+                positions.append(window.frame.minX)
+                frames += 1
+                if frames == 8 { break }
+            }
+            guard frames == 8 else { return (false, "readouts did not update to \(n)%") }
+            if n == 100, captureDirectory != nil {
+                captureViewSnapshot(button, filename: "02c_menubar_readouts.png")
+                await capturePopoverSnapshot(filename: "02d_menubar_settings.png")
+            }
+        }
+        let widthDelta = widths.max()! - widths.min()!
+        let xDelta = positions.max()! - positions.min()!
+        let passed = widthDelta == 0 && xDelta <= 1 / window.backingScaleFactor
+        return (passed, "samples=9,10,99,100,9 frames=\(widths.count) imageWidth=\(widths[0]) widthDelta=\(widthDelta) settingsXDelta=\(xDelta) verified=\(passed)")
     }
 
     private func measure(_ name: String, work: () async -> String) async {
