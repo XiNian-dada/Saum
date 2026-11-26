@@ -209,6 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         self?.notchIslandController?.panelContentViewForBench
                     },
                     settingsPreviewPhase: { [weak notch] in notch?.settingsPreviewPhase },
+                    settingsPreviewController: { [weak notch] in notch?.settingsPreview },
+                    endSettingsPreview: { [weak notch] in notch?.endSettingsPreview() },
                     expandNotch: { [weak self] in
                         self?.notchIslandController?.previewExpand()
                     },
@@ -226,9 +228,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     },
                     injectNotchSample: { [weak self] focusActive, events in
                         self?.notchIslandController?.injectBenchSampleData(focusActive: focusActive, sampleEvents: events)
-                    },
-                    selectNotchDayOffset: { [weak self] offset in
-                        self?.notchIslandController?.previewSelectDayOffset(offset)
                     },
                     previewNotchNotificationStack: { [weak self] count in
                         self?.notchIslandController?.injectBenchNotificationStack(count: count)

@@ -62,13 +62,14 @@ final class UIBenchmarkRunner {
         let isNotchIgnoringMouseEvents: () -> Bool
         let notchPanelViewProvider: () -> NSView?
         let settingsPreviewPhase: () -> NotchIslandPhase?
+        let settingsPreviewController: () -> NotchIslandController?
+        let endSettingsPreview: () -> Void
         let expandNotch: () -> Void
         let collapseNotch: () -> Void
         let previewNotchHoverPeek: () -> Void
         let previewNotchFocusHUD: () -> Void
         let previewNotchSchedulePeek: () -> Void
         let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
-        let selectNotchDayOffset: (Int) -> Void
         let previewNotchNotificationStack: (Int) -> Void
         let notchMenuBarClearanceProvider: () -> (islandMinX: CGFloat, islandMaxX: CGFloat, statusMinX: CGFloat, statusMaxX: CGFloat)?
     }
@@ -1272,6 +1273,7 @@ final class UIBenchmarkRunner {
     private func runVisualAudit() async {
         let savedPrefs = appState.prefs
         let savedLang = appState.language
+        let savedAppearance = NSApp.appearance
         let savedFans = appState.fans
         let savedPorts = appState.listeningPorts
         let savedStartup = appState.startupItems
@@ -1284,6 +1286,7 @@ final class UIBenchmarkRunner {
         let hcDarkApp = NSAppearance(named: .accessibilityHighContrastDarkAqua)
 
         func setAppearance(_ app: NSAppearance?) {
+            NSApp.appearance = app
             if let pop = popoverProvider() {
                 pop.appearance = app
                 pop.contentViewController?.view.window?.appearance = app
@@ -1683,12 +1686,13 @@ final class UIBenchmarkRunner {
                 captureViewSnapshot(notchView, filename: "va_08_notch_collapsed_57m_en.png")
             }
 
-            // Expanded Today (top showing active hero + upcoming, scrollable through 5 events + earlier completed)
+            // Isolate the calendar preview from live hover, click-outside and EventKit updates.
             appState.language = .zhHans
-            hooks.expandNotch()
-            hooks.selectNotchDayOffset(0)
+            appState.onPreviewNotchEffect?(.expand)
+            let preview = hooks.settingsPreviewController()
+            preview?.injectBenchSampleData(focusActive: true, sampleEvents: stressEvents)
             try? await Task.sleep(for: .milliseconds(480))
-            if let notchView = hooks.notchPanelViewProvider() {
+            if let notchView = preview?.panelContentViewForBench {
                 notchView.window?.layoutIfNeeded()
                 notchView.window?.displayIfNeeded()
                 captureCompositedSnapshot(
@@ -1706,24 +1710,25 @@ final class UIBenchmarkRunner {
             }
 
             // Switch horizontally to Tomorrow (+1)
-            hooks.selectNotchDayOffset(1)
+            preview?.previewSelectDayOffset(1)
             try? await Task.sleep(for: .milliseconds(420))
-            if let notchView = hooks.notchPanelViewProvider() {
+            if let notchView = preview?.panelContentViewForBench {
                 notchView.window?.layoutIfNeeded()
                 notchView.window?.displayIfNeeded()
                 captureViewSnapshot(notchView, filename: "va_08_notch_expanded_tomorrow.png")
             }
 
             // Switch horizontally to Yesterday (-1)
-            hooks.selectNotchDayOffset(-1)
+            preview?.previewSelectDayOffset(-1)
             try? await Task.sleep(for: .milliseconds(420))
-            if let notchView = hooks.notchPanelViewProvider() {
+            if let notchView = preview?.panelContentViewForBench {
                 notchView.window?.layoutIfNeeded()
                 notchView.window?.displayIfNeeded()
                 captureViewSnapshot(notchView, filename: "va_08_notch_expanded_yesterday.png")
             }
 
             // Single notification toast & 3-row vertically expanded burst stack (+ grayscale)
+            hooks.endSettingsPreview()
             hooks.collapseNotch()
             try? await Task.sleep(for: .milliseconds(320))
             hooks.previewNotchNotificationStack(1)
@@ -1753,7 +1758,7 @@ final class UIBenchmarkRunner {
         }
 
         // Restore all live state & preferences
-        setAppearance(nil)
+        setAppearance(savedAppearance)
         appState.showSettings = false
         appState.fans = savedFans
         appState.listeningPorts = savedPorts

@@ -331,7 +331,7 @@ final class NotchIslandController {
     private var hoverLeaveTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var countdownTickTask: Task<Void, Never>?
-    private var settingsPreview: NotchIslandController?
+    private(set) var settingsPreview: NotchIslandController?
     private var settingsPreviewTask: Task<Void, Never>?
     private let isPreviewSurface: Bool
     private var remindedEventIDs: Set<String> = []
