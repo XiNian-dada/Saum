@@ -52,8 +52,7 @@ final class UIBenchmarkRunner {
     struct FeatureHooks {
         let statusBarWidthProvider: () -> CGFloat
         let setYieldSpace: (Bool) -> Void
-        let showOverflowBar: () -> Void
-        let closeOverflowBar: () -> Void
+        let toggleOverflowBar: () -> Void
         let overflowPanelViewProvider: () -> NSView?
         let verifyUnavailableOverflowTarget: () async -> Bool
         let syncNotchState: () -> Void
@@ -587,6 +586,7 @@ final class UIBenchmarkRunner {
             let savedPrefs = appState.prefs
             var yieldVerified = false
             var fallbackVerified = false
+            var toggleVerified = true
             await measure("10_menubar_shelf_yield_and_bar") {
                 appState.prefs.notchIslandEnabled = false
                 hooks.syncNotchState()
@@ -618,7 +618,7 @@ final class UIBenchmarkRunner {
                 appState.prefs.menuBarShelfMode = .bartenderBar
                 var barOpen = false
                 for cycle in 0..<3 {
-                    hooks.showOverflowBar()
+                    hooks.toggleOverflowBar()
                     try? await Task.sleep(for: .milliseconds(cycle == 0 ? 400 : 180))
                     if let barView = hooks.overflowPanelViewProvider() {
                         barOpen = true
@@ -632,8 +632,10 @@ final class UIBenchmarkRunner {
                             }
                         }
                     }
-                    hooks.closeOverflowBar()
+                    toggleVerified = toggleVerified && hooks.overflowPanelViewProvider() != nil
+                    hooks.toggleOverflowBar()
                     try? await Task.sleep(for: .milliseconds(120))
+                    toggleVerified = toggleVerified && hooks.overflowPanelViewProvider() == nil
                 }
                 let barReleased = hooks.overflowPanelViewProvider() == nil
 
@@ -650,6 +652,10 @@ final class UIBenchmarkRunner {
             }
             if !yieldVerified {
                 log("UI_BENCH_ASSERT_FAIL menubar_shelf yield width did not shrink as expected")
+                exitStatus = 2
+            }
+            if !toggleVerified {
+                log("UI_BENCH_ASSERT_FAIL menubar_shelf secondary action did not toggle the shelf")
                 exitStatus = 2
             }
             if !fallbackVerified {

@@ -469,6 +469,7 @@
 "overflow.empty" = "No menu bar icons outside the right safe zone";
 "overflow.action.yield_native" = "Temporarily yield space for native bar";
 "overflow.action.open_original" = "Open Original Menu";
+"overflow.action.close" = "Close Overflow Bar";
 "overflow.action.refresh" = "Rescan overflow items";
 "overflow.action.settings" = "Configure overflow threshold & permissions";
 "overflow.perm.hint_both" = "Enable Screen Recording for live icons and Accessibility to open menus here.";
@@ -494,7 +495,7 @@
 "settings.shelf.realign" = "Re-align";
 "settings.shelf.desc.off" = "Disable shelf actions. Click SysPulse normally to open the main panel.";
 "settings.shelf.desc.yield" = "Force Click or right-click SysPulse to temporarily yield space for hidden native icons.";
-"settings.shelf.desc.bartender" = "Force Click or right-click SysPulse to show hidden menu bar icons in a floating overflow bar.";
+"settings.shelf.desc.bartender" = "Force click or right-click SysPulse to open or close the overflow bar. It stays open while you use its icons.";
 "settings.shelf.auto_restore" = "Auto-Restore";
 "settings.shelf.restore.5s" = "5s";
 "settings.shelf.restore.8s" = "8s";

@@ -83,13 +83,10 @@ final class MenuBarOverflowController {
     /// Temporarily unfolds ONLY the `10_000pt` hide barrier without collapsing SysPulse into `>>`.
     var onRequestBarrierOnlyUnfold: ((Bool) -> Void)?
     var onOpenOverflowSettings: (() -> Void)?
-    var tracksExternalDismissal = true
     private var shelfAnchorX: CGFloat?
     private var isSettingsPreview = false
 
     private var panel: NSPanel?
-    private var globalClickMonitor: Any?
-    private var localEventMonitor: Any?
     private var forwardingTask: Task<Void, Never>?
     private var postClickRestoreTask: Task<Void, Never>?
     private var forwardingReveal: ForwardingReveal?
@@ -103,7 +100,7 @@ final class MenuBarOverflowController {
     private var capturedItems: [CapturedOverflowItem] = []
 
     var isShown: Bool {
-        panel?.isVisible ?? false
+        closeAnimTask == nil && panel?.isVisible == true
     }
 
     init(state: AppState) {
@@ -217,28 +214,21 @@ final class MenuBarOverflowController {
         shelfAnchorX = nil
         isSettingsPreview = asSettingsPreview
         forwardingFeedback = nil
-        closeAnimTask?.cancel()
-        closeAnimTask = nil
+        if closeAnimTask != nil { close() }
         refreshPermissionAndScreenInfo()
         isLoading = true
         presentOrUpdatePanel()
         if takingKeyboardFocus { panel?.makeKey() }
-        installDismissMonitors()
         reloadItems()
     }
 
     func close(animated: Bool = false) {
         cancelForwarding()
-        dismissPanelOnly(animated: animated)
-    }
-
-    private func dismissPanelOnly(animated: Bool = false) {
         inlineMenu?.cancelTracking()
         activeLoadTask?.cancel()
         activeLoadTask = nil
         closeAnimTask?.cancel()
         closeAnimTask = nil
-        removeDismissMonitors()
 
         guard let existingPanel = panel else { return }
         if animated && existingPanel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -253,6 +243,7 @@ final class MenuBarOverflowController {
                 existingPanel.orderOut(nil)
                 existingPanel.contentViewController = nil
                 self.panel = nil
+                self.closeAnimTask = nil
             }
         } else {
             existingPanel.orderOut(nil)
@@ -270,8 +261,7 @@ final class MenuBarOverflowController {
     }
 
     func tearDown() {
-        cancelForwarding()
-        dismissPanelOnly(animated: false)
+        close()
         releaseIdleResources()
     }
 
@@ -911,7 +901,7 @@ final class MenuBarOverflowController {
     }
 
     private func activateItem(_ item: CapturedOverflowItem, isRightClick: Bool, anchoredTo anchor: NSView?) {
-        guard panel?.isVisible == true, inlineMenu == nil, forwardingTask == nil else { return }
+        guard isShown, inlineMenu == nil, forwardingTask == nil else { return }
         cancelForwarding()
         forwardingFeedback = nil
 
@@ -946,7 +936,6 @@ final class MenuBarOverflowController {
 
         restoreForwardingReveal()
         inlineMenu = menu
-        removeDismissMonitors()
         let bounds = anchor.bounds
         let mouse = anchor.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
         let x = bounds.contains(mouse) ? mouse.x : bounds.midX
@@ -957,7 +946,6 @@ final class MenuBarOverflowController {
         guard self.panel === panel, panel.isVisible else { return true }
         if proxy.requestedNativeMenu, let window = currentWindow(for: item.snapshot) {
             forwardingTask?.cancel()
-            installDismissMonitors()
             activateViaReveal(item: item, initialWindow: window, initialAXTarget: target, isRightClick: false,
                               anchoredTo: anchor, retryMirror: false)
             return true
@@ -968,18 +956,13 @@ final class MenuBarOverflowController {
             let activated = status == .actionUnsupported
                 ? AXUIElementPerformAction(selection, kAXPickAction as CFString) == .success
                 : status == .success
-            if activated {
-                close(animated: true)
-                return true
+            if !activated {
+                showMenuFeedback("overflow.feedback.menu_action_failed", for: item)
             }
-            showMenuFeedback("overflow.feedback.menu_action_failed", for: item)
-        } else if !panel.isKeyWindow && !panel.frame.contains(NSEvent.mouseLocation) {
-            close(animated: true)
-            return true
-        } else if panelNeedsContentUpdate {
+        }
+        if panelNeedsContentUpdate {
             updatePanelContent()
         }
-        installDismissMonitors()
         return true
     }
 
@@ -1108,9 +1091,7 @@ final class MenuBarOverflowController {
                 }
             }
 
-            if activatedViaAX {
-                self.dismissPanelOnly(animated: false)
-            } else if !(await self.postNativeClick(at: point, windowID: finalWindow.windowID, isRightClick: isRightClick, targetStillValid: {
+            if !activatedViaAX, !(await self.postNativeClick(at: point, windowID: finalWindow.windowID, isRightClick: isRightClick, targetStillValid: {
                 self.activeMenuBarScreen()?.frame == screenFrame
                     && clickPoint(self.currentWindow(for: original)) == point
             })) {
@@ -1169,7 +1150,6 @@ final class MenuBarOverflowController {
         guard !Task.isCancelled, targetStillValid(), let current = CGEvent(source: nil)?.location,
               MenuBarOverflowPlanner.isCursor(current, atNativeClickPoint: point) else { return false }
 
-        dismissPanelOnly(animated: false)
         events.down.post(tap: .cgSessionEventTap)
         events.up.post(tap: .cgSessionEventTap)
         try? await Task.sleep(for: .milliseconds(8))
@@ -1316,7 +1296,6 @@ final class MenuBarOverflowController {
             guard self.panel?.isVisible == true else { self.forwardingTask = nil; return }
             if let existing = wifiWindow(), Self.place(existing.window, at: destination, content: existing.content) {
                 self.forwardingTask = nil
-                self.dismissPanelOnly()
                 return
             }
             let result = Self.performNativeAXAction(on: target, isRightClick: false)
@@ -1326,7 +1305,6 @@ final class MenuBarOverflowController {
                     if let window = wifiWindow() {
                         if Self.place(window.window, at: destination, content: window.content) {
                             self.forwardingTask = nil
-                            self.dismissPanelOnly()
                             return
                         }
                         break
@@ -1445,6 +1423,11 @@ final class MenuBarOverflowController {
             backing: .buffered,
             defer: false
         )
+        p.onCancel = { [weak self] in
+            guard let self else { return }
+            self.close()
+            if self.isSettingsPreview { self.onOpenOverflowSettings?() }
+        }
         p.barTitle = state.t("settings.section.shelf")
         p.setAccessibilityRole(.window)
         p.setAccessibilityIdentifier("SysPulseOverflowBar")
@@ -1476,8 +1459,9 @@ final class MenuBarOverflowController {
             onClickItem: { [weak self] item, isRightClick, anchor in
                 self?.activateItem(item, isRightClick: isRightClick, anchoredTo: anchor)
             },
+            onClose: { [weak self] in self?.close(animated: true) },
             onYieldNativeBar: { [weak self] in
-                self?.close(animated: true)
+                self?.cancelForwarding()
                 self?.onRequestYieldSpace?(true, true)
             },
             onRefresh: { [weak self] in
@@ -1486,8 +1470,9 @@ final class MenuBarOverflowController {
                 self.reloadItems()
             },
             onOpenSettings: { [weak self] in
-                self?.close()
-                self?.onOpenOverflowSettings?()
+                guard let self else { return }
+                if self.isSettingsPreview { self.close() }
+                self.onOpenOverflowSettings?()
             },
             onRequestScreenRecording: { [weak self] in
                 self?.requestScreenRecordingPermission()
@@ -1539,41 +1524,6 @@ final class MenuBarOverflowController {
         panel.setFrameOrigin(NSPoint(x: clampedX, y: topY))
     }
 
-    private func installDismissMonitors() {
-        removeDismissMonitors()
-        guard tracksExternalDismissal else { return }
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.close()
-            }
-        }
-        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
-            guard let self else { return event }
-            if event.type == .keyDown && event.keyCode == 53, let panel = self.panel, event.window === panel {
-                self.close()
-                if self.isSettingsPreview { self.onOpenOverflowSettings?() }
-                return nil
-            }
-            if (event.type == .leftMouseDown || event.type == .rightMouseDown),
-               let p = self.panel,
-               event.window !== p {
-                self.close()
-            }
-            return event
-        }
-    }
-
-    private func removeDismissMonitors() {
-        if let g = globalClickMonitor {
-            NSEvent.removeMonitor(g)
-            globalClickMonitor = nil
-        }
-        if let l = localEventMonitor {
-            NSEvent.removeMonitor(l)
-            localEventMonitor = nil
-        }
-    }
-
     // MARK: - Coordinate Helpers
 
     private func activeMenuBarScreen() -> NSScreen? {
@@ -1602,6 +1552,8 @@ final class MenuBarOverflowController {
 
 private final class OverflowKeyboardPanel: NSPanel {
     var barTitle: String = ""
+    var onCancel: (() -> Void)?
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
     override var canBecomeKey: Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .window }
     override func accessibilityTitle() -> String? { barTitle }
@@ -1616,6 +1568,7 @@ private struct OverflowShelfPanelView: View {
     let forwardingFeedback: String?
     let isSettingsPreview: Bool
     let onClickItem: (CapturedOverflowItem, Bool, NSView) -> Void
+    let onClose: () -> Void
     let onYieldNativeBar: () -> Void
     let onRefresh: () -> Void
     let onOpenSettings: () -> Void
@@ -1653,7 +1606,7 @@ private struct OverflowShelfPanelView: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    .frame(width: min(620, items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }),
+                    .frame(width: min(600, items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }),
                            height: 30)
                 }
 
@@ -1678,6 +1631,8 @@ private struct OverflowShelfPanelView: View {
                         help: state.t(isSettingsPreview ? "overflow.action.back_to_settings" : "overflow.action.settings"),
                         action: onOpenSettings
                     )
+                    toolbarIconButton(symbol: "xmark", help: state.t("overflow.action.close"), action: onClose)
+                        .accessibilityIdentifier("SysPulseOverflowClose")
                 }
             }
 

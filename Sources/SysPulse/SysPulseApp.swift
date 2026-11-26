@@ -84,7 +84,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         self.statusItem = item
 
         let overflow = MenuBarOverflowController(state: state)
-        overflow.tracksExternalDismissal = !isBenchMode
         overflow.attach(statusItem: item, barrierStatusItem: nil)
         overflow.onRequestYieldSpace = { [weak self] active, scheduleAutoRestore in
             self?.setYieldMenuBarSpace(active, scheduleAutoRestore: active && scheduleAutoRestore)
@@ -202,11 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     setYieldSpace: { [weak self] active in
                         self?.setYieldMenuBarSpace(active, scheduleAutoRestore: false)
                     },
-                    showOverflowBar: { [weak self] in
-                        self?.overflowController?.show()
-                    },
-                    closeOverflowBar: { [weak self] in
-                        self?.overflowController?.close()
+                    toggleOverflowBar: { [weak self] in
+                        self?.handleSecondaryStatusBarClick()
                     },
                     overflowPanelViewProvider: { [weak self] in
                         self?.overflowController?.panelContentViewForBench
@@ -334,9 +330,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func handlePrimaryStatusBarClick() {
         guard let state = appState else { return }
-        if overflowController?.isShown == true {
-            overflowController?.close()
-        }
         if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
             isBarrierTemporarilyUnfolded = false
             setYieldMenuBarSpace(false, scheduleAutoRestore: false)
@@ -799,7 +792,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
-        overflowController?.close()
         overflowController?.refreshPermissionAndScreenInfo()
         appState?.setPopoverOpen(true)
     }
@@ -873,6 +865,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func renderStatusBar(from state: AppState) {
         guard let button = statusItem?.button else { return }
 
+        if state.prefs.menuBarShelfMode != .bartenderBar, overflowController?.isShown == true {
+            overflowController?.close()
+        }
         let secondaryEnabled = state.prefs.menuBarShelfMode != .off
         if statusItemAXLanguage != state.language || statusItemAXEnabled != secondaryEnabled {
             statusItemAXLanguage = state.language

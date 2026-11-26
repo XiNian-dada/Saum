@@ -469,6 +469,7 @@
 "overflow.empty" = "当前没有超出右侧保留区的顶栏图标";
 "overflow.action.yield_native" = "临时让位露出原生顶栏";
 "overflow.action.open_original" = "打开原始菜单";
+"overflow.action.close" = "关闭扩展栏";
 "overflow.action.refresh" = "重新扫描图标";
 "overflow.action.settings" = "调整收纳阈值与权限";
 "overflow.perm.hint_both" = "屏幕录制用于显示真实图标，辅助功能用于在扩展栏中打开菜单。";
@@ -494,7 +495,7 @@
 "settings.shelf.realign" = "重新对齐";
 "settings.shelf.desc.off" = "关闭菜单栏收纳。轻按图标正常打开主面板。";
 "settings.shelf.desc.yield" = "重按或右键点击菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
-"settings.shelf.desc.bartender" = "重按或右键点击菜单栏项目，在下方扩展栏中集中展示被遮挡的图标。";
+"settings.shelf.desc.bartender" = "重按或右键点击 SysPulse 可展开或收起扩展栏。使用栏内图标后，扩展栏会保持打开。";
 "settings.shelf.auto_restore" = "自动恢复";
 "settings.shelf.restore.5s" = "5 秒";
 "settings.shelf.restore.8s" = "8 秒";
