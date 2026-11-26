@@ -1291,24 +1291,35 @@ final class MenuBarOverflowController {
             let panels = Self.axChildren(extras).filter { Self.axString($0, kAXRoleAttribute) == kAXPopoverRole as String }
             return panels.count == 1 ? panels[0] : nil
         }
-        if let existing = popover() {
-            _ = Self.place(existing, at: destination, centered: true)
-            return
-        }
+        if let existing = popover(), Self.place(existing, at: destination, centered: true) { return }
         forwardingTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             // Observe while the documented CLI request is in flight so we can position the first visible frame.
             async let request = CommandRunner.run(executable: executable.path, arguments: ["set", "-appMenu=on"],
                                                   timeout: 0.8, maxOutputBytes: 1024, qos: .userInitiated)
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(800))
+            var deadline = ContinuousClock.now.advanced(by: .milliseconds(850))
             var sawPopover = false
+            var stableSince: ContinuousClock.Instant?
+            var previousSize: CGSize?
             repeat {
                 guard !Task.isCancelled else { return }
-                if let panel = popover() {
+                if let panel = popover(), let frame = Self.axRect(of: panel), !frame.isEmpty {
+                    if !sawPopover { deadline = .now.advanced(by: .milliseconds(420)) }
                     sawPopover = true
-                    if Self.place(panel, at: destination, centered: true) { break }
+                    // AppKit may overwrite a successful AX move on the next frame of its opening animation.
+                    let origin = MenuBarOverflowPlanner.panelOrigin(at: destination.point, size: frame.size,
+                                                                    visibleBounds: destination.visibleBounds, centered: true)
+                    if abs(frame.minX - origin.x) > 1 || abs(frame.minY - origin.y) > 1 {
+                        stableSince = nil
+                        _ = Self.place(panel, at: destination, centered: true)
+                    } else if previousSize != frame.size || stableSince == nil {
+                        stableSince = .now
+                    } else if let stableSince, stableSince.duration(to: .now) >= .milliseconds(50) { break }
+                    previousSize = frame.size
+                } else if sawPopover {
+                    break // The user dismissed it.
                 }
-                try? await Task.sleep(for: .milliseconds(8))
+                try? await Task.sleep(for: .milliseconds(12))
             } while ContinuousClock.now < deadline
             _ = await request
             guard !Task.isCancelled else { return }
