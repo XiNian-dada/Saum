@@ -595,11 +595,12 @@
 "settings.notch.preview.usbDrive" = "USB Drive";
 "settings.notch.preview.usbDevice" = "Accessory";
 "settings.notch.preview.usbDisconnect" = "Disconnect";
-"notch.usb.disconnected" = "USB device disconnected";
-"notch.usb.connected" = "USB device connected";
+"notch.usb.state.disconnected" = "Disconnected";
+"notch.usb.state.connected" = "Connected";
 "notch.usb.storage" = "External storage";
-"notch.usb.mounted" = "USB storage ready";
+"notch.usb.state.ready" = "Ready";
 "notch.usb.unnamed" = "USB accessory";
+"notch.usb.sample_model" = "USB-C SSD";
 "notch.usb.sample_drive" = "Travel Photos";
 "notch.usb.sample_device" = "Video Capture";
 "settings.notch.preview.agenda" = "Calendar";

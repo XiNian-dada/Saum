@@ -1,6 +1,24 @@
 import CoreGraphics
 import Foundation
 
+/// Sizes both USB wings from the cutout to the nearest visible top-bar item on this display.
+public struct NotchUSBLayout: Sendable {
+    public let wing: CGFloat
+    public let usesWings: Bool
+
+    public init(cutout: CGRect, menuBar: CGRect, statusFrames: [CGRect]) {
+        var available = min(cutout.minX - menuBar.minX, menuBar.maxX - cutout.maxX)
+        for frame in statusFrames where menuBar.intersects(frame) && (14...48).contains(frame.height) {
+            // The transparent hide barrier can extend thousands of points across the display.
+            guard frame.width > 1, frame.width <= menuBar.width else { continue }
+            let distance = max(frame.minX - cutout.maxX, cutout.minX - frame.maxX)
+            available = min(available, max(0, distance))
+        }
+        wing = min(86, max(0, floor(available) - 4))
+        usesWings = wing >= 42
+    }
+}
+
 /// Semantic tint token for Focus modes in the Notch Island.
 public enum FocusTintToken: String, Sendable, Equatable {
     case indigo

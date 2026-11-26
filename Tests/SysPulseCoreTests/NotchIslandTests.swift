@@ -3,6 +3,23 @@ import XCTest
 @testable import SysPulseCore
 
 final class NotchIslandTests: XCTestCase {
+    func testUSBWingsUseEqualSpaceOnBothSidesOfTheActiveNotch() {
+        let bar = CGRect(x: 0, y: -1117, width: 1728, height: 32)
+        let cutout = CGRect(x: 771, y: -1117, width: 185, height: 32)
+        let right = CGRect(x: 1205, y: -1117, width: 286, height: 33)
+        let otherScreen = CGRect(x: 956, y: 0, width: 40, height: 33)
+        let barrier = CGRect(x: -8800, y: -1117, width: 10000, height: 33)
+        let roomy = NotchUSBLayout(cutout: cutout, menuBar: bar, statusFrames: [right, otherScreen, barrier])
+        XCTAssertEqual(roomy.wing, 86)
+        XCTAssertTrue(roomy.usesWings)
+        let left = CGRect(x: 675, y: -1117, width: 40, height: 33)
+        XCTAssertEqual(NotchUSBLayout(cutout: cutout, menuBar: bar, statusFrames: [left, right]).wing, 52)
+        let crowded = CGRect(x: 979, y: -1117, width: 286, height: 33)
+        let narrow = NotchUSBLayout(cutout: cutout, menuBar: bar, statusFrames: [crowded])
+        XCTAssertEqual(narrow.wing, 19)
+        XCTAssertFalse(narrow.usesWings)
+    }
+
     func testFocusDatabaseParserExtractsActiveModeAndMetadata() {
         let assertionsJSON = """
         {

@@ -743,39 +743,52 @@ final class UIBenchmarkRunner {
                 guard let controller = hooks.notchController() else { exitStatus = 2; return "missing_controller" }
                 controller.previewCollapse()
                 let id = UInt64.max - 1
-                let connected = USBConnectionNotice(id: id, kind: .storageConnected)
-                let ready = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady)
+                let port: UInt32 = 0x2210000
+                let connected = USBConnectionNotice(id: id, name: "AS2115", kind: .storageConnected, port: port)
+                let ready = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady, port: port)
+                // A physical reconnect always has a fresh registry ID, even on the same USB port.
+                controller.presentUSBConnection(USBConnectionNotice(id: id - 1, name: ready.name, kind: .disconnected, port: port))
                 controller.presentUSBConnection(connected)
-                try? await Task.sleep(for: .milliseconds(300))
+                let reconnected = controller.model.usbNotice == connected
+                let wing = controller.model.usbLayout?.wing ?? 0
+                let centered = abs(controller.model.currentHorizontalOffset - controller.model.hardwareNotchCenterOffset) < 0.01
+                    && abs(controller.model.currentWidth - controller.model.notchWidth - 2 * wing) < 0.01
+                try? await Task.sleep(for: .milliseconds(320))
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_connected.png") }
                 controller.presentUSBConnection(ready)
                 let held = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
-                try? await Task.sleep(for: .milliseconds(630))
+                try? await Task.sleep(for: .milliseconds(990))
                 let mounted = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_ready.png") }
                 controller.previewSingleNotification()
                 let readable = controller.model.phase == .usbConnection
-                try? await Task.sleep(for: .milliseconds(1100))
+                try? await Task.sleep(for: .milliseconds(1050))
                 let notificationShown = controller.model.phase == .notificationStack
                 controller.presentUSBConnection(connected)
                 controller.presentUSBConnection(ready)
                 let queued = controller.model.phase == .notificationStack
                 controller.previewCollapse()
+                let introduced = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
+                try? await Task.sleep(for: .milliseconds(1100))
                 let handedOff = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
                 controller.removeUSBConnection(id)
-                let unplugged = USBConnectionNotice(id: id, name: ready.name, kind: .disconnected)
+                let unplugged = USBConnectionNotice(id: id, name: ready.name, kind: .disconnected, port: port)
                 controller.presentUSBConnection(unplugged)
                 try? await Task.sleep(for: .milliseconds(420))
                 let removed = controller.model.phase == .usbConnection && controller.model.usbNotice == unplugged
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_disconnected.png") }
+                let serial = USBConnectionNotice(id: id - 2, name: "CP2102 USB to UART Bridge", kind: .accessory, port: port)
+                controller.presentUSBConnection(serial)
+                let serialShown = controller.model.phase == .usbConnection && controller.model.usbNotice == serial
                 controller.previewCollapse()
                 controller.previewExpand()
                 controller.presentUSBConnection(connected)
                 controller.removeUSBConnection(id)
                 controller.previewCollapse()
                 let cancelled = controller.model.phase == .collapsed
-                if !(held && mounted && readable && notificationShown && queued && handedOff && removed && cancelled) { exitStatus = 2 }
-                return "held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) handedOff=\(handedOff) removed=\(removed) cancelled=\(cancelled)"
+                let checks = [reconnected, centered, held, mounted, readable, notificationShown, queued, introduced, handedOff, removed, serialShown, cancelled]
+                if checks.contains(false) { exitStatus = 2 }
+                return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) removed=\(removed) serial=\(serialShown) cancelled=\(cancelled)"
             }
             appState.prefs = savedPrefs
             hooks.syncNotchState()
