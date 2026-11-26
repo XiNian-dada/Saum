@@ -15,12 +15,12 @@ final class USBConnectionTests: XCTestCase {
         }
     }
 
-    func testSlowStorageMountKeepsIdentityAndHidesBridgeModel() {
+    func testSlowStorageMountKeepsIdentityAndReportsHardwareModel() {
         var devices = USBConnections()
         XCTAssertTrue(devices.attach(id: 1))
         XCTAssertTrue(devices.attach(id: 2))
         XCTAssertEqual(devices.announceDevice(id: 1, name: "AS2115", isStorage: true),
-                       USBConnectionNotice(id: 1, kind: .storageConnected))
+                       USBConnectionNotice(id: 1, name: "AS2115", kind: .storageConnected))
         XCTAssertNil(devices.announceDevice(id: 1, name: "AS2115", isStorage: true))
         XCTAssertEqual(devices.mount(id: 1, disk: "disk4s2", name: "其它")?.id, 1)
         XCTAssertEqual(devices.announceDevice(id: 2, name: "Microphone", isStorage: false),
@@ -52,6 +52,39 @@ final class USBConnectionTests: XCTestCase {
         XCTAssertNil(devices.detach(id: 100))
         XCTAssertFalse(devices.attach(id: 8, existing: true, existingName: "Microphone"))
         XCTAssertEqual(devices.detach(id: 8)?.name, "Microphone")
+    }
+
+    func testPendingReconnectOnSamePortRetainsModelAndReadyState() {
+        var pending = PendingUSBNotices()
+        let off = USBConnectionNotice(id: 1, name: "Photos", kind: .disconnected, port: 7)
+        let on = USBConnectionNotice(id: 2, name: "AS2115", kind: .storageConnected, port: 7)
+        let ready = USBConnectionNotice(id: 2, name: "Photos", kind: .volumeReady, port: 7)
+        pending.enqueue(off)
+        pending.enqueue(on)
+        pending.enqueue(ready)
+        let next = pending.takeNext()
+        XCTAssertEqual(next?.first, on)
+        XCTAssertEqual(next?.ready, ready)
+        XCTAssertNil(pending.takeNext())
+    }
+
+    func testNewAccessoryPrecedesUnrelatedDisconnectButPreservesBoth() {
+        var pending = PendingUSBNotices()
+        let off = USBConnectionNotice(id: 1, kind: .disconnected, port: 7)
+        let on = USBConnectionNotice(id: 2, name: "CP2102", kind: .accessory, port: 8)
+        pending.enqueue(off)
+        pending.enqueue(on)
+        XCTAssertEqual(pending.takeNext()?.first, on)
+        XCTAssertEqual(pending.takeNext()?.first, off)
+    }
+
+    func testLateRemovalOfOldRegistryNodeDoesNotOverrideNewOwnerOfPort() {
+        var devices = USBConnections()
+        XCTAssertTrue(devices.attach(id: 10, port: 7))
+        XCTAssertTrue(devices.attach(id: 11, port: 7))
+        XCTAssertNil(devices.detach(id: 10))
+        XCTAssertEqual(devices.announceDevice(id: 11, name: "ESP32-S3", isStorage: false),
+                       USBConnectionNotice(id: 11, name: "ESP32-S3", kind: .accessory, port: 7))
     }
 
     func testEmptyReaderPresentAtStartupAndDisconnectBeforeAnnouncement() {

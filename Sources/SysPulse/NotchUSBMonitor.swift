@@ -94,24 +94,20 @@ final class NotchUSBMonitor {
             }
             // A dock often enumerates a USB 2 and a USB 3 hub before the accessory on its port.
             guard Self.isExternal(service), Self.property(service, "bDeviceClass") as? Int != 9 else { continue }
-            let existingName = existing && Self.isStorage(service) == false ? Self.productName(service) : ""
-            guard connections.attach(id: id, existing: existing, existingName: existingName) else { continue }
+            let port = Self.property(service, "locationID") as? UInt32
+            guard connections.attach(id: id, existing: existing, existingName: existing ? Self.productName(service) : "", port: port) else { continue }
             Self.log.notice("Attached id=\(id)")
             pending[id] = Task { [weak self] in
-                // Composite devices publish their interface class shortly after the physical node.
-                // Recheck only while that descriptor is missing, with no timer once the device settles.
-                for delay in [100, 150, 300, 500] {
-                    try? await Task.sleep(for: .milliseconds(delay))
-                    guard !Task.isCancelled, let self else { return }
-                    let node = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
-                    guard node != 0 else { pending[id] = nil; return }
-                    defer { IOObjectRelease(node) }
-                    let storage = Self.isStorage(node)
-                    guard storage != nil || delay == 500 else { continue }
-                    let name = Self.productName(node)
-                    pending[id] = nil
-                    if let notice = connections.announceDevice(id: id, name: storage == nil ? "" : name, isStorage: storage == true) { onNotice?(notice) }
-                    return
+                // Let composite devices publish their interfaces, but their product name is useful
+                // even when the vendor-specific interface has no class driver (e.g. a serial board).
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self else { return }
+                pending[id] = nil
+                let node = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
+                guard node != 0 else { return }
+                defer { IOObjectRelease(node) }
+                if let notice = connections.announceDevice(id: id, name: Self.productName(node), isStorage: Self.isStorage(node)) {
+                    onNotice?(notice)
                 }
             }
         }
@@ -122,8 +118,15 @@ final class NotchUSBMonitor {
     }
 
     private static func productName(_ device: io_service_t) -> String {
-        (property(device, "USB Product Name") as? String ?? property(device, "kUSBProductString") as? String ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        for key in ["USB Product Name", "kUSBProductString"] {
+            if let raw = property(device, key) as? String {
+                let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
+            }
+        }
+        guard let vendor = property(device, "idVendor") as? UInt16,
+              let product = property(device, "idProduct") as? UInt16 else { return "" }
+        return String(format: "USB %04X:%04X", vendor, product)
     }
 
     private static func isExternal(_ device: io_service_t) -> Bool {
@@ -133,22 +136,19 @@ final class NotchUSBMonitor {
         return (property(device, "non-removable") as? String)?.lowercased() != "yes"
     }
 
-    private static func isStorage(_ device: io_service_t) -> Bool? {
+    private static func isStorage(_ device: io_service_t) -> Bool {
         let deviceClass = property(device, "bDeviceClass") as? Int
         if deviceClass == 8 { return true }
         var children: io_iterator_t = 0
-        guard IORegistryEntryGetChildIterator(device, kIOServicePlane, &children) == KERN_SUCCESS else { return nil }
+        guard IORegistryEntryGetChildIterator(device, kIOServicePlane, &children) == KERN_SUCCESS else { return false }
         defer { IOObjectRelease(children) }
-        var hasInterface = false
         while case let child = IOIteratorNext(children), child != 0 {
             defer { IOObjectRelease(child) }
             guard IOObjectConformsTo(child, "IOUSBHostInterface") != 0,
                   let interfaceClass = property(child, "bInterfaceClass") as? Int else { continue }
             if interfaceClass == 8 { return true }
-            hasInterface = true
         }
-        if hasInterface || (deviceClass != nil && deviceClass != 0 && deviceClass != 0xef) { return false }
-        return nil
+        return false
     }
 
     private func unmount(_ disk: String) {
@@ -161,15 +161,25 @@ final class NotchUSBMonitor {
         guard info[kDADiskDescriptionVolumePathKey as String] is URL else { unmount(key); return }
         guard info[kDADiskDescriptionDeviceInternalKey as String] as? Bool != true,
               let name = info[kDADiskDescriptionVolumeNameKey as String] as? String, !name.isEmpty,
-              let id = Self.usbAncestor(of: disk) else { return }
+              let device = Self.usbAncestor(of: disk) else { return }
+        defer { IOObjectRelease(device) }
+        var id: UInt64 = 0
+        guard IORegistryEntryGetRegistryEntryID(device, &id) == KERN_SUCCESS else { return }
+        let port = Self.property(device, "locationID") as? UInt32
+        // DA may win the race with the IOKit match or the short interface-settling delay.
+        _ = connections.attach(id: id, existing: existing, port: port)
         pending.removeValue(forKey: id)?.cancel()
+        if !existing, let attach = connections.announceDevice(id: id, name: Self.productName(device), isStorage: true) {
+            onNotice?(attach)
+        }
         if let notice = connections.mount(id: id, disk: key, name: name, existing: existing) {
             Self.log.notice("Volume ready id=\(id)")
             onNotice?(notice)
         }
     }
 
-    static func usbAncestor(of disk: DADisk) -> UInt64? {
+    /// Returns a retained physical USB device. The caller releases it after reading its descriptors.
+    private static func usbAncestor(of disk: DADisk) -> io_service_t? {
         let media = DADiskCopyIOMedia(disk)
         guard media != 0 else { return nil }
         defer { IOObjectRelease(media) }
@@ -178,12 +188,12 @@ final class NotchUSBMonitor {
         guard IORegistryEntryCreateIterator(media, kIOServicePlane, options, &parents) == KERN_SUCCESS else { return nil }
         defer { IOObjectRelease(parents) }
         while case let parent = IOIteratorNext(parents), parent != 0 {
-            defer { IOObjectRelease(parent) }
             if IOObjectConformsTo(parent, "IOUSBHostDevice") != 0 {
-                var id: UInt64 = 0
-                guard isExternal(parent), IORegistryEntryGetRegistryEntryID(parent, &id) == KERN_SUCCESS else { return nil }
-                return id
+                if isExternal(parent) { return parent }
+                IOObjectRelease(parent)
+                return nil
             }
+            IOObjectRelease(parent)
         }
         return nil
     }
