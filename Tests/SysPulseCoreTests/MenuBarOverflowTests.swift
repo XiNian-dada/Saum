@@ -229,6 +229,23 @@ final class MenuBarOverflowTests: XCTestCase {
         ))
     }
 
+    func testNativeMenuWaitsForVisibleProxyAndOwnerToAgreeAfterYield() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        func proxy(centerX: CGFloat, visible: Bool) -> StatusBarWindowSnapshot {
+            StatusBarWindowSnapshot(windowID: 90, ownerPID: 34, ownerName: "Host",
+                                    bounds: CGRect(x: centerX - 12, y: 0, width: 24, height: 33), isOnscreen: visible)
+        }
+        let hidden = proxy(centerX: -3979, visible: false)
+        func point(_ current: StatusBarWindowSnapshot, ownerX: CGFloat) -> CGPoint? {
+            let owner = CGRect(x: ownerX - 12, y: 4, width: 24, height: 25)
+            return MenuBarOverflowPlanner.nativeClickPoint(original: hidden, current: current, displayBounds: display,
+                                                          notchRightEdge: 956, ownerFrame: owner)
+        }
+        XCTAssertNil(point(proxy(centerX: 965, visible: false), ownerX: 965))
+        XCTAssertNil(point(proxy(centerX: 1210, visible: true), ownerX: 965))
+        XCTAssertEqual(point(proxy(centerX: 1210, visible: true), ownerX: 1210), CGPoint(x: 1210, y: 16.5))
+    }
+
     func testNativeClickPointerToleratesRoundingAndRejectsUserMovement() {
         let point = CGPoint(x: -250.5, y: 16.5)
         XCTAssertTrue(MenuBarOverflowPlanner.isCursor(CGPoint(x: -251, y: 16), atNativeClickPoint: point))

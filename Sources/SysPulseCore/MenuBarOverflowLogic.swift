@@ -233,7 +233,8 @@ public enum MenuBarOverflowPlanner {
         original: StatusBarWindowSnapshot,
         current: StatusBarWindowSnapshot?,
         displayBounds: CGRect,
-        notchRightEdge: CGFloat?
+        notchRightEdge: CGFloat?,
+        ownerFrame: CGRect? = nil
     ) -> CGPoint? {
         guard let current,
               current.windowID == original.windowID,
@@ -245,6 +246,7 @@ public enum MenuBarOverflowPlanner {
         }
 
         let frame = current.bounds
+        if let ownerFrame, !matchesAccessibilityFrame(ownerFrame, windowFrame: frame) { return nil }
         guard (6...420).contains(frame.width),
               (14...48).contains(frame.height),
               frame.minY >= displayBounds.minY - 6,
