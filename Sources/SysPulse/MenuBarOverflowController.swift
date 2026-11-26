@@ -94,7 +94,9 @@ final class MenuBarOverflowController {
     private var forwardingFeedback: String?
     private var activeLoadTask: Task<Void, Never>?
     private var closeAnimTask: Task<Void, Never>?
-    private var cachedImages: [UInt32: (image: NSImage, capturedAt: Date)] = [:]
+    private var lastScan: ContinuousClock.Instant?
+    private var lastScanScale: CGFloat?
+    private var lastScanAppearance: NSAppearance.Name?
     private var isLoading = false
     private var inlineMenu: NSMenu?
     private var panelNeedsContentUpdate = false
@@ -218,7 +220,12 @@ final class MenuBarOverflowController {
         forwardingFeedback = nil
         if closeAnimTask != nil { close() }
         refreshPermissionAndScreenInfo()
-        isLoading = true
+        if !state.hasScreenRecordingPermission && capturedItems.contains(where: { $0.image != nil })
+            || !state.hasAccessibilityPermission && capturedItems.contains(where: { $0.axMenuBarItem != nil }) {
+            capturedItems = []
+            lastScan = nil
+        }
+        isLoading = capturedItems.isEmpty
         presentOrUpdatePanel()
         if takingKeyboardFocus { panel?.makeKey() }
         reloadItems()
@@ -259,7 +266,7 @@ final class MenuBarOverflowController {
         panel?.contentViewController = nil
         panel = nil
         capturedItems.removeAll(keepingCapacity: false)
-        cachedImages.removeAll(keepingCapacity: false)
+        lastScan = nil
     }
 
     func tearDown() {
@@ -269,123 +276,82 @@ final class MenuBarOverflowController {
 
     // MARK: - Scanning & Offscreen SkyLight Composite Snapshot Pipeline
 
-    private func reloadItems() {
+    private func reloadItems(force: Bool = false) {
         activeLoadTask?.cancel()
         activeLoadTask = Task { [weak self] in
-            guard let self else { return }
-
+            guard let self, !Task.isCancelled else { return }
             guard let screen = self.activeMenuBarScreen() else {
                 self.capturedItems = []
+                self.lastScan = nil
                 self.isLoading = false
                 self.updatePanelContent()
                 return
             }
-
-            let snapshots = self.scanOverflowSnapshots(on: screen)
+            let scale = screen.backingScaleFactor
+            let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+            let windows = await Self.statusWindowsForShelf()
             guard !Task.isCancelled else { return }
-
-            let hasScreenRec = Self.hasScreenRecordingPermission
-            self.state.hasScreenRecordingPermission = hasScreenRec
-
-            let now = Date()
-            let hasWarmCache = snapshots.contains { snap in
-                if let cached = self.cachedImages[snap.windowID],
-                   now.timeIntervalSince(cached.capturedAt) < 300 {
-                    return true
-                }
-                return false
-            }
-
-            if hasWarmCache && !snapshots.isEmpty {
-                let warmExtras = Self.resolveExtraMenuBarItems()
-                self.capturedItems = self.buildCapturedItems(
-                    from: snapshots,
-                    freshImagesByID: [:],
-                    resolvedExtras: warmExtras,
-                    now: now
-                )
+            let snapshots = self.scanOverflowSnapshots(on: screen, windows: windows)
+            let sameRendering = scale == self.lastScanScale && appearance == self.lastScanAppearance
+            if !force, sameRendering, let lastScan = self.lastScan,
+               lastScan.duration(to: .now) < .seconds(3), snapshots == self.capturedItems.map(\.snapshot) {
                 self.isLoading = false
-                self.updatePanelContent()
-            } else {
-                self.isLoading = true
-                self.updatePanelContent()
+                if snapshots.isEmpty { self.updatePanelContent() }
+                return
             }
-
-            var imagesByID: [UInt32: NSImage] = [:]
-            if hasScreenRec && !snapshots.isEmpty {
-                let scale = max(1.0, screen.backingScaleFactor)
-                let cgImagesByID = await Task.detached(priority: .userInitiated) {
-                    await Self.captureCGImages(for: snapshots, scale: scale)
-                }.value
-                guard !Task.isCancelled else { return }
-                imagesByID.reserveCapacity(cgImagesByID.count)
-                for snap in snapshots {
-                    if let cg = cgImagesByID[snap.windowID] {
-                        imagesByID[snap.windowID] = NSImage(cgImage: cg, size: snap.bounds.size)
-                    }
-                }
+            let previous = self.capturedItems
+            self.lastScan = nil
+            let owners = snapshots.map { snapshot in
+                Self.applicationIdentified(by: [snapshot] + self.menuBarCopies(of: snapshot, in: windows))
             }
-
+            let canCapture = self.state.hasScreenRecordingPermission
+            let canResolve = self.state.hasAccessibilityPermission
+            async let extras = Self.discoverExtras(enabled: canResolve && !snapshots.isEmpty)
+            let images = canCapture ? await Self.captureCGImages(for: snapshots, scale: scale) : [:]
             guard !Task.isCancelled else { return }
-            let resolvedExtras = Self.resolveExtraMenuBarItems()
-            let refreshedAt = Date()
-            let built = self.buildCapturedItems(
-                from: snapshots,
-                freshImagesByID: imagesByID,
-                resolvedExtras: resolvedExtras,
-                now: refreshedAt
-            )
 
-            self.capturedItems = built
+            self.capturedItems = zip(snapshots, owners).map { snapshot, owner in
+                let cached = previous.first {
+                    $0.id == snapshot.windowID && $0.snapshot.ownerPID == snapshot.ownerPID
+                        && $0.snapshot.windowTitle == snapshot.windowTitle && $0.snapshot.bounds.size == snapshot.bounds.size
+                        && (owner == nil || owner?.processIdentifier == $0.resolvedPID)
+                }
+                let image = images[snapshot.windowID].map { NSImage(cgImage: $0, size: snapshot.bounds.size) }
+                    ?? (sameRendering && canCapture ? cached?.image : nil)
+                let fallback = image == nil ? Self.resolveFallbackBadge(for: snapshot) : (nil, nil)
+                return CapturedOverflowItem(snapshot: snapshot, image: image,
+                    fallbackAppIcon: image == nil ? (owner?.icon ?? cached?.fallbackAppIcon ?? fallback.0) : nil,
+                    fallbackSymbolName: fallback.1, resolvedAppName: cached?.resolvedAppName ?? owner?.localizedName,
+                    resolvedPID: owner?.processIdentifier ?? cached?.resolvedPID,
+                    axMenuBarItem: canResolve ? cached?.axMenuBarItem : nil)
+            }
             self.isLoading = false
             self.updatePanelContent()
-        }
-    }
 
-    private func buildCapturedItems(
-        from snapshots: [StatusBarWindowSnapshot],
-        freshImagesByID: [UInt32: NSImage],
-        resolvedExtras: [ResolvedExtraItem],
-        now: Date
-    ) -> [CapturedOverflowItem] {
-        var built: [CapturedOverflowItem] = []
-        built.reserveCapacity(snapshots.count)
-        let windows = scanRawStatusWindows()
-        for snap in snapshots {
-            let copies = menuBarCopies(of: snap, in: windows)
-            let owner = Self.applicationIdentified(by: [snap] + copies)
-            let matchedExtra = Self.matchExtraItem(for: snap, copies: copies, in: resolvedExtras, owner: owner)
-            let resolved: NSImage?
-            if let fresh = freshImagesByID[snap.windowID] {
-                self.cachedImages[snap.windowID] = (fresh, now)
-                resolved = fresh
-            } else if let cached = self.cachedImages[snap.windowID],
-                      now.timeIntervalSince(cached.capturedAt) < 300 {
-                resolved = cached.image
-            } else {
-                resolved = nil
+            let resolved = await extras
+            guard !Task.isCancelled else { return }
+            var matched = false
+            for (index, item) in self.capturedItems.enumerated() {
+                let copies = self.menuBarCopies(of: item.snapshot, in: windows)
+                guard let extra = Self.matchExtraItem(for: item.snapshot, copies: copies, in: resolved, owner: owners[index]) else { continue }
+                matched = true
+                self.capturedItems[index] = CapturedOverflowItem(snapshot: item.snapshot, image: item.image,
+                    fallbackAppIcon: item.image == nil ? (NSRunningApplication(processIdentifier: extra.pid)?.icon ?? item.fallbackAppIcon) : nil,
+                    fallbackSymbolName: item.fallbackSymbolName, resolvedAppName: extra.appName,
+                    resolvedPID: extra.pid, axMenuBarItem: extra.axItem)
             }
-            let fallback: (NSImage?, String?) = {
-                if resolved != nil { return (nil, nil) }
-                if let appIcon = matchedExtra?.appIcon ?? owner?.icon { return (appIcon, nil) }
-                return Self.resolveFallbackBadge(for: snap)
-            }()
-            built.append(
-                CapturedOverflowItem(
-                    snapshot: snap,
-                    image: resolved,
-                    fallbackAppIcon: fallback.0,
-                    fallbackSymbolName: fallback.1,
-                    resolvedAppName: matchedExtra?.appName ?? owner?.localizedName,
-                    resolvedPID: matchedExtra?.pid ?? owner?.processIdentifier,
-                    axMenuBarItem: matchedExtra?.axItem
-                )
-            )
+            self.lastScan = .now
+            self.lastScanScale = scale
+            self.lastScanAppearance = appearance
+            if matched { self.updatePanelContent() }
         }
-        return built
     }
 
-    private func scanRawStatusWindows(windowID: CGWindowID? = nil) -> [StatusBarWindowSnapshot] {
+    nonisolated private static func statusWindowsForShelf() async -> [StatusBarWindowSnapshot] {
+        scanRawStatusWindows()
+    }
+
+    nonisolated private static func scanRawStatusWindows(windowID: CGWindowID? = nil) -> [StatusBarWindowSnapshot] {
         let options: CGWindowListOption = windowID == nil ? .optionAll : .optionIncludingWindow
         guard let rawList = CGWindowListCopyWindowInfo(options, windowID ?? kCGNullWindowID) as? [[String: Any]] else {
             return []
@@ -421,8 +387,7 @@ final class MenuBarOverflowController {
         return results
     }
 
-    private func scanOverflowSnapshots(on screen: NSScreen) -> [StatusBarWindowSnapshot] {
-        let all = scanRawStatusWindows()
+    private func scanOverflowSnapshots(on screen: NSScreen, windows: [StatusBarWindowSnapshot]) -> [StatusBarWindowSnapshot] {
         let displayQuartz = cocoaToQuartz(screen.frame)
         var excluded: [CGRect] = []
         if let mainFrame = statusItem?.button?.window?.frame {
@@ -432,7 +397,7 @@ final class MenuBarOverflowController {
             excluded.append(cocoaToQuartz(barrierFrame))
         }
         return MenuBarOverflowPlanner.selectOverflowWindows(
-            from: all,
+            from: windows,
             displayBounds: displayQuartz,
             rightSafeZoneWidth: state.prefs.menuBarOverflowRightZonePt,
             ownPID: getpid(),
@@ -614,7 +579,8 @@ final class MenuBarOverflowController {
     private static func resolveFallbackBadge(for snap: StatusBarWindowSnapshot) -> (NSImage?, String?) {
         let lowerOwner = snap.ownerName.lowercased()
         let lowerTitle = snap.windowTitle.lowercased()
-        let isSystemHost = lowerOwner.contains("controlcenter")
+        let isSystemHost = NSRunningApplication(processIdentifier: snap.ownerPID)?.bundleIdentifier == "com.apple.controlcenter"
+            || lowerOwner.contains("controlcenter")
             || lowerOwner.contains("control center")
             || lowerOwner.contains("systemuiserver")
             || lowerOwner.contains("windowserver")
@@ -645,22 +611,24 @@ final class MenuBarOverflowController {
     private struct ResolvedExtraItem {
         let pid: pid_t
         let appName: String
-        let appIcon: NSImage?
         let frame: CGRect?
         let axItem: AXUIElement
     }
 
     /// Resolves real owning apps and live `AXMenuBarItem` elements for status bar items (essential on macOS 26 where
     /// `CGWindowListCopyWindowInfo` attributes all third-party status windows to `ControlCenter`).
-    private static func resolveExtraMenuBarItems(
-        in apps: [NSRunningApplication] = NSWorkspace.shared.runningApplications
-    ) -> [ResolvedExtraItem] {
-        guard hasAccessibilityPermission else { return [] }
+    nonisolated private static func discoverExtras(enabled: Bool) async -> sending [ResolvedExtraItem] {
+        guard enabled, !Task.isCancelled else { return [] }
+        return resolveExtraMenuBarItems(in: NSWorkspace.shared.runningApplications)
+    }
+
+    nonisolated private static func resolveExtraMenuBarItems(in apps: [NSRunningApplication]) -> sending [ResolvedExtraItem] {
         let ownPID = getpid()
         var results: [ResolvedExtraItem] = []
         results.reserveCapacity(16)
 
         for app in apps {
+            if Task.isCancelled { break }
             let pid = app.processIdentifier
             guard pid > 0, pid != ownPID else { continue }
             let bid = app.bundleIdentifier ?? ""
@@ -676,18 +644,11 @@ final class MenuBarOverflowController {
             guard !children.isEmpty else { continue }
 
             let appName = app.localizedName ?? bid
-            let appIcon: NSImage? = app.icon.map { src in
-                let copy = (src.copy() as? NSImage) ?? src
-                copy.size = NSSize(width: 20, height: 20)
-                return copy
-            }
-
             for child in children {
                 results.append(
                     ResolvedExtraItem(
                         pid: pid,
                         appName: bid == "com.apple.controlcenter" ? (axString(child, kAXDescriptionAttribute) ?? appName) : appName,
-                        appIcon: appIcon,
                         frame: axRect(of: child),
                         axItem: child
                     )
@@ -761,7 +722,7 @@ final class MenuBarOverflowController {
         return app
     }
 
-    private static func axRect(of element: AXUIElement) -> CGRect? {
+    nonisolated private static func axRect(of element: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
@@ -780,7 +741,7 @@ final class MenuBarOverflowController {
         return CGRect(origin: pt, size: sz)
     }
 
-    private static func axString(_ element: AXUIElement, _ attr: String) -> String? {
+    nonisolated private static func axString(_ element: AXUIElement, _ attr: String) -> String? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr as CFString, &ref) == .success else { return nil }
         return ref as? String
@@ -793,7 +754,7 @@ final class MenuBarOverflowController {
         return fallback
     }
 
-    private static func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+    nonisolated private static func axChildren(_ element: AXUIElement) -> [AXUIElement] {
         var ref: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &ref) == .success,
            let children = ref as? [AXUIElement], !children.isEmpty {
@@ -879,7 +840,7 @@ final class MenuBarOverflowController {
     // MARK: - Two-Tier Universal Item Activation
 
     private func currentWindow(for original: StatusBarWindowSnapshot) -> StatusBarWindowSnapshot? {
-        scanRawStatusWindows(windowID: original.windowID).first {
+        Self.scanRawStatusWindows(windowID: original.windowID).first {
             $0.windowID == original.windowID && $0.ownerPID == original.ownerPID
         }
     }
@@ -900,6 +861,10 @@ final class MenuBarOverflowController {
 
         let pids = Set([owner?.processIdentifier ?? item.resolvedPID ?? current.ownerPID, current.ownerPID])
         let owners = pids.compactMap { NSRunningApplication(processIdentifier: $0) }
+        if owner == nil, item.resolvedPID == nil, current.windowTitle.hasPrefix("Item-"),
+           owners.contains(where: { $0.bundleIdentifier == "com.apple.controlcenter" }) {
+            return nil
+        }
         let extras = Self.resolveExtraMenuBarItems(in: owners)
         return Self.matchExtraItem(for: current, copies: copies, in: extras, owner: owner)?.axItem
     }
@@ -909,7 +874,7 @@ final class MenuBarOverflowController {
         cancelForwarding()
         forwardingFeedback = nil
 
-        let windows = scanRawStatusWindows()
+        let windows = Self.scanRawStatusWindows()
         guard let initialWindow = windows.first(where: {
             $0.windowID == item.snapshot.windowID && $0.ownerPID == item.snapshot.ownerPID
         }) else {
@@ -917,8 +882,6 @@ final class MenuBarOverflowController {
             return
         }
 
-        activeLoadTask?.cancel()
-        isLoading = false
         let initialAXTarget = Self.hasAccessibilityPermission ? currentMenuBarItem(for: item, in: windows) : nil
         if !isRightClick, let initialAXTarget,
            Self.axString(initialAXTarget, kAXIdentifierAttribute) == "com.apple.menuextra.wifi",
@@ -1063,7 +1026,7 @@ final class MenuBarOverflowController {
                 return
             }
 
-            let windows = self.scanRawStatusWindows()
+            let windows = Self.scanRawStatusWindows()
             let copies = self.menuBarCopies(of: finalWindow, in: windows)
             let identifiedOwner = Self.applicationIdentified(by: [finalWindow] + copies)
             let resolvedPID = identifiedOwner?.processIdentifier ?? item.resolvedPID
@@ -1474,8 +1437,8 @@ final class MenuBarOverflowController {
             state: state,
             items: capturedItems,
             isLoading: isLoading,
-            hasScreenRecording: Self.hasScreenRecordingPermission,
-            hasAccessibility: Self.hasAccessibilityPermission,
+            hasScreenRecording: state.hasScreenRecordingPermission,
+            hasAccessibility: state.hasAccessibilityPermission,
             forwardingFeedback: forwardingFeedback,
             isSettingsPreview: isSettingsPreview,
             onClickItem: { [weak self] item, isRightClick, anchor in
@@ -1490,7 +1453,7 @@ final class MenuBarOverflowController {
             onRefresh: { [weak self] in
                 guard let self else { return }
                 self.forwardingFeedback = nil
-                self.reloadItems()
+                self.reloadItems(force: true)
             },
             onOpenSettings: { [weak self] in
                 guard let self else { return }
