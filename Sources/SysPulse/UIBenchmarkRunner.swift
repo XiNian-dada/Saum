@@ -577,7 +577,7 @@ final class UIBenchmarkRunner {
                         case .expand: .expanded
                         case .collapse: .collapsed
                         case .schedule, .countdown: .schedulePeek
-                        case .usbDrive, .usbDevice, .usbDisconnect: .usbConnection
+                        case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -589,7 +589,7 @@ final class UIBenchmarkRunner {
                             log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) shown=\(popoverProvider()?.isShown == true)")
                             exitStatus = 2
                         }
-                        if [.usbDrive, .usbDevice, .usbDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
+                        if [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if effect == .usbDrive {
                                 guard preview.model.usbNotice?.kind == .storageConnected else { exitStatus = 2; continue }
                                 let readyDeadline = ContinuousClock.now.advanced(by: .seconds(2))
@@ -745,7 +745,8 @@ final class UIBenchmarkRunner {
                 let id = UInt64.max - 1
                 let port: UInt32 = 0x2210000
                 let connected = USBConnectionNotice(id: id, name: "AS2115", kind: .storageConnected, port: port)
-                let ready = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady, port: port)
+                let ready = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady, port: port,
+                    usage: .init(total: 128_000_000_000, available: 82_000_000_000))
                 // A physical reconnect always has a fresh registry ID, even on the same USB port.
                 controller.presentUSBConnection(USBConnectionNotice(id: id - 1, name: ready.name, kind: .disconnected, port: port))
                 controller.presentUSBConnection(connected)
@@ -771,9 +772,13 @@ final class UIBenchmarkRunner {
                 let introduced = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
                 try? await Task.sleep(for: .milliseconds(1100))
                 let handedOff = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
-                controller.removeUSBConnection(id)
+                let ejected = USBConnectionNotice(id: id, name: ready.name, kind: .ejected, port: port)
+                controller.receiveUSBEvent(ejected)
+                try? await Task.sleep(for: .milliseconds(310))
+                let ejectionShown = controller.model.phase == .usbConnection && controller.model.usbNotice == ejected
                 let unplugged = USBConnectionNotice(id: id, name: ready.name, kind: .disconnected, port: port)
-                controller.presentUSBConnection(unplugged)
+                controller.receiveUSBEvent(ejected)
+                controller.receiveUSBEvent(unplugged)
                 try? await Task.sleep(for: .milliseconds(420))
                 let removed = controller.model.phase == .usbConnection && controller.model.usbNotice == unplugged
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_disconnected.png") }
@@ -783,12 +788,16 @@ final class UIBenchmarkRunner {
                 controller.previewCollapse()
                 controller.previewExpand()
                 controller.presentUSBConnection(connected)
-                controller.removeUSBConnection(id)
+                let unsafe = USBConnectionNotice(id: id, name: ready.name, kind: .unsafeRemoval, port: port)
+                controller.presentUSBConnection(unsafe)
+                controller.previewCollapse()
+                let warningShown = controller.model.phase == .usbConnection && controller.model.usbNotice == unsafe
                 controller.previewCollapse()
                 let cancelled = controller.model.phase == .collapsed
-                let checks = [reconnected, centered, held, mounted, readable, notificationShown, queued, introduced, handedOff, removed, serialShown, cancelled]
+                let checks = [reconnected, centered, held, mounted, readable, notificationShown, queued, introduced, handedOff,
+                              ejectionShown, removed, serialShown, warningShown, cancelled]
                 if checks.contains(false) { exitStatus = 2 }
-                return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) removed=\(removed) serial=\(serialShown) cancelled=\(cancelled)"
+                return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) ejected=\(ejectionShown) removed=\(removed) warning=\(warningShown) serial=\(serialShown) cancelled=\(cancelled)"
             }
             appState.prefs = savedPrefs
             hooks.syncNotchState()

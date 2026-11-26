@@ -596,6 +596,16 @@
 "settings.notch.preview.usbDevice" = "其他设备";
 "settings.notch.preview.usbDisconnect" = "拔出";
 "notch.usb.state.disconnected" = "已断开";
+"settings.notch.preview.usbEject" = "推出";
+"settings.notch.preview.usbUnsafeRemoval" = "未推出拔出";
+"notch.usb.state.ejected" = "已推出";
+"notch.usb.state.unsafe" = "未推出";
+"notch.usb.eject_first" = "下次请先推出";
+"notch.usb.usage" = "已用 %@ / %@";
+"settings.notch.displays" = "外接显示器";
+"settings.notch.preview.displayConnect" = "接入";
+"settings.notch.preview.displayDisconnect" = "断开";
+"notch.display.unnamed" = "外接显示器";
 "notch.usb.state.connected" = "已连接";
 "notch.usb.storage" = "外置存储";
 "notch.usb.state.ready" = "已就绪";

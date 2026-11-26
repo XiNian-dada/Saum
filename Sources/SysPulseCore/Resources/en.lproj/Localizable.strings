@@ -596,6 +596,16 @@
 "settings.notch.preview.usbDevice" = "Accessory";
 "settings.notch.preview.usbDisconnect" = "Disconnect";
 "notch.usb.state.disconnected" = "Disconnected";
+"settings.notch.preview.usbEject" = "Eject";
+"settings.notch.preview.usbUnsafeRemoval" = "Unplug without ejecting";
+"notch.usb.state.ejected" = "Ejected";
+"notch.usb.state.unsafe" = "Not ejected";
+"notch.usb.eject_first" = "Eject before unplugging";
+"notch.usb.usage" = "%@ of %@ used";
+"settings.notch.displays" = "External displays";
+"settings.notch.preview.displayConnect" = "Connect";
+"settings.notch.preview.displayDisconnect" = "Disconnect";
+"notch.display.unnamed" = "External display";
 "notch.usb.state.connected" = "Connected";
 "notch.usb.storage" = "External storage";
 "notch.usb.state.ready" = "Ready";

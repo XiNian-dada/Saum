@@ -177,11 +177,13 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertTrue(decodedLegacy.notchShowCalendar)
         XCTAssertTrue(decodedLegacy.notchShowSystemPulse)
         XCTAssertTrue(decodedLegacy.notchShowUSBConnections)
+        XCTAssertTrue(decodedLegacy.notchShowDisplayConnections)
 
         var prefs = UserPreferences()
         prefs.notchIslandEnabled = true
         prefs.notchHoverToExpand = true
         prefs.notchShowUSBConnections = false
+        prefs.notchShowDisplayConnections = false
         prefs.notchShowCalendar = false
 
         let encoded = try JSONEncoder().encode(prefs)
@@ -189,6 +191,7 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertTrue(roundTrip.notchIslandEnabled)
         XCTAssertTrue(roundTrip.notchHoverToExpand)
         XCTAssertFalse(roundTrip.notchShowUSBConnections)
+        XCTAssertFalse(roundTrip.notchShowDisplayConnections)
         XCTAssertFalse(roundTrip.notchShowCalendar)
     }
 
