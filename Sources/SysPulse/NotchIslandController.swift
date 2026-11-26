@@ -2499,7 +2499,7 @@ private struct NotchIslandSurfaceView: View {
                     }
 
                     Button(action: onOpenSettings) {
-                        Image(systemName: "slider.horizontal.3")
+                        Image(systemName: "gearshape")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.66))
                             .frame(width: 22, height: 22)
@@ -3032,7 +3032,6 @@ private struct NotchNotificationRowView: View {
     let onOpen: () -> Void
     let onDismiss: () -> Void
 
-    @State private var isHovered = false
 
     private var fallbackTint: Color {
         if let severity = item.severity {
@@ -3048,7 +3047,7 @@ private struct NotchNotificationRowView: View {
         ]
         let key = item.appName.isEmpty ? item.displayHeadline : item.appName
         let hash = key.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
-        return palette[abs(hash) % palette.count]
+        return palette[Int(hash.magnitude % UInt(palette.count))]
     }
 
     private var fallbackMonogram: String? {
@@ -3087,8 +3086,7 @@ private struct NotchNotificationRowView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 12).fill(isHovered ? Color.white.opacity(0.085) : Color.clear))
-        .onHover { isHovered = $0 }
+        .background(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.085))
     }
 
     private var notificationContent: some View {

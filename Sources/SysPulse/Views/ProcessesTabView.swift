@@ -4,6 +4,7 @@ import SysPulseCore
 struct ProcessesTabView: View {
     @Bindable var state: AppState
     @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var searchFocused: Bool
     @State private var processPendingTermination: SystemActions.ProcessTerminationTarget?
 
     var body: some View {
@@ -52,11 +53,13 @@ struct ProcessesTabView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Color.readableSecondary)
                     TextField(state.t("processes.search_placeholder"), text: $state.processSearchQuery)
+                        .focused($searchFocused)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                     if !state.processSearchQuery.isEmpty {
                         Button {
                             state.processSearchQuery = ""
+                            searchFocused = true
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 13))
@@ -65,6 +68,8 @@ struct ProcessesTabView: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .help(state.t("processes.clear_search"))
+                        .accessibilityLabel(state.t("processes.clear_search"))
                     }
                 }
                 .padding(.horizontal, 12)

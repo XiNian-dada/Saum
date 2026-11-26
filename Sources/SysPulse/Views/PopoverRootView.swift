@@ -85,7 +85,7 @@ private struct PopoverHeaderBar: View {
                 HStack(spacing: 8) {
                     Button {
                         if !reduceMotion {
-                            withAnimation(.spring(response: 0.42, dampingFraction: 0.80)) {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
                                 refreshSpinCount += 1
                             }
                         }
@@ -108,7 +108,7 @@ private struct PopoverHeaderBar: View {
                             state.showSettings = true
                         }
                     } label: {
-                        Image(systemName: "slider.horizontal.3")
+                        Image(systemName: "gearshape")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.primary)
                     }
@@ -157,7 +157,7 @@ private struct PopoverBannersView: View {
                 Text(text)
                     .font(.system(size: 12))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button {
                     state.actionFeedback = nil
@@ -169,6 +169,8 @@ private struct PopoverBannersView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(state.t("feedback.dismiss"))
+                .help(state.t("feedback.dismiss"))
             }
         }
     }
@@ -264,6 +266,8 @@ private struct PopoverTabBar: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                .accessibilityLabel(tabTitle(for: tab))
+                .accessibilityValue(alertLevel.map { state.t($0 == .critical ? "health.label.critical" : "health.label.warning") } ?? "")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }

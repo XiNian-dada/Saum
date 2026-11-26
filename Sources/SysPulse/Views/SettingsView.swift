@@ -27,9 +27,7 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 0.5)
+            Divider()
 
             Picker(state.t("settings.title"), selection: $state.selectedSettingsSection) {
                 Text(state.t("settings.group.general")).tag(AppState.SettingsSection.general)
@@ -835,44 +833,37 @@ struct SettingsView: View {
     }
 
     private var rowDivider: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.06))
-            .frame(height: 0.7)
+        Divider()
     }
 
     private func alignedSwitchRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
-        HStack(alignment: subtitle == nil ? .center : .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 12.5))
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 8)
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityLabel(title)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .accessibilityLabel(title)
+        .accessibilityHint(subtitle ?? "")
     }
 
     private func alignedColumnToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 6) {
+        Toggle(isOn: isOn) {
             Text(title)
                 .font(.system(size: 12))
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityLabel(title)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 
     private func checkboxRow(_ title: String, isOn: Binding<Bool>) -> some View {

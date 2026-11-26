@@ -185,6 +185,8 @@
 "pressure.critical" = "Crit";
 "pressure.unknown" = "N/A";
 
+"feedback.dismiss" = "Dismiss Message";
+"processes.clear_search" = "Clear Search";
 "common.cancel" = "Cancel";
 "common.expanded" = "Expanded";
 "common.collapsed" = "Collapsed";

@@ -185,6 +185,8 @@
 "pressure.critical" = "严重";
 "pressure.unknown" = "未知";
 
+"feedback.dismiss" = "关闭提示";
+"processes.clear_search" = "清除搜索";
 "common.cancel" = "取消";
 "common.expanded" = "已展开";
 "common.collapsed" = "已收起";

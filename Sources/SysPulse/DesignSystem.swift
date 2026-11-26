@@ -5,7 +5,7 @@ import SysPulseCore
 
 enum SysPulseMotion {
     static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.84)
-    static let smooth: Animation = .spring(response: 0.34, dampingFraction: 0.86)
+    static let smooth: Animation = .spring(response: 0.26, dampingFraction: 0.90)
     static let metric: Animation = .easeOut(duration: 0.28)
     static let numericRoll: Animation = .snappy(duration: 0.26, extraBounce: 0.0)
     static let gentle: Animation = .easeInOut(duration: 0.16)
@@ -33,13 +33,14 @@ extension View {
 
 extension Color {
     static var readableSecondary: Color {
-        Color.primary.opacity(0.68)
+        Color(nsColor: .secondaryLabelColor)
     }
 }
 
 struct SurfaceCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let padding: CGFloat
     let tint: Color?
     let content: Content
@@ -54,11 +55,12 @@ struct SurfaceCard<Content: View>: View {
         let isHighContrast = (colorSchemeContrast == .increased)
 
         let fillColor: Color = {
+            if reduceTransparency { return Color(nsColor: .controlBackgroundColor) }
             if let tint {
                 return tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
             }
             return colorScheme == .dark
-                ? Color.white.opacity(isHighContrast ? 0.095 : 0.065)
+                ? Color.white.opacity(isHighContrast ? 0.11 : 0.075)
                 : Color.white.opacity(isHighContrast ? 0.84 : 0.62)
         }()
 
@@ -67,8 +69,8 @@ struct SurfaceCard<Content: View>: View {
                 return tint.opacity(isHighContrast ? 0.72 : 0.42)
             }
             return colorScheme == .dark
-                ? Color.white.opacity(isHighContrast ? 0.34 : 0.13)
-                : Color.black.opacity(isHighContrast ? 0.28 : 0.08)
+                ? Color.white.opacity(isHighContrast ? 0.42 : 0.09)
+                : Color.black.opacity(isHighContrast ? 0.38 : 0.10)
         }()
 
         content
