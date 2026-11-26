@@ -969,7 +969,7 @@ final class UIBenchmarkRunner {
            let jsonStr = String(data: jsonData, encoding: .utf8) {
             log("UI_BENCH_JSON \(jsonStr)")
         }
-        fflush(stdout)
+        log("UI_BENCH_RESULT exitStatus=\(exitStatus)")
         exit(exitStatus)
     }
 

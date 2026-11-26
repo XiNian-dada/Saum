@@ -107,7 +107,11 @@ swift run -c release syspulse-smc status
 
 ```bash
 ./scripts/build-app.sh
-./dist/SysPulse.app/Contents/MacOS/SysPulse --ui-bench
+# 通过 LaunchServices 以应用包身份运行，避免控制中心把状态项记到终端或 IDE 名下。
+bench_log="$(mktemp -t syspulse-ui-bench)"
+open -n -g -W --stdout "$bench_log" dist/SysPulse.app --args --ui-bench
+cat "$bench_log"
+grep -qx 'UI_BENCH_RESULT exitStatus=0' "$bench_log"
 ```
 
 以下为 **Apple M1 Pro（120Hz ProMotion）· macOS 26.5.2 · 实时约 975 个活跃进程** 下的 Release 实测结果（`v0.5.4`）：
