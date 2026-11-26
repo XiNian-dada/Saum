@@ -84,6 +84,7 @@ final class MenuBarOverflowController {
     var onRequestBarrierOnlyUnfold: ((Bool) -> Void)?
     var onOpenOverflowSettings: (() -> Void)?
     private var shelfAnchorX: CGFloat?
+    private var closeButtonFrame: CGRect = .zero
     private var isSettingsPreview = false
 
     private var panel: NSPanel?
@@ -212,6 +213,7 @@ final class MenuBarOverflowController {
         cancelForwarding()
         inlineMenu?.cancelTracking()
         shelfAnchorX = nil
+        closeButtonFrame = .zero
         isSettingsPreview = asSettingsPreview
         forwardingFeedback = nil
         if closeAnimTask != nil { close() }
@@ -946,10 +948,23 @@ final class MenuBarOverflowController {
         let x = bounds.contains(mouse) ? mouse.x : bounds.midX
         let shelfBottom = panel.convertPoint(fromScreen: NSPoint(x: panel.frame.midX, y: panel.frame.minY - 4))
         let menuY = anchor.convert(shelfBottom, from: nil).y
+        let initialPressCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
         menu.popUp(positioning: nil, at: NSPoint(x: x, y: menuY), in: anchor)
         inlineMenu = nil
 
         guard self.panel === panel, panel.isVisible else { return true }
+        // AppKit consumes the click that dismisses a tracking menu, including clicks on the shelf's close button.
+        if proxy.selectedElement == nil, !proxy.requestedNativeMenu,
+           CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != initialPressCount,
+           let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
+           let content = panel.contentView {
+            let point = content.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
+            let topDownPoint = CGPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)
+            if closeButtonFrame.contains(topDownPoint) {
+                close(animated: true)
+                return true
+            }
+        }
         if proxy.requestedNativeMenu, let window = currentWindow(for: item.snapshot) {
             forwardingTask?.cancel()
             activateViaReveal(item: item, initialWindow: window, initialAXTarget: target, isRightClick: false,
@@ -1467,6 +1482,7 @@ final class MenuBarOverflowController {
                 self?.activateItem(item, isRightClick: isRightClick, anchoredTo: anchor)
             },
             onClose: { [weak self] in self?.close(animated: true) },
+            onCloseButtonFrameChange: { [weak self] frame in self?.closeButtonFrame = frame },
             onYieldNativeBar: { [weak self] in
                 self?.cancelForwarding()
                 self?.onRequestYieldSpace?(true, true)
@@ -1567,6 +1583,8 @@ private final class OverflowKeyboardPanel: NSPanel {
 }
 
 private struct OverflowShelfPanelView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let state: AppState
     let items: [CapturedOverflowItem]
     let isLoading: Bool
@@ -1576,6 +1594,7 @@ private struct OverflowShelfPanelView: View {
     let isSettingsPreview: Bool
     let onClickItem: (CapturedOverflowItem, Bool, NSView) -> Void
     let onClose: () -> Void
+    let onCloseButtonFrameChange: (CGRect) -> Void
     let onYieldNativeBar: () -> Void
     let onRefresh: () -> Void
     let onOpenSettings: () -> Void
@@ -1613,16 +1632,16 @@ private struct OverflowShelfPanelView: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    .frame(width: min(600, items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }),
+                    .scrollIndicators(.hidden)
+                    .frame(width: min(590, items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }),
                            height: 30)
                 }
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.12))
-                    .frame(width: 0.8, height: 18)
-                    .padding(.horizontal, 2)
+                Divider()
+                    .frame(height: 16)
+                    .accessibilityHidden(true)
 
-                HStack(spacing: 3) {
+                HStack(spacing: 2) {
                     toolbarIconButton(
                         symbol: "arrow.left.to.line",
                         help: state.t("overflow.action.yield_native"),
@@ -1638,8 +1657,23 @@ private struct OverflowShelfPanelView: View {
                         help: state.t(isSettingsPreview ? "overflow.action.back_to_settings" : "overflow.action.settings"),
                         action: onOpenSettings
                     )
-                    toolbarIconButton(symbol: "xmark", help: state.t("overflow.action.close"), action: onClose)
-                        .accessibilityIdentifier("SysPulseOverflowClose")
+                }
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 20, height: 20)
+                        .background(.quaternary, in: Circle())
+                        .frame(width: 28, height: 28)
+                        .interactiveRow(cornerRadius: 14)
+                }
+                .buttonStyle(.plain)
+                .help(state.t("overflow.action.close"))
+                .accessibilityLabel(state.t("overflow.action.close"))
+                .accessibilityIdentifier("SysPulseOverflowClose")
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overflowShelf")) } action: { frame in
+                    onCloseButtonFrameChange(frame)
                 }
             }
 
@@ -1684,14 +1718,22 @@ private struct OverflowShelfPanelView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, isSlimCapsule ? 10 : 12)
-        .padding(.vertical, isSlimCapsule ? 5 : 8)
-        .liquidGlassSurface(
-            in: RoundedRectangle(cornerRadius: isSlimCapsule ? 19 : 16, style: .continuous),
-            tint: nil,
-            interactive: true
-        )
+        .padding(.leading, 12)
+        .padding(.trailing, isSlimCapsule ? 7 : 12)
+        .padding(.vertical, isSlimCapsule ? 4 : 8)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: isSlimCapsule ? 19 : 16, style: .continuous)
+            if reduceTransparency {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+            } else {
+                Color.clear.liquidGlassSurface(in: shape)
+            }
+            if contrast == .increased {
+                shape.strokeBorder(.secondary, lineWidth: 1)
+            }
+        }
         .padding(4)
+        .coordinateSpace(name: "overflowShelf")
     }
 
     private var permissionHintText: String {
