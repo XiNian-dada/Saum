@@ -10,6 +10,24 @@ struct NotchFocusHUD: Equatable {
     let tint: Color
     let title: String
     let subtitle: String
+    let preferredWingWidth: CGFloat
+
+    static let iconWidth: CGFloat = 20
+    static let spacing: CGFloat = 6
+    static let outerInset: CGFloat = 17
+    static let cutoutInset: CGFloat = 6
+    static let fontSize: CGFloat = 11.5
+
+    init(id: UUID, symbolName: String, tint: Color, title: String, subtitle: String) {
+        self.id = id
+        self.symbolName = symbolName
+        self.tint = tint
+        self.title = title
+        self.subtitle = subtitle
+        let titleWidth = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: Self.fontSize, weight: .semibold)]).width
+        let valueWidth = (subtitle as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .medium)]).width
+        preferredWingWidth = ceil(max(titleWidth + Self.iconWidth + Self.spacing, valueWidth) + Self.outerInset + Self.cutoutInset)
+    }
 }
 
 /// Presentation phase of the minimalist Notch Island.
@@ -175,8 +193,7 @@ final class NotchIslandModel {
         case .schedulePeek:
             return max(336, notchWidth + 144)
         case .focusHUD:
-            // Compact Focus HUD wings with comfortable room for 4-char CJK / English Focus names without truncation.
-            return max(notchWidth + 172, 358)
+            return min(NotchIslandController.canvasWidth, notchWidth + 2 * max(86, focusHUD?.preferredWingWidth ?? 0))
         case .hoverPeek:
             let hoverEar: CGFloat = 7
             return notchWidth + collapsedLeftEarExtension + collapsedRightEarExtension + Self.hoverHorizontalExpandPerSide * 2 + (hasHardwareNotch ? hoverEar * 2 : 0)
@@ -2270,33 +2287,38 @@ private struct NotchIslandSurfaceView: View {
     // MARK: - Focus Mode Transient HUD
 
     private func focusHUDStrip(_ hud: NotchFocusHUD) -> some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 6) {
+        let cutout = model.hasHardwareNotch ? model.notchWidth : 0
+        let wing = (model.currentWidth - cutout) / 2
+        return HStack(alignment: .center, spacing: 0) {
+            HStack(spacing: NotchFocusHUD.spacing) {
                 Image(systemName: hud.symbolName)
                     .symbolRenderingMode(.monochrome)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(hud.tint)
+                    .frame(width: NotchFocusHUD.iconWidth)
                 Text(hud.title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: NotchFocusHUD.fontSize, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, earRadius + 11)
+            .padding(.leading, NotchFocusHUD.outerInset)
+            .padding(.trailing, NotchFocusHUD.cutoutInset)
+            .frame(width: wing, alignment: .leading)
+            .clipped()
 
-            Spacer()
-                .frame(width: max(56, model.notchWidth - 20))
+            Color.clear.frame(width: cutout)
 
             Text(hud.subtitle)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: NotchFocusHUD.fontSize, weight: .medium))
                 .foregroundStyle(.white.opacity(0.76))
                 .monospacedDigit()
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, earRadius + 11)
+                .padding(.leading, NotchFocusHUD.cutoutInset)
+                .padding(.trailing, NotchFocusHUD.outerInset)
+                .frame(width: wing, alignment: .trailing)
         }
-        .frame(height: model.currentHeight)
+        .frame(height: model.hasHardwareNotch ? model.notchHeight : model.currentHeight)
     }
 
     // MARK: - Sub-Notch Compact Schedule Strip (Milestones 1h/30m/15m/10m/5m & Persistent Final-3m Countdown)
