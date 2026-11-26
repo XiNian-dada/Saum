@@ -192,7 +192,9 @@ public final class AppState {
     var selectedSettingsSection: SettingsSection = .general
     public var showSettings = false {
         didSet {
-            guard isPopoverOpen, showSettings != oldValue, !showSettings else { return }
+            guard showSettings != oldValue else { return }
+            onSettingsVisibilityChanged?(showSettings)
+            guard isPopoverOpen, !showSettings else { return }
             if hasActiveFullProcessConsumer {
                 scheduleFullProcessRefreshIfStale(delayMs: 180)
             }
@@ -249,11 +251,8 @@ public final class AppState {
     @ObservationIgnored public var onRequestAccessibilityPermission: (() -> Void)?
     @ObservationIgnored public var onAutoFitRightZone: (() -> Void)?
     @ObservationIgnored public var onRealignCleanMenuBar: (() -> Void)?
-    @ObservationIgnored public var onPreviewNotchExpand: (() -> Void)?
-    @ObservationIgnored public var onPreviewNotchFocusHUD: (() -> Void)?
-    @ObservationIgnored public var onPreviewNotchSchedulePeek: (() -> Void)?
-    @ObservationIgnored public var onPreviewNotchNotificationSingle: (() -> Void)?
-    @ObservationIgnored public var onPreviewNotchNotificationStack: (() -> Void)?
+    @ObservationIgnored var onSettingsVisibilityChanged: ((Bool) -> Void)?
+    @ObservationIgnored var onPreviewNotchEffect: ((NotchPreviewEffect) -> Void)?
     @ObservationIgnored public var onNotchAlertNotification: ((Anomaly) -> Void)?
     @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
@@ -408,7 +407,7 @@ public final class AppState {
 
     // MARK: - Lifecycle & Navigation
 
-    public func setPopoverOpen(_ open: Bool) {
+    public func setPopoverOpen(_ open: Bool, preservingSettings: Bool = false) {
         guard isPopoverOpen != open else { return }
         isPopoverOpen = open
 
@@ -457,7 +456,7 @@ public final class AppState {
             inFlightFullProcessTask?.cancel()
             inFlightFullProcessTask = nil
             rescheduleProcessLoop()
-            showSettings = false
+            if !preservingSettings { showSettings = false }
             showQuitFanGuard = false
         }
     }

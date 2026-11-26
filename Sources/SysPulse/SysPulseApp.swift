@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItemAXEnabled: Bool?
     private var isAligningCleanMinimal = false
     private var cleanMinimalAlignTask: Task<Void, Never>?
+    private var reopenAfterMenuBarLayout = false
     private var barrierMoveObserver: NSObjectProtocol?
     private var mainStatusMoveObserver: NSObjectProtocol?
     private var overflowController: MenuBarOverflowController?
@@ -103,8 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.toggleYieldMenuBarSpace()
         }
         state.onPreviewOverflowBar = { [weak self] in
-            self?.popover?.performClose(nil)
-            self?.overflowController?.show(takingKeyboardFocus: true, asSettingsPreview: true)
+            self?.overflowController?.show(asSettingsPreview: true)
         }
         state.onRefreshOverflowPermissions = { [weak self] in
             self?.overflowController?.refreshPermissionAndScreenInfo()
@@ -146,25 +146,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         self.notchIslandController = notch
 
-        state.onPreviewNotchExpand = { [weak self] in
-            self?.popover?.performClose(nil)
-            self?.notchIslandController?.previewExpand()
+        state.onSettingsVisibilityChanged = { [weak self] visible in
+            guard let self else { return }
+            self.popover?.behavior = visible || self.isBenchMode ? .applicationDefined : .transient
+            if !visible { self.notchIslandController?.endSettingsPreview() }
         }
-        state.onPreviewNotchFocusHUD = { [weak self] in
-            self?.popover?.performClose(nil)
-            self?.notchIslandController?.previewFocusHUD()
-        }
-        state.onPreviewNotchSchedulePeek = { [weak self] in
-            self?.popover?.performClose(nil)
-            self?.notchIslandController?.previewSchedulePeek()
-        }
-        state.onPreviewNotchNotificationSingle = { [weak self] in
-            self?.popover?.performClose(nil)
-            self?.notchIslandController?.previewSingleNotification()
-        }
-        state.onPreviewNotchNotificationStack = { [weak self] in
-            self?.popover?.performClose(nil)
-            self?.notchIslandController?.previewStackedNotifications()
+        state.onPreviewNotchEffect = { [weak notch] effect in
+            notch?.playSettingsPreview(effect)
         }
         state.onNotchAlertNotification = { [weak self] anomaly in
             self?.notchIslandController?.presentSysPulseAlert(anomaly)
@@ -222,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     notchPanelViewProvider: { [weak self] in
                         self?.notchIslandController?.panelContentViewForBench
                     },
+                    settingsPreviewPhase: { [weak notch] in notch?.settingsPreviewPhase },
                     expandNotch: { [weak self] in
                         self?.notchIslandController?.previewExpand()
                     },
@@ -317,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let pop = NSPopover()
         pop.contentSize = NSSize(width: 480, height: 610)
-        pop.behavior = isBenchMode ? .applicationDefined : .transient
+        pop.behavior = isBenchMode || appState?.showSettings == true ? .applicationDefined : .transient
         pop.animates = true
         pop.delegate = self
         self.popover = pop
@@ -345,10 +334,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             handlePrimaryStatusBarClick()
         case .yieldSpace:
             overflowController?.close()
-            popover?.performClose(nil)
+            if !state.showSettings { popover?.performClose(nil) }
             toggleYieldMenuBarSpace()
         case .bartenderBar:
-            popover?.performClose(nil)
+            if !state.showSettings { popover?.performClose(nil) }
             if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
                 isBarrierTemporarilyUnfolded = false
                 setYieldMenuBarSpace(false, scheduleAutoRestore: false)
@@ -374,7 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         yieldRestoreTask = nil
 
         if active {
-            popover?.performClose(nil)
+            if !state.showSettings { popover?.performClose(nil) }
         } else {
             isBarrierTemporarilyUnfolded = false
         }
@@ -529,10 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
-        let wasPopoverOpen = reopenPopoverIfWasOpen && (popover?.isShown ?? false)
-        if wasPopoverOpen {
-            popover?.performClose(nil)
-        }
+        preparePopoverForMenuBarLayout(reopen: reopenPopoverIfWasOpen)
         overflowController?.close()
 
         isAligningCleanMinimal = true
@@ -559,10 +545,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self.isAligningCleanMinimal = false
             self.refreshStatusBarImageNow()
 
-            if wasPopoverOpen {
+            if self.reopenAfterMenuBarLayout {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
-                self.openPopoverProgrammatically(activateApp: true)
+                self.finishMenuBarLayout()
             }
         }
     }
@@ -578,10 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
-        let wasPopoverOpen = reopenPopoverIfWasOpen && (popover?.isShown ?? false)
-        if wasPopoverOpen {
-            popover?.performClose(nil)
-        }
+        preparePopoverForMenuBarLayout(reopen: reopenPopoverIfWasOpen)
         overflowController?.close()
 
         removeHideBarrier()
@@ -602,13 +585,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if keepBarrier {
             syncHideBarrier(enabled: true)
         }
-        if wasPopoverOpen {
+        if reopenAfterMenuBarLayout {
             cleanMinimalAlignTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(240))
                 guard !Task.isCancelled, let self else { return }
-                self.openPopoverProgrammatically(activateApp: true)
+                self.finishMenuBarLayout()
             }
         }
+    }
+
+    private func preparePopoverForMenuBarLayout(reopen: Bool) {
+        guard reopen, let popover, popover.isShown else { return }
+        reopenAfterMenuBarLayout = true
+        popover.close()
+    }
+
+    private func finishMenuBarLayout() {
+        reopenAfterMenuBarLayout = false
+        openPopoverProgrammatically(activateApp: true)
     }
 
     private func syncHideBarrier(enabled: Bool) {
@@ -808,7 +802,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
-        appState?.setPopoverOpen(false)
+        appState?.setPopoverOpen(false, preservingSettings: reopenAfterMenuBarLayout)
 
         // Keep popover warm for 12s for quick re-opens, then destroy `_NSPopoverWindow` (reclaiming ~5MB IOSurfaces),
         // release UI process/icon caches, and return freed malloc pages to macOS.

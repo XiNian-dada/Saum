@@ -59,6 +59,7 @@ final class UIBenchmarkRunner {
         let isNotchPanelAlive: () -> Bool
         let isNotchIgnoringMouseEvents: () -> Bool
         let notchPanelViewProvider: () -> NSView?
+        let settingsPreviewPhase: () -> NotchIslandPhase?
         let expandNotch: () -> Void
         let collapseNotch: () -> Void
         let previewNotchHoverPeek: () -> Void
@@ -561,6 +562,41 @@ final class UIBenchmarkRunner {
                     appState.showSettings && popoverProvider()?.contentViewController?.view.window != nil
                 if !settingsVerified { exitStatus = 2 }
                 await capturePopoverSnapshot(filename: "02_settings_shelf_notch.png")
+
+                let savedSection = appState.selectedSettingsSection
+                appState.selectedSettingsSection = .notch
+                if appState.hasHardwareNotchScreen, let hooks = featureHooks {
+                    for effect in NotchPreviewEffect.allCases {
+                        appState.onPreviewNotchEffect?(effect)
+                        let expected: NotchIslandPhase = switch effect {
+                        case .hover: .hoverPeek
+                        case .expand: .expanded
+                        case .collapse: .collapsed
+                        case .schedule, .countdown: .schedulePeek
+                        case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
+                        default: .focusHUD
+                        }
+                        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+                        while hooks.settingsPreviewPhase() != expected, ContinuousClock.now < deadline {
+                            try? await Task.sleep(for: .milliseconds(12))
+                        }
+                        if hooks.settingsPreviewPhase() != expected || !appState.showSettings || popoverProvider()?.isShown != true {
+                            log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) shown=\(popoverProvider()?.isShown == true)")
+                            exitStatus = 2
+                        }
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
+                }
+                appState.selectedSettingsSection = savedSection
+                appState.onPreviewOverflowBar?()
+                appState.onToggleYieldSpace?()
+                try? await Task.sleep(for: .milliseconds(200))
+                if popoverProvider()?.isShown != true || !appState.showSettings || !appState.isYieldingMenuBarSpace {
+                    log("UI_BENCH_ASSERT_FAIL menu bar previews closed settings or failed to yield")
+                    exitStatus = 2
+                }
+                appState.onToggleYieldSpace?()
 
                 // Rapidly flip shelf modes & live language switching (zh-Hans <-> en)
                 for mode in [MenuBarShelfMode.off, .yieldSpace, .bartenderBar, .yieldSpace] {

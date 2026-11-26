@@ -28,6 +28,28 @@ enum NotchIslandPhase: Equatable {
     case expanded
 }
 
+enum NotchPreviewEffect: String, CaseIterable {
+    case hover, expand, collapse
+    case focusWork, focusDND, focusOff
+    case notification, notificationPair, notificationBurst, alert
+    case schedule, countdown
+    case powerConnected, powerDisconnected, capsOn, capsOff
+
+    var titleKey: String {
+        switch self {
+        case .expand: "settings.notch.preview_expand"
+        case .focusWork: "notch.focus.work"
+        case .focusDND: "notch.focus.dnd"
+        case .notification: "settings.notch.preview_notif_single"
+        case .notificationBurst: "settings.notch.preview_notif_stack"
+        case .schedule: "settings.notch.preview_schedule"
+        case .powerConnected: "notch.power.connected"
+        case .powerDisconnected: "notch.power.battery"
+        default: "settings.notch.preview.\(rawValue)"
+        }
+    }
+}
+
 struct NotchNotificationRow: Identifiable {
     let item: NotchNotificationItem
     var icon: NSImage?
@@ -292,6 +314,9 @@ final class NotchIslandController {
     private var hoverLeaveTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var countdownTickTask: Task<Void, Never>?
+    private var settingsPreview: NotchIslandController?
+    private var settingsPreviewTask: Task<Void, Never>?
+    private let isPreviewSurface: Bool
     private var remindedEventIDs: Set<String> = []
     private var dismissedCountdownEventIDs: Set<String> = []
     /// True while the user has enabled Notch Island (keeps `screenObserver` alive across clamshell / hot-plug).
@@ -332,9 +357,11 @@ final class NotchIslandController {
         panel?.contentView
     }
 
-    init(appState: AppState) {
+    init(appState: AppState, isPreviewSurface: Bool = false) {
         self.appState = appState
         self.focusMonitor = FocusModeMonitor(language: appState.language)
+        self.isPreviewSurface = isPreviewSurface
+        guard !isPreviewSurface else { return }
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
         focusMonitor.onDetailedAccessChanged = { [weak self] granted in
@@ -491,6 +518,96 @@ final class NotchIslandController {
         calendarMonitor.requestAccess()
     }
 
+    /// Use the production surface and transitions with a separate queue. Real events keep their clocks and monitors.
+    func playSettingsPreview(_ effect: NotchPreviewEffect) {
+        guard let screen = targetNotchScreen() else { return }
+        settingsPreviewTask?.cancel()
+        let preview = settingsPreview ?? NotchIslandController(appState: appState, isPreviewSurface: true)
+        settingsPreview = preview
+        preview.isSurfaceActive = true
+        preview.collapse()
+        preview.notificationQueue = NotchNotificationQueue()
+        preview.updateScreenGeometry(for: screen)
+        preview.model.showCalendarSection = appState.prefs.notchShowCalendar
+        preview.model.calendarAccess = .authorized
+        preview.ensurePanel()
+        preview.positionPanel(on: screen)
+        panel?.orderOut(nil)
+        preview.panel?.orderFrontRegardless()
+        // Commit the starting silhouette even when the same button is pressed twice on one run-loop turn.
+        preview.panel?.displayIfNeeded()
+        CATransaction.flush()
+        // A collapse test starts expanded, including when it is the first button pressed.
+        if effect == .collapse {
+            preview.expand()
+        } else {
+            preview.performSampleEffect(effect)
+        }
+        settingsPreviewTask = Task { [weak self, weak preview] in
+            guard !Task.isCancelled, let preview else { return }
+            if effect == .collapse {
+                try? await Task.sleep(for: .milliseconds(440))
+                guard !Task.isCancelled else { return }
+                preview.collapse()
+            }
+            let duration: Duration = switch effect {
+            case .focusWork, .focusOff, .focusDND, .notification: .milliseconds(3400)
+            case .notificationPair, .notificationBurst, .powerConnected, .powerDisconnected: .milliseconds(2800)
+            case .capsOn, .capsOff, .hover: .milliseconds(1600)
+            case .collapse: .zero
+            case .expand, .schedule, .countdown, .alert: .seconds(5)
+            }
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            preview.collapse()
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.endSettingsPreview()
+        }
+    }
+
+    func endSettingsPreview() {
+        settingsPreviewTask?.cancel()
+        settingsPreviewTask = nil
+        guard let preview = settingsPreview else { return }
+        preview.cancelPendingTimers()
+        preview.isSurfaceActive = false
+        preview.panel?.orderOut(nil)
+        preview.panel?.contentView = nil
+        settingsPreview = nil
+        if isSurfaceActive {
+            panel?.orderFrontRegardless()
+            syncPanelMousePassThrough()
+        }
+    }
+
+    var settingsPreviewPhase: NotchIslandPhase? { settingsPreview?.model.phase }
+
+    private func performSampleEffect(_ effect: NotchPreviewEffect) {
+        switch effect {
+        case .hover: enterHoverPeek()
+        case .expand: expand()
+        case .collapse: collapse()
+        case .focusWork, .focusDND:
+            let mode = effect == .focusWork ? "com.apple.focus.work" : "com.apple.donotdisturb.mode.default"
+            presentFocusHUD(for: FocusDatabaseParser.resolveState(activeIdentifier: mode, configurations: [:], language: appState.language))
+        case .focusOff: presentFocusHUD(for: .inactive)
+        case .notification: previewSingleNotification()
+        case .notificationPair: previewPairedNotifications()
+        case .notificationBurst: previewStackedNotifications()
+        case .alert:
+            let item = NotchNotificationItem(source: .sysPulse, bundleIdentifier: Bundle.main.bundleIdentifier,
+                appName: "SysPulse", title: appState.t("settings.notch.preview.alert"),
+                body: appState.t("notch.preview.alert_body"), severity: .warning)
+            handleIncomingNotification(item, icon: NSApp.applicationIconImage, axBanner: nil, bypassMuteAndMode: true)
+        case .schedule, .countdown:
+            previewSchedulePeek(countdown: effect == .countdown)
+        case .powerConnected, .powerDisconnected:
+            presentPowerChangeHUD(connected: effect == .powerConnected, percent: appState.battery?.chargePercent ?? 80)
+        case .capsOn, .capsOff: presentCapsLockHUD(enabled: effect == .capsOn)
+        }
+    }
+
     func previewExpand() {
         guard isSurfaceActive else { return }
         expand()
@@ -520,13 +637,13 @@ final class NotchIslandController {
         presentFocusHUD(for: sample)
     }
 
-    func previewSchedulePeek() {
+    func previewSchedulePeek(countdown: Bool = false) {
         guard isSurfaceActive else { return }
         let now = Date()
         let event = model.scheduleDigest.displayEvents.first ?? CalendarEventSummary(
             id: "preview-upcoming",
             title: appState.t("notch.preview.sample_event_title"),
-            startDate: now.addingTimeInterval(15 * 60),
+            startDate: now.addingTimeInterval(countdown ? 5 : 15 * 60),
             endDate: now.addingTimeInterval(45 * 60),
             isAllDay: false,
             calendarTitle: "Calendar",
@@ -535,7 +652,7 @@ final class NotchIslandController {
             colorBlue: 0.98,
             location: appState.t("notch.preview.sample_location")
         )
-        presentSchedulePeek(for: event, now: now, persistent: false)
+        presentSchedulePeek(for: event, now: now, persistent: countdown)
     }
 
     func injectBenchSampleData(focusActive: Bool, sampleEvents: [CalendarEventSummary]) {
@@ -636,19 +753,23 @@ final class NotchIslandController {
         }
     }
 
+    private func previewPairedNotifications() {
+        for bundle in ["com.apple.finder", "com.apple.Safari"] {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { continue }
+            let name = url.deletingPathExtension().lastPathComponent
+            let item = NotchNotificationItem(source: .notificationDatabase, bundleIdentifier: bundle,
+                appName: name, title: name, body: appState.t("notch.notif.preview_chat_body"))
+            handleIncomingNotification(item, icon: NSWorkspace.shared.icon(forFile: url.path),
+                                       axBanner: nil, bypassMuteAndMode: true)
+        }
+    }
+
     /// Deterministic notification fixture injector for UI benchmarks and visual audits.
     func injectBenchNotificationStack(count: Int) {
         guard isSurfaceActive else { return }
         dismissAllNotifications(userInitiated: false)
         if count == 2 {
-            for bundle in ["com.apple.finder", "com.apple.Safari"] {
-                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { continue }
-                let name = url.deletingPathExtension().lastPathComponent
-                let item = NotchNotificationItem(source: .notificationDatabase, bundleIdentifier: bundle,
-                    appName: name, title: name, body: appState.t("notch.notif.preview_chat_body"))
-                handleIncomingNotification(item, icon: NSWorkspace.shared.icon(forFile: url.path),
-                                           axBanner: nil, bypassMuteAndMode: true)
-            }
+            previewPairedNotifications()
         } else if count <= 1 {
             previewSingleNotification()
         } else {
@@ -674,6 +795,7 @@ final class NotchIslandController {
     }
 
     func stop() {
+        endSettingsPreview()
         guard isStarted else { return }
         isStarted = false
         if let obs = screenObserver {
@@ -713,6 +835,7 @@ final class NotchIslandController {
         }
 
         guard let screen = notchedScreen else {
+            endSettingsPreview()
             if isSurfaceActive {
                 deactivateSurface()
             }
@@ -723,12 +846,17 @@ final class NotchIslandController {
             .filter { $0 !== screen }
             .map(\.frame)
 
+        if let preview = settingsPreview {
+            preview.updateScreenGeometry(for: screen)
+            preview.positionPanel(on: screen)
+        }
+
         if !isSurfaceActive {
             activateSurface(on: screen)
         } else {
             updateScreenGeometry(for: screen)
             positionPanel(on: screen)
-            panel?.orderFrontRegardless()
+            if settingsPreview == nil { panel?.orderFrontRegardless() }
             syncPanelMousePassThrough()
         }
     }
@@ -757,7 +885,7 @@ final class NotchIslandController {
         positionPanel(on: screen)
         installPointerMonitors()
         syncPanelMousePassThrough()
-        panel?.orderFrontRegardless()
+        if settingsPreview == nil { panel?.orderFrontRegardless() }
     }
 
     private func deactivateSurface() {
@@ -805,6 +933,7 @@ final class NotchIslandController {
             backing: .buffered,
             defer: false
         )
+        if isPreviewSurface { p.setAccessibilityIdentifier("SysPulseNotchPreview") }
         p.onVerticalSwipeDelta = { [weak self] deltaY in
             self?.handleScrollGesture(deltaY: deltaY)
         }
@@ -1128,7 +1257,7 @@ final class NotchIslandController {
 
     private func syncPanelMousePassThrough() {
         guard let p = panel else { return }
-        if !isSurfaceActive {
+        if !isSurfaceActive || isPreviewSurface {
             p.ignoresMouseEvents = true
             return
         }
@@ -1251,7 +1380,7 @@ final class NotchIslandController {
             model.phase = .expanded
         }
         syncPanelMousePassThrough()
-        installDismissMonitors()
+        if !isPreviewSurface { installDismissMonitors() }
     }
 
     private func dismissSchedulePeek(suppressPersistent: Bool) {
@@ -1455,7 +1584,7 @@ final class NotchIslandController {
                 self.model.clockTick = tickNow
                 if tickNow >= startDate {
                     self.collapse()
-                    self.calendarMonitor.refreshIfAuthorized()
+                    if !self.isPreviewSurface { self.calendarMonitor.refreshIfAuthorized() }
                     return
                 }
             }

@@ -57,6 +57,7 @@ struct SettingsView: View {
                         menuBarCard
                         menuBarShelfCard
                     case .notch:
+                        notchPreviewCard
                         notchIslandCard
                     }
                 }
@@ -291,6 +292,51 @@ struct SettingsView: View {
         return key
     }
 
+    private var notchPreviewCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 9) {
+                sectionHeader(state.t("settings.notch.preview_menu"))
+                Text(state.t(state.hasHardwareNotchScreen ? "settings.notch.preview_hint" : "settings.notch.no_hardware_notch"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                previewRow("settings.notch.preview.island", [.hover, .expand, .collapse])
+                previewRow("settings.notch.preview.focus", [.focusWork, .focusDND, .focusOff])
+                previewRow("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert])
+                previewRow("settings.notch.preview.agenda", [.schedule, .countdown])
+                previewRow("settings.notch.preview.power", [.powerConnected, .powerDisconnected])
+                previewRow("notch.capslock.title", [.capsOn, .capsOff])
+            }
+        }
+    }
+
+    private func previewRow(_ title: String, _ effects: [NotchPreviewEffect]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(state.t(title))
+                .font(.subheadline)
+                .frame(width: 80, alignment: .leading)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) { previewButtons(effects) }
+                    .fixedSize()
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 5)], alignment: .leading, spacing: 5) {
+                    previewButtons(effects)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func previewButtons(_ effects: [NotchPreviewEffect]) -> some View {
+        ForEach(effects, id: \.self) { effect in
+            Button(state.t(effect.titleKey)) { state.onPreviewNotchEffect?(effect) }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!state.hasHardwareNotchScreen)
+                .accessibilityIdentifier("notchPreview.\(effect.rawValue)")
+        }
+    }
+
     // MARK: - Notch Island (Enable -> Content -> Permissions -> Preview)
 
     private var notchIslandCard: some View {
@@ -464,37 +510,8 @@ struct SettingsView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
 
-                        HStack(spacing: 8) {
-                            Menu {
-                                Button(state.t("settings.notch.preview_expand")) {
-                                    state.onPreviewNotchExpand?()
-                                }
-                                Button(state.t("settings.notch.preview_focus")) {
-                                    state.onPreviewNotchFocusHUD?()
-                                }
-                                Button(state.t("settings.notch.preview_schedule")) {
-                                    state.onPreviewNotchSchedulePeek?()
-                                }
-                                Divider()
-                                Button(state.t("settings.notch.preview_notif_single")) {
-                                    state.onPreviewNotchNotificationSingle?()
-                                }
-                                Button(state.t("settings.notch.preview_notif_stack")) {
-                                    state.onPreviewNotchNotificationStack?()
-                                }
-                            } label: {
-                                Label(state.t("settings.notch.preview_menu"), systemImage: "eye")
-                                    .font(.system(size: 11.5, weight: .medium))
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.065), in: Capsule())
-                            .disabled(!state.hasHardwareNotchScreen)
-
+                        HStack {
                             Spacer()
-
                             Button {
                                 state.onRefreshNotchStatus?()
                             } label: {
