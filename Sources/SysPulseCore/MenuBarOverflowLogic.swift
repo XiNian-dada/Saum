@@ -268,9 +268,10 @@ public enum MenuBarOverflowPlanner {
     }
 
     /// Both the shelf anchor and the usable display bounds use Quartz global coordinates.
-    public static func panelOrigin(at anchor: CGPoint, size: CGSize, visibleBounds: CGRect) -> CGPoint {
-        CGPoint(x: max(visibleBounds.minX, min(anchor.x, visibleBounds.maxX - size.width)),
-                y: max(visibleBounds.minY, min(anchor.y, visibleBounds.maxY - size.height)))
+    public static func panelOrigin(at anchor: CGPoint, size: CGSize, visibleBounds: CGRect, centered: Bool = false) -> CGPoint {
+        let left = centered ? anchor.x - size.width / 2 : anchor.x
+        return CGPoint(x: max(visibleBounds.minX, min(left, visibleBounds.maxX - size.width)),
+                       y: max(visibleBounds.minY, min(anchor.y, visibleBounds.maxY - size.height)))
     }
 
     /// Allows for WindowServer's coordinate rounding without mistaking user movement for our warp.

@@ -245,6 +245,18 @@ final class MenuBarOverflowTests: XCTestCase {
                        CGPoint(x: -320, y: -425))
     }
 
+    func testPopoverCentersOnClickAndClampsAtEitherDisplayEdge() {
+        let display = CGRect(x: -1440, y: -900, width: 1440, height: 900)
+        let shelf = CGRect(x: -650, y: -863, width: 588, height: 46)
+        let available = MenuBarOverflowPlanner.areaBelowShelf(shelf, on: display)
+        let size = CGSize(width: 310, height: 187)
+        for (clickX, expectedLeft) in [(-410.5, -565.5), (-1400, -1436), (-60, -314)] {
+            let origin = MenuBarOverflowPlanner.panelOrigin(at: CGPoint(x: clickX, y: available.minY),
+                                                           size: size, visibleBounds: available, centered: true)
+            XCTAssertEqual(origin, CGPoint(x: expectedLeft, y: shelf.maxY + 4))
+        }
+    }
+
     func testWiFiPanelKeepsItsTopBelowTheWholeShelfOnAShortDisplay() {
         let display = CGRect(x: -1280, y: 24, width: 1280, height: 620)
         let shelf = CGRect(x: -620, y: 28, width: 600, height: 48)
