@@ -163,37 +163,37 @@ public enum MenuBarOverflowPlanner {
         }
     }
 
-    /// Resolves a click from a fresh WindowServer snapshot on the shelf's display.
-    public static func nativeClickPoint(
-        original: StatusBarWindowSnapshot,
-        current: StatusBarWindowSnapshot?,
-        displayBounds: CGRect,
-        notchRightEdge: CGFloat?
-    ) -> CGPoint? {
-        guard let current,
-              current.windowID == original.windowID,
-              current.ownerPID > 0,
-              current.ownerPID == original.ownerPID,
-              current.layer == statusWindowLayer,
-              current.isOnscreen else {
-            return nil
-        }
+    /// Matches a live AX item to a WindowServer status item, including hidden items and secondary displays.
+    public static func matchesAccessibilityFrame(_ axFrame: CGRect, windowFrame: CGRect) -> Bool {
+        guard !axFrame.isEmpty, !windowFrame.isEmpty else { return false }
+        return abs(axFrame.midX - windowFrame.midX) <= 6
+            && abs(axFrame.minY - windowFrame.minY) <= 4
+            && abs(axFrame.width - windowFrame.width) <= 12
+    }
 
-        let frame = current.bounds
-        guard (6...420).contains(frame.width),
-              (14...48).contains(frame.height),
-              frame.minY >= displayBounds.minY - 6,
-              frame.minY <= displayBounds.minY + 12,
-              frame.minX > displayBounds.minX + 1,
-              frame.maxX <= displayBounds.maxX else {
-            return nil
+    /// Control Center draws a separate copy on each display. Only match an item whose offset
+    /// from SysPulse's corresponding anchor and whose width both agree.
+    public static func menuBarCopies(
+        of item: StatusBarWindowSnapshot,
+        relativeTo anchor: StatusBarWindowSnapshot,
+        otherAnchors: [StatusBarWindowSnapshot],
+        windows: [StatusBarWindowSnapshot]
+    ) -> [StatusBarWindowSnapshot] {
+        guard item.ownerPID == anchor.ownerPID,
+              abs(item.bounds.minY - anchor.bounds.minY) <= 4 else { return [] }
+        let offset = item.bounds.minX - anchor.bounds.minX
+        return otherAnchors.compactMap { other in
+            guard other.ownerPID == anchor.ownerPID, abs(other.bounds.minY - anchor.bounds.minY) > 48 else {
+                return nil
+            }
+            let matches = windows.filter { candidate in
+                candidate.ownerPID == item.ownerPID && candidate.windowID != other.windowID
+                    && abs(candidate.bounds.minY - other.bounds.minY) <= 4
+                    && abs(candidate.bounds.minX - (other.bounds.minX + offset)) <= 4
+                    && abs(candidate.bounds.width - item.bounds.width) <= 3
+            }
+            return matches.count == 1 ? matches.first : nil
         }
-        // A window behind the notch can still be marked onscreen.
-        if let notchRightEdge, frame.minX < notchRightEdge + 2 {
-            return nil
-        }
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        return displayBounds.contains(center) ? center : nil
     }
 
     private static func rectsRoughlyMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
@@ -226,5 +226,62 @@ public enum MenuBarOverflowPlanner {
         let pixelWidth = bounds.width * scale
         let pixelHeight = bounds.height * scale
         return pixelWidth <= 8192.0 && pixelHeight <= 2048.0
+    }
+
+    /// Resolves a safe menu bar click point from a fresh WindowServer snapshot on the shelf's display.
+    public static func nativeClickPoint(
+        original: StatusBarWindowSnapshot,
+        current: StatusBarWindowSnapshot?,
+        displayBounds: CGRect,
+        notchRightEdge: CGFloat?
+    ) -> CGPoint? {
+        guard let current,
+              current.windowID == original.windowID,
+              current.ownerPID > 0,
+              current.ownerPID == original.ownerPID,
+              current.layer == statusWindowLayer,
+              current.isOnscreen else {
+            return nil
+        }
+
+        let frame = current.bounds
+        guard (6...420).contains(frame.width),
+              (14...48).contains(frame.height),
+              frame.minY >= displayBounds.minY - 6,
+              frame.minY <= displayBounds.minY + 12,
+              frame.minX > displayBounds.minX + 1,
+              frame.maxX <= displayBounds.maxX else {
+            return nil
+        }
+        // A status item hidden behind the hardware notch can still report onscreen.
+        if let notchRightEdge, frame.minX < notchRightEdge + 2 {
+            return nil
+        }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        return displayBounds.contains(center) ? center : nil
+    }
+
+    /// Returns whether an onscreen window newly appeared as a clicked status item's menu, popover, or panel.
+    public static func isOpenedInterfaceWindow(
+        windowID: UInt32,
+        ownerPID: Int32,
+        layer: Int,
+        bounds: CGRect,
+        baselineOnScreenIDs: Set<UInt32>,
+        primaryPIDs: Set<Int32>,
+        proxyPID: Int32?
+    ) -> Bool {
+        guard !baselineOnScreenIDs.contains(windowID),
+              bounds.width >= 36,
+              bounds.height > 40 else {
+            return false
+        }
+        if primaryPIDs.contains(ownerPID) {
+            return true
+        }
+        if let proxyPID, ownerPID == proxyPID, layer == 101 || layer == 100 {
+            return true
+        }
+        return false
     }
 }

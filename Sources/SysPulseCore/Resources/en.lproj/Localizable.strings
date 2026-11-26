@@ -468,12 +468,11 @@
 "overflow.action.yield_native" = "Temporarily yield space for native bar";
 "overflow.action.refresh" = "Rescan overflow items";
 "overflow.action.settings" = "Configure overflow threshold & permissions";
-"overflow.perm.hint_both" = "Grant Screen Recording for live icons & Accessibility for direct click forwarding";
+"overflow.perm.hint_both" = "Enable Screen Recording for live icons and Accessibility to open menus here.";
 "overflow.perm.hint_screen" = "Grant Screen Recording to render live snapshots of hidden icons";
-"overflow.perm.hint_ax" = "Grant Accessibility for direct click forwarding (otherwise reveals native bar)";
+"overflow.perm.hint_ax" = "Enable Accessibility to open menus here.";
 "overflow.perm.grant_screen" = "Screen Rec";
 "overflow.perm.grant_ax" = "Accessibility";
-"overflow.feedback.accessibility_fallback" = "Yielded menu bar space so you can click the icon directly (grant Accessibility for one-click forwarding).";
 "overflow.feedback.native_click_unavailable" = "Could not open %@ from the shelf.";
 "overflow.feedback.menu_action_failed" = "Could not complete the selected action for %@.";
 
@@ -510,7 +509,7 @@
 "settings.shelf.perm.screen" = "Screen Recording";
 "settings.shelf.perm.screen.subtitle" = "Authorize to render real icons in the overflow bar";
 "settings.shelf.perm.accessibility" = "Accessibility";
-"settings.shelf.perm.accessibility.subtitle" = "Authorize for direct click forwarding in the overflow bar";
+"settings.shelf.perm.accessibility.subtitle" = "Open menus inline or activate hidden icons directly from the overflow bar.";
 "settings.shelf.perm.granted" = "Granted";
 "settings.shelf.perm.authorize" = "Grant";
 "settings.shelf.preview_bar" = "Preview Bar";

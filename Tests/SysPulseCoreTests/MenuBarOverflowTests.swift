@@ -102,71 +102,48 @@ final class MenuBarOverflowTests: XCTestCase {
         XCTAssertEqual(MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: []), 360.0, accuracy: 0.01)
     }
 
-    func testNativeClickUsesTheRefreshedWindowOnTheCorrectDisplay() {
-        let display = CGRect(x: -1440, y: -300, width: 1440, height: 900)
-        let hidden = statusWindow(at: CGRect(x: -10_000, y: -300, width: 28, height: 33), onscreen: false)
-        let revealed = statusWindow(at: CGRect(x: -420, y: -300, width: 28, height: 33))
+    func testAccessibilityMatchAcceptsHiddenItemsOnASecondaryDisplay() {
+        let window = CGRect(x: -10_000, y: -300, width: 28, height: 33)
+        let ax = CGRect(x: -9_998, y: -298, width: 24, height: 32)
 
-        XCTAssertEqual(
-            MenuBarOverflowPlanner.nativeClickPoint(
-                original: hidden, current: revealed, displayBounds: display, notchRightEdge: -500
-            ),
-            CGPoint(x: -406, y: -283.5)
-        )
+        XCTAssertTrue(MenuBarOverflowPlanner.matchesAccessibilityFrame(ax, windowFrame: window))
     }
 
-    func testNativeClickRejectsMissingHiddenAndWrongWindows() {
-        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-        let frame = CGRect(x: 1040, y: 0, width: 28, height: 33)
-        let original = statusWindow(at: frame)
-        let candidates: [StatusBarWindowSnapshot?] = [
-            nil,
-            statusWindow(at: frame, onscreen: false),
-            statusWindow(at: frame, id: 91),
-            statusWindow(at: frame, ownerPID: 12),
-            statusWindow(at: frame, layer: 0)
-        ]
+    func testAccessibilityMatchRejectsAdjacentItemsAndOtherMenuBars() {
+        let window = CGRect(x: 1_040, y: 0, width: 28, height: 33)
 
-        for candidate in candidates {
-            XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
-                original: original, current: candidate, displayBounds: display, notchRightEdge: 956
-            ))
-        }
-    }
-
-    func testNativeClickRejectsOffscreenNotchAndNonMenuBarFramesEvenWhenMarkedVisible() {
-        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-        let original = statusWindow(at: CGRect(x: 1040, y: 0, width: 28, height: 33))
-        let frames = [
-            CGRect(x: -10_000, y: 0, width: 28, height: 33),
-            CGRect(x: 0, y: 0, width: 28, height: 33),
-            CGRect(x: 950, y: 0, width: 28, height: 33),
-            CGRect(x: 1710, y: 0, width: 28, height: 33),
-            CGRect(x: 1040, y: 65, width: 28, height: 33),
-            CGRect(x: 1040, y: 0, width: 0, height: 33)
-        ]
-
-        for frame in frames {
-            XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
-                original: original, current: statusWindow(at: frame), displayBounds: display, notchRightEdge: 956
-            ), "Unexpected click in \(frame)")
-        }
-        XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
-            original: original, current: statusWindow(at: frames[1]), displayBounds: display, notchRightEdge: nil
+        XCTAssertFalse(MenuBarOverflowPlanner.matchesAccessibilityFrame(
+            window.offsetBy(dx: 28, dy: 0), windowFrame: window
+        ))
+        XCTAssertFalse(MenuBarOverflowPlanner.matchesAccessibilityFrame(
+            window.offsetBy(dx: 0, dy: -300), windowFrame: window
+        ))
+        XCTAssertFalse(MenuBarOverflowPlanner.matchesAccessibilityFrame(
+            CGRect(x: window.midX, y: window.minY, width: 0, height: window.height), windowFrame: window
         ))
     }
 
-    private func statusWindow(
-        at bounds: CGRect,
-        id: UInt32 = 90,
-        ownerPID: Int32 = 34,
-        onscreen: Bool = true,
-        layer: Int = MenuBarOverflowPlanner.statusWindowLayer
-    ) -> StatusBarWindowSnapshot {
-        StatusBarWindowSnapshot(
-            windowID: id, ownerPID: ownerPID, ownerName: "Test status item",
-            bounds: bounds, isOnscreen: onscreen, layer: layer
-        )
+    func testMenuBarCopiesUseTheMatchingDisplayAnchorAndRejectAmbiguity() {
+        func window(_ id: UInt32, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat) -> StatusBarWindowSnapshot {
+            StatusBarWindowSnapshot(
+                windowID: id, ownerPID: 71, ownerName: "Control Center",
+                bounds: CGRect(x: x, y: y, width: width, height: 33), isOnscreen: false
+            )
+        }
+
+        let item = window(1, -4_189, 0, 34)
+        let anchor = window(2, -3_943, 0, 5_016)
+        let peerAnchor = window(3, -3_737, -1_152, 5_016)
+        let peer = window(4, -3_983, -1_152, 34)
+        let neighbor = window(5, -3_949, -1_152, 36)
+        XCTAssertEqual(MenuBarOverflowPlanner.menuBarCopies(
+            of: item, relativeTo: anchor, otherAnchors: [peerAnchor], windows: [peer, neighbor]
+        ), [peer])
+
+        let ambiguous = window(6, -3_984, -1_152, 34)
+        XCTAssertTrue(MenuBarOverflowPlanner.menuBarCopies(
+            of: item, relativeTo: anchor, otherAnchors: [peerAnchor], windows: [peer, ambiguous]
+        ).isEmpty)
     }
 
     func testUserPreferencesMenuBarShelfBackwardCompatibility() throws {
@@ -221,5 +198,74 @@ final class MenuBarOverflowTests: XCTestCase {
                 scale: 0
             )
         )
+    }
+
+    func testNativeClickPointValidatesDisplayAndNotchClearance() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let original = StatusBarWindowSnapshot(
+            windowID: 90, ownerPID: 34, ownerName: "ControlCenter",
+            bounds: CGRect(x: -4040, y: 0, width: 34, height: 33), isOnscreen: false
+        )
+        let revealed = StatusBarWindowSnapshot(
+            windowID: 90, ownerPID: 34, ownerName: "ControlCenter",
+            bounds: CGRect(x: 1040, y: 0, width: 34, height: 33), isOnscreen: true
+        )
+        XCTAssertEqual(
+            MenuBarOverflowPlanner.nativeClickPoint(
+                original: original, current: revealed, displayBounds: display, notchRightEdge: 956
+            ),
+            CGPoint(x: 1057, y: 16.5)
+        )
+
+        let behindNotch = StatusBarWindowSnapshot(
+            windowID: 90, ownerPID: 34, ownerName: "ControlCenter",
+            bounds: CGRect(x: 940, y: 0, width: 34, height: 33), isOnscreen: true
+        )
+        XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
+            original: original, current: behindNotch, displayBounds: display, notchRightEdge: 956
+        ))
+        XCTAssertNil(MenuBarOverflowPlanner.nativeClickPoint(
+            original: original, current: original, displayBounds: display, notchRightEdge: 956
+        ))
+    }
+
+    func testIsOpenedInterfaceWindowDetectsAccessoryPopoversAcrossLayers() {
+        let baseline: Set<UInt32> = [100]
+        // Excludes baseline windows and 1x1 or menu-bar-height (<= 40pt) helper windows
+        XCTAssertFalse(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 100, ownerPID: 839, layer: 1000, bounds: CGRect(x: 1048, y: 21, width: 310, height: 827),
+            baselineOnScreenIDs: baseline, primaryPIDs: [839], proxyPID: 36845
+        ))
+        XCTAssertFalse(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 14109, ownerPID: 839, layer: 0, bounds: CGRect(x: 0, y: 1116, width: 1, height: 1),
+            baselineOnScreenIDs: baseline, primaryPIDs: [839], proxyPID: 36845
+        ))
+        XCTAssertFalse(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 14110, ownerPID: 839, layer: 25, bounds: CGRect(x: 1040, y: 0, width: 34, height: 33),
+            baselineOnScreenIDs: baseline, primaryPIDs: [839], proxyPID: 36845
+        ))
+
+        // BetterDisplay (layer=1000), OneDrive (layer=101), Maccy (layer=25), ControlCenter menu (proxy layer=101)
+        XCTAssertTrue(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 14121, ownerPID: 839, layer: 1000, bounds: CGRect(x: 1048, y: 21, width: 310, height: 827),
+            baselineOnScreenIDs: baseline, primaryPIDs: [839], proxyPID: 36845
+        ))
+        XCTAssertTrue(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 10818, ownerPID: 81986, layer: 101, bounds: CGRect(x: 1033, y: 35, width: 280, height: 144),
+            baselineOnScreenIDs: baseline, primaryPIDs: [81986], proxyPID: 36845
+        ))
+        XCTAssertTrue(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 59, ownerPID: 850, layer: 25, bounds: CGRect(x: 523, y: 317, width: 450, height: 800),
+            baselineOnScreenIDs: baseline, primaryPIDs: [850], proxyPID: 36845
+        ))
+        XCTAssertTrue(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 2001, ownerPID: 36845, layer: 101, bounds: CGRect(x: 1400, y: 35, width: 280, height: 220),
+            baselineOnScreenIDs: baseline, primaryPIDs: [81986], proxyPID: 36845
+        ))
+        // Ignores proxy status-bar or non-menu windows (e.g. layer 25 or unrelated PID)
+        XCTAssertFalse(MenuBarOverflowPlanner.isOpenedInterfaceWindow(
+            windowID: 2002, ownerPID: 36845, layer: 25, bounds: CGRect(x: 1000, y: 0, width: 5000, height: 33),
+            baselineOnScreenIDs: baseline, primaryPIDs: [81986], proxyPID: 36845
+        ))
     }
 }
