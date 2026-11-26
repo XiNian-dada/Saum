@@ -777,6 +777,19 @@ final class UIBenchmarkRunner {
                     captureViewSnapshot(notchView, filename: "05b_notch_schedule_peek.png")
                 }
 
+                // Capture the same two distinct application icons before, during and after the older row expires.
+                if captureDirectory != nil {
+                    hooks.collapseNotch()
+                    hooks.previewNotchNotificationStack(2)
+                    let start = ContinuousClock.now
+                    for (ms, name) in [(350, "pair"), (1690, "expiry"), (1740, "transition"), (2080, "remaining")] {
+                        try? await Task.sleep(until: start.advanced(by: .milliseconds(ms)), clock: .continuous)
+                        if let view = hooks.notchPanelViewProvider() {
+                            captureViewSnapshot(view, filename: "05_notch_notifications_\(name).png")
+                        }
+                    }
+                }
+
                 // Notification vertical stack burst exercise (3 visible rows + overflow + clean collapse)
                 hooks.collapseNotch()
                 try? await Task.sleep(for: .milliseconds(260))

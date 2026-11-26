@@ -28,6 +28,12 @@ enum NotchIslandPhase: Equatable {
     case expanded
 }
 
+struct NotchNotificationRow: Identifiable {
+    let item: NotchNotificationItem
+    var icon: NSImage?
+    var id: String { item.id }
+}
+
 /// Observable view model driving the SwiftUI Notch Island surface with minimal redraw surface.
 @MainActor
 @Observable
@@ -58,11 +64,9 @@ final class NotchIslandModel {
     /// Updated on 60s schedule ticks, expansion, and 1s ticks ONLY while the persistent 3-minute countdown strip is visible.
     var clockTick: Date = Date()
     /// Top-most active notifications rendered vertically beneath the notch (newest first, max 3 visible).
-    var visibleNotifications: [NotchNotificationItem] = []
+    var visibleNotifications: [NotchNotificationRow] = []
     /// Number of queued burst notifications beyond the visible 3-row cap.
     var notificationOverflowCount: Int = 0
-    /// Optional resolved app/mirrored icons keyed by notification ID (cleared on dismiss/collapse).
-    var notificationIcons: [String: NSImage] = [:]
     /// True while the cursor rests on the notification stack (pauses auto-dismiss and reveals privacy-hidden previews).
     var isNotificationStackHovered: Bool = false
     /// Mirrors `prefs.notchNotificationHidePreview` so height estimation adapts cleanly without cross-store churn.
@@ -219,9 +223,9 @@ final class NotchIslandModel {
             }()
             return topBarHeight + footerAndChrome + calendarHeight
         case .notificationStack:
-            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 10
+            let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
-                acc + estimatedNotificationRowHeight(item)
+                acc + estimatedNotificationRowHeight(item.item)
             }
             let dividersHeight = CGFloat(max(0, visibleNotifications.count - 1)) * 5
             let overflowHeight: CGFloat = notificationOverflowCount > 0 ? 22 : 0
@@ -266,6 +270,10 @@ final class NotchIslandController {
     private let calendarMonitor = CalendarEventMonitor()
     private let notificationMonitor = NotchNotificationMonitor()
     private var notificationQueue = NotchNotificationQueue()
+    private var notificationIcons: [String: NSImage] = [:]
+    private func visibleNotificationRows() -> [NotchNotificationRow] {
+        notificationQueue.visibleItems.map { NotchNotificationRow(item: $0, icon: notificationIcons[$0.id]) }
+    }
     private var axBannerByNotificationID: [String: AXUIElement] = [:]
     private var notificationExpiryTask: Task<Void, Never>?
     private var lastSyncedNotificationMode: NotchNotificationMode?
@@ -371,9 +379,10 @@ final class NotchIslandController {
             self?.handleIncomingNotification(item, icon: icon, axBanner: axBanner)
         }
         notificationMonitor.onIconUpdated = { [weak self] id, icon in
-            guard let self else { return }
-            if self.model.visibleNotifications.contains(where: { $0.id == id }) {
-                self.model.notificationIcons[id] = icon
+            guard let self, self.notificationQueue.items.contains(where: { $0.id == id }) else { return }
+            self.notificationIcons[id] = icon
+            if let index = self.model.visibleNotifications.firstIndex(where: { $0.id == id }) {
+                self.model.visibleNotifications[index].icon = icon
             }
         }
     }
@@ -631,7 +640,16 @@ final class NotchIslandController {
     func injectBenchNotificationStack(count: Int) {
         guard isSurfaceActive else { return }
         dismissAllNotifications(userInitiated: false)
-        if count <= 1 {
+        if count == 2 {
+            for bundle in ["com.apple.finder", "com.apple.Safari"] {
+                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { continue }
+                let name = url.deletingPathExtension().lastPathComponent
+                let item = NotchNotificationItem(source: .notificationDatabase, bundleIdentifier: bundle,
+                    appName: name, title: name, body: appState.t("notch.notif.preview_chat_body"))
+                handleIncomingNotification(item, icon: NSWorkspace.shared.icon(forFile: url.path),
+                                           axBanner: nil, bypassMuteAndMode: true)
+            }
+        } else if count <= 1 {
             previewSingleNotification()
         } else {
             previewStackedNotifications()
@@ -766,7 +784,7 @@ final class NotchIslandController {
         model.isCapsLockActive = false
         model.visibleNotifications = []
         model.notificationOverflowCount = 0
-        model.notificationIcons.removeAll(keepingCapacity: false)
+        notificationIcons.removeAll(keepingCapacity: false)
         model.isNotificationStackHovered = false
         model.scheduleDigest = .empty
         model.dayAgendas = []
@@ -1221,7 +1239,7 @@ final class NotchIslandController {
         axBannerByNotificationID.removeAll(keepingCapacity: false)
         model.visibleNotifications = []
         model.notificationOverflowCount = 0
-        model.notificationIcons.removeAll(keepingCapacity: false)
+        notificationIcons.removeAll(keepingCapacity: false)
         model.isNotificationStackHovered = false
         model.focusHUD = nil
         model.previewEvent = nil
@@ -1272,7 +1290,7 @@ final class NotchIslandController {
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
         }
-        model.notificationIcons.removeAll(keepingCapacity: false)
+        notificationIcons.removeAll(keepingCapacity: false)
         model.selectedDayOffset = 0
         model.focusHUD = nil
         model.previewEvent = nil
@@ -1587,8 +1605,12 @@ final class NotchIslandController {
         let now = Date()
         guard notificationQueue.enqueue(item, now: now) else { return }
 
+        // enqueue also prunes expired entries when several arrivals share a run-loop turn.
+        let liveIDs = Set(notificationQueue.items.map(\.id))
+        notificationIcons = notificationIcons.filter { liveIDs.contains($0.key) }
+        axBannerByNotificationID = axBannerByNotificationID.filter { liveIDs.contains($0.key) }
         if let icon {
-            model.notificationIcons[item.id] = icon
+            notificationIcons[item.id] = icon
         }
         if let axBanner {
             axBannerByNotificationID[item.id] = axBanner
@@ -1603,7 +1625,7 @@ final class NotchIslandController {
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
-            model.visibleNotifications = notificationQueue.visibleItems
+            model.visibleNotifications = visibleNotificationRows()
             model.notificationOverflowCount = notificationQueue.overflowCount
             model.phase = .notificationStack
         }
@@ -1626,7 +1648,7 @@ final class NotchIslandController {
             guard !Task.isCancelled, let self, self.isSurfaceActive else { return }
             let removed = self.notificationQueue.pruneExpired(now: Date())
             for id in removed {
-                self.model.notificationIcons.removeValue(forKey: id)
+                self.notificationIcons.removeValue(forKey: id)
                 self.axBannerByNotificationID.removeValue(forKey: id)
             }
             if self.notificationQueue.isEmpty {
@@ -1636,7 +1658,7 @@ final class NotchIslandController {
             } else {
                 let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
-                    self.model.visibleNotifications = self.notificationQueue.visibleItems
+                    self.model.visibleNotifications = self.visibleNotificationRows()
                     self.model.notificationOverflowCount = self.notificationQueue.overflowCount
                 }
                 self.syncPanelMousePassThrough()
@@ -1676,7 +1698,7 @@ final class NotchIslandController {
 
     private func dismissNotificationItem(id: String) {
         _ = notificationQueue.dismiss(id: id)
-        model.notificationIcons.removeValue(forKey: id)
+        notificationIcons.removeValue(forKey: id)
         axBannerByNotificationID.removeValue(forKey: id)
 
         if notificationQueue.isEmpty {
@@ -1685,7 +1707,7 @@ final class NotchIslandController {
         }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
-            model.visibleNotifications = notificationQueue.visibleItems
+            model.visibleNotifications = visibleNotificationRows()
             model.notificationOverflowCount = notificationQueue.overflowCount
         }
         syncPanelMousePassThrough()
@@ -1699,7 +1721,7 @@ final class NotchIslandController {
         notificationExpiryTask = nil
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
-        model.notificationIcons.removeAll(keepingCapacity: false)
+        notificationIcons.removeAll(keepingCapacity: false)
         if model.phase == .notificationStack {
             collapse(userInitiated: userInitiated)
         } else {
@@ -2329,71 +2351,70 @@ private struct NotchIslandSurfaceView: View {
     private var notificationStackContent: some View {
         let items = model.visibleNotifications
         let totalCount = items.count + model.notificationOverflowCount
-        let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
+        let topBarHeight: CGFloat = max(model.notchHeight, 32)
         let hidePreview = model.notificationPrivacyMode || (model.hideNotificationPreview && !model.isNotificationStackHovered)
         let headerBellColor: Color = {
-            if !model.notificationPrivacyMode, let sev = items.first?.severity {
+            if !model.notificationPrivacyMode, let sev = items.first?.item.severity {
                 return sev == .critical ? .red : (sev == .warning ? .orange : .accentColor)
             }
             return .white.opacity(0.84)
         }()
 
         return VStack(spacing: 0) {
-            if model.hasHardwareNotch {
-                HStack(spacing: 0) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "bell.badge.fill")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(headerBellColor)
-                        if totalCount >= 2 {
-                            Text("\(totalCount)")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.86))
-                                .monospacedDigit()
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 1.5)
-                                .background(Color.white.opacity(0.14), in: Capsule())
-                        }
+            HStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Image(systemName: "bell.badge.fill")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(headerBellColor)
+                    if totalCount >= 2 {
+                        Text("\(totalCount)")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .monospacedDigit()
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.14), in: Capsule())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, earRadius + 12)
-
-                    Spacer()
-                        .frame(width: model.notchWidth)
-
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        Button(action: onDismissAllNotifications) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.65))
-                                .frame(width: 18, height: 18)
-                                .background(Color.white.opacity(0.12))
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(appState.t("notch.notif.clear_all"))
-                        .accessibilityLabel(appState.t("notch.notif.clear_all"))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, earRadius + 11)
                 }
-                .frame(height: topBarHeight)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, earRadius + 11)
+
+                Spacer()
+                    .frame(width: model.hasHardwareNotch ? model.notchWidth : 0)
+
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Button(action: onDismissAllNotifications) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .frame(width: 18, height: 18)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
+                    .accessibilityLabel(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, earRadius + 11)
             }
+            .frame(height: topBarHeight)
 
             VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                ForEach(items) { row in
                     NotchNotificationRowView(
-                        item: item,
-                        icon: model.notificationIcons[item.id],
+                        item: row.item,
+                        icon: row.icon,
                         justNowLabel: appState.t("notch.notif.just_now"),
                         hiddenPreviewLabel: appState.t("notch.notif.hidden_preview"),
                         dismissLabel: appState.t("notch.notif.dismiss_one"),
                         hidePreview: hidePreview,
                         privateTitle: model.notificationPrivacyMode ? appState.t("notch.notif.private_title") : nil,
-                        onOpen: { onOpenNotification(item) },
-                        onDismiss: { onDismissNotification(item.id) }
+                        onOpen: { onOpenNotification(row.item) },
+                        onDismiss: { onDismissNotification(row.id) }
                     )
                     .transition(
                         reduceMotion
@@ -2404,11 +2425,12 @@ private struct NotchIslandSurfaceView: View {
                             )
                     )
 
-                    if index < items.count - 1 {
+                    if row.id != items.last?.id {
                         Rectangle()
                             .fill(Color.white.opacity(0.08))
                             .frame(height: 0.6)
-                            .padding(.leading, 48)
+                            .padding(.leading, 52)
+                            .padding(.trailing, 8)
                             .padding(.vertical, 2)
                     }
                 }
@@ -3065,25 +3087,14 @@ private struct NotchNotificationRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onOpen) {
-                notificationContent
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .frame(width: 22, height: 22)
-                    .background(Color.white.opacity(0.12), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help(dismissLabel)
-            .accessibilityLabel(dismissLabel)
+        Button(action: onOpen) {
+            notificationContent
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .contextMenu { Button(dismissLabel, action: onDismiss) }
+        .accessibilityAction(named: Text(dismissLabel), onDismiss)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.085))
