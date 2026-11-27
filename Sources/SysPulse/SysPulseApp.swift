@@ -914,7 +914,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 tone: yieldTone,
                 alertSummary: nil,
                 items: [],
-                appearance: button.effectiveAppearance
+                appearance: button.effectiveAppearance,
+                scale: button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             )
             if rendered !== lastRenderedImage {
                 lastRenderedImage = rendered
@@ -933,104 +934,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         var items: [MenuBarRenderer.MetricItem] = []
         var readouts: [String] = []
-        func appendMetric(_ titleKey: String, _ item: MenuBarRenderer.MetricItem) {
+        func append(_ reading: MenuBarReading) {
+            let metric = reading.metric
+            let item = reading.item(icon: state.prefs.menuBarIcons[metric])
             items.append(item)
-            let unit = item.format == .rpm ? " \(state.t("overview.fans_rpm_suffix"))" : ""
-            readouts.append("\(state.t(titleKey)) \(item.text)\(unit)")
+            let unit = metric == .fan ? " \(state.t("overview.fans_rpm_suffix"))" : ""
+            readouts.append("\(state.t(metric.titleKey)) \(item.text)\(unit)")
         }
         if !state.prefs.menuBarDotOnly {
             if let v = state.vitals {
-                if state.prefs.showMenuBarCPU {
-                    let cpu = v.cpuTotalPercent
-                    appendMetric("settings.menubar.cpu", .init(
-                        mark: .meter(.processor, percent: cpu), format: .percent,
-                        text: String(format: "%.0f%%", cpu)
-                    ))
-                }
-                if state.prefs.showMenuBarMemory {
-                    let memPct = v.memoryUsedPercent
-                    let memTone: MenuBarRenderer.StatusTone
-                    switch v.memoryPressure {
-                    case .critical: memTone = .red
-                    case .warning: memTone = .orange
-                    case .normal, .unknown: memTone = .monochrome
-                    }
-                    appendMetric("settings.menubar.memory", .init(
-                        mark: .meter(.memory, percent: memPct), format: .percent,
-                        symbolTone: memTone,
-                        text: String(format: "%.0f%%", memPct)
-                    ))
-                }
+                if state.prefs.showMenuBarCPU { append(.cpu(v.cpuTotalPercent)) }
+                if state.prefs.showMenuBarMemory { append(.memory(v.memoryUsedPercent, v.memoryPressure)) }
                 if state.prefs.showMenuBarBattery, let bat = state.battery {
-                    let levelSym = Self.batteryLevelSymbol(for: bat.chargePercent)
-                    let batSym: String
-                    let batOverlay: String?
-                    let batTone: MenuBarRenderer.StatusTone
-
+                    let batteryState: MenuBarReading.BatteryState
                     if bat.isAdapterInhibitedSMC || state.isDischargeActive {
-                        // Forced discharge while plugged in
-                        batSym = levelSym
-                        batOverlay = "bolt.slash.circle.fill"
-                        batTone = .orange
+                        batteryState = .discharging
                     } else if bat.isCharging {
-                        // Actively charging
-                        batSym = "battery.100percent.bolt"
-                        batOverlay = nil
-                        batTone = .green
-                    } else if bat.isExternalConnected {
-                        if bat.isChargingInhibitedSMC || (state.prefs.chargeLimitEnabled && bat.chargePercent < 99) {
-                            // Plugged in, charging paused at limit
-                            batSym = levelSym
-                            batOverlay = "pause.circle.fill"
-                            batTone = .cyan
-                        } else {
-                            // Plugged in on AC power (full / holding)
-                            batSym = levelSym
-                            batOverlay = "powerplug.fill"
-                            batTone = .monochrome
-                        }
+                        batteryState = .charging
+                    } else if !bat.isExternalConnected {
+                        batteryState = .onBattery
+                    } else if bat.isChargingInhibitedSMC || (state.prefs.chargeLimitEnabled && bat.chargePercent < 99) {
+                        batteryState = .paused
                     } else {
-                        // Running on battery (unplugged)
-                        batSym = levelSym
-                        batOverlay = nil
-                        batTone = bat.chargePercent <= 15 ? .red : (bat.chargePercent <= 25 ? .orange : .monochrome)
+                        batteryState = .plugged
                     }
-
-                    appendMetric("settings.menubar.battery", .init(
-                        mark: .symbol(batSym), format: .percent,
-                        overlaySymbol: batOverlay,
-                        symbolTone: batTone,
-                        text: "\(bat.chargePercent)%"
-                    ))
+                    append(.battery(bat.chargePercent, batteryState))
                 }
-                if state.prefs.showMenuBarPowerWatts, let pwr = v.systemPowerW {
-                    let pwrSym = pwr >= 20 ? "bolt.fill" : "bolt"
-                    let pwrTone: MenuBarRenderer.StatusTone = pwr >= 45 ? .orange : .monochrome
-                    appendMetric("settings.menubar.power", .init(
-                        mark: .symbol(pwrSym), format: .watts,
-                        symbolTone: pwrTone,
-                        text: String(format: "%.0fW", pwr)
-                    ))
-                }
-                if state.prefs.showMenuBarTemp, let temp = v.socPeakTempC {
-                    let tempSym = temp >= 78 ? "thermometer.high" : (temp >= 60 ? "thermometer.medium" : "thermometer.low")
-                    let tempTone: MenuBarRenderer.StatusTone = temp >= 88 ? .red : (temp >= 75 ? .orange : .monochrome)
-                    appendMetric("settings.menubar.temp", .init(
-                        mark: .symbol(tempSym), format: .degrees,
-                        symbolTone: tempTone,
-                        text: String(format: "%.0f°", temp)
-                    ))
-                }
+                if state.prefs.showMenuBarPowerWatts, let watts = v.systemPowerW { append(.power(watts)) }
+                if state.prefs.showMenuBarTemp, let degrees = v.socPeakTempC { append(.temperature(degrees)) }
             }
             if state.prefs.showMenuBarFanRPM, let fan = state.fans.first {
-                let isManual = state.hasManualFans
-                let fanSym = (isManual || fan.actualRPM >= 2600) ? "fan.fill" : "fan"
-                let fanTone: MenuBarRenderer.StatusTone = isManual ? .orange : .monochrome
-                appendMetric("settings.menubar.fan", .init(
-                    mark: .symbol(fanSym), format: .rpm,
-                    symbolTone: fanTone,
-                    text: String(format: "%.0f", fan.actualRPM)
-                ))
+                append(.fan(rpm: fan.actualRPM, maximum: fan.maxRPM, manual: state.hasManualFans))
             }
         }
 
@@ -1061,7 +995,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             tone: tone,
             alertSummary: alertSummary.isEmpty ? nil : alertSummary,
             items: items,
-            appearance: button.effectiveAppearance
+            appearance: button.effectiveAppearance,
+            scale: button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         )
 
         if rendered !== lastRenderedImage {
@@ -1100,16 +1035,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             lines.append(state.f("menubar.tooltip.more_fmt", anomalies.count - 5))
         }
         return lines.joined(separator: "\n")
-    }
-
-    private static func batteryLevelSymbol(for percent: Int) -> String {
-        switch percent {
-        case ..<13: return "battery.0percent"
-        case 13..<38: return "battery.25percent"
-        case 38..<63: return "battery.50percent"
-        case 63..<88: return "battery.75percent"
-        default: return "battery.100percent"
-        }
     }
 
     private static func gaugeNeedleSymbol(vitals: SystemVitals?) -> String {

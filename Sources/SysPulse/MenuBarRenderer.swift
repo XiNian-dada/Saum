@@ -45,6 +45,12 @@ enum MenuBarRenderer {
             return .meter(glyph, level: level)
         }
         case symbol(String)
+        case artwork(MenuBarIcon, level: Int)
+
+        static func artwork(_ icon: MenuBarIcon, fraction: Double) -> Self {
+            let value = fraction.isFinite ? min(1, max(0, fraction)) : 0
+            return .artwork(icon, level: Int((value * Double(MenuBarMeterArtwork.steps)).rounded()))
+        }
     }
 
     enum ValueFormat: Hashable, Sendable {
@@ -52,6 +58,7 @@ enum MenuBarRenderer {
     }
 
     struct MetricItem: Equatable, Hashable, Sendable {
+        let metric: MenuBarMetric
         let mark: MetricMark
         let format: ValueFormat
         let overlaySymbol: String?
@@ -59,12 +66,14 @@ enum MenuBarRenderer {
         let text: String
 
         init(
+            metric: MenuBarMetric,
             mark: MetricMark,
             format: ValueFormat,
             overlaySymbol: String? = nil,
             symbolTone: StatusTone = .monochrome,
             text: String
         ) {
+            self.metric = metric
             self.mark = mark
             self.format = format
             self.overlaySymbol = overlaySymbol
@@ -121,9 +130,9 @@ enum MenuBarRenderer {
         tone: StatusTone,
         alertSummary: AlertSummary? = nil,
         items: [MetricItem],
-        appearance: NSAppearance? = nil
+        appearance: NSAppearance? = nil,
+        scale: CGFloat = NSScreen.main?.backingScaleFactor ?? 2
     ) -> NSImage {
-        let scale = max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
         let activeAlerts = (alertSummary?.isEmpty == false) ? alertSummary : nil
         let hasSemanticTint = (activeAlerts != nil) || (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
         let isDark: Bool = {
@@ -255,17 +264,13 @@ enum MenuBarRenderer {
         preparedItems.reserveCapacity(items.count)
         for item in items {
             let itemTint = resolveColor(for: item.symbolTone)
-            let battery: Bool
-            let slotW: CGFloat
-            switch item.mark {
-            case let .symbol(name):
-                battery = name.hasPrefix("battery.")
-                slotW = battery ? 30 : 20
-            case let .meter(glyph, _):
-                battery = false
-                slotW = glyph == .memory ? 22 : 18
+            let slotW: CGFloat = switch item.metric {
+            case .cpu: 18
+            case .memory: 22
+            case .battery: 30
+            default: 20
             }
-            let sym = cachedSymbol(item.mark, role: battery ? 3 : 0, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            let sym = cachedSymbol(item.mark, role: item.metric == .battery ? 3 : 0, colorKey: itemTint.key, color: itemTint.color, scale: scale)
             let ov = item.overlaySymbol.flatMap {
                 cachedSymbol(.symbol($0), role: 2, colorKey: itemTint.key, color: itemTint.color, scale: scale)
             }
@@ -411,6 +416,15 @@ enum MenuBarRenderer {
         return image
     }
 
+    static func specimen(_ item: MetricItem, scale: CGFloat) -> NSImage {
+        guard let symbol = cachedSymbol(item.mark, role: item.metric == .battery ? 3 : 0, colorKey: 0, color: .black, scale: scale) else {
+            return NSImage(size: CGSize(width: 18, height: 18))
+        }
+        let image = NSImage(cgImage: symbol.cgImage, size: symbol.size)
+        image.isTemplate = true
+        return image
+    }
+
     private static func cachedSymbol(
         _ mark: MetricMark,
         role: Int,
@@ -436,23 +450,30 @@ enum MenuBarRenderer {
         default: .medium
         }
 
-        let sym: NSImage
+        let symbol: NSImage?
+        let ptSize: CGSize
         var fillRect: CGRect?
-        if case let .meter(glyph, level) = mark, let outline = glyph.outline {
-            sym = outline
+        if case let .artwork(icon, _) = mark {
+            symbol = nil
+            ptSize = MenuBarMeterArtwork.size(for: icon)
+        } else if case let .meter(glyph, level) = mark, let outline = glyph.outline {
+            symbol = outline
+            ptSize = outline.size
             if level > 0 { fillRect = glyph.fillRect(level: level) }
         } else {
-            let name: String = switch mark {
-            case let .symbol(name): name
-            case let .meter(glyph, _): glyph.fallbackSymbol
+            let name: String
+            switch mark {
+            case let .symbol(value): name = value
+            case let .meter(glyph, _): name = glyph.fallbackSymbol
+            case .artwork: return nil
             }
             let config = NSImage.SymbolConfiguration(pointSize: ptFontSize, weight: weight).applying(.preferringMonochrome())
-            guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
             else { return nil }
-            sym = symbol
+            symbol = image
+            let fit = role == 0 ? min(1, 20 / image.size.width, 20 / image.size.height) : 1
+            ptSize = CGSize(width: image.size.width * fit, height: image.size.height * fit)
         }
-
-        let ptSize = sym.size
         guard ptSize.width > 0, ptSize.height > 0 else { return nil }
 
         let pxW = max(1, Int(ceil(ptSize.width * scale)))
@@ -471,10 +492,14 @@ enum MenuBarRenderer {
         }
 
         ctx.scaleBy(x: scale, y: scale)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        sym.draw(in: NSRect(origin: .zero, size: ptSize))
-        NSGraphicsContext.restoreGraphicsState()
+        if let symbol {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            symbol.draw(in: NSRect(origin: .zero, size: ptSize))
+            NSGraphicsContext.restoreGraphicsState()
+        } else if case let .artwork(icon, level) = mark {
+            MenuBarMeterArtwork.draw(icon, level: level, in: ctx)
+        }
 
         if let rect = fillRect {
             let radius = min(0.9, min(rect.width, rect.height) / 2)
