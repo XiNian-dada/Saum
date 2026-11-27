@@ -2,56 +2,80 @@
 
 # SysPulse
 
-**面向 macOS 的低开销原生菜单栏硬件遥测、电池充电策略与轻量运维排障工具。**  
-*Native Swift 6 menu bar system monitor, SMC battery/fan controller, and ops triage utility for macOS.*
+**面向 macOS 的低开销原生系统脉搏监控、顶栏收纳与极简灵动半岛工具。**  
+*Native Swift 6 menu bar telemetry, overflow shelf, SMC battery/fan control, and zero-polling Notch Island for macOS.*
 
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.5.5-0f766e?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-29_passing-15803d?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.5.6-0f766e?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-162_passing-15803d?style=flat-square)
 
-[核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [设计取舍与边界](#设计取舍与边界) · [目录结构](#目录结构)
+[灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
+
+<br/>
+
+<img src="docs/assets/notch-workspace.gif" alt="SysPulse Notch Island hover peek, 7-day calendar, focus timer, and synced menu bar icons" width="640"/>
 
 </div>
 
 ---
 
-**SysPulse** 定位在系统自带「活动监视器」与重型全功能监控套件之间：平时以 **`0.0%` CPU / `16 MB` 初始物理内存** 静默常驻菜单栏，点开即可完成硬件状态巡检、父子进程树溯源、AppleSMC 电池限充/放电控制、风扇曲线调节，以及异常自启项与暴露监听端口排障。
+**SysPulse** 定位在系统自带「活动监视器」与重型全功能监控套件之间：以纯 AppKit `CGContext` / `CoreText` 状态项与事件驱动零轮询架构常驻菜单栏（灵动半岛收起空闲仅 **`0.78%` CPU**），展开即可完成硬件状态巡检、父子进程树溯源、AppleSMC 电池限充与风扇曲线控制、顶栏图标收纳、异常自启项与端口排障，并在配备刘海屏的 MacBook 上无缝呈现贴合硬件刘海的极简灵动半岛。
 
-针对 macOS 26（Tahoe）SDK 原生适配 **Liquid Glass** 材质，并将高频悬停、滑块切换与功率流向动画全部下沉至 AppKit `CALayer` / CoreAnimation GPU 合成层，避免 SwiftUI 视图图谱在 120Hz ProMotion 屏幕下产生主线程突发负载。
+针对 macOS 26（Tahoe）SDK 原生适配 **Liquid Glass** 材质，高频悬停高亮、导航胶囊滑块与功率流向动画全部下沉至 CoreAnimation `CALayer` GPU 合成层，避免 120Hz ProMotion 屏幕下出现 SwiftUI 视图树突发负载。
+
+## 灵动半岛与交互动效
+
+灵动半岛严格遵循同心圆角几何、可随时打断的物理弹簧与「减少动态效果」适配；所有硬件与系统提示均由原生事件驱动（CoreAudio、IOKit HID、DiskArbitration、`NWPathMonitor`、EventKit、`DistributedNotification`），静态收起时零高频轮询，且每项提示均可在设置中独立开关或离线预览。
+
+<div align="center">
+
+| 外设连续状态变化 | 零轮询系统事件与每日问候 |
+|:---:|:---:|
+| <img src="docs/assets/notch-peripherals.gif" alt="AirPods sequential case return, USB drive mount morph, and external display connection" width="440"/> | <img src="docs/assets/notch-system-events.gif" alt="Liquid volume HUD with mute shake, 80% battery limit, Bluetooth keyboard battery ring, and morning weather greeting" width="440"/> |
+| AirPods 依次戴上与连续回盒、U 盘接入→挂载就绪同卡形变与容量条、外接显示器接入玻璃扫光 | 液态音量条与静音轻抖、电池 80% 限充保护、蓝牙键鼠连接与圆形电量环、早/中/晚每日天气问候 |
+
+</div>
+
+- **连续状态贯穿同一外设身份**：U 盘插入先展示硬件型号，挂载完成后在同一卡片淡入绿勾、Finder 卷名与容量进度条；AirPods 快速依次放回左右耳走有序队列状态机，连续衔接不闪断。
+- **展开态与顶栏图标视觉统一**：展开灵动半岛后的顶部电池胶囊与底部 CPU / 内存微缩图标直接复用 `MenuBarRenderer`，与用户在「外观」中自定义的顶栏仪表盘样式、实时填充进度及限充暂停/快充语义徽标保持完全一致。
+- **极简内置专注计时器**：展开底部一键开启 `5 / 15 / 25 分钟` 倒计时，收起时自动共享左翼琥珀色环形进度，超过 60 秒时每分钟仅唤醒一次，结束时弹出「再来一次 / 好」提示卡。
 
 ## 核心能力
 
-- **低扰动菜单栏与实时概览 (`Overview`)**
-  - 按需组合菜单栏指标（`CPU`、`内存`、`电池`、`整机功耗 W`、`SoC 峰值温度`、`风扇转速` 或纯状态圆点），图标随负载与供电态动态演化（如五档电量 + 绿电快充 / 青色限充暂停角标 / 插电保持角标 / 橙色强制放电角标 / 内存压力告警角标），支持中英双语实时切换。
-  - 基于 Mach `host_statistics64`、`sysctl`、IOKit `IOBlockStorageDriver` 与 `getifaddrs` 零子进程采样 CPU、内存压力/压缩内存/Swap、APFS 可用空间、磁盘读写速率与网卡吞吐；关窗期间若四舍五入显示值未变化，自动抑制主线程 UI 广播。
+- **低扰动菜单栏与自定义矢量图标 (`Menu Bar`)**
+  - 支持自由组合 `CPU`、`内存`、`GPU`、`电池`、`整机功耗 W`、`SoC 峰值温度`、`风扇转速` 或纯状态圆点，为每项指标提供多套原生矢量仪表盘（芯片/内存条/标注进度条/表盘/扇叶/分段电芯等），并支持中英双语实时切换。
+  - 基于 Mach `host_statistics64`、`sysctl`、IOKit `IOBlockStorageDriver` 与 `getifaddrs` 零子进程采样；关窗期间显示值未变化时自动抑制主线程广播。
+- **仿 Bartender 扩展顶栏与顶栏让位 (`Menu Bar Shelf`)**
+  - 提供「关闭 / 顶栏让位 / 扩展顶栏」三种模式与「追加 / 极简留白」布局风格，配合隐形推杆（Hide Barrier）收纳溢出菜单栏图标；支持 Force Touch、中键或右键唤出独立二级扩展栏并按设定时长自动收回。
+- **极简灵动半岛 (`Notch Island`)**
+  - 仅在活跃硬件刘海屏上启用（外接单屏或合盖自动销毁释放面板），指针离开刘海轮廓时强制 `ignoresMouseEvents = true` 零拦截顶部菜单操作。
+  - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机与 AirPods、蓝牙键鼠/触控板/手柄、液态音量/静音 HUD、个人热点与断网提示、每日三时段天气问候及多源通知堆叠。
 - **应用归组进程树与精确能耗评估 (`Processes`)**
-  - 自动将离散进程聚合至所属 `.app` 包与父子进程树，提取渲染器/脚本上下文（如 `Renderer`、Node/Python 入口参数），提供完整祖先链路、Finder 定位与当前用户进程安全 `SIGTERM`。
-  - 用户态进程统一采用内核 `proc_pid_rusage(RUSAGE_INFO_V6)` 的 **`ri_phys_footprint`**（与 macOS「活动监视器」内存列口径一致，剔除共享 `dyld` 系统库虚高）及 Mach timebase 真实时钟周期增量计算 `%CPU`。
-- **免 Root 功耗流向与安全充电控制 (`Battery`)**
-  - 直连 `AppleSmartBattery` 与 `AppleSMC` 读取适配器输入、电池充放电与整机负载实时瓦数（`PDTR` / `PPBR` / `PSTR`），由原创双轨电路 GPU 脉冲动效可视化能量流向。
-  - 支持充电上限（`50%–95%` + 回差防抖）、一键充满 100%（Top Up）与强制放电模式（Discharge），内置高耗能应用多阈值筛选（默认排除系统守护进程，可按需开启）。
-- **风扇状态监控与温控曲线 (`Fans`)**
-  - 免特权读取双风扇实时转速与硬件上下限；支持手动定速、全风扇同步与带 `5°C` 降温迟滞的自动温控曲线，退出应用时若处于手动接管或强制放电状态自动触发安全恢复提醒。
+  - 按所属 `.app` 包聚合父子进程树，提取渲染器/脚本上下文并提供祖先链路、Finder 定位、从告警/端口跳转时的定位高光脉动与安全 `SIGTERM`。
+  - 当前用户进程统一使用内核 `proc_pid_rusage(RUSAGE_INFO_V6)` 的 `ri_phys_footprint`（与「活动监视器」内存列口径一致）与 Mach timebase 真实周期增量计算 `%CPU`。
+- **免 Root 功耗流向与安全 SMC 控制 (`Battery` & `Fans`)**
+  - 直连 `AppleSmartBattery` 与 `AppleSMC` 读取适配器、电池与整机实时瓦数（`PDTR` / `PPBR` / `PSTR`），通过 GPU 双轨脉冲动效展示能量流向。
+  - 支持电池充电上限（`50%–95%` + 回差防抖）、一键充满 100%（Top Up）、强制放电（Discharge）及双风扇手动/同步/滞回温控曲线，退出前若存在手动接管自动触发恢复确认。
 - **轻量本地运维排障 (`Startup` & `Ports`)**
-  - 审计第三方 `LaunchAgents` / `LaunchDaemons`（识别损坏 `plist`、缺失可执行文件、非零退出码与崩溃重启循环），支持用户域服务一键启用/禁用。
-  - 审计活跃 TCP 监听端口（区分本地回环与局域网暴露端口，支持一键跳回对应进程树）、扫描 `~/Library/Logs` 超大日志与常见开发缓存目录。
+  - 审计第三方 `LaunchAgents` / `LaunchDaemons`（识别损坏 `plist`、缺失二进制、异常退出码与崩溃重启循环），支持用户域项一键启停。
+  - 审计活跃 TCP 监听端口（区分本地回环与局域网暴露、支持静默/暂缓/恢复与跳回进程树），内置 `~/Library/Logs` 超大日志与可中断开发缓存扫描。
 
 ## 系统架构
 
 ```mermaid
 flowchart LR
     subgraph UI["SysPulse App (User Space · LSUIElement)"]
-        MB["NSStatusItem<br/>8-bit CGContext + CoreText"]
+        MB["NSStatusItem + Shelf<br/>CGContext + CoreText + Overflow Bar"]
+        NI["NotchIslandController<br/>Concentric NSPanel · Event Monitors"]
         POP["NSPopover + Liquid Glass<br/>2-Tab LRU AppKitTabDeck"]
-        CA["CoreAnimation GPU Layer<br/>Hover / Pill / PowerConduit"]
         STATE["AppState (@Observable)"]
     end
 
-    subgraph CORE["SysPulseCore (Zero-Fork Samplers & Auditors)"]
-        VS["VitalsSampler<br/>Mach VM · sysctl · IOKit"]
-        PM["ProcessMonitor<br/>proc_pid_rusage + Delta ps"]
+    subgraph CORE["SysPulseCore (Zero-Fork Samplers & Pure State Machines)"]
+        VS["VitalsSampler & ProcessMonitor<br/>Mach VM · sysctl · proc_pid_rusage"]
         SMC["SMCClient & BatteryMonitor<br/>Single-Conn KeyInfo Cache"]
+        EVT["Notch Trackers & Planners<br/>USB · Audio · Weather · Battery · BT · Net"]
         AUD["Launchd & NetworkLog Auditor"]
     end
 
@@ -61,52 +85,53 @@ flowchart LR
     end
 
     MB --> STATE
+    NI --> STATE
     POP --> STATE
-    POP --> CA
     STATE --> VS
-    STATE --> PM
     STATE --> SMC
+    STATE --> EVT
     STATE --> AUD
     STATE -- "Write Fan / Charge Keys Only" --> SOCK --> HLP
 ```
 
 ## 快速开始
 
-### 环境要求 (Requirements)
+### 环境要求
 
-- **操作系统**：macOS 14.0 Sonoma 及以上（在 macOS 26 Tahoe SDK 下编译可启用原生 Liquid Glass 外观）
+- **操作系统**：macOS 14.0 Sonoma 及以上（使用 macOS 26 Tahoe SDK 编译自动启用原生 Liquid Glass 外观；灵动半岛需配备物理刘海的 MacBook 显示屏）
 - **工具链**：Xcode 16+ / Swift 6.0+（Apple Silicon 原生支持）
-- **特权说明**：硬件与系统监控可免管理员权限运行。AppleSMC 写入需要已登记证书签名的 SysPulse 应用包，可按次授权或安装免密助手。
+- **权限说明**：系统监控、菜单栏渲染、音量/网络/蓝牙外设与 USB 动效均免管理员权限零授权可用；日历、定位、屏幕录制、辅助功能与免密 SMC 助手仅在用户主动开启对应可选能力时按需引导。
 
-### 编译、测试与运行 (Installation & Usage)
+### 编译、测试与运行
 
 ```bash
-# 1. 克隆仓库（Forgejo）
+# 1. 克隆仓库
 git clone ssh://git@akyuu.leeinx.com:15602/XiNian-dada/SysPulse.git
 cd SysPulse
 
-# 2. 校验多语言资源并运行全部 29 项单元测试与硬件冒烟测试
+# 2. 校验中英双语资源并运行全部 162 项单元测试与硬件冒烟测试
 plutil -lint Sources/SysPulseCore/Resources/en.lproj/Localizable.strings \
              Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings
 swift test
 
 # 3. 构建 Release 应用包并签名输出至 dist/SysPulse.app
 ./scripts/build-app.sh
+codesign --verify --deep --strict dist/SysPulse.app
 open dist/SysPulse.app
 ```
 
-也可直接调用内置的命令行工具免 Root 查看当前机器的 AppleSMC 风扇与温度快照：
+也可直接调用内置 CLI 免 Root 读取当前设备的 AppleSMC 风扇与温度状态：
 
 ```bash
 swift run -c release syspulse-smc status
 ```
 
-### 启用 AppleSMC 写入
+### 启用 AppleSMC 写入（可选）
 
-请管理员从独立可信渠道取得发布者的签名证书（DER）和其 SHA‑256 指纹。核对 `/usr/bin/shasum -a 256 /path/to/publisher.cer` 的结果后，在管理员终端登记该指纹。自建版本使用 `SYSPULSE_CODESIGN_IDENTITY='签名身份' ./scripts/build-app.sh`，证书可自签，私钥应仅供可信构建环境使用。具备 AppleSMC 写权限的包使用构建脚本生成的单架构可执行文件，启用 Hardened Runtime，并保持签名 entitlement 为空。临时 ad hoc 签名的包仍可运行监控功能。
+硬件监控全程免管理员权限。如需启用电池限充、强制放电或风扇转速控制，可按次授权或登记签名发布者指纹后安装按需唤醒的免密助手：
 
 ```bash
-# 输入已核验的 SHA‑256 指纹，64 位小写十六进制
+# 输入经独立核验的发布者签名证书 SHA-256 指纹（64 位小写十六进制）
 IFS= read -r SYSPULSE_PUBLISHER_SHA256
 sudo /bin/sh -eu -c '
     dir=/Library/PrivilegedHelperTools
@@ -124,59 +149,77 @@ sudo /bin/sh -eu -c '
 ' syspulse-enroll "$SYSPULSE_PUBLISHER_SHA256"
 ```
 
-在「风扇」或「电池」中点击安装或升级。每次构建的代码身份发生变化时，都需要升级免密助手一次。旧版助手在明确执行升级或卸载前仍注册在系统中。更换签名证书时，先卸载助手，核验新证书的指纹并按上方步骤重新登记，再从新版本安装。撤销发布者信任时，卸载助手后由管理员删除上方的指纹文件。
+登记后可在「风扇」或「电池」页一键安装/升级免密助手；运行 `python3 scripts/test-smc-helper-trust.py` 可在临时目录验证签名与 IPC 身份校验。
 
-使用 `python3 scripts/test-smc-helper-trust.py` 可验证签名和 IPC 身份。测试使用本地签名身份或 `SYSPULSE_CODESIGN_IDENTITY` 指定的身份，在临时目录运行。
+## 性能基准
 
-## 性能基准 (Benchmark)
-
-仓库内置了基于真实系统负载（非 Mock 数据）的自动化 Release 交互压测入口 `UIBenchmarkRunner`，可在任意机器上直接复现：
+仓库内置基于真实系统负载（非 Mock 数据）的自动化 Release UI 压测器 `UIBenchmarkRunner`，使用独立 Bundle ID（`dist/SysPulseBench.app`）运行，不污染日常偏好或触发 macOS 顶栏隐藏保护：
 
 ```bash
+# 构建独立基准测试包
 ./scripts/build-app.sh --benchmark
-# 独立的测试包身份使 Control Center 分开管理日常图标和基准状态项。
+
+# 1. 运行全覆盖 UI 交互、顶栏收纳与灵动半岛动效压测
 bench_log="$(mktemp -t syspulse-ui-bench)"
 open -n -g -W --stdout "$bench_log" dist/SysPulseBench.app --args --ui-bench
-cat "$bench_log"
 grep -qx 'UI_BENCH_RESULT exitStatus=0' "$bench_log"
+
+# 2. 验证关闭弹窗满 12 秒后的自动内存回收与窗口销毁
+reclaim_log="$(mktemp -t syspulse-reclaim)"
+open -n -g -W --stdout "$reclaim_log" dist/SysPulseBench.app --args --ui-bench=natural_reclaim
+grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 ```
 
-以下为 **Apple M1 Pro（120Hz ProMotion）· macOS 26.5.2 · 实时约 975 个活跃进程** 下的 Release 实测结果（`v0.5.4`）：
+以下为 **Apple Silicon MacBook Pro（120Hz ProMotion）· macOS 26 · 实时 ~980 个活跃进程** 下的 `v0.5.6` Release 实测数据：
 
 | 测试场景 | 实测 CPU | 物理内存 (`phys_footprint`) | 说明 |
 |:---|---:|---:|:---|
-| **启动后关窗常驻后台** | **`0.0%`** | **`16 MB`** | 4s 轻量采样 + 显示值未变时零主线程广播 |
-| **开窗静置（概览页实时刷新）** | **`2.0%`** | **`~52 MB`** | 含 2.5s 硬件 SMC 采样与实时火花线更新 |
-| **概览页 120Hz 全页鼠标扫行** | **`3.3%–4.1%`** | **`~49–53 MB`** | `NSTrackingArea` + `CALayer` 纯 GPU 悬停，零 `ViewGraph` 失效 |
-| **顶部 Liquid Glass 导航栏 120Hz 滑动** | **`2.5%`** | **`~48 MB`** | 原生 `.glassEffect(.interactive())` + `CASpringAnimation` 滑块 |
-| **电池页 60fps 功率流动画 + 120Hz 悬停** | **`2.7%–3.5%`** | **`~61 MB`** | `CAShapeLayer` `lineDashPhase` 交由 WindowServer 合成 |
-| **「概览 ↔ 进程」连续高频往返切页 (12×)** | **`12.0%`**（`~24 ms`/次） | **`~60 MB`** | 2-Tab LRU AppKit `NSHostingView` 显隐切换 + GPU `CATransition` |
-| **单次千级进程树增量刷新 (`refreshProcs`)** | **`4.6–7.5 ms`** | — | 无 `args=` 增量 `/bin/ps` + 陌生 PID 差量补查 |
-| **浏览全部页面后关窗满 12 秒** | **`0.0%`** | **`~32–38 MB`** | 自动销毁 `_NSPopoverWindow` 释放 `IOSurface` 并执行 `malloc_zone_pressure_relief` |
+| **灵动半岛收起态静置 (`11b`)** | **`0.78%`** | — | 零高频轮询，`ignoresMouseEvents = true` 全透传 |
+| **概览页开窗静置 (`1`)** | **`1.25%`** | **`53.0 MB`** | 含实时硬件采样与火花线更新 |
+| **概览页 100Hz+ 鼠标扫行 (`2a`)** | **`4.36%`** | **`49.9–55.2 MB`** | `NSTrackingArea` + `CALayer` GPU 悬停，49 次悬停切换 |
+| **顶部 Liquid Glass 导航栏扫动 (`2c`)** | **`3.17%`** | **`49.7–55.1 MB`** | 原生 `.glassEffect(.interactive())` + `CASpringAnimation` |
+| **「概览 ↔ 进程」高频往返切页 12× (`3b`)** | **`17.30%`** | **`65.6 MB`** | 2-Tab LRU `NSHostingView` 缓存上限验证通过 |
+| **关窗满 12 秒自然内存回收 (`8`)** | **`0.81%`** | **`62.6 → 53.3 MB`** | 自动清空 820 进程树根节点、销毁弹窗并执行内存压力释放 |
+| **灵动半岛几何对称与全预览验证 (`10d` / `9`)** | — | — | `pixelSymmetry=true`，全部 30 项预览动效与扩展顶栏均通过 |
 
-## 设计取舍与边界 (Trade-offs & Limitations)
+## 权限与设计边界
 
-1. **第三方充电工具冲突保护**：所有 SMC 充电控制开关默认关闭；当检测到 `AlDente` 正在运行时，电池页会主动提示并避免双端同时争抢 `CH0B` / `CHTE` / `CH0I` 键值。
-2. **特权最小化边界**：主应用全程以普通用户态运行；`syspulse-smc` 守护进程通过 `launchd` Unix Domain Socket（`/var/run/syspulse-smc.sock`）按需拉起，仅校验严格白名单协议后写入指定 SMC 键，平时不驻留后台进程。
-3. **非 Root 跨用户进程可见性**：macOS 内核限制普通用户对 `root` / `_windowserver` 进程调用 `proc_pid_rusage`，因此当前用户进程使用精确 `ri_phys_footprint` 与 Mach 时钟增量，系统根进程自动回退至 `/bin/ps` 的 `%cpu` 与 `RSS`。
-4. **图形框架物理内存底线**：首次打开弹窗初始化 macOS 26 的 SwiftUI、Liquid Glass 与 `AGXMetal` 渲染管线后，系统框架自身会保留约 `16–18 MB` 进程级着色器与符号缓存，关窗回收后的常驻下限约为 `32–38 MB`。
+### 按需权限矩阵
+
+| 能力 | 默认状态 | 所需权限 | 隐私与资源约束 |
+|:---|:---|:---|:---|
+| 系统监控、USB/显示器、蓝牙键鼠、电量节点、音量 HUD、网络/热点、计时器 | 免权限直接可用 | 无 | 纯本地事件回调，零轮询、零联网 |
+| 每日天气问候 | 可选关闭 | 手动选城无需定位；自动模式按需单次城市级定位 | 仅使用 Open-Meteo HTTPS 公共接口，早/中/晚时段缓存不轮询 |
+| 灵动半岛 7 日日程与倒计时 | 可选开启 | 日历（EventKit） | 仅在系统事件变更或临界唤醒点读取 |
+| 仿 Bartender 扩展顶栏 | 可选关闭 | 屏幕录制 + 辅助功能 | 仅在用户主动唤出扩展栏时按需截取被收纳顶栏图标 |
+| 灵动半岛系统通知接管 | 可选关闭 | 辅助功能（横幅模式）或完全磁盘访问（数据库模式） | 纯本地解析，支持预览隐藏与隐私防窥模式 |
+| AppleSMC 电池限充与风扇写入 | 默认关闭 | 按次授权或可选 `syspulse-smc` 助手 | `launchd` Socket 按需拉起，空闲 0% CPU / 0 KB RAM |
+
+### 已知边界与设计取舍
+
+1. **第三方充电工具冲突保护**：检测到 `AlDente` 运行时电池页会主动提示，避免双端同时争抢 `CH0B` / `CHTE` / `CH0I` 键。
+2. **灵动半岛硬件屏幕约束**：灵动半岛仅在存在物理刘海的内置显示屏上激活；合盖或仅外接普通显示器时自动休眠并彻底销毁面板，避免悬浮黑块干扰画面。
+3. **非 Root 跨用户进程统计**：受 macOS 沙箱与内核权限限制，当前用户进程采用精确 `ri_phys_footprint` 与 Mach 周期增量，系统 `root` / `_windowserver` 进程自动回退至增量 `/bin/ps`。
+4. **图形框架常驻内存下限**：首次打开弹窗加载 macOS 26 SwiftUI、Liquid Glass 与 `AGXMetal` 管线后，系统图形栈自身会保留一定进程级着色器与字体缓存。
 
 ## 目录结构
 
 ```text
 SysPulse/
 ├── Package.swift                 # SwiftPM 包定义（macOS 14+ / Swift 6 严格并发）
+├── docs/assets/                  # README 实机录制的 25fps 动效展示 GIF
 ├── scripts/
-│   └── build-app.sh              # Release 编译、资源打包与 ad-hoc 签名校验脚本
+│   ├── build-app.sh              # Release / --benchmark 应用包编译、资源嵌入与签名校验
+│   └── test-smc-helper-trust.py  # SMC 免密助手签名与 IPC 身份信任回归脚本
 ├── Sources/
-│   ├── SysPulse/                 # 菜单栏主应用（AppDelegate、AppState、Liquid Glass 视图与 UI 压测器）
-│   ├── SysPulseCore/             # 核心采样与审计库（SMC、电池、Vitals、进程树、launchd/端口审计、双语本地化）
-│   └── syspulse-smc/             # 按需唤醒的特权 SMC 辅助工具与 CLI 状态查看器
+│   ├── SysPulse/                 # 菜单栏主应用、顶栏收纳、灵动半岛与 UIBenchmarkRunner
+│   ├── SysPulseCore/             # 零子进程采样器、SMC/电池/风扇控制器、状态机与双语资源
+│   └── syspulse-smc/             # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
 └── Tests/
-    └── SysPulseCoreTests/        # 29 项单元测试与本机硬件实时采样冒烟测试
+    └── SysPulseCoreTests/        # 162 项单元测试、双语 Key 对齐门禁与硬件冒烟测试
 ```
 
-## 仓库与许可说明 (License)
+## 仓库与许可说明
 
 - 主仓库托管于私有 Forgejo：[https://akyuu.leeinx.com/XiNian-dada/SysPulse](https://akyuu.leeinx.com/XiNian-dada/SysPulse)
 - License: Private / All Rights Reserved（未经作者明确书面许可，保留所有权利）。
