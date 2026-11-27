@@ -1615,16 +1615,17 @@ final class MenuBarOverflowController {
     private func animatePanel(_ panel: NSPanel, layer: CALayer, showing: Bool, firstShow: Bool = false,
                               completion: (@MainActor () -> Void)? = nil) {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let scale: CGFloat = reduced ? 1 : 0.94
+        let scaleX: CGFloat = reduced ? 1 : 0.96
+        let scaleY: CGFloat = reduced ? 1 : 0.89
         let anchorX = min(layer.bounds.width, max(0, (shelfAnchorX ?? panel.frame.midX) - panel.frame.minX))
         let pivotX = layer.bounds.width * layer.anchorPoint.x
         // A layer's own geometryFlipped describes its children. Its transform is
         // applied in its parent's coordinate system (window-base coordinates at the root).
         let up: CGFloat = layer.superlayer?.isGeometryFlipped == true ? -1 : 1
         let topOffset = (up < 0 ? -layer.anchorPoint.y : 1 - layer.anchorPoint.y) * layer.bounds.height
-        var folded = CATransform3DMakeScale(scale, scale, 1)
-        folded.m41 = (1 - scale) * (anchorX - pivotX)
-        folded.m42 = (1 - scale) * topOffset + (reduced ? 0 : up * 12)
+        var folded = CATransform3DMakeScale(scaleX, scaleY, 1)
+        folded.m41 = (1 - scaleX) * (anchorX - pivotX)
+        folded.m42 = (1 - scaleY) * topOffset + (reduced ? 0 : up * 10)
 
         let current = layer.presentation() ?? layer
         let startTransform = firstShow ? folded : current.transform
@@ -1643,15 +1644,15 @@ final class MenuBarOverflowController {
             transition.animations = [fade]
             transition.duration = 0.15
         } else if showing {
-            fade.duration = 0.15
+            fade.duration = 0.14
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
             let spring = CASpringAnimation(keyPath: "transform")
             spring.fromValue = NSValue(caTransform3D: startTransform)
             spring.toValue = NSValue(caTransform3D: endTransform)
             spring.mass = 1.0
-            spring.stiffness = 340.0
-            spring.damping = 24.0
+            spring.stiffness = 380.0
+            spring.damping = 26.0
             spring.initialVelocity = 0.0
             spring.duration = spring.settlingDuration
 
@@ -1662,8 +1663,8 @@ final class MenuBarOverflowController {
             move.fromValue = NSValue(caTransform3D: startTransform)
             move.toValue = NSValue(caTransform3D: endTransform)
             transition.animations = [move, fade]
-            transition.duration = 0.21
-            transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.38, 0.02, 0.72, 1)
+            transition.duration = 0.18
+            transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.36, 0.0, 0.78, 1.0)
         }
 
         CATransaction.begin()
@@ -1910,7 +1911,7 @@ private struct OverflowShelfPanelView: View {
                     )
                     Button {
                         if !reduceMotion {
-                            withAnimation(.spring(duration: 0.34, bounce: 0.08)) {
+                            withAnimation(.spring(duration: 0.50, bounce: 0.16)) {
                                 refreshSpinCount += 1
                             }
                         }
@@ -2037,6 +2038,8 @@ private struct OverflowShelfPanelView: View {
 }
 
 private struct OverflowIconTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPressed = false
     let item: CapturedOverflowItem
     let onClick: (Bool, NSView, CGFloat) -> Void
 
@@ -2069,8 +2072,16 @@ private struct OverflowIconTile: View {
         .accessibilityHidden(true)
         .frame(width: tileWidth, height: 26)
         .interactiveRow(cornerRadius: 8)
+        .scaleEffect(isPressed && !reduceMotion ? 0.89 : 1.0)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.28), value: isPressed)
         .overlay(
-            OverflowClickCatcher(title: item.displayTitle, onClick: onClick)
+            OverflowClickCatcher(
+                title: item.displayTitle,
+                onPressChanged: { pressed in
+                    if isPressed != pressed { isPressed = pressed }
+                },
+                onClick: onClick
+            )
         )
         .help(item.displayTitle)
     }
@@ -2078,6 +2089,7 @@ private struct OverflowIconTile: View {
 
 private struct OverflowClickCatcher: NSViewRepresentable {
     let title: String
+    let onPressChanged: (Bool) -> Void
     let onClick: (Bool, NSView, CGFloat) -> Void
 
     func makeNSView(context: Context) -> OverflowClickCatcherNSView {
@@ -2090,12 +2102,14 @@ private struct OverflowClickCatcher: NSViewRepresentable {
 
     func updateNSView(_ nsView: OverflowClickCatcherNSView, context: Context) {
         nsView.setAccessibilityLabel(title)
+        nsView.onPressChanged = onPressChanged
         nsView.onClick = onClick
     }
 }
 
 @MainActor
 private final class OverflowClickCatcherNSView: NSView {
+    var onPressChanged: ((Bool) -> Void)?
     var onClick: ((Bool, NSView, CGFloat) -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
@@ -2118,16 +2132,29 @@ private final class OverflowClickCatcherNSView: NSView {
         return true
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) {
+        onPressChanged?(true)
+    }
 
-    override func rightMouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {
+        onPressChanged?(true)
+    }
 
     override func mouseUp(with event: NSEvent) {
+        onPressChanged?(false)
         finishClick(event, isRightClick: event.modifierFlags.contains(.control))
     }
 
     override func rightMouseUp(with event: NSEvent) {
+        onPressChanged?(false)
         finishClick(event, isRightClick: true)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            onPressChanged?(false)
+        }
     }
 
     private func finishClick(_ event: NSEvent, isRightClick: Bool) {
