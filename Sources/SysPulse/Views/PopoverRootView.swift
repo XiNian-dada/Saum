@@ -16,18 +16,30 @@ struct PopoverRootView: View {
     }
 
     var body: some View {
+        let overlayTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).combined(with: .offset(y: 8)),
+            removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: 5))
+        )
+        let mainTransition: AnyTransition = reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.975, anchor: .center))
+
         ZStack {
             if showingReport {
-                DiagnosticReportView(state: state) { showingReport = false }
+                DiagnosticReportView(state: state) {
+                    withAnimation(reduceMotion ? nil : SysPulseMotion.panel) {
+                        showingReport = false
+                    }
+                }
+                .transition(overlayTransition)
             } else if state.showSettings {
                 SettingsView(state: state)
-                    .transition(.opacity)
+                    .transition(overlayTransition)
             } else {
                 mainBody
-                    .transition(.opacity)
+                    .transition(mainTransition)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.showSettings)
+        .animation(reduceMotion ? nil : SysPulseMotion.panel, value: state.showSettings)
+        .animation(reduceMotion ? nil : SysPulseMotion.panel, value: showingReport)
         .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
     }
 
@@ -50,7 +62,11 @@ struct PopoverRootView: View {
                 .fill(Color.primary.opacity(dividerOpacity))
                 .frame(height: colorSchemeContrast == .increased ? 1.0 : 0.5)
 
-            PopoverFooterBar(state: state) { showingReport = true }
+            PopoverFooterBar(state: state) {
+                withAnimation(reduceMotion ? nil : SysPulseMotion.panel) {
+                    showingReport = true
+                }
+            }
         }
     }
 }
@@ -106,7 +122,7 @@ private struct PopoverHeaderBar: View {
                     .accessibilityLabel(state.t("header.refresh.help"))
 
                     Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        withAnimation(reduceMotion ? nil : SysPulseMotion.panel) {
                             state.showSettings = true
                         }
                     } label: {
@@ -131,6 +147,7 @@ private struct PopoverHeaderBar: View {
 
 private struct PopoverBannersView: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -138,14 +155,18 @@ private struct PopoverBannersView: View {
                 feedbackBanner(feedback, isError: state.actionFeedbackIsError)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .appleReveal)
             }
 
             if state.showQuitFanGuard {
                 quitGuardBanner
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.actionFeedback)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.showQuitFanGuard)
     }
 
     private func feedbackBanner(_ text: String, isError: Bool) -> some View {
@@ -438,8 +459,8 @@ private final class TabSlidingPillNSView: NSView {
             spring.fromValue = fromPos.x
             spring.toValue = targetX
             spring.mass = 1.0
-            spring.stiffness = 420.0
-            spring.damping = 34.0
+            spring.stiffness = 430.0
+            spring.damping = 31.0
             spring.initialVelocity = 0.0
             spring.duration = spring.settlingDuration
             pillLayer.add(spring, forKey: "slidePill")
@@ -517,12 +538,15 @@ final class AppKitTabDeckNSView: NSView {
             return
         }
 
-        let hadPreviousMounted = (mountedTab != nil) && isPopoverOpen
+        let previousTab = mountedTab
+        let hadPreviousMounted = (previousTab != nil) && isPopoverOpen
 
-        if let prev = mountedTab, prev != selectedTab, let prevHost = hosts[prev] {
+        if let prev = previousTab, prev != selectedTab, let prevHost = hosts[prev] {
+            prevHost.layer?.removeAnimation(forKey: "sysPulseTabGlide")
             prevHost.isHidden = true
         }
 
+        let activeHost: NSHostingView<AnyView>
         if let cached = hosts[selectedTab] {
             if cached.superview !== self {
                 cached.frame = bounds
@@ -532,6 +556,7 @@ final class AppKitTabDeckNSView: NSView {
                 cached.frame = bounds
             }
             cached.isHidden = false
+            activeHost = cached
         } else {
             let created = buildHost(for: selectedTab)
             created.frame = bounds
@@ -539,6 +564,7 @@ final class AppKitTabDeckNSView: NSView {
             created.isHidden = false
             addSubview(created)
             hosts[selectedTab] = created
+            activeHost = created
         }
 
         lruOrder.removeAll { $0 == selectedTab }
@@ -552,12 +578,36 @@ final class AppKitTabDeckNSView: NSView {
 
         mountedTab = selectedTab
 
-        if hadPreviousMounted && !reduceMotion, let targetLayer = self.layer {
-            let transition = CATransition()
-            transition.type = .fade
-            transition.duration = 0.12
-            transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            targetLayer.add(transition, forKey: "sysPulseTabFade")
+        if hadPreviousMounted && !reduceMotion {
+            activeHost.wantsLayer = true
+            if let hostLayer = activeHost.layer {
+                let tabs = state.visibleTabs
+                let oldIdx = previousTab.flatMap { tabs.firstIndex(of: $0) } ?? 0
+                let newIdx = tabs.firstIndex(of: selectedTab) ?? 0
+                let direction: CGFloat = newIdx >= oldIdx ? 1.0 : -1.0
+
+                hostLayer.removeAnimation(forKey: "sysPulseTabGlide")
+
+                let glide = CASpringAnimation(keyPath: "transform.translation.x")
+                glide.fromValue = direction * 12.0
+                glide.toValue = 0.0
+                glide.mass = 1.0
+                glide.stiffness = 440.0
+                glide.damping = 34.0
+                glide.initialVelocity = 0.0
+                glide.duration = glide.settlingDuration
+
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = Float(0.0)
+                fade.toValue = Float(1.0)
+                fade.duration = 0.13
+                fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+                let group = CAAnimationGroup()
+                group.animations = [glide, fade]
+                group.duration = max(glide.settlingDuration, fade.duration)
+                hostLayer.add(group, forKey: "sysPulseTabGlide")
+            }
         }
     }
 
@@ -617,7 +667,7 @@ private struct PopoverFooterBar: View {
 
                     Menu {
                         Button(state.t("settings.title")) {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            withAnimation(reduceMotion ? nil : SysPulseMotion.panel) {
                                 state.showSettings = true
                             }
                         }

@@ -16,7 +16,7 @@ struct SettingsView: View {
                     if reduceMotion {
                         state.showSettings = false
                     } else {
-                        withAnimation(.easeOut(duration: 0.16)) {
+                        withAnimation(SysPulseMotion.panel) {
                             state.showSettings = false
                         }
                     }
@@ -30,7 +30,12 @@ struct SettingsView: View {
 
             Divider()
 
-            Picker(state.t("settings.title"), selection: $state.selectedSettingsSection) {
+            Picker(
+                state.t("settings.title"),
+                selection: reduceMotion
+                    ? $state.selectedSettingsSection
+                    : $state.selectedSettingsSection.animation(SysPulseMotion.panel)
+            ) {
                 Text(state.t("settings.group.general")).tag(AppState.SettingsSection.general)
                 Text(state.t("settings.group.monitoring")).tag(AppState.SettingsSection.monitoring)
                 Text(state.t("settings.group.menubar")).tag(AppState.SettingsSection.menuBar)
@@ -67,8 +72,11 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .transition(reduceMotion ? .opacity : .appleCardSwap)
             }
             .id(state.selectedSettingsSection)
+            .transition(reduceMotion ? .opacity : .appleCardSwap)
+            .animation(reduceMotion ? nil : SysPulseMotion.panel, value: state.selectedSettingsSection)
         }
         .onAppear {
             state.onRefreshOverflowPermissions?()
@@ -533,7 +541,7 @@ struct SettingsView: View {
                             .help(state.t("settings.notch.refresh_status.help"))
                         }
                     }
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }
@@ -569,7 +577,7 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.menubar.fan"), icon: metricIcon(.fan), isOn: $state.prefs.showMenuBarFanRPM)
                         }
                     }
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }

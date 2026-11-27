@@ -64,7 +64,7 @@ struct PowerFlowView: View {
         Group {
             if isDualChargingMode {
                 dualChargingCircuit
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .transition(reduceMotion ? .opacity : .appleCardSwap)
             } else if isDischargingMode {
                 singleCircuit(
                     sourceIcon: "battery.75",
@@ -75,7 +75,7 @@ struct PowerFlowView: View {
                     pulseColor: .orange,
                     systemWatts: liveDischargeWatts
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                .transition(reduceMotion ? .opacity : .appleCardSwap)
             } else {
                 // Keep live SMC adapter input strictly separated from USB-PD rated max wattage.
                 let liveInputW = telemetry.adapterPowerW
@@ -89,7 +89,7 @@ struct PowerFlowView: View {
                     pulseColor: Color(red: 0.25, green: 0.68, blue: 0.98),
                     systemWatts: liveSystemW
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                .transition(reduceMotion ? .opacity : .appleCardSwap)
             }
         }
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: isDualChargingMode)
@@ -221,6 +221,7 @@ struct PowerFlowView: View {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(iconColor)
+                .contentTransition(.symbolEffect(.replace))
             if let numericValue {
                 Text(value)
                     .font(.system(size: 15, weight: .bold, design: .rounded))

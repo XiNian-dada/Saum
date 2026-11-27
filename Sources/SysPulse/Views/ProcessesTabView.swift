@@ -4,6 +4,7 @@ import SysPulseCore
 struct ProcessesTabView: View {
     @Bindable var state: AppState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @State private var processPendingTermination: SystemActions.ProcessTerminationTarget?
 
@@ -70,8 +71,10 @@ struct ProcessesTabView: View {
                         .buttonStyle(.plain)
                         .help(state.t("processes.clear_search"))
                         .accessibilityLabel(state.t("processes.clear_search"))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
                     }
                 }
+                .animation(reduceMotion ? nil : SysPulseMotion.snappy, value: state.processSearchQuery.isEmpty)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(
@@ -123,13 +126,16 @@ struct ProcessesTabView: View {
                     Spacer()
 
                     Button {
-                        state.processSortMode = .cpu
+                        withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
+                            state.processSortMode = .cpu
+                        }
                     } label: {
                         HStack(spacing: 2) {
                             Text(state.t("processes.sort.cpu"))
                             if state.processSortMode == .cpu {
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 8.5, weight: .bold))
+                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
                             }
                         }
                         .font(.system(size: 11, weight: state.processSortMode == .cpu ? .semibold : .medium))
@@ -142,13 +148,16 @@ struct ProcessesTabView: View {
                     .accessibilityAddTraits(state.processSortMode == .cpu ? .isSelected : [])
 
                     Button {
-                        state.processSortMode = .ram
+                        withAnimation(reduceMotion ? nil : SysPulseMotion.snappy) {
+                            state.processSortMode = .ram
+                        }
                     } label: {
                         HStack(spacing: 2) {
                             Text(state.t("processes.sort.ram"))
                             if state.processSortMode == .ram {
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 8.5, weight: .bold))
+                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
                             }
                         }
                         .font(.system(size: 11, weight: state.processSortMode == .ram ? .semibold : .medium))

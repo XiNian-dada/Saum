@@ -15,7 +15,15 @@ struct PortsLogsTabView: View {
         VStack(spacing: 12) {
             Picker("", selection: Binding(
                 get: { activeSection },
-                set: { state.selectedPortsSection = $0 }
+                set: { next in
+                    if reduceMotion {
+                        state.selectedPortsSection = next
+                    } else {
+                        withAnimation(SysPulseMotion.panel) {
+                            state.selectedPortsSection = next
+                        }
+                    }
+                }
             )) {
                 Text(verbatim: "\(state.t("ports.segment.ports")) (\(state.filteredListeningPorts.count))")
                     .tag(AppState.PortsSubSection.ports)
@@ -29,19 +37,24 @@ struct PortsLogsTabView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            switch activeSection {
-            case .ports:
-                portsSection
-            case .logs:
-                logsSection
-            case .caches:
-                if state.prefs.showCacheScannerInPorts {
-                    cachesSection
-                } else {
+            Group {
+                switch activeSection {
+                case .ports:
                     portsSection
+                case .logs:
+                    logsSection
+                case .caches:
+                    if state.prefs.showCacheScannerInPorts {
+                        cachesSection
+                    } else {
+                        portsSection
+                    }
                 }
             }
+            .id(activeSection)
+            .transition(reduceMotion ? .opacity : .appleCardSwap)
         }
+        .animation(reduceMotion ? nil : SysPulseMotion.panel, value: activeSection)
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.hideExpectedSystemPorts)
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.devCaches.count)
         .confirmationDialog(
@@ -334,7 +347,7 @@ struct PortsLogsTabView: View {
                     Text(state.t("caches.empty"))
                         .font(.system(size: 12))
                         .foregroundStyle(Color.readableSecondary)
-                        .transition(.opacity)
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 } else {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(state.devCaches.enumerated()), id: \.element.id) { index, item in
@@ -371,7 +384,7 @@ struct PortsLogsTabView: View {
                             }
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }

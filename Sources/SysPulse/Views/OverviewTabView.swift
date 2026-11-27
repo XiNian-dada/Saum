@@ -200,7 +200,7 @@ private struct OverviewAnomaliesSection: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(.horizontal, 4)
                 .padding(.bottom, 2)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
     }
@@ -401,6 +401,7 @@ private struct OverviewSuppressedFooter: View {
 
                 if isExpanded {
                     SuppressedAnomaliesList(state: state)
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }

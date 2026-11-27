@@ -20,7 +20,7 @@ struct BatteryTabView: View {
             if let bat = state.battery {
                 if state.isAlDenteRunning {
                     alDenteConflictBanner
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
                 if bat.supportsChargeControl {
@@ -35,7 +35,7 @@ struct BatteryTabView: View {
 
                 if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
                     helperPromptCard
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
                 powerFlowCard(bat)
@@ -329,14 +329,14 @@ struct BatteryTabView: View {
                                 .foregroundStyle(Color.readableSecondary)
                         }
                     }
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
                 if let msg = state.batteryActionMessage {
                     Text(msg)
                         .font(.system(size: 11.5))
                         .foregroundStyle(state.batteryActionIsError ? .red : .green)
-                        .transition(.opacity)
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }
@@ -593,7 +593,7 @@ struct BatteryTabView: View {
                         }
                     }
                     .padding(.top, 2)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }

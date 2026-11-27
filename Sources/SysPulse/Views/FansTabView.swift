@@ -60,14 +60,14 @@ struct FansTabView: View {
 
                 if state.hasManualFans && !state.isFanCurveDrivingFans {
                     manualWarningBanner
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
                 controlCard
 
                 if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
                     helperStatusCard
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
                 autoCurveCard
@@ -391,7 +391,7 @@ struct FansTabView: View {
                                 .monospacedDigit()
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .transition(.opacity)
+                        .transition(reduceMotion ? .opacity : .appleCardSwap)
                     } else {
                         VStack(spacing: 8) {
                             ForEach(state.fans) { fan in
@@ -433,7 +433,7 @@ struct FansTabView: View {
                                 }
                             }
                         }
-                        .transition(.opacity)
+                        .transition(reduceMotion ? .opacity : .appleCardSwap)
                     }
 
                     HStack(spacing: 8) {
@@ -499,7 +499,7 @@ struct FansTabView: View {
                     Text(msg)
                         .font(.system(size: 11.5))
                         .foregroundStyle(state.fanActionIsError ? .red : .green)
-                        .transition(.opacity)
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }
@@ -580,7 +580,7 @@ struct FansTabView: View {
                             .font(.system(size: 11.5))
                             .foregroundStyle(Color.readableSecondary)
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }

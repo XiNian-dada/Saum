@@ -1103,19 +1103,43 @@ private final class PopoverContentViewController: NSViewController {
         guard let layer = animatedHostView.layer else { return }
         layer.removeAnimation(forKey: "popoverEntrance")
 
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduced {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = Float(0.0)
+            fade.toValue = Float(1.0)
+            fade.duration = 0.12
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "popoverEntrance")
+            return
+        }
+
         let cx = layer.bounds.width * 0.5
         let topY = layer.bounds.height
         var from = CATransform3DIdentity
         from = CATransform3DTranslate(from, cx, topY, 0)
-        from = CATransform3DScale(from, 0.985, 0.985, 1.0)
-        from = CATransform3DTranslate(from, -cx, -topY + 6.0, 0)
+        from = CATransform3DScale(from, 0.965, 0.965, 1.0)
+        from = CATransform3DTranslate(from, -cx, -topY + 7.0, 0)
 
-        let anim = CABasicAnimation(keyPath: "transform")
-        anim.fromValue = NSValue(caTransform3D: from)
-        anim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        anim.duration = 0.20
-        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
-        layer.add(anim, forKey: "popoverEntrance")
+        let spring = CASpringAnimation(keyPath: "transform")
+        spring.fromValue = NSValue(caTransform3D: from)
+        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        spring.mass = 1.0
+        spring.stiffness = 400.0
+        spring.damping = 30.0
+        spring.initialVelocity = 0.0
+        spring.duration = spring.settlingDuration
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = Float(0.0)
+        fade.toValue = Float(1.0)
+        fade.duration = 0.13
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+        let group = CAAnimationGroup()
+        group.animations = [spring, fade]
+        group.duration = spring.settlingDuration
+        layer.add(group, forKey: "popoverEntrance")
     }
 
     func tearDown() {

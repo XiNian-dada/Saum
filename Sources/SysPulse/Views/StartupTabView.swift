@@ -271,7 +271,7 @@ struct StartupTabView: View {
                 .background(Color.primary.opacity(0.045))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(.leading, 26)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
         .padding(.vertical, 6)

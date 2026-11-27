@@ -1635,15 +1635,36 @@ final class MenuBarOverflowController {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = startOpacity
         fade.toValue = endOpacity
-        let move = CABasicAnimation(keyPath: "transform")
-        move.fromValue = NSValue(caTransform3D: startTransform)
-        move.toValue = NSValue(caTransform3D: endTransform)
+
         let transition = CAAnimationGroup()
-        transition.animations = reduced ? [fade] : [move, fade]
-        transition.duration = reduced ? 0.16 : (showing ? 0.24 : 0.22)
-        transition.timingFunction = showing
-            ? CAMediaTimingFunction(controlPoints: 0.16, 1, 0.30, 1)
-            : CAMediaTimingFunction(controlPoints: 0.38, 0.02, 0.72, 1)
+        if reduced {
+            fade.duration = 0.15
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            transition.animations = [fade]
+            transition.duration = 0.15
+        } else if showing {
+            fade.duration = 0.15
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.fromValue = NSValue(caTransform3D: startTransform)
+            spring.toValue = NSValue(caTransform3D: endTransform)
+            spring.mass = 1.0
+            spring.stiffness = 380.0
+            spring.damping = 29.0
+            spring.initialVelocity = 0.0
+            spring.duration = spring.settlingDuration
+
+            transition.animations = [spring, fade]
+            transition.duration = max(spring.settlingDuration, fade.duration)
+        } else {
+            let move = CABasicAnimation(keyPath: "transform")
+            move.fromValue = NSValue(caTransform3D: startTransform)
+            move.toValue = NSValue(caTransform3D: endTransform)
+            transition.animations = [move, fade]
+            transition.duration = 0.21
+            transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.38, 0.02, 0.72, 1)
+        }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1822,7 +1843,9 @@ private final class OverflowKeyboardPanel: NSPanel {
 
 private struct OverflowShelfPanelView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var refreshSpinCount = 0
     let state: AppState
     let items: [CapturedOverflowItem]
     let isLoading: Bool
@@ -1885,11 +1908,24 @@ private struct OverflowShelfPanelView: View {
                         help: state.t("overflow.action.yield_native"),
                         action: onYieldNativeBar
                     )
-                    toolbarIconButton(
-                        symbol: "arrow.clockwise",
-                        help: state.t("overflow.action.refresh"),
-                        action: onRefresh
-                    )
+                    Button {
+                        if !reduceMotion {
+                            withAnimation(.spring(duration: 0.34, bounce: 0.08)) {
+                                refreshSpinCount += 1
+                            }
+                        }
+                        onRefresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                            .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
+                            .frame(width: 24, height: 24)
+                            .interactiveRow(cornerRadius: 8)
+                    }
+                    .buttonStyle(.plain)
+                    .help(state.t("overflow.action.refresh"))
+                    .accessibilityLabel(state.t("overflow.action.refresh"))
                     toolbarIconButton(
                         symbol: isSettingsPreview ? "chevron.backward" : "gearshape",
                         help: state.t(isSettingsPreview ? "overflow.action.back_to_settings" : "overflow.action.settings"),
@@ -1928,6 +1964,7 @@ private struct OverflowShelfPanelView: View {
                         .fixedSize()
                 }
                 .font(.system(size: 11))
+                .transition(reduceMotion ? .opacity : .appleReveal)
             }
 
             if !hasScreenRecording || !hasAccessibility {
@@ -1971,6 +2008,7 @@ private struct OverflowShelfPanelView: View {
             }
         }
         .padding(MenuBarOverflowController.shelfSurfaceInset)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: forwardingFeedback != nil)
         .coordinateSpace(name: "overflowShelf")
     }
 
