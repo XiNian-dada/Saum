@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
     private static let benchmarkBundleID = "com.bernard.SysPulse.Benchmark"
+    private var benchmarkAppsObservation: NSKeyValueObservation?
     private var isBenchMode = false
     private var lastRenderedImage: NSImage?
     private var appearanceObservation: NSKeyValueObservation?
@@ -163,6 +164,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         self.notchIslandController = notch
+        if !isBenchMode {
+            notch.setSuspendedForBenchmark(Self.hasRunningBenchmark)
+            benchmarkAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak notch] _, _ in
+                Task { @MainActor in
+                    notch?.setSuspendedForBenchmark(Self.hasRunningBenchmark)
+                }
+            }
+        }
 
         state.onSettingsVisibilityChanged = { [weak self] visible in
             guard let self else { return }
@@ -292,7 +301,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !isBenchMode else { return false }
+        openPopoverProgrammatically(activateApp: true)
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        benchmarkAppsObservation?.invalidate()
+        benchmarkAppsObservation = nil
         appState?.flushPendingPreferencesSave()
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
@@ -917,6 +934,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchShowFocusPrompts
         _ = state.prefs.notchShowUSBConnections
         _ = state.prefs.notchShowDisplayConnections
+        _ = state.prefs.notchShowAudioConnections
         _ = state.prefs.notchShowCalendar
         _ = state.prefs.notchShowSystemPulse
         _ = state.prefs.notchNotificationMode

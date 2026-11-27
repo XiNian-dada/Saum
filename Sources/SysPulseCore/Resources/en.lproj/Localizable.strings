@@ -626,6 +626,13 @@
 "settings.notch.displays" = "External displays";
 "settings.notch.preview.displayConnect" = "Connect";
 "settings.notch.preview.displayDisconnect" = "Disconnect";
+"settings.notch.audio" = "Headphone Connections";
+"settings.notch.preview.audio" = "Audio";
+"settings.notch.preview.headphonesConnect" = "Wired Headphones";
+"settings.notch.preview.airPodsConnect" = "AirPods";
+"notch.audio.headphones" = "Wired Headphones";
+"notch.audio.airpods" = "AirPods";
+"notch.audio.connected" = "Connected";
 "notch.display.unnamed" = "External display";
 "notch.usb.state.connected" = "Connected";
 "notch.usb.storage" = "External storage";

@@ -320,6 +320,7 @@ struct SettingsView: View {
                 previewRow("settings.notch.preview.power", [.powerConnected, .powerDisconnected])
                 previewRow("settings.notch.usb", [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval])
                 previewRow("settings.notch.displays", [.displayConnect, .displayDisconnect])
+                previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect])
                 previewRow("notch.capslock.title", [.capsOn, .capsOff])
             }
         }
@@ -422,6 +423,7 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
                             alignedColumnToggle(state.t("settings.notch.usb"), isOn: $state.prefs.notchShowUSBConnections)
                             alignedColumnToggle(state.t("settings.notch.displays"), isOn: $state.prefs.notchShowDisplayConnections)
+                            alignedColumnToggle(state.t("settings.notch.audio"), isOn: $state.prefs.notchShowAudioConnections)
                         }
 
                         rowDivider

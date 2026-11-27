@@ -51,6 +51,7 @@ enum NotchIslandPhase: Equatable {
     /// Compact drop-down card just below the notch announcing an imminent calendar event with full title & countdown.
     case schedulePeek
     case usbConnection
+    case audioConnection
     /// Vertically expanding Apple-style notification stack anchored seamlessly beneath the hardware notch.
     case notificationStack
     /// Full breathing-room minimalist expanded peninsula.
@@ -64,6 +65,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case schedule, countdown
     case powerConnected, powerDisconnected, capsOn, capsOff
     case usbDrive, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
+    case headphonesConnect, airPodsConnect
 
     var titleKey: String {
         switch self {
@@ -109,6 +111,9 @@ final class NotchIslandModel {
     var calendarAccess: CalendarAccessStatus = .notDetermined
     var usbLayout: NotchUSBLayout?
     var usbNotice: USBConnectionNotice?
+    var audioNotice: NotchAudioNotice?
+    var audioWingWidth: CGFloat?
+    var reduceAudioPreviewMotion = false
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -183,7 +188,7 @@ final class NotchIslandModel {
         switch phase {
         case .expanded: return 13
         case .notificationStack: return 11
-        case .schedulePeek, .usbConnection: return 10
+        case .schedulePeek, .usbConnection, .audioConnection: return 10
         case .hoverPeek: return 7
         case .focusHUD: return 8
         case .collapsed: return 6
@@ -205,6 +210,9 @@ final class NotchIslandModel {
             // Refined Apple notification card width anchored seamlessly to the physical notch.
             return max(396, notchWidth + 206)
         case .usbConnection: return notchWidth + 2 * (usbLayout?.wing ?? 8)
+        case .audioConnection:
+            // Keep the menu-bar strip aligned with the camera even as the card extends below it.
+            return notchWidth + 2 * (audioWingWidth ?? currentEarRadius)
         case .schedulePeek:
             return max(336, notchWidth + 144)
         case .focusHUD:
@@ -226,7 +234,7 @@ final class NotchIslandModel {
         switch phase {
         case .collapsed, .hoverPeek:
             return hardwareNotchCenterOffset + (collapsedRightEarExtension - collapsedLeftEarExtension) * 0.5
-        case .expanded, .schedulePeek, .focusHUD, .notificationStack, .usbConnection:
+        case .expanded, .schedulePeek, .focusHUD, .notificationStack, .usbConnection, .audioConnection:
             return hardwareNotchCenterOffset
         }
     }
@@ -288,6 +296,8 @@ final class NotchIslandModel {
         case .usbConnection:
             let detailsHeight: CGFloat = usbLayout?.usesWings == true ? 29 : 46
             return notchHeight + detailsHeight + (usbNotice?.usage == nil ? 0 : 5)
+        case .audioConnection:
+            return notchHeight + (audioWingWidth == nil ? 50 : 26)
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 48
@@ -328,13 +338,16 @@ final class NotchIslandController {
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
     private let usbMonitor = NotchUSBMonitor()
+    private let audioMonitor = NotchAudioMonitor()
     private var pendingUSB = PendingUSBNotices()
     private var usbShownAt: ContinuousClock.Instant?
+    private var audioShownAt: ContinuousClock.Instant?
+    private var pendingAudio: (notice: NotchAudioNotice, receivedAt: ContinuousClock.Instant)?
     private var displayDevices = ExternalDisplayConnections()
     private var displayChangeTask: Task<Void, Never>?
     private var deferredEjections: [UInt64: Task<Void, Never>] = [:]
     private var usbUpdateTask: Task<Void, Never>?
-    private var onUSBPreviewCollapsed: (() -> Void)?
+    private var onPeripheralPreviewCollapsed: (() -> Void)?
     private var delayedNotificationTask: Task<Void, Never>?
     private let notificationMonitor = NotchNotificationMonitor()
     private var notificationQueue = NotchNotificationQueue()
@@ -384,6 +397,10 @@ final class NotchIslandController {
         panel != nil
     }
 
+    var isPanelVisibleForBench: Bool {
+        panel?.isVisible == true
+    }
+
     var isPanelIgnoringMouseEvents: Bool {
         panel?.ignoresMouseEvents ?? true
     }
@@ -403,6 +420,10 @@ final class NotchIslandController {
         panel?.contentView
     }
 
+    private var showingPeripheralNotice: Bool {
+        model.phase == .usbConnection || model.phase == .audioConnection
+    }
+
     init(appState: AppState, isPreviewSurface: Bool = false) {
         self.appState = appState
         self.focusMonitor = FocusModeMonitor(language: appState.language)
@@ -411,6 +432,12 @@ final class NotchIslandController {
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
         usbMonitor.onNotice = { [weak self] notice in self?.receiveUSBEvent(notice) }
+        usbMonitor.shouldSuppressAccessory = { [weak self] name in
+            guard let self, appState.prefs.notchShowAudioConnections, !appState.suppressPreferencesPersistence else { return nil }
+            return audioMonitor.recognizesUSBHeadphone(named: name)
+        }
+        audioMonitor.onNotice = { [weak self] notice in self?.receiveAudioEvent(notice) }
+        audioMonitor.onRemoval = { [weak self] id in self?.removeAudioEvent(id: id) }
         focusMonitor.onDetailedAccessChanged = { [weak self] granted in
             guard let self else { return }
             if self.appState.hasDetailedFocusAccess != granted {
@@ -461,7 +488,16 @@ final class NotchIslandController {
         }
     }
 
+    private var isSuspendedForBenchmark = false
+
+    func setSuspendedForBenchmark(_ suspended: Bool) {
+        guard isSuspendedForBenchmark != suspended else { return }
+        isSuspendedForBenchmark = suspended
+        if suspended { stop() } else { syncEnabledState() }
+    }
+
     func syncEnabledState() {
+        guard !isSuspendedForBenchmark else { return }
         let hasNotch = (Self.selectPhysicalNotchScreen() != nil)
         if appState.hasHardwareNotchScreen != hasNotch {
             appState.hasHardwareNotchScreen = hasNotch
@@ -480,7 +516,10 @@ final class NotchIslandController {
                 lastSyncedNotificationMode = notifMode
                 start()
             } else {
-                if isSurfaceActive { syncUSBMonitor() }
+                if isSurfaceActive {
+                    syncUSBMonitor()
+                    syncAudioMonitor()
+                }
                 if lastSyncedLanguage != lang {
                     lastSyncedLanguage = lang
                     focusMonitor.setLanguage(lang)
@@ -577,13 +616,14 @@ final class NotchIslandController {
     }
 
     /// Use the production surface and transitions with a separate queue. Real events keep their clocks and monitors.
-    func playSettingsPreview(_ effect: NotchPreviewEffect) {
+    func playSettingsPreview(_ effect: NotchPreviewEffect, reduceAudioMotion: Bool = false) {
+        guard !isSuspendedForBenchmark else { return }
         guard let screen = targetNotchScreen() else { return }
         settingsPreviewTask?.cancel()
         let preview = settingsPreview ?? NotchIslandController(appState: appState, isPreviewSurface: true)
         settingsPreview = preview
         preview.isSurfaceActive = true
-        preview.onUSBPreviewCollapsed = nil
+        preview.onPeripheralPreviewCollapsed = nil
         preview.clearDeferredEjections()
         preview.cancelPendingTimers()
         preview.notificationQueue = NotchNotificationQueue()
@@ -599,6 +639,8 @@ final class NotchIslandController {
         preview.model.previewEvent = nil
         preview.model.isPersistentSchedulePeek = false
         preview.model.usbNotice = nil
+        preview.model.audioNotice = nil
+        preview.model.reduceAudioPreviewMotion = reduceAudioMotion
         preview.model.visibleNotifications = []
         preview.model.notificationOverflowCount = 0
         preview.model.isNotificationStackHovered = false
@@ -608,22 +650,27 @@ final class NotchIslandController {
         preview.model.calendarAccess = .authorized
         preview.ensurePanel()
         preview.positionPanel(on: screen)
-        // Commit the mirrored starting silhouette before swapping panels so there is zero frame jump.
-        preview.panel?.displayIfNeeded()
-        CATransaction.flush()
-        preview.panel?.orderFrontRegardless()
-        panel?.orderOut(nil)
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        removeDismissMonitors()
+        isPointerInsideIsland = false
+        if model.phase == .notificationStack, model.isNotificationStackHovered {
+            resumeNotificationExpirationAfterHover()
+        }
+        syncPanelVisibility()
         let duration: Duration? = switch effect {
         case .focusWork, .focusOff, .focusDND, .notification: .milliseconds(3400)
         case .notificationPair, .notificationBurst, .powerConnected, .powerDisconnected: .milliseconds(2800)
         case .capsOn, .capsOff, .hover: .milliseconds(1600)
         case .collapse: .zero
         case .expand, .schedule, .countdown, .alert: .seconds(5)
-        case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: nil
+        case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
+             .headphonesConnect, .airPodsConnect: nil
         }
         guard let duration else {
             // Let the event presenter own the same reading time and dismissal as a real attachment.
-            preview.onUSBPreviewCollapsed = { [weak self] in self?.finishSettingsPreviewAfterCollapse() }
+            preview.onPeripheralPreviewCollapsed = { [weak self] in self?.finishSettingsPreviewAfterCollapse() }
             preview.performSampleEffect(effect)
             return
         }
@@ -655,25 +702,45 @@ final class NotchIslandController {
     }
 
     func endSettingsPreview() {
+        guard removeSettingsPreview() else { return }
+        if isSurfaceActive {
+            showPendingPeripheralIfPossible()
+            if model.phase == .expanded { installDismissMonitors() }
+        }
+        syncPanelVisibility()
+    }
+
+    @discardableResult
+    private func removeSettingsPreview() -> Bool {
         settingsPreviewTask?.cancel()
         settingsPreviewTask = nil
-        guard let preview = settingsPreview else { return }
+        guard let preview = settingsPreview else { return false }
         preview.cancelPendingTimers()
         preview.clearDeferredEjections()
-        preview.onUSBPreviewCollapsed = nil
+        preview.onPeripheralPreviewCollapsed = nil
         preview.isSurfaceActive = false
-        if isSurfaceActive {
-            // Bring the live panel back BEFORE ordering out the preview panel so the resting ear ring never flickers.
-            panel?.displayIfNeeded()
-            panel?.orderFrontRegardless()
-        }
         preview.panel?.orderOut(nil)
         preview.panel?.contentView = nil
+        preview.panel = nil
         settingsPreview = nil
-        if isSurfaceActive {
+        return true
+    }
+
+    private func syncPanelVisibility() {
+        if let preview = settingsPreview {
+            if panel?.isVisible == true { panel?.orderOut(nil) }
+            panel?.ignoresMouseEvents = true
+            preview.showPanelIfNeeded()
+        } else if isSurfaceActive {
+            showPanelIfNeeded()
             syncPanelMousePassThrough()
-            showPendingUSBIfPossible()
         }
+    }
+
+    private func showPanelIfNeeded() {
+        guard let panel, !panel.isVisible else { return }
+        panel.displayIfNeeded()
+        panel.orderFrontRegardless()
     }
 
     var settingsPreviewPhase: NotchIslandPhase? { settingsPreview?.model.phase }
@@ -714,6 +781,10 @@ final class NotchIslandController {
             receiveUSBEvent(USBConnectionNotice(id: attachment, name: appState.t("notch.usb.sample_model"), kind: .storageConnected))
             receiveUSBEvent(USBConnectionNotice(id: attachment, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady,
                 usage: .init(total: 128_000_000_000, available: 82_000_000_000)))
+        case .headphonesConnect, .airPodsConnect:
+            receiveAudioEvent(NotchAudioNotice(
+                id: UUID().uuidString, kind: effect == .headphonesConnect ? .headphones : .airPods
+            ))
         }
     }
 
@@ -904,7 +975,7 @@ final class NotchIslandController {
     }
 
     func stop() {
-        endSettingsPreview()
+        removeSettingsPreview()
         guard isStarted else { return }
         isStarted = false
         displayChangeTask?.cancel()
@@ -958,7 +1029,7 @@ final class NotchIslandController {
     /// Binds Notch Island strictly to an active hardware-notched display.
     /// Automatically sleeps and releases all windows/monitors in clamshell or external-only mode,
     /// and resumes seamlessly the moment a notched display becomes active again.
-    private func refreshDisplayBinding() {
+    func refreshDisplayBinding() {
         guard isStarted else { return }
         let notchedScreen = targetNotchScreen()
         let hasNotch = (notchedScreen != nil)
@@ -967,7 +1038,7 @@ final class NotchIslandController {
         }
 
         guard let screen = notchedScreen else {
-            endSettingsPreview()
+            removeSettingsPreview()
             if isSurfaceActive {
                 deactivateSurface()
             }
@@ -988,8 +1059,7 @@ final class NotchIslandController {
         } else {
             updateScreenGeometry(for: screen)
             positionPanel(on: screen)
-            if settingsPreview == nil { panel?.orderFrontRegardless() }
-            syncPanelMousePassThrough()
+            syncPanelVisibility()
         }
     }
 
@@ -1000,6 +1070,7 @@ final class NotchIslandController {
         focusMonitor.setLanguage(appState.language)
         focusMonitor.start()
         syncUSBMonitor()
+        syncAudioMonitor()
         model.showCalendarSection = appState.prefs.notchShowCalendar
         if appState.prefs.notchShowCalendar {
             calendarMonitor.start()
@@ -1016,8 +1087,7 @@ final class NotchIslandController {
         syncNotificationMonitor()
         positionPanel(on: screen)
         installPointerMonitors()
-        syncPanelMousePassThrough()
-        if settingsPreview == nil { panel?.orderFrontRegardless() }
+        syncPanelVisibility()
     }
 
     private func deactivateSurface() {
@@ -1030,6 +1100,9 @@ final class NotchIslandController {
         focusMonitor.stop()
         calendarMonitor.stop()
         usbMonitor.stop()
+        audioMonitor.stop()
+        pendingAudio = nil
+        audioShownAt = nil
         clearDeferredEjections()
         pendingUSB = PendingUSBNotices()
         notificationMonitor.stop()
@@ -1042,6 +1115,7 @@ final class NotchIslandController {
         panel = nil
         model.phase = .collapsed
         model.usbNotice = nil
+        model.audioNotice = nil
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1086,7 +1160,7 @@ final class NotchIslandController {
             case .collapsed, .hoverPeek, .focusHUD:
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.expand()
-            case .schedulePeek, .notificationStack, .expanded, .usbConnection:
+            case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                 break
             }
         }
@@ -1095,7 +1169,7 @@ final class NotchIslandController {
             if self.model.phase == .notificationStack {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.dismissAllNotifications(userInitiated: true)
-            } else if self.model.phase == .usbConnection {
+            } else if self.showingPeripheralNotice {
                 self.collapse(userInitiated: true)
             }
         }
@@ -1118,7 +1192,7 @@ final class NotchIslandController {
                 case .collapsed, .hoverPeek, .focusHUD:
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     self.expand()
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                     break
                 }
             },
@@ -1177,7 +1251,7 @@ final class NotchIslandController {
         model.notchHeight = (geo.hasHardwareNotch && safeTop >= 22 && safeTop <= 50) ? safeTop : geo.notchHeight
     }
 
-    private func currentUSBLayout() -> NotchUSBLayout? {
+    private func peripheralMenuBarGeometry() -> (cutout: CGRect, bar: CGRect, statusFrames: [CGRect])? {
         guard let screen = panel?.screen ?? targetNotchScreen(),
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return nil }
@@ -1185,7 +1259,7 @@ final class NotchIslandController {
         let bar = CGRect(x: display.minX, y: display.minY, width: display.width, height: model.notchHeight)
         let cutout = CGRect(x: display.minX + left.maxX - screen.frame.minX, y: bar.minY,
                             width: right.minX - left.maxX, height: bar.height)
-        return NotchUSBLayout(cutout: cutout, menuBar: bar, statusFrames: MenuBarOverflowController.visibleStatusFrames())
+        return (cutout, bar, MenuBarOverflowController.visibleStatusFrames())
     }
 
     private func positionPanel(on screen: NSScreen) {
@@ -1268,7 +1342,7 @@ final class NotchIslandController {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         self.expand()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                     break
                 }
             }
@@ -1322,7 +1396,8 @@ final class NotchIslandController {
     }
 
     private func presentCapsLockHUD(enabled: Bool) {
-        guard isSurfaceActive, model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+              model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -1354,7 +1429,7 @@ final class NotchIslandController {
 
     /// Evaluates hit geometry with +16pt top overhang (guarded by `cachedOtherScreenFrames` for stacked multi-display setups).
     private func isPointInsideIsland(_ point: CGPoint, currentlyInside: Bool) -> Bool {
-        guard isSurfaceActive, panel != nil else { return false }
+        guard isSurfaceActive, settingsPreview == nil, panel?.isVisible == true else { return false }
         return NotchSchedulePlanner.isPointerInsideIsland(
             point: point,
             panelMidX: cachedPanelMidX + model.currentHorizontalOffset,
@@ -1368,7 +1443,7 @@ final class NotchIslandController {
     }
 
     private func evaluatePointerLocation() {
-        guard isSurfaceActive, let p = panel else { return }
+        guard isSurfaceActive, settingsPreview == nil, let p = panel, p.isVisible else { return }
         let mouse = NSEvent.mouseLocation
 
         // Fast-path 4-bound scalar rejection: moving the cursor across external monitors or main workspace costs ~2ns.
@@ -1407,7 +1482,7 @@ final class NotchIslandController {
 
     private func syncPanelMousePassThrough() {
         guard let p = panel else { return }
-        if !isSurfaceActive || isPreviewSurface {
+        if !isSurfaceActive || isPreviewSurface || settingsPreview != nil {
             p.ignoresMouseEvents = true
             return
         }
@@ -1456,7 +1531,7 @@ final class NotchIslandController {
             }
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .expanded, .usbConnection:
+        case .hoverPeek, .focusHUD, .expanded, .usbConnection, .audioConnection:
             break
         }
     }
@@ -1490,7 +1565,7 @@ final class NotchIslandController {
                 guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == .expanded else { return }
                 self.collapse()
             }
-        case .collapsed, .focusHUD, .usbConnection:
+        case .collapsed, .focusHUD, .usbConnection, .audioConnection:
             break
         }
     }
@@ -1506,6 +1581,7 @@ final class NotchIslandController {
 
     private func expand() {
         guard isSurfaceActive else { return }
+        model.audioNotice = nil
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
@@ -1548,8 +1624,8 @@ final class NotchIslandController {
         let previousPhase = model.phase
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
-        // Deliver notifications accepted during the USB card's minimum reading time.
-        if model.phase == .usbConnection, !notificationQueue.isEmpty {
+        // Deliver notifications accepted during the peripheral card's minimum reading time.
+        if showingPeripheralNotice, !notificationQueue.isEmpty {
             revealNotificationStack()
             return
         }
@@ -1572,6 +1648,7 @@ final class NotchIslandController {
         axBannerByNotificationID.removeAll(keepingCapacity: false)
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            || (previousPhase == .audioConnection && model.reduceAudioPreviewMotion)
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
@@ -1582,7 +1659,7 @@ final class NotchIslandController {
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
-        if settingsPreview == nil, showNextPendingUSB() {
+        if settingsPreview == nil, showNextPendingPeripheral() {
             return
         } else if !isPreviewSurface,
                   allowCountdownRestore,
@@ -1594,13 +1671,15 @@ final class NotchIslandController {
                   countdown.startDate > Date() {
             // Morph directly back into the active final-3-minute countdown strip without snapping to collapsed first.
             model.usbNotice = nil
+            model.audioNotice = nil
             presentSchedulePeek(for: countdown, now: Date(), persistent: true)
             return
         } else {
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) { model.phase = .collapsed }
             model.usbNotice = nil
-            onUSBPreviewCollapsed?()
-            onUSBPreviewCollapsed = nil
+            model.audioNotice = nil
+            onPeripheralPreviewCollapsed?()
+            onPeripheralPreviewCollapsed = nil
         }
         syncPanelMousePassThrough()
     }
@@ -1637,7 +1716,7 @@ final class NotchIslandController {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
-        } else if deltaY > 14 && model.phase == .usbConnection {
+        } else if deltaY > 14 && showingPeripheralNotice {
             lastScrollGestureAt = now
             collapse(userInitiated: true)
         } else if deltaY > 14 && model.phase == .schedulePeek {
@@ -1665,6 +1744,61 @@ final class NotchIslandController {
         }
     }
 
+    private func syncAudioMonitor() {
+        if appState.prefs.notchShowAudioConnections {
+            if !appState.suppressPreferencesPersistence { audioMonitor.start() }
+        } else {
+            audioMonitor.stop()
+            pendingAudio = nil
+            if model.phase == .audioConnection { collapse() }
+        }
+    }
+
+    func receiveAudioEvent(_ notice: NotchAudioNotice) {
+        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections,
+              model.audioNotice?.id != notice.id else { return }
+        if settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek {
+            showAudio(notice)
+        } else {
+            pendingAudio = (notice, .now)
+        }
+    }
+
+    func removeAudioEvent(id: String) {
+        if pendingAudio?.notice.id == id { pendingAudio = nil }
+        if model.phase == .audioConnection, model.audioNotice?.id == id { collapse() }
+    }
+
+    private func showAudio(_ notice: NotchAudioNotice) {
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+        audioShownAt = .now
+        let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let wingWidth: CGFloat?
+        if let geometry = peripheralMenuBarGeometry() {
+            wingWidth = NotchAudioConnectionCard.wingWidth(
+                cutout: geometry.cutout, bar: geometry.bar, statusFrames: geometry.statusFrames
+            )
+        } else {
+            wingWidth = nil
+        }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.28, bounce: 0.08)) {
+            model.usbNotice = nil
+            model.audioWingWidth = wingWidth
+            model.audioNotice = notice
+            model.phase = .audioConnection
+        }
+        if !notificationQueue.isEmpty { scheduleNotificationsAfterPeripheral() }
+        syncPanelMousePassThrough()
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2800))
+            guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice == notice else { return }
+            collapse()
+        }
+    }
+
     @discardableResult
     private func showNextPendingUSB() -> Bool {
         guard let entry = pendingUSB.takeNext() else { return false }
@@ -1673,9 +1807,20 @@ final class NotchIslandController {
         return true
     }
 
-    private func showPendingUSBIfPossible() {
+    @discardableResult
+    private func showNextPendingPeripheral() -> Bool {
+        if showNextPendingUSB() { return true }
+        guard let pendingAudio else { return false }
+        self.pendingAudio = nil
+        guard isPreviewSurface || appState.prefs.notchShowAudioConnections,
+              pendingAudio.receivedAt.duration(to: .now) <= .seconds(5) else { return false }
+        showAudio(pendingAudio.notice)
+        return true
+    }
+
+    private func showPendingPeripheralIfPossible() {
         guard settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek else { return }
-        showNextPendingUSB()
+        showNextPendingPeripheral()
     }
 
     private func clearDeferredEjections() {
@@ -1745,13 +1890,16 @@ final class NotchIslandController {
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.14)
             : (updating ? Self.morphSpring : Self.hudSpring)
         // One metadata query per presentation; keep the same geometry for all stages of the attachment.
-        let layout = updating ? model.usbLayout : currentUSBLayout()
+        let layout = updating ? model.usbLayout : peripheralMenuBarGeometry().map {
+            NotchUSBLayout(cutout: $0.cutout, menuBar: $0.bar, statusFrames: $0.statusFrames)
+        }
         withAnimation(animation) {
+            model.audioNotice = nil
             model.usbLayout = layout
             model.usbNotice = notice
             model.phase = .usbConnection
         }
-        if !notificationQueue.isEmpty { scheduleNotificationsAfterUSB() }
+        if !notificationQueue.isEmpty { scheduleNotificationsAfterPeripheral() }
         NotchUSBMonitor.log.notice("Shown id=\(notice.id) state=\(String(describing: notice.kind), privacy: .public) updated=\(updating)")
         syncPanelMousePassThrough()
         hudDismissTask = Task { [weak self] in
@@ -1762,7 +1910,8 @@ final class NotchIslandController {
     }
 
     private func presentPowerChangeHUD(connected: Bool, percent: Int) {
-        guard isSurfaceActive, model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+              model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -1793,7 +1942,8 @@ final class NotchIslandController {
     }
 
     private func presentFocusHUD(for focus: FocusModeState) {
-        guard isSurfaceActive, model.phase != .expanded, model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+              model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -1840,6 +1990,7 @@ final class NotchIslandController {
         countdownTickTask = nil
 
         model.clockTick = now
+        model.audioNotice = nil
         model.focusHUD = nil
         model.previewEvent = event
         model.isPersistentSchedulePeek = persistent
@@ -2039,23 +2190,25 @@ final class NotchIslandController {
             axBannerByNotificationID[item.id] = axBanner
         }
 
-        if item.severity == .critical || model.phase != .usbConnection {
+        if item.severity == .critical || !showingPeripheralNotice {
             revealNotificationStack()
         } else {
-            scheduleNotificationsAfterUSB()
+            scheduleNotificationsAfterPeripheral()
         }
     }
 
-    private func scheduleNotificationsAfterUSB() {
-        guard !notificationQueue.isEmpty, let usbShownAt else { return }
-        let earliest = usbShownAt.advanced(by: .milliseconds(1250))
+    private func scheduleNotificationsAfterPeripheral() {
+        let phase = model.phase
+        let shownAt = phase == .audioConnection ? audioShownAt : usbShownAt
+        guard !notificationQueue.isEmpty, let shownAt else { return }
+        let earliest = shownAt.advanced(by: .milliseconds(1250))
         delayedNotificationTask?.cancel()
         if ContinuousClock.now >= earliest {
             revealNotificationStack()
         } else {
             delayedNotificationTask = Task { [weak self] in
                 try? await Task.sleep(until: earliest, clock: .continuous)
-                guard !Task.isCancelled, let self, isSurfaceActive, model.phase == .usbConnection, !notificationQueue.isEmpty else { return }
+                guard !Task.isCancelled, let self, isSurfaceActive, model.phase == phase, !notificationQueue.isEmpty else { return }
                 revealNotificationStack()
             }
         }
@@ -2066,6 +2219,7 @@ final class NotchIslandController {
         hudDismissTask?.cancel()
         hudDismissTask = nil
         model.focusHUD = nil
+        model.audioNotice = nil
         model.previewEvent = nil
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
         model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
@@ -2387,7 +2541,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .expanded: return 24
         case .notificationStack: return 20
-        case .schedulePeek, .usbConnection: return 17
+        case .schedulePeek, .usbConnection, .audioConnection: return 17
         case .hoverPeek: return 13
         case .focusHUD: return 14
         case .collapsed: return 11
@@ -2398,7 +2552,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .collapsed: return 0.0
         case .hoverPeek: return 0.14
-        case .focusHUD, .schedulePeek, .notificationStack, .usbConnection: return 0.14
+        case .focusHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection: return 0.14
         case .expanded: return 0.12
         }
     }
@@ -2445,6 +2599,20 @@ private struct NotchIslandSurfaceView: View {
                             .id(device.id)
                             .transition(topAnchorTransition(offsetY: 5, scale: 0.95))
                     }
+                case .audioConnection:
+                    if let notice = model.audioNotice {
+                        NotchAudioConnectionCard(
+                            kind: notice.kind,
+                            title: appState.t(notice.kind == .headphones ? "notch.audio.headphones" : "notch.audio.airpods"),
+                            connected: appState.t("notch.audio.connected"),
+                            notchWidth: model.notchWidth,
+                            notchHeight: model.notchHeight,
+                            wingWidth: model.audioWingWidth,
+                            reduceMotion: reduceMotion || model.reduceAudioPreviewMotion
+                        )
+                        .id(notice.id)
+                        .transition(model.reduceAudioPreviewMotion ? .opacity : topAnchorTransition(offsetY: 4, scale: 0.96))
+                    }
                 case .schedulePeek:
                     if let event = model.previewEvent {
                         subNotchSchedulePeek(event)
@@ -2471,7 +2639,7 @@ private struct NotchIslandSurfaceView: View {
                 switch model.phase {
                 case .collapsed, .hoverPeek, .focusHUD:
                     onTapNotch()
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                     break
                 }
             }

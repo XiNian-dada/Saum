@@ -589,6 +589,7 @@ final class UIBenchmarkRunner {
                         case .collapse: .collapsed
                         case .schedule, .countdown: .schedulePeek
                         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
+                        case .headphonesConnect, .airPodsConnect: .audioConnection
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -618,7 +619,9 @@ final class UIBenchmarkRunner {
                     }
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
-                    while hooks.settingsPreviewPhase() == .usbConnection, ContinuousClock.now < dismissDeadline {
+                    while let phase = hooks.settingsPreviewPhase(),
+                          phase == .usbConnection || phase == .audioConnection,
+                          ContinuousClock.now < dismissDeadline {
                         try? await Task.sleep(for: .milliseconds(80))
                     }
                     let usbDismissed = hooks.settingsPreviewPhase() == nil || hooks.settingsPreviewPhase() == .collapsed
@@ -852,6 +855,133 @@ final class UIBenchmarkRunner {
                               ejectionShown, removed, serialShown, warningShown, cancelled, directMount, replayed, previewMounted]
                 if checks.contains(false) { exitStatus = 2 }
                 return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) ejected=\(ejectionShown) removed=\(removed) warning=\(warningShown) serial=\(serialShown) cancelled=\(cancelled) directMount=\(directMount) replayed=\(replayed) previewMounted=\(previewMounted)"
+            }
+            appState.prefs = savedPrefs
+            hooks.syncNotchState()
+        }
+
+        if shouldRun("audio_connection"), let hooks = featureHooks, appState.hasHardwareNotchScreen {
+            let savedPrefs = appState.prefs
+            appState.prefs.notchIslandEnabled = true
+            appState.prefs.notchShowAudioConnections = false
+            appState.prefs.notchNotificationMode = .off
+            appState.prefs.notchShowSystemPulse = false
+            appState.prefs.notchShowCalendar = false
+            hooks.syncNotchState()
+            await measure("10c_audio_connection") {
+                guard let controller = hooks.notchController() else { exitStatus = 2; return "missing_controller" }
+                let wired = NotchAudioNotice(id: "bench-wired", kind: .headphones)
+                let wireless = NotchAudioNotice(id: "bench-airpods", kind: .airPods)
+                controller.previewCollapse()
+                controller.receiveAudioEvent(wired)
+                let disabled = controller.model.phase == .collapsed
+
+                var previewVerified = true
+                var exclusiveVisibility = controller.isPanelVisibleForBench
+                let now = Date()
+                let residentCountdown = CalendarEventSummary(
+                    id: "bench-resident-countdown",
+                    title: appState.t("notch.preview.sample_event_title"),
+                    startDate: now.addingTimeInterval(90),
+                    endDate: now.addingTimeInterval(1800),
+                    isAllDay: false,
+                    calendarTitle: appState.t("settings.notch.preview.agenda"),
+                    colorRed: 0.24, colorGreen: 0.58, colorBlue: 0.98
+                )
+                controller.injectBenchSampleData(focusActive: false, sampleEvents: [residentCountdown])
+                controller.previewSchedulePeek(countdown: true)
+                let residentEvent = controller.model.previewEvent?.id
+                let cases: [(NotchPreviewEffect, NotchAudioNotice.Kind, Bool, String)] = [
+                    (.headphonesConnect, .headphones, false, "wired"),
+                    (.airPodsConnect, .airPods, false, "airpods"),
+                    (.headphonesConnect, .headphones, true, "wired_reduce_motion"),
+                    (.airPodsConnect, .airPods, true, "airpods_reduce_motion")
+                ]
+                for (effect, kind, reducedMotion, name) in cases {
+                    controller.playSettingsPreview(effect, reduceAudioMotion: reducedMotion)
+                    guard let preview = hooks.settingsPreviewController(),
+                          let view = preview.panelContentViewForBench,
+                          preview.model.phase == .audioConnection,
+                          preview.model.audioNotice?.kind == kind,
+                          preview.model.reduceAudioPreviewMotion == reducedMotion else {
+                        previewVerified = false
+                        continue
+                    }
+                    exclusiveVisibility = exclusiveVisibility && preview.isPanelVisibleForBench && !controller.isPanelVisibleForBench
+                    // Exercise the same rebinding entry point used for display/Space changes.
+                    controller.refreshDisplayBinding()
+                    exclusiveVisibility = exclusiveVisibility && preview.isPanelVisibleForBench && !controller.isPanelVisibleForBench
+                        && controller.isPanelIgnoringMouseEvents
+                    if captureDirectory != nil {
+                        let start = ContinuousClock.now
+                        for (ms, step) in [(105, "early"), (220, "mid"), (470, "connected")] {
+                            try? await Task.sleep(until: start.advanced(by: .milliseconds(ms)), clock: .continuous)
+                            exclusiveVisibility = exclusiveVisibility && preview.isPanelVisibleForBench && !controller.isPanelVisibleForBench
+                            captureViewSnapshot(view, filename: "audio_\(name)_\(step).png")
+                        }
+                    }
+                    controller.endSettingsPreview()
+                    exclusiveVisibility = exclusiveVisibility && !preview.isPanelVisibleForBench && controller.isPanelVisibleForBench
+                }
+                controller.endSettingsPreview()
+                let manualRestore = residentEvent != nil && controller.model.phase == .schedulePeek
+                    && controller.model.previewEvent?.id == residentEvent
+
+                controller.previewSchedulePeek(countdown: true)
+                controller.playSettingsPreview(.headphonesConnect)
+                let replacedPreview = hooks.settingsPreviewController()
+                controller.playSettingsPreview(.airPodsConnect)
+                let replayExclusive = replacedPreview != nil && replacedPreview === hooks.settingsPreviewController()
+                    && replacedPreview?.isPanelVisibleForBench == true && !controller.isPanelVisibleForBench
+                let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(4))
+                while hooks.settingsPreviewController() != nil, ContinuousClock.now < dismissDeadline {
+                    try? await Task.sleep(for: .milliseconds(40))
+                    if hooks.settingsPreviewController() != nil {
+                        exclusiveVisibility = exclusiveVisibility && !controller.isPanelVisibleForBench
+                    }
+                }
+                let naturalRestore = hooks.settingsPreviewController() == nil && controller.isPanelVisibleForBench
+                    && replacedPreview?.isPanelVisibleForBench == false && controller.model.phase == .schedulePeek
+                controller.endSettingsPreview()
+                controller.previewCollapse()
+
+                appState.prefs.notchShowAudioConnections = true
+                hooks.syncNotchState()
+                controller.receiveAudioEvent(wired)
+                controller.receiveAudioEvent(wireless)
+                let holdsFirst = controller.model.audioNotice == wired
+                controller.removeAudioEvent(id: wired.id)
+                let handedOff = controller.model.phase == .audioConnection && controller.model.audioNotice == wireless
+                // Synthetic in-window notification, with the external backend disabled above.
+                controller.previewSingleNotification()
+                let readable = controller.model.phase == .audioConnection
+                try? await Task.sleep(for: .milliseconds(1350))
+                let notificationShown = controller.model.phase == .notificationStack
+                controller.receiveAudioEvent(wired)
+                controller.removeAudioEvent(id: wired.id)
+                controller.previewCollapse()
+                let removed = controller.model.phase == .collapsed
+
+                controller.receiveAudioEvent(wired)
+                controller.receiveAudioEvent(wireless)
+                appState.prefs.notchShowAudioConnections = false
+                hooks.syncNotchState()
+                let cleared = controller.model.phase == .collapsed && controller.model.audioNotice == nil
+                appState.prefs.notchShowAudioConnections = true
+                hooks.syncNotchState()
+                controller.previewCollapse()
+                let stayedClear = controller.model.phase == .collapsed
+                controller.playSettingsPreview(.airPodsConnect)
+                let stoppingPreview = hooks.settingsPreviewController()
+                appState.prefs.notchIslandEnabled = false
+                hooks.syncNotchState()
+                let stoppedExclusive = stoppingPreview?.isPanelVisibleForBench == false && !controller.isPanelAlive
+                    && hooks.settingsPreviewController() == nil
+                if [disabled, previewVerified, exclusiveVisibility, manualRestore, replayExclusive, naturalRestore,
+                    holdsFirst, handedOff, readable, notificationShown, removed, cleared, stayedClear, stoppedExclusive].contains(false) {
+                    exitStatus = 2
+                }
+                return "disabled=\(disabled) previews=\(previewVerified) exclusive=\(exclusiveVisibility) manualRestore=\(manualRestore) replayExclusive=\(replayExclusive) naturalRestore=\(naturalRestore) stoppedExclusive=\(stoppedExclusive) held=\(holdsFirst) handoff=\(handedOff) readable=\(readable) notification=\(notificationShown) removed=\(removed) cleared=\(cleared) stayedClear=\(stayedClear)"
             }
             appState.prefs = savedPrefs
             hooks.syncNotchState()

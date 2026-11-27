@@ -78,6 +78,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowCalendar: Bool = true
     public var notchShowUSBConnections = true
     public var notchShowDisplayConnections = true
+    public var notchShowAudioConnections = false
     public var notchShowSystemPulse: Bool = true
     public var notchNotificationMode: NotchNotificationMode = .off
     public var notchNotificationHidePreview: Bool = false
@@ -154,6 +155,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowCalendar = try c.decodeIfPresent(Bool.self, forKey: .notchShowCalendar) ?? d.notchShowCalendar
         self.notchShowUSBConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowUSBConnections) ?? d.notchShowUSBConnections
         self.notchShowDisplayConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowDisplayConnections) ?? d.notchShowDisplayConnections
+        self.notchShowAudioConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowAudioConnections) ?? d.notchShowAudioConnections
         self.notchShowSystemPulse = try c.decodeIfPresent(Bool.self, forKey: .notchShowSystemPulse) ?? d.notchShowSystemPulse
         self.notchNotificationMode = try c.decodeIfPresent(NotchNotificationMode.self, forKey: .notchNotificationMode) ?? d.notchNotificationMode
         self.notchNotificationHidePreview = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationHidePreview) ?? d.notchNotificationHidePreview

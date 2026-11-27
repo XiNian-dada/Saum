@@ -8,6 +8,7 @@ import SysPulseCore
 final class NotchUSBMonitor {
     static let log = Logger(subsystem: "com.bernard.SysPulse", category: "USB")
     var onNotice: ((USBConnectionNotice) -> Void)?
+    var shouldSuppressAccessory: ((String) -> Bool?)?
 
     private var started = false
     private var port: IONotificationPortRef?
@@ -17,6 +18,7 @@ final class NotchUSBMonitor {
     private var unmountRequests: [String: ContinuousClock.Instant] = [:]
     private var connections = USBConnections()
     private var pending: [UInt64: Task<Void, Never>] = [:]
+    private var suppressedAccessories: Set<UInt64> = []
 
     func start() {
         guard !started else { return }
@@ -86,6 +88,7 @@ final class NotchUSBMonitor {
         port = nil
         for task in pending.values { task.cancel() }
         pending.removeAll()
+        suppressedAccessories.removeAll()
         connections = USBConnections()
     }
 
@@ -97,6 +100,10 @@ final class NotchUSBMonitor {
             guard IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS else { continue }
             if removed {
                 pending.removeValue(forKey: id)?.cancel()
+                if suppressedAccessories.remove(id) != nil {
+                    connections.detach(id: id)
+                    continue
+                }
                 if let notice = connections.detach(id: id) {
                     Self.log.notice("Detached id=\(id)")
                     onNotice?(notice)
@@ -114,11 +121,24 @@ final class NotchUSBMonitor {
                 // even when the vendor-specific interface has no class driver (e.g. a serial board).
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled, let self else { return }
-                pending[id] = nil
+                defer { pending[id] = nil }
                 let node = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
                 guard node != 0 else { return }
                 defer { IOObjectRelease(node) }
-                if let notice = connections.announceDevice(id: id, name: Self.productName(node), isStorage: Self.isStorage(node)) {
+                let name = Self.productName(node)
+                let storage = Self.isStorage(node)
+                if !storage, Self.hasInterfaceClass(1, device: node), let suppress = shouldSuppressAccessory?(name) {
+                    // The HAL driver may publish the headphone output after the USB interface is enumerated.
+                    if !suppress {
+                        try? await Task.sleep(for: .milliseconds(240))
+                        guard !Task.isCancelled else { return }
+                    }
+                    if suppress || shouldSuppressAccessory?(name) == true {
+                        suppressedAccessories.insert(id)
+                        return
+                    }
+                }
+                if let notice = connections.announceDevice(id: id, name: name, isStorage: storage) {
                     onNotice?(notice)
                 }
             }
@@ -149,8 +169,10 @@ final class NotchUSBMonitor {
     }
 
     private static func isStorage(_ device: io_service_t) -> Bool {
-        let deviceClass = property(device, "bDeviceClass") as? Int
-        if deviceClass == 8 { return true }
+        property(device, "bDeviceClass") as? Int == 8 || hasInterfaceClass(8, device: device)
+    }
+
+    private static func hasInterfaceClass(_ usbClass: Int, device: io_service_t) -> Bool {
         var children: io_iterator_t = 0
         guard IORegistryEntryGetChildIterator(device, kIOServicePlane, &children) == KERN_SUCCESS else { return false }
         defer { IOObjectRelease(children) }
@@ -158,7 +180,7 @@ final class NotchUSBMonitor {
             defer { IOObjectRelease(child) }
             guard IOObjectConformsTo(child, "IOUSBHostInterface") != 0,
                   let interfaceClass = property(child, "bInterfaceClass") as? Int else { continue }
-            if interfaceClass == 8 { return true }
+            if interfaceClass == usbClass { return true }
         }
         return false
     }

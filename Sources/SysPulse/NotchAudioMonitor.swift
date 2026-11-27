@@ -97,7 +97,7 @@ final class NotchAudioMonitor {
             let sources = Property(device, kAudioDevicePropertyDataSources, Self.output)
             if transport == .builtIn { watched.formUnion([jack, source, sources]) }
 
-            guard Self.readValue(alive) != 0,
+            guard let isAlive = Self.readValue(alive), isAlive != 0,
                   let outputStreams = Self.readValues(streams), !outputStreams.isEmpty else { continue }
             let terminals = outputStreams.map { Property($0, kAudioStreamPropertyTerminalType) }
             watched.formUnion(terminals)
@@ -184,6 +184,7 @@ final class NotchAudioMonitor {
         var address = property.address
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(property.object, &address, 0, nil, &size) == noErr else { return nil }
+        guard Int(size).isMultiple(of: MemoryLayout<UInt32>.stride) else { return nil }
         let count = Int(size) / MemoryLayout<UInt32>.stride
         guard count > 0 else { return [] }
         var values = [UInt32](repeating: 0, count: count)

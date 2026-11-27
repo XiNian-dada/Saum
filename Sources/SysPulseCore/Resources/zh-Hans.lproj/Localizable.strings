@@ -626,6 +626,13 @@
 "settings.notch.displays" = "外接显示器";
 "settings.notch.preview.displayConnect" = "接入";
 "settings.notch.preview.displayDisconnect" = "断开";
+"settings.notch.audio" = "耳机连接";
+"settings.notch.preview.audio" = "耳机";
+"settings.notch.preview.headphonesConnect" = "有线耳机";
+"settings.notch.preview.airPodsConnect" = "AirPods";
+"notch.audio.headphones" = "有线耳机";
+"notch.audio.airpods" = "AirPods";
+"notch.audio.connected" = "已连接";
 "notch.display.unnamed" = "外接显示器";
 "notch.usb.state.connected" = "已连接";
 "notch.usb.storage" = "外置存储";
