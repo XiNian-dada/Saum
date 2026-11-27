@@ -53,6 +53,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     private static let storageKey = "SysPulse.preferences"
 
     // Menu Bar customization
+    public var menuBarIcons = MenuBarIconPreferences()
     public var menuBarDotOnly: Bool = false
     public var showMenuBarCPU: Bool = true
     public var showMenuBarMemory: Bool = true
@@ -128,6 +129,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = UserPreferences()
 
+        self.menuBarIcons = (try? c.decode(MenuBarIconPreferences.self, forKey: .menuBarIcons)) ?? d.menuBarIcons
         self.menuBarDotOnly = try c.decodeIfPresent(Bool.self, forKey: .menuBarDotOnly) ?? d.menuBarDotOnly
         self.showMenuBarCPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarCPU) ?? d.showMenuBarCPU
         self.showMenuBarMemory = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarMemory) ?? d.showMenuBarMemory

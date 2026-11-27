@@ -1,0 +1,59 @@
+/// The six readings that can occupy a slot in the macOS menu bar.
+public enum MenuBarMetric: String, CaseIterable, Sendable {
+    case cpu, memory, battery, power, temp, fan
+
+    public var titleKey: String { "settings.menubar." + rawValue }
+
+    /// The first icon is the original SysPulse appearance.
+    public var icons: [MenuBarIcon] {
+        switch self {
+        case .cpu: [.chip, .dial, .cores]
+        case .memory: [.module, .pie, .banks]
+        case .battery: [.battery, .cells, .upright]
+        case .power: [.bolt, .horizontalBolt, .circledBolt]
+        case .temp: [.thermometer, .graduated, .sun]
+        case .fan: [.fan, .blades, .speedRing]
+        }
+    }
+}
+
+public enum MenuBarIcon: String, Sendable {
+    case chip, dial, cores, module, pie, banks, battery, cells, upright
+    case bolt, horizontalBolt, circledBolt, thermometer, graduated, sun, fan, blades, speedRing
+
+    public var titleKey: String { "settings.icon." + rawValue }
+}
+
+/// Only explicit overrides are stored. Unknown readings and styles from other versions
+/// can be ignored independently, without losing unrelated preferences.
+public struct MenuBarIconPreferences: Codable, Sendable, Equatable {
+    private var overrides: [String: String] = [:]
+
+    public init() {}
+
+    public subscript(metric: MenuBarMetric) -> MenuBarIcon {
+        get {
+            if let raw = overrides[metric.rawValue], let icon = MenuBarIcon(rawValue: raw),
+               metric.icons.contains(icon) { return icon }
+            return metric.icons[0]
+        }
+        set {
+            guard metric.icons.contains(newValue) else { return }
+            overrides[metric.rawValue] = newValue == metric.icons[0] ? nil : newValue.rawValue
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.singleValueContainer().decode([String: String].self)
+        for metric in MenuBarMetric.allCases {
+            if let raw = values[metric.rawValue], let icon = MenuBarIcon(rawValue: raw) {
+                self[metric] = icon
+            }
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(overrides)
+    }
+}
