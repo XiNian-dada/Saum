@@ -226,7 +226,7 @@ public enum SystemActions {
         case .failure(let error):
             return .failure(error)
         case .success:
-            return await SMCHelperInstallation.verifyVersion(attempts: {
+            return await SMCHelperInstallation.verifyVersion(ping: {
                 let first = await SMCHelperClient.sendAsync(.ping, timeoutSeconds: 3.0)
                 guard case .failure = first, !Task.isCancelled else { return first }
                 try? await Task.sleep(for: .milliseconds(250))

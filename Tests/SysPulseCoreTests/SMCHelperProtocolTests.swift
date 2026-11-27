@@ -249,11 +249,11 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: nil))
         for legacy in ["PONG", "PONG v2", "PONG v3"] {
             XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: legacy))
-            let result = await SMCHelperInstallation.verifyVersion(attempts: { .success(legacy) }, language: .en)
+            let result = await SMCHelperInstallation.verifyVersion(ping: { .success(legacy) }, language: .en)
             if case .success = result { XCTFail("Accepted legacy health reply \(legacy)") }
         }
         XCTAssertFalse(SMCHelperProtocol.needsUpgrade(installedVersion: currentVersion))
-        let result = await SMCHelperInstallation.verifyVersion(attempts: { .success(currentVersion) }, language: .en)
+        let result = await SMCHelperInstallation.verifyVersion(ping: { .success(currentVersion) }, language: .en)
         if case .failure(let error) = result { XCTFail("Rejected current health reply: \(error)") }
     }
 

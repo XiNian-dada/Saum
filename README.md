@@ -103,7 +103,7 @@ swift run -c release syspulse-smc status
 
 ### 启用 AppleSMC 写入
 
-请管理员从独立可信渠道取得发布者的签名证书（DER）和其 SHA‑256 指纹。核对 `/usr/bin/shasum -a 256 /path/to/publisher.cer` 的结果后，在管理员终端登记该指纹。自建版本使用 `SYSPULSE_CODESIGN_IDENTITY='签名身份' ./scripts/build-app.sh`，证书可自签，私钥应仅供可信构建环境使用。具备 AppleSMC 写权限的应用启用 Hardened Runtime，并保持签名 entitlement 为空。临时 ad hoc 签名的包仍可运行监控功能。
+请管理员从独立可信渠道取得发布者的签名证书（DER）和其 SHA‑256 指纹。核对 `/usr/bin/shasum -a 256 /path/to/publisher.cer` 的结果后，在管理员终端登记该指纹。自建版本使用 `SYSPULSE_CODESIGN_IDENTITY='签名身份' ./scripts/build-app.sh`，证书可自签，私钥应仅供可信构建环境使用。具备 AppleSMC 写权限的包使用构建脚本生成的单架构可执行文件，启用 Hardened Runtime，并保持签名 entitlement 为空。临时 ad hoc 签名的包仍可运行监控功能。
 
 ```bash
 # 输入已核验的 SHA‑256 指纹，64 位小写十六进制

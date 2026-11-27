@@ -26,9 +26,13 @@ enum SMCHelperInstallation {
     umask 077
     \(protectedPaths)
     cd /
+    lock='\(SMCHelperProtocol.helperLockPath)'
+    if [ -e "$lock" ] || [ -L "$lock" ]; then
+        [ -f "$lock" ] && is_protected "$lock" || fail SYSPULSE_HELPER_PATH
+    fi
     worker="$1"
     shift
-    exec /usr/bin/lockf -k -t 8 '\(SMCHelperProtocol.helperLockPath)' /bin/sh -c "$worker" syspulse "$@"
+    exec /usr/bin/lockf -k -t 8 "$lock" /bin/sh -c "$worker" syspulse "$@"
     """
 
     static let protectedPaths = """
@@ -87,13 +91,17 @@ enum SMCHelperInstallation {
     # The sealed SHA-256 metadata binds the helper's exact bytes and all slices
     # to this release, including when the signing certificate is used for updates.
     cd "$stage/certificates"
+    # This packaging workflow distributes a native, single-architecture
+    # binary. Use the same slice for signature checking, leaf extraction
+    # and the runtime hash; a mixed-publisher universal app must fail.
+    magic=$(/usr/bin/od -An -N4 -tx1 "$app/Contents/MacOS/SysPulse" | /usr/bin/tr -d '[:space:]')
+    [ "$magic" = cffaedfe ] || fail SYSPULSE_HELPER_SIGNATURE
     /usr/bin/codesign --verify --strict --ignore-resources \\
-        -R='identifier "\(SMCHelperIdentity.appIdentifier)"' "$app" || fail SYSPULSE_HELPER_SIGNATURE
+        -R="identifier \\"\(SMCHelperIdentity.appIdentifier)\\" and cdhash H\\"$app_hash\\"" "$app" ||
+        fail SYSPULSE_HELPER_SIGNATURE
     /usr/bin/codesign --display --extract-certificates=leaf "$app" 2>/dev/null || fail SYSPULSE_HELPER_SIGNATURE
     leaf_digest=$(/usr/bin/shasum -a 256 leaf0) || fail SYSPULSE_HELPER_SIGNATURE
     [ "${leaf_digest%% *}" = "$publisher" ] || fail SYSPULSE_HELPER_SIGNATURE
-    /usr/bin/codesign --verify --strict --ignore-resources \\
-        -R="cdhash H\\"$app_hash\\"" "$app" || fail SYSPULSE_HELPER_SIGNATURE
     helper_digest=$(/usr/bin/shasum -a 256 "$stage/helper") || fail SYSPULSE_HELPER_SIGNATURE
     sealed_digest=$(/usr/libexec/PlistBuddy -c 'Print :SysPulseSMCHelperSHA256' "$app/Contents/Info.plist") ||
         fail SYSPULSE_HELPER_SIGNATURE
@@ -118,7 +126,7 @@ enum SMCHelperInstallation {
 
     // Installer builds the service definition in the root-only stage and
     // finalizes both payloads before the first potential call to bootstrap.
-    static var install: String {
+    static let install: String = {
         // Only the two validated fields are expanded by the protected shell.
         let tokenHash = String(repeating: "a", count: 40)
         let tokenUID: UInt32 = 4294967294
@@ -151,7 +159,7 @@ enum SMCHelperInstallation {
             fail SYSPULSE_HELPER_START
         fi
         """
-    }
+    }()
 
     static let uninstall = serviceLifecycle + "\n" + """
     stop_service
@@ -164,10 +172,10 @@ enum SMCHelperInstallation {
     """
 
     static func verifyVersion(
-        attempts: () async -> Result<String, ActionError>,
+        ping: () async -> Result<String, ActionError>,
         language: AppLanguage
     ) async -> Result<Void, ActionError> {
-        switch await attempts() {
+        switch await ping() {
         case .success(SMCHelperProtocol.currentProtocolVersion):
             return .success(())
         case .success(let version):
