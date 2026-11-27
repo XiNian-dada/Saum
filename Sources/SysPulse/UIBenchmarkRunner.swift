@@ -127,12 +127,21 @@ final class UIBenchmarkRunner {
         }
 
         // 1. Open Popover Idle (Overview tab open, live 2.5s vitals + 6s process sampling running, no input)
-        if shouldRun("open_idle") {
+        if shouldRun("open_idle") || filter == "overview_steady" {
             appState.selectedTab = .overview
             try? await Task.sleep(for: .milliseconds(400))
             await measure("1_open_overview_idle") {
                 try? await Task.sleep(for: .seconds(4))
                 return "live_sampling_no_input"
+            }
+        }
+
+        if filter == "overview_steady" {
+            for interval in 1...6 {
+                await measure("overview_steady_\(interval)") {
+                    try? await Task.sleep(for: .seconds(10))
+                    return "no_input"
+                }
             }
         }
 

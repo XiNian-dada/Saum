@@ -529,7 +529,7 @@ private struct OverviewPrimaryVitalsSection: View {
                         Text(state.f("overview.soc_temp_fmt", temp))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(temp >= 85 ? .red : (temp >= 70 ? .orange : Color.readableSecondary))
-                            .appleNumericRoll(value: temp.rounded())
+                            .monospacedDigit()
                     }
                 }
                 .frame(height: 18)
@@ -538,7 +538,7 @@ private struct OverviewPrimaryVitalsSection: View {
                     if let v = state.vitals {
                         Text(String(format: "%.1f%%", v.cpuTotalPercent))
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
-                            .appleNumericRoll(value: (v.cpuTotalPercent * 10).rounded() / 10)
+                            .monospacedDigit()
                     } else {
                         Text("—")
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -601,7 +601,7 @@ private struct OverviewPrimaryVitalsSection: View {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(SysPulseFormat.bytes(v.memoryUsedBytes))
                                 .font(.system(size: 20, weight: .semibold, design: .rounded))
-                                .appleNumericRoll(value: SysPulseFormat.bytesDisplayValue(v.memoryUsedBytes))
+                                .monospacedDigit()
                             Text("/ \(SysPulseFormat.bytes(v.memoryTotalBytes))")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Color.readableSecondary)
@@ -670,7 +670,7 @@ private struct OverviewPrimaryVitalsSection: View {
                     if let v = state.vitals {
                         Text(state.f("overview.free_fmt", SysPulseFormat.bytes(v.diskFreeBytes)))
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
-                            .appleNumericRoll(value: SysPulseFormat.bytesDisplayValue(v.diskFreeBytes))
+                            .monospacedDigit()
                             .lineLimit(1)
                     } else {
                         Text("—")
@@ -758,13 +758,13 @@ private struct OverviewPrimaryVitalsSection: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(bat.chargePercent)%")
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
-                            .appleNumericRoll(value: Double(bat.chargePercent))
+                            .monospacedDigit()
                         Spacer()
                         if let sysW = bat.systemPowerW {
                             Text(state.f("overview.power_fmt", sysW))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(Color.readableSecondary)
-                                .appleNumericRoll(value: (sysW * 10).rounded() / 10)
+                                .monospacedDigit()
                         }
                     }
                     .frame(height: 24, alignment: .leading)
@@ -831,11 +831,11 @@ private struct OverviewNetAndFansSection: View {
                     if let v = state.vitals {
                         HStack(spacing: 4) {
                             Text("↓ \(SysPulseFormat.rate(v.netRxBytesPerSec))")
-                                .appleNumericRoll(value: SysPulseFormat.rateDisplayValue(v.netRxBytesPerSec))
+                                .monospacedDigit()
                             Text("·")
                                 .foregroundStyle(Color.readableSecondary)
                             Text("↑ \(SysPulseFormat.rate(v.netTxBytesPerSec))")
-                                .appleNumericRoll(value: SysPulseFormat.rateDisplayValue(v.netTxBytesPerSec))
+                                .monospacedDigit()
                         }
                         .font(.system(size: 12.5, weight: .medium, design: .rounded))
                         .lineLimit(1)
@@ -870,7 +870,7 @@ private struct OverviewNetAndFansSection: View {
                             Text(fanSummaryText)
                                 .font(.system(size: 12.5, weight: .medium, design: .rounded))
                                 .foregroundStyle(.primary)
-                                .appleNumericRoll(value: state.fans.reduce(0.0) { $0 + $1.actualRPM.rounded() })
+                                .monospacedDigit()
                                 .lineLimit(1)
                         }
 
