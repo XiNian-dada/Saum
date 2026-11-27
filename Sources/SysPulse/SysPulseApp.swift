@@ -195,7 +195,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         self?.overflowController?.panelContentViewForBench
                     },
                     shelfScanFinished: { [weak self] in self?.overflowController?.shelfScanFinishedForBench == true },
-                    shelfCloseButtonPoint: { [weak self] in self?.overflowController?.closeButtonPointForBench },
+                    setShelfBenchPointer: { [weak self] point in
+                        guard let shelf = self?.overflowController else { return }
+                        shelf.pointerLocation = { point ?? NSEvent.mouseLocation }
+                        shelf.resetIdleCountdown()
+                    },
                     verifyUnavailableOverflowTarget: { [weak self] in
                         await self?.overflowController?.verifyUnavailableTargetForBench() ?? false
                     },

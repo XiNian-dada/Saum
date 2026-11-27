@@ -89,6 +89,7 @@ final class MenuBarOverflowController {
     /// Temporarily unfolds ONLY the `10_000pt` hide barrier without collapsing SysPulse into `>>`.
     var onRequestBarrierOnlyUnfold: ((Bool) -> Void)?
     var onOpenOverflowSettings: (() -> Void)?
+    private var shelfScreenID: CGDirectDisplayID?
     private var shelfAnchorX: CGFloat?
     private var closeButtonFrame: CGRect = .zero
     private var isSettingsPreview = false
@@ -202,11 +203,8 @@ final class MenuBarOverflowController {
     }
 
     var shelfScanFinishedForBench: Bool { activeLoadTask == nil }
-    var closeButtonPointForBench: CGPoint? {
-        guard let view = panel?.contentView, !closeButtonFrame.isEmpty else { return nil }
-        let y = view.isFlipped ? closeButtonFrame.midY : view.bounds.height - closeButtonFrame.midY
-        return view.convert(NSPoint(x: closeButtonFrame.midX, y: y), to: nil)
-    }
+    // A benchmark can supply pointer coordinates without moving the real cursor or window.
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
 
     func verifyUnavailableTargetForBench() async -> Bool {
         guard isShown else { return false }
@@ -236,6 +234,7 @@ final class MenuBarOverflowController {
         nativeInterfaceIsOpen = nil
         inlineMenu?.cancelTracking()
         if panel == nil {
+            shelfScreenID = activeMenuBarScreen()?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
             shelfAnchorX = nil
             closeButtonFrame = .zero
         }
@@ -259,14 +258,14 @@ final class MenuBarOverflowController {
     func resetIdleCountdown() {
         idleTask?.cancel()
         idleTask = nil
-        guard isShown, let panel, !panel.frame.contains(NSEvent.mouseLocation),
+        guard isShown, let panel, !panel.frame.contains(pointerLocation()),
               inlineMenu == nil, forwardingTask == nil else { return }
         let delay = state.prefs.menuBarOverflowIdleSeconds
         guard delay.isFinite, delay > 0 else { return }
         idleTask = Task { [weak self, weak panel] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, let panel, self.panel === panel, self.isShown,
-                  !panel.frame.contains(NSEvent.mouseLocation), self.inlineMenu == nil, self.forwardingTask == nil else { return }
+                  !panel.frame.contains(self.pointerLocation()), self.inlineMenu == nil, self.forwardingTask == nil else { return }
             // A third-party menu tracks input in its owner's process. Look up just that
             // interface once per grace period and restart the delay after it disappears.
             if let isOpen = self.nativeInterfaceIsOpen {
@@ -312,6 +311,7 @@ final class MenuBarOverflowController {
         panel.orderOut(nil)
         panel.contentViewController = nil
         self.panel = nil
+        shelfScreenID = nil
         dismissalID = nil
     }
 
@@ -1740,16 +1740,10 @@ final class MenuBarOverflowController {
         }
         p.recalculateKeyViewLoop()
         let fitting = hosting.view.fittingSize
-        let width = min(max(fitting.width, 200), min(760, (activeMenuBarScreen()?.visibleFrame.width ?? 780) - 20))
-        let height = min(max(fitting.height, 36), 170)
-        p.setContentSize(NSSize(width: width, height: height))
-        positionPanel(p)
-    }
-
-    private func positionPanel(_ panel: NSPanel) {
         guard let screen = activeMenuBarScreen() else { return }
         let visible = screen.visibleFrame
-        let size = panel.frame.size
+        let size = NSSize(width: min(max(ceil(fitting.width), 200), min(760, visible.width - 20)),
+                          height: min(max(ceil(fitting.height), 36), 170))
         let mouse = NSEvent.mouseLocation
 
         // Anchor horizontally under the cursor when invoked along the menu bar (matching Bartender 6 feel),
@@ -1769,13 +1763,21 @@ final class MenuBarOverflowController {
         let desiredX = anchorMidX - size.width * 0.5
         let clampedX = min(max(desiredX, visible.minX + 10), visible.maxX - size.width - 10)
         let topY = visible.maxY - size.height - 4
-        panel.setFrameOrigin(NSPoint(x: clampedX, y: topY))
-        resetIdleCountdown()
+        // Commit the final top-anchored frame in one WindowServer update. An
+        // intermediate content resize would move the bottom-attached panel first.
+        let frame = NSRect(origin: NSPoint(x: clampedX, y: topY), size: size)
+        if p.frame != frame {
+            p.setFrame(frame, display: true, animate: false)
+            resetIdleCountdown()
+        }
     }
 
     // MARK: - Coordinate Helpers
 
     private func activeMenuBarScreen() -> NSScreen? {
+        if let shelfScreenID, let screen = NSScreen.screens.first(where: {
+            $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID == shelfScreenID
+        }) { return screen }
         if let screen = statusItem?.button?.window?.screen {
             return screen
         }

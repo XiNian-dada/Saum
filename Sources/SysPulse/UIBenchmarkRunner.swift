@@ -57,7 +57,7 @@ final class UIBenchmarkRunner {
         let toggleOverflowBar: () -> Void
         let overflowPanelViewProvider: () -> NSView?
         let shelfScanFinished: () -> Bool
-        let shelfCloseButtonPoint: () -> CGPoint?
+        let setShelfBenchPointer: (NSPoint?) -> Void
         let verifyUnavailableOverflowTarget: () async -> Bool
         let syncNotchState: () -> Void
         let isNotchPanelAlive: () -> Bool
@@ -1312,12 +1312,30 @@ final class UIBenchmarkRunner {
         guard await waitForShelfRelease(hooks) else { return (false, "Escape did not release") }
         hooks.toggleOverflowBar()
         try? await Task.sleep(for: .milliseconds(400))
-        guard let next = hooks.overflowPanelViewProvider(), let nextWindow = next.window else { return (false, "missing reopened shelf") }
-        guard let point = hooks.shelfCloseButtonPoint(),
-              let down = makeMouseEvent(window: nextWindow, type: .leftMouseDown, point: point),
-              let up = makeMouseEvent(window: nextWindow, type: .leftMouseUp, point: point) else { return (false, "missing close button") }
-        NSApp.postEvent(up, atStart: true)
-        nextWindow.sendEvent(down)
+        guard await waitForShelfScan(hooks), let next = hooks.overflowPanelViewProvider(), let nextWindow = next.window else {
+            return (false, "missing reopened shelf")
+        }
+        guard nextWindow.contentView != nil else { return (false, "missing shelf content") }
+        let app = AXUIElementCreateApplication(getpid())
+        func findButton(_ element: AXUIElement, depth: Int) -> AXUIElement? {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &value)
+            if value as? String == "SysPulseOverflowClose" { return element }
+            guard depth < 18, AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+                  let children = value as? [AXUIElement] else { return nil }
+            for child in children { if let button = findButton(child, depth: depth + 1) { return button } }
+            return nil
+        }
+        var windows: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows)
+        let button = (windows as? [AXUIElement] ?? []).compactMap { window -> AXUIElement? in
+            var identifier: CFTypeRef?
+            AXUIElementCopyAttributeValue(window, kAXIdentifierAttribute as CFString, &identifier)
+            return identifier as? String == "SysPulseOverflowBar" ? findButton(window, depth: 0) : nil
+        }.first
+        guard let button, AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+            return (false, "edge button missing or refused accessibility press")
+        }
         guard await sampleShelfDismissal(next) != nil, await waitForShelfRelease(hooks) else { return (false, "edge button skipped visible exit") }
         return (true, "toggleAlpha=\(alpha) toggleScale=\(scale) reversalSameWindow=true escape=true edgeButton=true")
     }
@@ -1326,6 +1344,7 @@ final class UIBenchmarkRunner {
         let saved = appState.prefs
         if hooks.overflowPanelViewProvider() != nil { hooks.toggleOverflowBar() }
         defer {
+            hooks.setShelfBenchPointer(nil)
             if hooks.overflowPanelViewProvider() != nil { hooks.toggleOverflowBar() }
             appState.prefs = saved
         }
@@ -1333,24 +1352,21 @@ final class UIBenchmarkRunner {
         appState.prefs.menuBarOverflowIdleSeconds = 0
         hooks.toggleOverflowBar()
         try? await Task.sleep(for: .milliseconds(500))
-        guard await waitForShelfScan(hooks), let window = hooks.overflowPanelViewProvider()?.window,
-              let screen = window.screen else { return (false, "missing shelf or unfinished scan") }
-        let originalOrigin = window.frame.origin
-        let mouse = NSEvent.mouseLocation
-        // Move the test panel around the stationary cursor; never warp the user's pointer.
-        let width = window.frame.width
-        let inside = NSPoint(x: mouse.x - width / 2, y: mouse.y - window.frame.height / 2)
-        let outsideX = mouse.x < screen.frame.midX ? screen.frame.maxX - width : screen.frame.minX
-        let outside = NSPoint(x: outsideX, y: originalOrigin.y)
-        window.setFrameOrigin(outside)
+        guard await waitForShelfScan(hooks), let window = hooks.overflowPanelViewProvider()?.window else {
+            return (false, "missing shelf or unfinished scan")
+        }
+        let anchoredFrame = window.frame
+        let inside = NSPoint(x: anchoredFrame.midX, y: anchoredFrame.midY)
+        let outside = NSPoint(x: anchoredFrame.midX, y: anchoredFrame.minY - 10)
+        hooks.setShelfBenchPointer(outside)
         appState.prefs.menuBarOverflowIdleSeconds = 0.65
         try? await Task.sleep(for: .milliseconds(100))
-        window.setFrameOrigin(inside)
+        hooks.setShelfBenchPointer(inside)
         try? await Task.sleep(for: .milliseconds(900))
-        guard hooks.overflowPanelViewProvider()?.window === window else { return (false, "closed under stationary pointer") }
-        window.setFrameOrigin(outside)
+        guard hooks.overflowPanelViewProvider()?.window === window, window.frame == anchoredFrame else { return (false, "closed or moved under stationary pointer") }
+        hooks.setShelfBenchPointer(outside)
         try? await Task.sleep(for: .milliseconds(150))
-        guard hooks.overflowPanelViewProvider()?.window === window else { return (false, "closed before grace period") }
+        guard hooks.overflowPanelViewProvider()?.window === window, window.frame == anchoredFrame else { return (false, "closed or moved before grace period") }
         guard let idleView = hooks.overflowPanelViewProvider(), await sampleShelfDismissal(idleView, timeout: .seconds(1)) != nil,
               await waitForShelfRelease(hooks) else { return (false, "idle exit skipped animation or release") }
         appState.prefs.menuBarOverflowIdleSeconds = 0
