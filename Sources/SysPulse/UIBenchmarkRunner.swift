@@ -774,25 +774,25 @@ final class UIBenchmarkRunner {
                 let ready = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady, port: port,
                     usage: .init(total: 128_000_000_000, available: 82_000_000_000))
                 // A physical reconnect always has a fresh registry ID, even on the same USB port.
-                controller.presentUSBConnection(USBConnectionNotice(id: id - 1, name: ready.name, kind: .disconnected, port: port))
-                controller.presentUSBConnection(connected)
+                controller.receiveUSBEvent(USBConnectionNotice(id: id - 1, name: ready.name, kind: .disconnected, port: port))
+                controller.receiveUSBEvent(connected)
                 let reconnected = controller.model.usbNotice == connected
                 let wing = controller.model.usbLayout?.wing ?? 0
                 let centered = abs(controller.model.currentHorizontalOffset - controller.model.hardwareNotchCenterOffset) < 0.01
                     && abs(controller.model.currentWidth - controller.model.notchWidth - 2 * wing) < 0.01
                 try? await Task.sleep(for: .milliseconds(320))
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_connected.png") }
-                controller.presentUSBConnection(ready)
+                controller.receiveUSBEvent(ready)
                 let held = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
-                try? await Task.sleep(for: .milliseconds(990))
+                await observeUSBMount(controller, prefix: "04_usb")
                 let mounted = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_ready.png") }
                 controller.previewSingleNotification()
                 let readable = controller.model.phase == .usbConnection
                 try? await Task.sleep(for: .milliseconds(1050))
                 let notificationShown = controller.model.phase == .notificationStack
-                controller.presentUSBConnection(connected)
-                controller.presentUSBConnection(ready)
+                controller.receiveUSBEvent(connected)
+                controller.receiveUSBEvent(ready)
                 let queued = controller.model.phase == .notificationStack
                 controller.previewCollapse()
                 let introduced = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
@@ -809,21 +809,37 @@ final class UIBenchmarkRunner {
                 let removed = controller.model.phase == .usbConnection && controller.model.usbNotice == unplugged
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_disconnected.png") }
                 let serial = USBConnectionNotice(id: id - 2, name: "CP2102 USB to UART Bridge", kind: .accessory, port: port)
-                controller.presentUSBConnection(serial)
+                controller.receiveUSBEvent(serial)
                 let serialShown = controller.model.phase == .usbConnection && controller.model.usbNotice == serial
                 controller.previewCollapse()
                 controller.previewExpand()
-                controller.presentUSBConnection(connected)
+                controller.receiveUSBEvent(connected)
                 let unsafe = USBConnectionNotice(id: id, name: ready.name, kind: .unsafeRemoval, port: port)
-                controller.presentUSBConnection(unsafe)
+                controller.receiveUSBEvent(unsafe)
                 controller.previewCollapse()
                 let warningShown = controller.model.phase == .usbConnection && controller.model.usbNotice == unsafe
                 controller.previewCollapse()
                 let cancelled = controller.model.phase == .collapsed
+                controller.receiveUSBEvent(ready)
+                let directMount = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
+                controller.previewCollapse()
+                // Replaying the settings button before the first mount must start a fresh attachment.
+                appState.onPreviewNotchEffect?(.usbDrive)
+                let firstPreviewID = hooks.settingsPreviewController()?.model.usbNotice?.id
+                appState.onPreviewNotchEffect?(.usbDrive)
+                guard let preview = hooks.settingsPreviewController() else { exitStatus = 2; return "missing_preview" }
+                let previewConnected = preview.model.usbNotice
+                let replayed = previewConnected?.kind == .storageConnected && firstPreviewID != nil && previewConnected?.id != firstPreviewID
+                try? await Task.sleep(for: .milliseconds(320))
+                if let view = preview.panelContentViewForBench { captureViewSnapshot(view, filename: "04_preview_connected.png") }
+                await observeUSBMount(preview, prefix: "04_preview")
+                let previewMounted = preview.model.usbNotice?.id == previewConnected?.id && preview.model.usbNotice?.kind == .volumeReady
+                if let view = preview.panelContentViewForBench { captureViewSnapshot(view, filename: "04_preview_ready.png") }
+                controller.endSettingsPreview()
                 let checks = [reconnected, centered, held, mounted, readable, notificationShown, queued, introduced, handedOff,
-                              ejectionShown, removed, serialShown, warningShown, cancelled]
+                              ejectionShown, removed, serialShown, warningShown, cancelled, directMount, replayed, previewMounted]
                 if checks.contains(false) { exitStatus = 2 }
-                return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) ejected=\(ejectionShown) removed=\(removed) warning=\(warningShown) serial=\(serialShown) cancelled=\(cancelled)"
+                return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) ejected=\(ejectionShown) removed=\(removed) warning=\(warningShown) serial=\(serialShown) cancelled=\(cancelled) directMount=\(directMount) replayed=\(replayed) previewMounted=\(previewMounted)"
             }
             appState.prefs = savedPrefs
             hooks.syncNotchState()
@@ -2279,6 +2295,21 @@ final class UIBenchmarkRunner {
                 log("CAPTURE_SAVED_GRAY \(dest.path)")
             }
         }
+    }
+
+    private func observeUSBMount(_ controller: NotchIslandController, prefix: String) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while controller.model.usbNotice?.kind != .volumeReady, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let mount = ContinuousClock.now
+        if captureDirectory != nil, let view = controller.panelContentViewForBench {
+            for ms in [45, 105, 165, 225] {
+                try? await Task.sleep(until: mount.advanced(by: .milliseconds(ms)), clock: .continuous)
+                captureViewSnapshot(view, filename: "\(prefix)_mark_\(ms).png")
+            }
+        }
+        try? await Task.sleep(until: mount.advanced(by: .milliseconds(330)), clock: .continuous)
     }
 
     private func captureViewSnapshot(_ view: NSView, filename: String) {

@@ -323,7 +323,7 @@ final class NotchIslandController {
     private var displayChangeTask: Task<Void, Never>?
     private var deferredEjections: [UInt64: Task<Void, Never>] = [:]
     private var usbUpdateTask: Task<Void, Never>?
-    private var usbPreviewMountTask: Task<Void, Never>?
+    private var onUSBPreviewCollapsed: (() -> Void)?
     private var delayedNotificationTask: Task<Void, Never>?
     private let notificationMonitor = NotchNotificationMonitor()
     private var notificationQueue = NotchNotificationQueue()
@@ -562,8 +562,10 @@ final class NotchIslandController {
         let preview = settingsPreview ?? NotchIslandController(appState: appState, isPreviewSurface: true)
         settingsPreview = preview
         preview.isSurfaceActive = true
-        preview.collapse()
+        preview.onUSBPreviewCollapsed = nil
+        preview.clearDeferredEjections()
         preview.notificationQueue = NotchNotificationQueue()
+        preview.collapse()
         preview.updateScreenGeometry(for: screen)
         preview.model.showCalendarSection = appState.prefs.notchShowCalendar
         preview.model.calendarAccess = .authorized
@@ -574,6 +576,20 @@ final class NotchIslandController {
         // Commit the starting silhouette even when the same button is pressed twice on one run-loop turn.
         preview.panel?.displayIfNeeded()
         CATransaction.flush()
+        let duration: Duration? = switch effect {
+        case .focusWork, .focusOff, .focusDND, .notification: .milliseconds(3400)
+        case .notificationPair, .notificationBurst, .powerConnected, .powerDisconnected: .milliseconds(2800)
+        case .capsOn, .capsOff, .hover: .milliseconds(1600)
+        case .collapse: .zero
+        case .expand, .schedule, .countdown, .alert: .seconds(5)
+        case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: nil
+        }
+        guard let duration else {
+            // Let the event presenter own the same reading time and dismissal as a real attachment.
+            preview.onUSBPreviewCollapsed = { [weak self] in self?.finishSettingsPreviewAfterCollapse() }
+            preview.performSampleEffect(effect)
+            return
+        }
         // A collapse test starts expanded, including when it is the first button pressed.
         if effect == .collapse {
             preview.expand()
@@ -585,20 +601,16 @@ final class NotchIslandController {
             if effect == .collapse {
                 try? await Task.sleep(for: .milliseconds(440))
                 guard !Task.isCancelled else { return }
-                preview.collapse()
-            }
-            let duration: Duration = switch effect {
-            case .focusWork, .focusOff, .focusDND, .notification: .milliseconds(3400)
-            case .notificationPair, .notificationBurst, .powerConnected, .powerDisconnected: .milliseconds(2800)
-            case .usbDrive: .seconds(6)
-            case .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .seconds(5)
-            case .capsOn, .capsOff, .hover: .milliseconds(1600)
-            case .collapse: .zero
-            case .expand, .schedule, .countdown, .alert: .seconds(5)
             }
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             preview.collapse()
+            self?.finishSettingsPreviewAfterCollapse()
+        }
+    }
+
+    private func finishSettingsPreviewAfterCollapse() {
+        settingsPreviewTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             self?.endSettingsPreview()
@@ -610,6 +622,8 @@ final class NotchIslandController {
         settingsPreviewTask = nil
         guard let preview = settingsPreview else { return }
         preview.cancelPendingTimers()
+        preview.clearDeferredEjections()
+        preview.onUSBPreviewCollapsed = nil
         preview.isSurfaceActive = false
         preview.panel?.orderOut(nil)
         preview.panel?.contentView = nil
@@ -647,21 +661,18 @@ final class NotchIslandController {
         case .capsOn, .capsOff: presentCapsLockHUD(enabled: effect == .capsOn)
         case .displayConnect, .displayDisconnect:
             let name = Self.externalDisplays().sorted { $0.key < $1.key }.first?.value ?? appState.t("notch.display.unnamed")
-            presentUSBConnection(USBConnectionNotice(id: 2, name: name, kind: effect == .displayConnect ? .displayConnected : .displayDisconnected))
+            receiveUSBEvent(USBConnectionNotice(id: 2, name: name, kind: effect == .displayConnect ? .displayConnected : .displayDisconnected))
         case .usbEject, .usbUnsafeRemoval:
-            presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: effect == .usbEject ? .ejected : .unsafeRemoval))
+            receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: effect == .usbEject ? .ejected : .unsafeRemoval))
         case .usbDisconnect:
-            presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .disconnected))
+            receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .disconnected))
         case .usbDevice:
-            presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_device"), kind: .accessory))
+            receiveUSBEvent(USBConnectionNotice(id: .random(in: 1...UInt64.max), name: appState.t("notch.usb.sample_device"), kind: .accessory))
         case .usbDrive:
-            presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_model"), kind: .storageConnected))
-            usbPreviewMountTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(780))
-                guard !Task.isCancelled, let self else { return }
-                presentUSBConnection(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady,
-                    usage: .init(total: 128_000_000_000, available: 82_000_000_000)))
-            }
+            let attachment = UInt64.random(in: 1...UInt64.max)
+            receiveUSBEvent(USBConnectionNotice(id: attachment, name: appState.t("notch.usb.sample_model"), kind: .storageConnected))
+            receiveUSBEvent(USBConnectionNotice(id: attachment, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady,
+                usage: .init(total: 128_000_000_000, available: 82_000_000_000)))
         }
     }
 
@@ -1493,7 +1504,6 @@ final class NotchIslandController {
     }
 
     private func collapse(userInitiated: Bool = false) {
-        usbPreviewMountTask?.cancel()
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
         // Deliver notifications accepted during the USB card's minimum reading time.
@@ -1535,6 +1545,8 @@ final class NotchIslandController {
         } else {
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) { model.phase = .collapsed }
             model.usbNotice = nil
+            onUSBPreviewCollapsed?()
+            onUSBPreviewCollapsed = nil
         }
         syncPanelMousePassThrough()
     }
@@ -1630,7 +1642,7 @@ final class NotchIslandController {
         }
     }
 
-    func presentUSBConnection(_ notice: USBConnectionNotice) {
+    private func presentUSBConnection(_ notice: USBConnectionNotice) {
         let enabled = notice.kind.isDisplay ? appState.prefs.notchShowDisplayConnections : appState.prefs.notchShowUSBConnections
         guard isSurfaceActive, isPreviewSurface || enabled else { return }
         if !notice.kind.isDeparture {
@@ -2111,7 +2123,6 @@ final class NotchIslandController {
     }
 
     private func cancelPendingTimers() {
-        usbPreviewMountTask?.cancel()
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
         hoverEnterTask?.cancel()
@@ -2419,28 +2430,42 @@ private struct NotchIslandSurfaceView: View {
         case .ejected: appState.t("notch.usb.state.ejected")
         case .unsafeRemoval: appState.t("notch.usb.state.unsafe")
         }
-        let symbol: String = switch device.kind {
-        case .ejected: "externaldrive"
-        case .disconnected, .accessory: "cable.connector"
-        case .displayConnected, .displayDisconnected: "display"
-        case .storageConnected, .volumeReady, .unsafeRemoval: "externaldrive"
+        let isUSBIntroduction = !device.kind.isDisplay && !device.kind.isDeparture
+        let glyph = Group {
+            if isUSBIntroduction {
+                NotchUSBConnectionGlyph(storage: device.kind != .accessory, ready: device.isVolume)
+            } else {
+                Image(systemName: device.kind.isDisplay ? "display" : (device.kind == .disconnected ? "cable.connector" : "externaldrive"))
+                    .font(.system(size: 16, weight: .medium))
+            }
         }
-        let statusSymbol = switch device.kind {
-        case .accessory, .storageConnected, .displayConnected: "link"
-        case .volumeReady: "checkmark.circle.fill"
-        case .disconnected, .displayDisconnected: "minus.circle"
-        case .ejected: "eject.circle.fill"
-        case .unsafeRemoval: "exclamationmark.triangle.fill"
+        let indicator = Group {
+            if device.kind == .storageConnected || device.isVolume {
+                NotchUSBConfirmationGlyph(ready: device.isVolume)
+            } else {
+                let symbol = switch device.kind {
+                case .accessory, .displayConnected: "link"
+                case .ejected: "eject.circle.fill"
+                case .unsafeRemoval: "exclamationmark.triangle.fill"
+                default: "minus.circle"
+                }
+                Image(systemName: symbol)
+                    .foregroundStyle(device.kind == .unsafeRemoval ? Color.orange : Color.secondary)
+                    .symbolEffect(.bounce.up, options: .nonRepeating, value: !reduceMotion && device.kind == .ejected)
+            }
         }
-        let glyph = Image(systemName: symbol)
-            .font(.system(size: 16, weight: .medium))
-            .contentTransition(.opacity)
-        let indicator = Image(systemName: statusSymbol)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(device.kind == .unsafeRemoval ? Color.orange : (device.isVolume ? Color.green : Color.secondary))
-            .contentTransition(.opacity)
-            .symbolEffect(.bounce.up, options: .nonRepeating, value: !reduceMotion && device.kind == .ejected)
-        let caption = Text(status).font(.system(size: 11, weight: .medium)).foregroundStyle(device.kind == .unsafeRemoval ? Color.orange : Color.secondary)
+        .font(.system(size: 13, weight: .semibold))
+        let caption = ZStack(alignment: .leading) {
+            if isUSBIntroduction {
+                // Reserve both localized widths so the confirmation stays anchored as the word changes.
+                Text(appState.t("notch.usb.state.connected")).hidden()
+                Text(appState.t("notch.usb.state.ready")).hidden()
+            }
+            Text(status)
+                .transaction { if isUSBIntroduction { $0.animation = nil } }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(device.kind == .unsafeRemoval ? Color.orange : Color.secondary)
         let name = Text(title)
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
