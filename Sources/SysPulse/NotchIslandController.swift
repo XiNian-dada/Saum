@@ -11,6 +11,7 @@ struct NotchFocusHUD: Equatable {
     let tint: Color
     let title: String
     let subtitle: String
+    let motionKind: NotchHUDMotionKind
     let preferredWingWidth: CGFloat
 
     static let iconWidth: CGFloat = 20
@@ -19,12 +20,20 @@ struct NotchFocusHUD: Equatable {
     static let cutoutInset: CGFloat = 6
     static let fontSize: CGFloat = 11.5
 
-    init(id: UUID, symbolName: String, tint: Color, title: String, subtitle: String) {
+    init(
+        id: UUID,
+        symbolName: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        motionKind: NotchHUDMotionKind = .focusOn
+    ) {
         self.id = id
         self.symbolName = symbolName
         self.tint = tint
         self.title = title
         self.subtitle = subtitle
+        self.motionKind = motionKind
         let titleWidth = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: Self.fontSize, weight: .semibold)]).width
         let valueWidth = (subtitle as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .medium)]).width
         preferredWingWidth = ceil(max(titleWidth + Self.iconWidth + Self.spacing, valueWidth) + Self.outerInset + Self.cutoutInset)
@@ -300,11 +309,12 @@ final class NotchIslandController {
     static let canvasWidth: CGFloat = 544
     static let canvasHeight: CGFloat = 336
 
-    // Apple-inspired fluid spring curves (crisp 280-340ms Dynamic Island physics, zero wobble, interruptible).
-    private static let hoverPeekSpring: Animation = .spring(response: 0.28, dampingFraction: 0.82)
-    private static let expandSpring: Animation = .spring(response: 0.34, dampingFraction: 0.82)
-    private static let collapseSpring: Animation = .spring(response: 0.28, dampingFraction: 0.88)
-    private static let hudSpring: Animation = .spring(response: 0.32, dampingFraction: 0.84)
+    // Apple Dynamic Island physics (WWDC23 Springs): calm buoyant opening, fluid in-place morph, crisp zero-bounce collapse.
+    private static let hoverPeekSpring: Animation = .spring(duration: 0.30, bounce: 0.16)
+    private static let expandSpring: Animation = .spring(duration: 0.36, bounce: 0.14)
+    private static let collapseSpring: Animation = .spring(duration: 0.26, bounce: 0.0)
+    private static let hudSpring: Animation = .spring(duration: 0.34, bounce: 0.16)
+    private static let morphSpring: Animation = .spring(duration: 0.30, bounce: 0.06)
 
     private let appState: AppState
     let model = NotchIslandModel()
@@ -1290,7 +1300,8 @@ final class NotchIslandController {
             symbolName: enabled ? "capslock.fill" : "capslock",
             tint: enabled ? Color(red: 0.30, green: 0.88, blue: 0.50) : .secondary,
             title: appState.t("notch.capslock.title"),
-            subtitle: appState.t(enabled ? "notch.hud.enabled" : "notch.hud.disabled")
+            subtitle: appState.t(enabled ? "notch.hud.enabled" : "notch.hud.disabled"),
+            motionKind: enabled ? .capsOn : .capsOff
         )
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1565,7 +1576,7 @@ final class NotchIslandController {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.86)) {
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
             model.selectedDayOffset = clamped
         }
         syncPanelMousePassThrough()
@@ -1689,7 +1700,7 @@ final class NotchIslandController {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let updating = model.phase == .usbConnection && model.usbNotice?.id == notice.id
         let animation: Animation = reduceMotion ? .easeOut(duration: 0.14)
-            : (updating ? .easeInOut(duration: 0.24) : Self.collapseSpring)
+            : (updating ? Self.morphSpring : Self.hudSpring)
         // One metadata query per presentation; keep the same geometry for all stages of the attachment.
         let layout = updating ? model.usbLayout : currentUSBLayout()
         withAnimation(animation) {
@@ -1716,7 +1727,8 @@ final class NotchIslandController {
             symbolName: connected ? "bolt.fill" : "battery.75percent",
             tint: connected ? Color(red: 0.28, green: 0.88, blue: 0.48) : Color(red: 1.0, green: 0.68, blue: 0.24),
             title: appState.t(connected ? "notch.power.connected" : "notch.power.battery"),
-            subtitle: "\(percent)%"
+            subtitle: "\(percent)%",
+            motionKind: connected ? .powerConnected : .powerDisconnected
         )
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1746,7 +1758,8 @@ final class NotchIslandController {
             symbolName: focus.isActive ? focus.symbolName : "moon.zzz",
             tint: focus.isActive ? Self.color(for: focus.tint) : .secondary,
             title: focus.isActive ? focus.displayName : appState.t("notch.focus.off_title"),
-            subtitle: appState.t(focus.isActive ? "notch.hud.enabled" : "notch.hud.disabled")
+            subtitle: appState.t(focus.isActive ? "notch.hud.enabled" : "notch.hud.disabled"),
+            motionKind: focus.isActive ? .focusOn : .focusOff
         )
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -2063,7 +2076,7 @@ final class NotchIslandController {
         notificationExpiryTask = nil
         notificationQueue.pauseForHover(at: Date())
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16)) {
+        withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.24, bounce: 0.06)) {
             model.isNotificationStackHovered = true
         }
     }
@@ -2071,7 +2084,7 @@ final class NotchIslandController {
     private func resumeNotificationExpirationAfterHover() {
         notificationQueue.resumeAfterHoverExit(at: Date())
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16)) {
+        withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.24, bounce: 0.06)) {
             model.isNotificationStackHovered = false
         }
         scheduleNextNotificationExpiration()
@@ -2308,6 +2321,7 @@ private struct NotchPeninsulaShape: Shape {
 
 private struct NotchIslandSurfaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var dayPillNamespace
     let appState: AppState
     let model: NotchIslandModel
     let onTapNotch: () -> Void
@@ -2346,6 +2360,18 @@ private struct NotchIslandSurfaceView: View {
         }
     }
 
+    private func topAnchorTransition(offsetY: CGFloat, scale: CGFloat = 0.95) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .opacity
+                .combined(with: .scale(scale: scale, anchor: .top))
+                .combined(with: .offset(y: -offsetY)),
+            removal: .opacity
+                .combined(with: .scale(scale: min(0.98, scale + 0.02), anchor: .top))
+                .combined(with: .offset(y: -offsetY * 0.5))
+        )
+    }
+
     var body: some View {
         let shape = NotchPeninsulaShape(topEarRadius: earRadius, bottomCornerRadius: bottomRadius)
         let width = model.currentWidth
@@ -2373,27 +2399,26 @@ private struct NotchIslandSurfaceView: View {
                 case .focusHUD:
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
+                            .id(hud.id)
+                            .transition(topAnchorTransition(offsetY: 3, scale: 0.96))
                     }
                 case .usbConnection:
                     if let device = model.usbNotice {
                         usbConnectionCard(device)
                             .id(device.id)
-                            .transition(reduceMotion ? .opacity : .asymmetric(
-                                insertion: .offset(y: -5).combined(with: .opacity),
-                                removal: .opacity
-                            ))
+                            .transition(topAnchorTransition(offsetY: 5, scale: 0.95))
                     }
                 case .schedulePeek:
                     if let event = model.previewEvent {
                         subNotchSchedulePeek(event)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                            .transition(topAnchorTransition(offsetY: 6, scale: 0.95))
                     }
                 case .notificationStack:
                     notificationStackContent
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                        .transition(topAnchorTransition(offsetY: 6, scale: 0.95))
                 case .expanded:
                     expandedContent
-                        .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
+                        .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                 }
             }
             .frame(width: width, height: height)
@@ -2435,8 +2460,7 @@ private struct NotchIslandSurfaceView: View {
             if isUSBIntroduction {
                 NotchUSBConnectionGlyph(storage: device.kind != .accessory, ready: device.isVolume)
             } else {
-                Image(systemName: device.kind.isDisplay ? "display" : (device.kind == .disconnected ? "cable.connector" : "externaldrive"))
-                    .font(.system(size: 16, weight: .medium))
+                NotchUSBEventGlyph(kind: device.kind)
             }
         }
         let indicator = Group {
@@ -2449,12 +2473,30 @@ private struct NotchIslandSurfaceView: View {
                 case .unsafeRemoval: "exclamationmark.triangle.fill"
                 default: "minus.circle"
                 }
+                let indicatorTint: Color = switch device.kind {
+                case .unsafeRemoval: .orange
+                case .displayConnected: Color(red: 0.34, green: 0.68, blue: 1.0)
+                case .ejected: .white.opacity(0.84)
+                default: .secondary
+                }
                 Image(systemName: symbol)
-                    .foregroundStyle(device.kind == .unsafeRemoval ? Color.orange : Color.secondary)
+                    .foregroundStyle(indicatorTint)
                     .symbolEffect(.bounce.up, options: .nonRepeating, value: !reduceMotion && device.kind == .ejected)
+                    .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && device.kind == .displayConnected)
             }
         }
         .font(.system(size: 13, weight: .semibold))
+        let captionTint: Color = switch device.kind {
+        case .unsafeRemoval: .orange
+        case .volumeReady: .white.opacity(0.88)
+        case .displayConnected: .white.opacity(0.84)
+        case .ejected: .white.opacity(0.76)
+        default: .secondary
+        }
+        let statusTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 3)).animation(.spring(duration: 0.26, bounce: 0.06).delay(0.05)),
+            removal: .opacity.animation(.easeOut(duration: 0.08))
+        )
         let caption = ZStack(alignment: .leading) {
             if isUSBIntroduction {
                 // Reserve both localized widths so the confirmation stays anchored as the word changes.
@@ -2462,16 +2504,21 @@ private struct NotchIslandSurfaceView: View {
                 Text(appState.t("notch.usb.state.ready")).hidden()
             }
             Text(status)
-                .transaction { if isUSBIntroduction { $0.animation = nil } }
+                .id(status)
+                .transition(statusTransition)
         }
         .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(device.kind == .unsafeRemoval ? Color.orange : Color.secondary)
+        .foregroundStyle(captionTint)
+        let nameTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 3)).animation(.spring(duration: 0.28, bounce: 0.06).delay(0.05)),
+            removal: .opacity.animation(.easeOut(duration: 0.07))
+        )
         let name = Text(title)
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
             .truncationMode(.middle)
             .id(title)
-            .transition(.opacity.animation(.easeInOut(duration: reduceMotion ? 0.14 : 0.22)))
+            .transition(nameTransition)
         let usage = device.usage.map { usage in
             let locale = Locale(identifier: L10n.resolvedLanguageCode(for: appState.language))
             let format = ByteCountFormatStyle(style: .file, locale: locale)
@@ -2481,30 +2528,15 @@ private struct NotchIslandSurfaceView: View {
             name
             if let usage, let fraction = device.usage?.fraction {
                 Spacer(minLength: 0)
-                Text(usage)
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .padding(.bottom, 6)
-                    .overlay(alignment: .bottom) {
-                        GeometryReader { geometry in
-                            Capsule().fill(.white.opacity(0.18))
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(.white.opacity(0.78))
-                                        .frame(width: geometry.size.width * fraction)
-                                }
-                        }
-                        .frame(height: 3)
-                        .accessibilityHidden(true)
-                    }
+                NotchUSBUsageMeter(text: usage, fraction: fraction)
                     .layoutPriority(1)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 4)).animation(.spring(duration: 0.28, bounce: 0.04).delay(0.06)))
             } else if device.kind == .unsafeRemoval {
                 Text(appState.t("notch.usb.eject_first"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 4)))
             }
         }
         return VStack(spacing: 0) {
@@ -2606,6 +2638,7 @@ private struct NotchIslandSurfaceView: View {
                         .frame(width: 24, height: 24)
                         .help(tooltipText)
                         .accessibilityLabel(tooltipText)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
@@ -2625,11 +2658,13 @@ private struct NotchIslandSurfaceView: View {
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color(red: 0.30, green: 0.88, blue: 0.50))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
                     } else if model.showsFocusOnRightEar {
                         Image(systemName: model.focusState.symbolName)
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
@@ -2656,7 +2691,7 @@ private struct NotchIslandSurfaceView: View {
                         .frame(width: 28, height: 2.5)
                         .padding(.bottom, 4.5)
                 }
-                .transition(.opacity)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)).combined(with: .offset(y: -3)))
             }
         }
         .frame(height: model.currentHeight)
@@ -2669,11 +2704,7 @@ private struct NotchIslandSurfaceView: View {
         let wing = (model.currentWidth - cutout) / 2
         return HStack(alignment: .center, spacing: 0) {
             HStack(spacing: NotchFocusHUD.spacing) {
-                Image(systemName: hud.symbolName)
-                    .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(hud.tint)
-                    .frame(width: NotchFocusHUD.iconWidth)
+                NotchHUDGlyph(symbolName: hud.symbolName, tint: hud.tint, kind: hud.motionKind)
                 Text(hud.title)
                     .font(.system(size: NotchFocusHUD.fontSize, weight: .semibold))
                     .foregroundStyle(.white)
@@ -2760,12 +2791,14 @@ private struct NotchIslandSurfaceView: View {
             if model.hasHardwareNotch {
                 // Utilize the flanking hardware-notch ears quietly: status glyph on left, polite dismiss on right.
                 HStack(spacing: 0) {
-                    Image(systemName: isFinalCountdown ? "timer" : "bell.badge.fill")
-                        .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(color.opacity(0.92))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, earRadius + 11)
+                    NotchBellGlyph(
+                        symbolName: isFinalCountdown ? "timer" : "bell.badge.fill",
+                        color: color.opacity(0.92),
+                        triggerID: event.id,
+                        shouldSwing: !isFinalCountdown
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, earRadius + 11)
 
                     Spacer()
                         .frame(width: model.notchWidth)
@@ -2793,9 +2826,7 @@ private struct NotchIslandSurfaceView: View {
             }
 
             HStack(spacing: 9) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(color)
-                    .frame(width: 3, height: 28)
+                NotchScheduleAccentBar(color: color)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
@@ -2892,15 +2923,17 @@ private struct NotchIslandSurfaceView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 5) {
-                    Image(systemName: "bell.badge.fill")
-                        .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(headerBellColor)
+                    NotchBellGlyph(
+                        symbolName: "bell.badge.fill",
+                        color: headerBellColor,
+                        triggerID: items.first?.id ?? "",
+                        shouldSwing: !items.isEmpty
+                    )
                     if totalCount >= 2 {
                         Text("\(totalCount)")
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.86))
-                            .monospacedDigit()
+                            .appleNumericRoll(value: Double(totalCount))
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
                             .background(Color.white.opacity(0.14), in: Capsule())
@@ -2949,8 +2982,8 @@ private struct NotchIslandSurfaceView: View {
                         reduceMotion
                             ? .opacity
                             : .asymmetric(
-                                insertion: .opacity.combined(with: .move(edge: .top)),
-                                removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+                                insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).combined(with: .offset(y: -6)),
+                                removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).combined(with: .offset(y: -4))
                             )
                     )
 
@@ -3034,6 +3067,7 @@ private struct NotchIslandSurfaceView: View {
                                         bat.isCharging ? Color.green : .white.opacity(0.88),
                                         .white.opacity(0.45)
                                     )
+                                    .contentTransition(.symbolEffect(.replace))
                                 Text("\(bat.chargePercent)%")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.white.opacity(0.84))
@@ -3223,6 +3257,15 @@ private struct NotchIslandSurfaceView: View {
                             .foregroundStyle(.white.opacity(0.90))
                             .lineLimit(1)
                             .fixedSize()
+                            .id(agenda.dayOffset)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .asymmetric(
+                                        insertion: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? 6 : -6)),
+                                        removal: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? -6 : 6))
+                                    )
+                            )
 
                         Button {
                             onSelectDayOffset(model.selectedDayOffset + 1)
@@ -3268,14 +3311,24 @@ private struct NotchIslandSurfaceView: View {
                                         .frame(width: 3, height: 3)
                                 }
                                 .frame(width: 24, height: 22)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(
-                                            isSelected
-                                                ? Color.white.opacity(0.92)
-                                                : (isToday ? Color.white.opacity(0.10) : Color.clear)
-                                        )
-                                )
+                                .background {
+                                    ZStack {
+                                        if isToday && !isSelected {
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(Color.white.opacity(0.10))
+                                        }
+                                        if isSelected {
+                                            if reduceMotion {
+                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    .fill(Color.white.opacity(0.92))
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    .fill(Color.white.opacity(0.92))
+                                                    .matchedGeometryEffect(id: "notchDayPill", in: dayPillNamespace)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(dayHeaderTitle(for: item))
@@ -3289,12 +3342,13 @@ private struct NotchIslandSurfaceView: View {
                     .fill(Color.white.opacity(0.08))
                     .frame(height: 0.7)
 
-                // Vertically scrollable full-day event list with directional horizontal swipe transition
+                // Vertically scrollable full-day event list with airy directional glide transition
+                let dir: CGFloat = model.daySlideDirection >= 0 ? 1 : -1
                 let dayTransition: AnyTransition = reduceMotion
                     ? .opacity
                     : .asymmetric(
-                        insertion: .move(edge: model.daySlideDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                        removal: .move(edge: model.daySlideDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+                        insertion: .offset(x: dir * 18).combined(with: .scale(scale: 0.98)).combined(with: .opacity),
+                        removal: .offset(x: -dir * 14).combined(with: .scale(scale: 0.98)).combined(with: .opacity)
                     )
 
                 Group {
@@ -3573,6 +3627,8 @@ private struct NotchIslandSurfaceView: View {
 
 /// Single Apple-style notification row rendered inside the Notch Island vertical stack.
 private struct NotchNotificationRowView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var alertSettled = false
     let item: NotchNotificationItem
     let icon: NSImage?
     let justNowLabel: String
@@ -3693,6 +3749,16 @@ private struct NotchNotificationRowView: View {
                 }
             }
             .frame(width: 34, height: 34)
+            .modifier(ErrorShakeEffect(
+                progress: (!reduceMotion && alertSettled && (item.severity == .warning || item.severity == .critical)) ? 1 : 0,
+                amplitude: 2.2
+            ))
+            .onAppear {
+                guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
+                withAnimation(.easeOut(duration: 0.36)) {
+                    alertSettled = true
+                }
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

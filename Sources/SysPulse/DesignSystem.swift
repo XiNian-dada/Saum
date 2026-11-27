@@ -4,11 +4,38 @@ import SwiftUI
 import SysPulseCore
 
 enum SysPulseMotion {
-    static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.84)
-    static let smooth: Animation = .spring(response: 0.26, dampingFraction: 0.90)
-    static let metric: Animation = .easeOut(duration: 0.28)
+    /// Tactile spring for interactive disclosures, pills, and presets.
+    static let snappy: Animation = .spring(duration: 0.26, bounce: 0.14)
+    /// Fluid, nearly critically-damped spring for layout expansion and card transitions.
+    static let smooth: Animation = .spring(duration: 0.28, bounce: 0.04)
+    /// Crisp Apple depth-layer spring for switching primary surfaces (Main <-> Settings <-> Report).
+    static let panel: Animation = .spring(duration: 0.26, bounce: 0.06)
+    /// Continuous velocity-preserving spring for live CPU/RAM/Battery gauges.
+    static let metric: Animation = .spring(duration: 0.34, bounce: 0.0)
     static let numericRoll: Animation = .snappy(duration: 0.26, extraBounce: 0.0)
-    static let gentle: Animation = .easeInOut(duration: 0.16)
+    static let gentle: Animation = .spring(duration: 0.20, bounce: 0.0)
+}
+
+extension AnyTransition {
+    /// Anchor-aware top disclosure reveal (replaces clipped `.move(edge: .top)` and flat `.opacity`).
+    static var appleReveal: AnyTransition {
+        .asymmetric(
+            insertion: .opacity
+                .combined(with: .scale(scale: 0.96, anchor: .top))
+                .combined(with: .offset(y: -4)),
+            removal: .opacity
+                .combined(with: .scale(scale: 0.97, anchor: .top))
+                .combined(with: .offset(y: -3))
+        )
+    }
+
+    /// Subtle spatial card swap for section and editor transitions without full-height slides.
+    static var appleCardSwap: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
+            removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
+        )
+    }
 }
 
 /// Native Apple SwiftUI glyph-rolling numeric transition (`.contentTransition(.numericText(value:))`)
@@ -22,6 +49,24 @@ private struct AppleNumericRollModifier: ViewModifier {
             .monospacedDigit()
             .contentTransition(.numericText(value: value))
             .animation(reduceMotion ? nil : SysPulseMotion.numericRoll, value: value)
+    }
+}
+
+/// Damped horizontal shake conveying warning or rejection (Apple HIG Purposeful Motion), zero timers.
+struct ErrorShakeEffect: ViewModifier, Animatable {
+    var progress: CGFloat
+    var amplitude: CGFloat = 3.5
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let clamped = min(max(progress, 0), 1)
+        let decay = 1.0 - clamped
+        let dx = sin(clamped * .pi * 3.0) * decay * amplitude
+        return content.offset(x: dx)
     }
 }
 
@@ -110,6 +155,7 @@ struct StatusBadge: View {
 
 struct HealthPill: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let criticalCount: Int
     let warningCount: Int
     let state: AppState
@@ -197,6 +243,8 @@ struct HealthPill: View {
             )
         )
         .contentShape(Capsule())
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: criticalCount)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: warningCount)
 
         if hasAlerts, let onTap {
             Button(action: onTap) {
@@ -310,7 +358,7 @@ private struct CompactPillButtonBody: View {
             .contentShape(Capsule())
             .opacity(isEnabled ? 1.0 : 0.45)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
-            .animation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.80), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .spring(duration: 0.20, bounce: 0.14), value: configuration.isPressed)
     }
 
     private var foregroundColor: Color {
@@ -512,7 +560,7 @@ final class HoverBackdropNSView: NSView {
 
         CATransaction.begin()
         if animated {
-            CATransaction.setAnimationDuration(isHovered ? 0.04 : 0.08)
+            CATransaction.setAnimationDuration(isHovered ? 0.10 : 0.14)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         } else {
             CATransaction.setDisableActions(true)
