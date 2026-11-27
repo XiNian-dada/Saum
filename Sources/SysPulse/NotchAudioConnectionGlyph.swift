@@ -3,6 +3,8 @@ import SysPulseCore
 
 struct NotchAudioConnectionCard: View {
     let notice: NotchAudioNotice
+    let initialPose: NotchAudioNotice.Placement?
+    let placementSteps: [NotchAudioNotice.Placement]
     let title: String
     let language: AppLanguage
     let notchWidth: CGFloat
@@ -11,10 +13,12 @@ struct NotchAudioConnectionCard: View {
     let detailsRevealed: Bool
     let reduceMotion: Bool
     @State private var wiredLinked = false
-    @State private var airPodsPose: AirPodsCasePose?
-    @State private var earLiftAt: ContinuousClock.Instant?
-    @State private var lidCloseAt: ContinuousClock.Instant?
+    @State private var sequencer = AirPodsMotionSequencer()
     @State private var batteryRingAppeared = false
+
+    private var effectiveSteps: [NotchAudioNotice.Placement] {
+        placementSteps.isEmpty ? [notice.placement] : placementSteps
+    }
 
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         // Leave space for the outer corner beyond each content slot.
@@ -74,13 +78,35 @@ struct NotchAudioConnectionCard: View {
             } else {
                 batteryRingAppeared = true
             }
-            guard notice.kind == .headphones else { return }
-            let motion = Animation.spring(duration: 0.34, bounce: 0.18).delay(0.08)
-            withAnimation(reduceMotion ? nil : motion) { wiredLinked = true }
+            if notice.kind == .airPods {
+                sequencer.sync(
+                    initialPose: initialPose ?? notice.previousPlacement,
+                    steps: effectiveSteps,
+                    reduceMotion: reduceMotion
+                )
+            } else {
+                let motion = Animation.spring(duration: 0.34, bounce: 0.18).delay(0.08)
+                withAnimation(reduceMotion ? nil : motion) { wiredLinked = true }
+            }
         }
-        .task(id: AirPodsMotionTarget(placement: notice.placement, reduceMotion: reduceMotion)) {
+        .onChange(of: effectiveSteps) { _, steps in
             guard notice.kind == .airPods else { return }
-            await updateAirPodsPose()
+            sequencer.sync(
+                initialPose: initialPose ?? notice.previousPlacement,
+                steps: steps,
+                reduceMotion: reduceMotion
+            )
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            guard notice.kind == .airPods else { return }
+            sequencer.sync(
+                initialPose: initialPose ?? notice.previousPlacement,
+                steps: effectiveSteps,
+                reduceMotion: reduced
+            )
+        }
+        .onDisappear {
+            sequencer.stop()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("notch.audio.connection")
@@ -102,8 +128,8 @@ struct NotchAudioConnectionCard: View {
             WiredHeadphoneGlyph(progress: (reduceMotion || wiredLinked) ? 1 : 0)
                 .accessibilityHidden(true)
         } else {
-            let pose = airPodsPose ?? AirPodsCasePose(placement: notice.previousPlacement)
-            AirPodsCaseGlyph(pose: reduceMotion ? pose.moving(to: notice.placement) : pose)
+            let basePose = sequencer.pose ?? AirPodsCasePose(placement: initialPose ?? notice.previousPlacement)
+            AirPodsCaseGlyph(pose: reduceMotion ? basePose.moving(to: notice.placement) : basePose)
                 .transaction {
                     if reduceMotion {
                         $0.animation = nil
@@ -111,53 +137,6 @@ struct NotchAudioConnectionCard: View {
                     }
                 }
                 .accessibilityHidden(true)
-        }
-    }
-
-    private func updateAirPodsPose() async {
-        guard !Task.isCancelled else { return }
-        var pose = airPodsPose ?? AirPodsCasePose(placement: notice.previousPlacement)
-        let target = pose.moving(to: notice.placement)
-        if reduceMotion {
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { airPodsPose = target }
-            earLiftAt = nil
-            lidCloseAt = nil
-            return
-        }
-
-        if airPodsPose == nil { airPodsPose = pose }
-        // Calibrated magnetic AirPods case springs: buoyant lift out of the cavity, crisp seated dock,
-        // and tactile magnetic lid flip / snap — settled well within real-time & benchmark windows.
-        let earLiftMotion = Animation.spring(duration: 0.28, bounce: 0.22)
-        let earSeatMotion = Animation.spring(duration: 0.22, bounce: 0.08)
-        let lidOpenMotion = Animation.spring(duration: 0.23, bounce: 0.24)
-        let lidCloseMotion = Animation.spring(duration: 0.19, bounce: 0.14)
-        if (pose.leftLifted && !target.leftLifted) || (pose.rightLifted && !target.rightLifted) {
-            pose.leftLifted = pose.leftLifted && target.leftLifted
-            pose.rightLifted = pose.rightLifted && target.rightLifted
-            lidCloseAt = .now.advanced(by: .milliseconds(210))
-            withAnimation(earSeatMotion) { airPodsPose = pose }
-        }
-
-        if target.leftLifted || target.rightLifted {
-            if !pose.lidOpen {
-                pose.lidOpen = true
-                earLiftAt = .now.advanced(by: .milliseconds(115))
-                withAnimation(lidOpenMotion) { airPodsPose = pose }
-            }
-            if let earLiftAt, earLiftAt > .now {
-                try? await Task.sleep(until: earLiftAt, clock: .continuous)
-                guard !Task.isCancelled else { return }
-            }
-            withAnimation(earLiftMotion) { airPodsPose = target }
-        } else if pose.lidOpen && !target.lidOpen {
-            if let lidCloseAt, lidCloseAt > .now {
-                try? await Task.sleep(until: lidCloseAt, clock: .continuous)
-                guard !Task.isCancelled else { return }
-            }
-            withAnimation(lidCloseMotion) { airPodsPose = target }
         }
     }
 
@@ -286,58 +265,243 @@ private struct WiredHeadphoneGlyph: View, Animatable {
         set { progress = newValue }
     }
 
+    private static let barrelGradient = LinearGradient(
+        colors: [Color(white: 0.99), Color(white: 0.85)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    private static let tipGradient = LinearGradient(
+        colors: [Color(white: 0.82), Color(white: 0.58)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+
     var body: some View {
-        let clamped = min(max(progress, 0), 1.15)
-        let tip = 34 + 11 * progress
-        let flex = sin(min(max(clamped, 0), 1) * .pi)
+        let unit = min(max(progress, 0), 1)
+        let portX: CGFloat = 47.0
+        let plugCenterX = 31.5 + 12.4 * progress
+        let flex = sin(unit * .pi)
         let seated = min(1, max(0, (progress - 0.78) / 0.22))
         let pulse = sin(seated * .pi)
+        let cableEndX = plugCenterX - 6.0
+
         ZStack {
-            // Subtle acoustic micro-ring emitted from the headphone cup as the plug seats.
+            // Subtle acoustic wave emitted from the headphone cup as the 3.5mm jack seats.
             if seated > 0.02 {
                 Circle()
                     .stroke(.white.opacity(0.45 * (1 - seated)), lineWidth: 1.0)
                     .frame(width: 14 + 10 * seated, height: 14 + 10 * seated)
-                    .position(x: 10, y: 11)
+                    .position(x: 10.5, y: 11.5)
             }
 
             Image(systemName: "headphones")
-                .font(.system(size: 17, weight: .medium))
-                .scaleEffect(1.0 + 0.08 * pulse)
-                .position(x: 10, y: 11)
+                .font(.system(size: 16.5, weight: .medium))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [Color(white: 0.99), Color(white: 0.84)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .scaleEffect(1.0 + 0.07 * pulse)
+                .position(x: 10.5, y: 11.5)
 
-            Path { cable in
-                cable.move(to: CGPoint(x: 15, y: 18))
-                cable.addQuadCurve(to: CGPoint(x: 22, y: 22 + 1.1 * flex), control: CGPoint(x: 16, y: 22 + 0.8 * flex))
-                cable.addQuadCurve(to: CGPoint(x: tip - 9, y: 14), control: CGPoint(x: tip - 11, y: 22 - 1.2 * flex))
+            // Mask the right edge at the port slot so the metallic 3.5mm tip slides cleanly into the jack.
+            ZStack {
+                Path { cable in
+                    cable.move(to: CGPoint(x: 15.0, y: 18.0))
+                    cable.addCurve(
+                        to: CGPoint(x: cableEndX, y: 13.5),
+                        control1: CGPoint(x: 17.0, y: 22.0 + 1.0 * flex),
+                        control2: CGPoint(x: cableEndX - 4.0, y: 13.5 + 3.0 * (1 - unit) - 1.2 * flex)
+                    )
+                }
+                .stroke(.white.opacity(0.78), style: StrokeStyle(lineWidth: 1.45, lineCap: .round))
+
+                // Proportioned 3.5mm TRS audio plug matching the USB peripheral language
+                HStack(spacing: -0.3) {
+                    RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                        .fill(Self.barrelGradient)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.5), lineWidth: 0.45)
+                        }
+                        .frame(width: 7.5, height: 4.6)
+
+                    Capsule(style: .continuous)
+                        .fill(Self.tipGradient)
+                        .frame(width: 6.2, height: 2.0)
+                        .overlay {
+                            HStack(spacing: 1.5) {
+                                Rectangle().fill(.black.opacity(0.85)).frame(width: 0.8, height: 2.0)
+                                Rectangle().fill(.black.opacity(0.85)).frame(width: 0.8, height: 2.0)
+                            }
+                            .offset(x: 0.5)
+                        }
+                }
+                .position(x: plugCenterX, y: 13.5)
             }
-            .stroke(.white.opacity(0.70), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            .mask(
+                Rectangle()
+                    .frame(width: portX + 0.5, height: 25)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            )
 
-            Capsule().fill(.white.opacity(0.75))
-                .frame(width: 6, height: 2)
-                .overlay { Rectangle().fill(.black).frame(width: 1, height: 2) }
-                .position(x: tip - 3, y: 14)
-            Capsule().fill(.white)
-                .frame(width: 7, height: 4.5)
-                .position(x: tip - 8, y: 14)
-
-            RoundedRectangle(cornerRadius: 2)
-                .fill(.black)
-                .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(.white.opacity(0.64 + 0.26 * pulse), lineWidth: 1) }
-                .frame(width: 7, height: 11)
-                .position(x: 48 + 0.6 * pulse, y: 14)
-            Circle().fill(.white.opacity(0.45 + 0.45 * min(1, max(0, progress))))
-                .frame(width: 2, height: 2)
-                .position(x: 48 + 0.6 * pulse, y: 14)
+            // Shared vertical hardware port slot (unified with USB flash drive & USB-C cable)
+            NotchHardwarePortSlot(activeGlow: pulse * 0.90)
+                .position(x: portX, y: 13.5)
         }
         .foregroundStyle(.white)
         .frame(width: 54, height: 25)
     }
 }
 
-private struct AirPodsMotionTarget: Equatable {
-    let placement: NotchAudioNotice.Placement
-    let reduceMotion: Bool
+/// Plays per-ear AirPods case movements in arrival order without cancelling an in-flight
+/// ear return when the second ear arrives rapidly, closing the lid only after all steps settle.
+@MainActor
+@Observable
+private final class AirPodsMotionSequencer {
+    var pose: AirPodsCasePose?
+
+    private var queuedSteps: [NotchAudioNotice.Placement] = []
+    private var syncedStepCount = 0
+    private var runnerTask: Task<Void, Never>?
+    private var earLiftAt: ContinuousClock.Instant?
+    private var lidCloseAt: ContinuousClock.Instant?
+    private var nextStepEarliest: ContinuousClock.Instant?
+    private var hasAnimatedAtLeastOnce = false
+
+    func sync(
+        initialPose: NotchAudioNotice.Placement?,
+        steps: [NotchAudioNotice.Placement],
+        reduceMotion: Bool
+    ) {
+        if pose == nil {
+            pose = AirPodsCasePose(placement: initialPose)
+        }
+        guard !steps.isEmpty else { return }
+
+        if reduceMotion {
+            runnerTask?.cancel()
+            runnerTask = nil
+            queuedSteps.removeAll(keepingCapacity: false)
+            earLiftAt = nil
+            lidCloseAt = nil
+            nextStepEarliest = nil
+            syncedStepCount = steps.count
+            var finalPose = pose ?? AirPodsCasePose(placement: initialPose)
+            for step in steps {
+                finalPose = finalPose.moving(to: step)
+            }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                pose = finalPose
+            }
+            hasAnimatedAtLeastOnce = true
+            return
+        }
+
+        if steps.count > syncedStepCount {
+            let newSteps = steps[syncedStepCount...]
+            syncedStepCount = steps.count
+            for step in newSteps where queuedSteps.last != step {
+                queuedSteps.append(step)
+            }
+        }
+
+        if runnerTask == nil && !queuedSteps.isEmpty {
+            runnerTask = Task { [weak self] in
+                await self?.drainQueue()
+            }
+        }
+    }
+
+    func stop() {
+        runnerTask?.cancel()
+        runnerTask = nil
+    }
+
+    private func drainQueue() async {
+        defer { runnerTask = nil }
+
+        // Calibrated magnetic AirPods case springs: buoyant lift out of the cavity, crisp seated dock,
+        // and tactile magnetic lid flip / snap — sequenced continuously without interrupting in-flight ears.
+        let earLiftMotion = Animation.spring(duration: 0.28, bounce: 0.22)
+        let earSeatMotion = Animation.spring(duration: 0.22, bounce: 0.08)
+        let lidOpenMotion = Animation.spring(duration: 0.23, bounce: 0.24)
+        let lidCloseMotion = Animation.spring(duration: 0.19, bounce: 0.14)
+
+        while !Task.isCancelled {
+            guard !queuedSteps.isEmpty else {
+                // Close the magnetic lid only after all queued ear motions finish and both ears are seated.
+                if let current = pose, current.lidOpen, !current.leftLifted, !current.rightLifted {
+                    if let lidCloseAt, lidCloseAt > .now {
+                        try? await Task.sleep(until: lidCloseAt, clock: .continuous)
+                        guard !Task.isCancelled else { return }
+                    }
+                    guard queuedSteps.isEmpty else { continue }
+                    if var closing = pose, closing.lidOpen, !closing.leftLifted, !closing.rightLifted {
+                        closing.lidOpen = false
+                        withAnimation(lidCloseMotion) { pose = closing }
+                    }
+                }
+                return
+            }
+
+            if let nextStepEarliest, nextStepEarliest > .now {
+                try? await Task.sleep(until: nextStepEarliest, clock: .continuous)
+                guard !Task.isCancelled else { return }
+            }
+
+            let step = queuedSteps.removeFirst()
+            var current = pose ?? AirPodsCasePose(placement: nil)
+            let target = current.moving(to: step)
+
+            let seatsLeft = current.leftLifted && !target.leftLifted
+            let seatsRight = current.rightLifted && !target.rightLifted
+            let liftsLeft = !current.leftLifted && target.leftLifted
+            let liftsRight = !current.rightLifted && target.rightLifted
+
+            if seatsLeft || seatsRight {
+                // On a freshly opened case-return card, allow a brief beat for the notch wing to clear
+                // the camera cutout so the first ear's descent is clearly visible before the second begins.
+                if !hasAnimatedAtLeastOnce && current.lidOpen {
+                    try? await Task.sleep(for: .milliseconds(75), clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                }
+                current.leftLifted = current.leftLifted && target.leftLifted
+                current.rightLifted = current.rightLifted && target.rightLifted
+                let now = ContinuousClock.now
+                lidCloseAt = now.advanced(by: .milliseconds(195))
+                nextStepEarliest = now.advanced(by: .milliseconds(200))
+                hasAnimatedAtLeastOnce = true
+                withAnimation(earSeatMotion) { pose = current }
+            }
+
+            if liftsLeft || liftsRight {
+                if !current.lidOpen {
+                    current.lidOpen = true
+                    earLiftAt = ContinuousClock.now.advanced(by: .milliseconds(115))
+                    withAnimation(lidOpenMotion) { pose = current }
+                }
+                if let earLiftAt, earLiftAt > .now {
+                    try? await Task.sleep(until: earLiftAt, clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                }
+                current.leftLifted = target.leftLifted
+                current.rightLifted = target.rightLifted
+                let now = ContinuousClock.now
+                nextStepEarliest = now.advanced(by: .milliseconds(190))
+                hasAnimatedAtLeastOnce = true
+                withAnimation(earLiftMotion) { pose = current }
+            }
+
+            if !seatsLeft && !seatsRight && !liftsLeft && !liftsRight {
+                hasAnimatedAtLeastOnce = true
+            }
+        }
+    }
 }
 
 private struct AirPodsCasePose {
@@ -365,12 +529,24 @@ private struct AirPodsCasePose {
 private struct AirPodsCaseGlyph: View {
     let pose: AirPodsCasePose
 
+    private static let shellGradient = LinearGradient(
+        colors: [Color(white: 0.99), Color(white: 0.86)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    private static let cavityGradient = LinearGradient(
+        colors: [Color(white: 0.11), Color(white: 0.22)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    private static let activeLED = Color(red: 0.20, green: 0.86, blue: 0.42)
+
     var body: some View {
         ZStack {
-            let lid = RoundedRectangle(cornerRadius: 3.9)
-            lid.fill(Color(white: 0.90))
-                .overlay { lid.fill(Color(white: 0.18)).opacity(pose.lidOpen ? 1 : 0) }
-                .overlay { lid.strokeBorder(.white.opacity(0.8), lineWidth: 0.85) }
+            let lid = RoundedRectangle(cornerRadius: 4.0, style: .continuous)
+            lid.fill(Self.shellGradient)
+                .overlay { lid.fill(Self.cavityGradient).opacity(pose.lidOpen ? 1 : 0) }
+                .overlay { lid.strokeBorder(.white.opacity(pose.lidOpen ? 0.78 : 0.45), lineWidth: 0.85) }
                 .frame(width: 25, height: 6.6)
                 // Scale around the rear edge so the hinge stays fixed above the case.
                 .scaleEffect(x: pose.lidOpen ? 0.94 : 1, y: pose.lidOpen ? 1.60 : 1, anchor: .bottom)
@@ -382,18 +558,28 @@ private struct AirPodsCaseGlyph: View {
             }
             .opacity(pose.lidOpen ? 1 : 0)
 
-            // The body sits in front of the stems until each ear clears the opening.
-            RoundedRectangle(cornerRadius: 3.9)
-                .fill(Color(white: 0.92))
+            // The pearlescent body sits in front of the stems until each ear clears the opening.
+            RoundedRectangle(cornerRadius: 4.0, style: .continuous)
+                .fill(Self.shellGradient)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4.0, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.42), lineWidth: 0.5)
+                }
                 .frame(width: 25, height: 9.2)
                 .position(x: 27, y: 19.8)
+            // Subtle lid seam + centered thumb-lip notch
             Capsule()
-                .fill(.black.opacity(0.56))
-                .frame(width: 21, height: 0.65)
-                .position(x: 27, y: 15.3)
+                .fill(.black.opacity(0.42))
+                .frame(width: 21, height: 0.6)
+                .position(x: 27, y: 15.35)
+            Capsule()
+                .fill(.black.opacity(0.55))
+                .frame(width: 5.5, height: 1.0)
+                .position(x: 27, y: 15.5)
             Circle()
-                .fill(pose.lidOpen ? Color(red: 0.20, green: 0.86, blue: 0.42) : .black.opacity(0.53))
-                .frame(width: 1.5, height: 1.5)
+                .fill(pose.lidOpen ? Self.activeLED : .black.opacity(0.42))
+                .frame(width: 1.6, height: 1.6)
+                .shadow(color: pose.lidOpen ? Self.activeLED.opacity(0.85) : .clear, radius: 1.8)
                 .position(x: 27, y: 20.15)
         }
         .frame(width: 54, height: 25)
