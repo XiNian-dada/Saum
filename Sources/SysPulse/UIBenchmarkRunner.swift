@@ -1699,9 +1699,76 @@ final class UIBenchmarkRunner {
             let reopenedRightPose = await verifyPlacement("26_right_returns_then_disconnects", leftLifted: false,
                                                           rightLifted: false, lidOpen: false)
             let secondDismissed = await waitForAudioDismissal()
+
+            // Verify rapid left-then-right return plays continuously in sequence without interrupting left.
+            let rapidBase = NotchAudioNotice(id: "bench-rapid-return", kind: .airPods, displayName: "AirPods Pro",
+                                             battery: .init(leftPercent: 80, rightPercent: 84, casePercent: 52),
+                                             placement: .init(left: true, right: true))
+            var rapidSequentialVerified = false
+            var midDisconnectContinuousVerified = false
+            if let rapidLeft = rapidBase.confirmingInsertion(.init(left: false)),
+               let rapidRight = rapidLeft.confirmingInsertion(.init(right: false)) {
+                let rapidStart = ContinuousClock.now
+                controller.updateAudioEvent(rapidLeft)
+                model.audioWingWidth = clearWing
+                let rapidShownAt = controller.audioShownAt
+                try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(60)), clock: .continuous)
+                controller.updateAudioEvent(rapidRight)
+                let rapidKeptCard = model.phase == .audioConnection && controller.audioShownAt == rapidShownAt
+                // At 240ms: left has descended into the case while right is still visibly lifted (not interrupted).
+                try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(240)), clock: .continuous)
+                let midSequentialPose = await verifyPlacement(
+                    "27_rapid_return_left_first",
+                    leftLifted: systemReduceMotion ? false : false,
+                    rightLifted: systemReduceMotion ? false : true,
+                    lidOpen: !systemReduceMotion
+                )
+                // After right descends and lid shuts (~660ms), both ears are seated with lid closed.
+                try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(760)), clock: .continuous)
+                let rapidFinalPose = await verifyPlacement(
+                    "28_rapid_return_both_closed",
+                    leftLifted: false,
+                    rightLifted: false,
+                    lidOpen: false
+                )
+                let rapidDismissed = await waitForAudioDismissal()
+                rapidSequentialVerified = rapidKeptCard && midSequentialPose && rapidFinalPose && rapidDismissed
+                log("AUDIO_RAPID_RETURN keptCard=\(rapidKeptCard) leftFirst=\(midSequentialPose) bothClosed=\(rapidFinalPose) dismissed=\(rapidDismissed)")
+
+                // Verify HAL disconnect after left returns (>750ms) does not collapse the card before right arrives.
+                let graceBase = NotchAudioNotice(id: "bench-grace-return", kind: .airPods, displayName: "AirPods Pro",
+                                                 battery: rapidBase.battery, placement: .init(left: true, right: true))
+                if let graceLeft = graceBase.confirmingInsertion(.init(left: false)),
+                   let graceRight = graceLeft.confirmingInsertion(.init(right: false)) {
+                    let graceStart = ContinuousClock.now
+                    controller.updateAudioEvent(graceLeft)
+                    model.audioWingWidth = clearWing
+                    let graceShownAt = controller.audioShownAt
+                    try? await Task.sleep(until: graceStart.advanced(by: .milliseconds(850)), clock: .continuous)
+                    controller.removeAudioEvent(id: graceLeft.id)
+                    let survivedMidReturnDisconnect = model.phase == .audioConnection && controller.audioShownAt == graceShownAt
+                    try? await Task.sleep(until: graceStart.advanced(by: .milliseconds(1050)), clock: .continuous)
+                    controller.updateAudioEvent(graceRight)
+                    let sameCardReceivedRight = model.phase == .audioConnection && controller.audioShownAt == graceShownAt
+                        && model.audioNotice == graceRight
+                    try? await Task.sleep(until: graceStart.advanced(by: .milliseconds(1550)), clock: .continuous)
+                    let graceFinalPose = await verifyPlacement(
+                        "29_grace_return_both_closed",
+                        leftLifted: false,
+                        rightLifted: false,
+                        lidOpen: false
+                    )
+                    let graceDismissed = await waitForAudioDismissal()
+                    midDisconnectContinuousVerified = survivedMidReturnDisconnect && sameCardReceivedRight
+                        && graceFinalPose && graceDismissed
+                    log("AUDIO_GRACE_RETURN survivedDisconnect=\(survivedMidReturnDisconnect) sameCard=\(sameCardReceivedRight) bothClosed=\(graceFinalPose) dismissed=\(graceDismissed)")
+                }
+            }
+
             lateReturnsVerified = [metadataStayedClosed, leftReopened, reopenedLeftPose, firstHeld, firstDismissed,
-                                   rightReopened, survivedRemoval, reopenedRightPose, secondHeld, secondDismissed].allSatisfy { $0 }
-            log("AUDIO_CASE_RETURN metadataStayedClosed=\(metadataStayedClosed) leftReopened=\(leftReopened) leftPose=\(reopenedLeftPose) firstHeld=\(firstHeld) firstDismissed=\(firstDismissed) rightReopened=\(rightReopened) survivedRemoval=\(survivedRemoval) rightPose=\(reopenedRightPose) secondHeld=\(secondHeld) secondDismissed=\(secondDismissed)")
+                                   rightReopened, survivedRemoval, reopenedRightPose, secondHeld, secondDismissed,
+                                   rapidSequentialVerified, midDisconnectContinuousVerified].allSatisfy { $0 }
+            log("AUDIO_CASE_RETURN metadataStayedClosed=\(metadataStayedClosed) leftReopened=\(leftReopened) leftPose=\(reopenedLeftPose) firstHeld=\(firstHeld) firstDismissed=\(firstDismissed) rightReopened=\(rightReopened) survivedRemoval=\(survivedRemoval) rightPose=\(reopenedRightPose) secondHeld=\(secondHeld) secondDismissed=\(secondDismissed) rapidSequential=\(rapidSequentialVerified) graceContinuous=\(midDisconnectContinuousVerified)")
         } else {
             log("AUDIO_CASE_RETURN originalDismissed=\(originalDismissed) missing return transition")
         }
