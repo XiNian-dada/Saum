@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var notchIslandController: NotchIslandController?
     private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
+    private static let benchmarkBundleID = "com.bernard.SysPulse.Benchmark"
     private var isBenchMode = false
     private var lastRenderedImage: NSImage?
     private var appearanceObservation: NSKeyValueObservation?
@@ -40,15 +41,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private static let sharedDelegate = AppDelegate()
 
     static func main() {
+        // Control Center associates status items with the launching app. A benchmark
+        // sharing the daily bundle identity can hide the live menu item as well.
+        let isBenchmarkBundle = Bundle.main.bundleIdentifier == benchmarkBundleID
+        let wantsBench = benchArgument != nil
+        guard isBenchmarkBundle == wantsBench else {
+            FileHandle.standardError.write(Data("Use scripts/build-app.sh --benchmark and open dist/SysPulseBench.app --args --ui-bench.\n".utf8))
+            exit(64)
+        }
         let app = NSApplication.shared
         app.delegate = sharedDelegate
         app.run()
     }
 
+    private static var hasRunningBenchmark: Bool {
+        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == benchmarkBundleID }
+    }
+
+    private static var benchArgument: String? {
+        CommandLine.arguments.first { $0 == "--ui-bench" || $0.hasPrefix("--ui-bench=") }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
-        let benchArg = CommandLine.arguments.first(where: { $0 == "--ui-bench" || $0.hasPrefix("--ui-bench=") })
+        let benchArg = Self.benchArgument
         isBenchMode = (benchArg != nil)
 
         let state = AppState()

@@ -133,10 +133,10 @@ sudo /bin/sh -eu -c '
 仓库内置了基于真实系统负载（非 Mock 数据）的自动化 Release 交互压测入口 `UIBenchmarkRunner`，可在任意机器上直接复现：
 
 ```bash
-./scripts/build-app.sh
-# 通过 LaunchServices 以应用包身份运行，避免控制中心把状态项记到终端或 IDE 名下。
+./scripts/build-app.sh --benchmark
+# 独立的测试包身份使 Control Center 分开管理日常图标和基准状态项。
 bench_log="$(mktemp -t syspulse-ui-bench)"
-open -n -g -W --stdout "$bench_log" dist/SysPulse.app --args --ui-bench
+open -n -g -W --stdout "$bench_log" dist/SysPulseBench.app --args --ui-bench
 cat "$bench_log"
 grep -qx 'UI_BENCH_RESULT exitStatus=0' "$bench_log"
 ```

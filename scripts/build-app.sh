@@ -4,11 +4,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "Building SysPulse and syspulse-smc in release mode..."
+case "${1:-}" in
+    "") APP_NAME=SysPulse; APP_ID=com.bernard.SysPulse ;;
+    --benchmark) APP_NAME=SysPulseBench; APP_ID=com.bernard.SysPulse.Benchmark ;;
+    *) echo "Usage: $0 [--benchmark]" >&2; exit 64 ;;
+esac
+echo "Building $APP_NAME and syspulse-smc in release mode..."
 swift build -c release
 
 BIN_DIR="$(swift build -c release --show-bin-path)"
-APP_DIR="$ROOT_DIR/dist/SysPulse.app"
+APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -77,6 +82,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_ID" "$CONTENTS_DIR/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$CONTENTS_DIR/Info.plist"
 SIGN_IDENTITY="${SYSPULSE_CODESIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
     if security find-identity -v -p codesigning 2>/dev/null | grep -q '"SysPulse Local Signing"'; then
