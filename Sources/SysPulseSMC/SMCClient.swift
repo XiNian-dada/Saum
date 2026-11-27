@@ -292,17 +292,18 @@ public struct SMCClient: Sendable {
         let fans = try readFans(on: conn)
         let indices = try resolveIndices(fanIndex: fanIndex, fanCount: fans.count)
 
-        for idx in indices {
-            try writeKey("F\(idx)Md", bytes: [0], on: conn)
-        }
-
-        // Only clear Ftst (if present on Intel Macs) when no fan remains in manual mode.
+        guard !indices.isEmpty else { return }
+        var changes = indices.map { FanControlTransaction.Change(key: "F\($0)Md", bytes: [0]) }
+        // Consult the raw mode of unaffected fans before clearing the shared test flag.
         if keyExists("Ftst", on: conn) {
-            let updated = try readFans(on: conn)
-            if !updated.contains(where: { $0.mode == .manual }) {
-                try? writeKey("Ftst", bytes: [0], on: conn)
+            let selected = Set(indices)
+            let others = fans.filter { !selected.contains($0.index) }
+            let othersAreAutomatic = try others.allSatisfy { fan in
+                try readKey("F\(fan.index)Md", on: conn).bytes == [0]
             }
+            if othersAreAutomatic { changes.append(.init(key: "Ftst", bytes: [0])) }
         }
+        try applyFanChanges(changes, on: conn)
     }
 
     /// Sets manual fan mode (`F{i}Md = 1`) and writes hardware-clamped target RPM (`F{i}Tg`). Requires `geteuid() == 0`.
@@ -328,36 +329,23 @@ public struct SMCClient: Sendable {
         defer { IOServiceClose(conn) }
 
         let fans = try readFans(on: conn)
-        for target in targets {
-            guard target.fanIndex >= 0 && target.fanIndex < fans.count else {
-                throw SMCError.invalidFanIndex(target.fanIndex)
-            }
-        }
         try writeFanTargets(targets, fans: fans, on: conn)
         return readBack ? (try readFans(on: conn)) : []
     }
 
     private func writeFanTargets(_ targets: [(fanIndex: Int, rpm: Double)], fans: [FanInfo], on conn: io_connect_t) throws {
-        if keyExists("Ftst", on: conn) {
-            try? writeKey("Ftst", bytes: [1], on: conn)
-        }
+        let changes = try FanControlTransaction.manualChanges(
+            targets: targets, fans: fans, hasTestKey: keyExists("Ftst", on: conn)
+        )
+        try applyFanChanges(changes, on: conn)
+    }
 
-        for target in targets {
-            let idx = target.fanIndex
-            let fan = fans[idx]
-            let clamped = Self.clampRPM(target.rpm, min: fan.minRPM, max: fan.maxRPM)
-            let encoded: [UInt8]
-            switch fan.rpmDataType {
-            case "flt ":
-                encoded = Self.encodeFloat(Float(clamped))
-            case "fpe2":
-                encoded = Self.encodeFPE2(Float(clamped))
-            default:
-                throw SMCError.unsupportedType(fan.rpmDataType)
-            }
-            try writeKey("F\(idx)Md", bytes: [1], on: conn)
-            try writeKey("F\(idx)Tg", bytes: encoded, on: conn)
-        }
+    private func applyFanChanges(_ changes: [FanControlTransaction.Change], on conn: io_connect_t) throws {
+        try FanControlTransaction.apply(changes, read: { key in
+            try readKey(key, on: conn).bytes
+        }, write: { key, bytes in
+            try writeKey(key, bytes: bytes, on: conn)
+        })
     }
 
     /// Reads only the requested AppleSMC domains over a single IOKit connection (zero calls when `options.isEmpty`).

@@ -810,11 +810,11 @@ public final class AppState {
                     self.fanActionMessage = self.f("fans.msg.applied_rpm_fmt", Int(rpm.rounded()))
                 }
                 self.fanActionIsError = false
-                self.refreshFansOnly()
             case .failure(let error):
                 self.fanActionMessage = error.localizedDescription
                 self.fanActionIsError = true
             }
+            self.refreshFansOnly()
         }
     }
 
@@ -834,11 +834,11 @@ public final class AppState {
                 let summary = targets.map { "#\($0.fanIndex)=\(Int($0.rpm.rounded()))" }.joined(separator: ", ")
                 self.fanActionMessage = self.f("fans.msg.applied_batch_fmt", summary)
                 self.fanActionIsError = false
-                self.refreshFansOnly()
             case .failure(let error):
                 self.fanActionMessage = error.localizedDescription
                 self.fanActionIsError = true
             }
+            self.refreshFansOnly()
         }
     }
 
@@ -1236,6 +1236,7 @@ public final class AppState {
                     self.selectedTab = .fans
                     self.fanActionMessage = err.localizedDescription
                     self.fanActionIsError = true
+                    self.refreshFansOnly()
                     return
                 }
                 prefs.fanAutoCurveEnabled = false
