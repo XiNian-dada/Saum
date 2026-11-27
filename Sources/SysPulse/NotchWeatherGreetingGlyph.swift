@@ -13,10 +13,13 @@ struct NotchWeatherGreetingCard: View {
     let detailsRevealed: Bool
     let reduceMotion: Bool
 
+    static let wideDetailsHeight: CGFloat = 31
+    static let crowdedDetailsHeight: CGFloat = 52
+
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         // Reserve outer corner clearance beyond each wing so the island never touches neighboring status items.
         let available = NotchRestingLayout.sideClearance(cutout: cutout, menuBar: bar, statusFrames: statusFrames) - 10
-        return available >= 54 ? min(74, available) : nil
+        return available >= 54 ? min(76, available) : nil
     }
 
     private var snapshot: WeatherSnapshot { notice.snapshot }
@@ -31,22 +34,24 @@ struct NotchWeatherGreetingCard: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         leadingWeatherReadout(compact: false)
+                            .padding(.horizontal, 6)
                             .frame(width: wingWidth)
                         Color.clear
                             .frame(width: notchWidth)
                         trailingWeatherMetric(compact: false)
+                            .padding(.horizontal, 6)
                             .frame(width: wingWidth)
                     }
                     .frame(height: notchHeight)
 
                     greetingSummaryLine(compact: false)
-                        .padding(.horizontal, 14)
-                        .frame(height: 24, alignment: .center)
-                        .padding(.bottom, 3)
+                        .padding(.horizontal, 24)
+                        .frame(height: Self.wideDetailsHeight, alignment: .center)
+                        .padding(.bottom, 5)
                         .modifier(WeatherDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
-                VStack(spacing: 2) {
+                VStack(spacing: 3) {
                     HStack(spacing: 4) {
                         leadingWeatherReadout(compact: true)
                         Spacer(minLength: 4)
@@ -57,11 +62,11 @@ struct NotchWeatherGreetingCard: View {
                     greetingSummaryLine(compact: true)
                         .frame(height: 18, alignment: .center)
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 4)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 7)
                 .frame(width: notchWidth)
                 .modifier(WeatherDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
-                .padding(.top, notchHeight)
+                .padding(.top, notchHeight + 2)
             }
         }
         .accessibilityElement(children: .ignore)

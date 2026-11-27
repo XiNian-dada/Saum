@@ -16,8 +16,8 @@ struct NotchFocusHUD: Equatable {
 
     static let iconWidth: CGFloat = 20
     static let spacing: CGFloat = 6
-    static let outerInset: CGFloat = 17
-    static let cutoutInset: CGFloat = 6
+    static let outerInset: CGFloat = 22
+    static let cutoutInset: CGFloat = 10
     static let fontSize: CGFloat = 11.5
 
     init(
@@ -211,7 +211,7 @@ final class NotchIslandModel {
         case .schedulePeek:
             return max(336, notchWidth + 144)
         case .focusHUD:
-            return min(NotchIslandController.canvasWidth, notchWidth + 2 * max(86, focusHUD?.preferredWingWidth ?? 0))
+            return min(NotchIslandController.canvasWidth, notchWidth + 2 * max(96, focusHUD?.preferredWingWidth ?? 0))
         case .collapsed, .hoverPeek:
             return restingLayout(isHovering: phase == .hoverPeek).shapeWidth
         }
@@ -274,23 +274,25 @@ final class NotchIslandModel {
             }
             let dividersHeight = CGFloat(max(0, visibleNotifications.count - 1)) * 5
             let overflowHeight: CGFloat = notificationOverflowCount > 0 ? 22 : 0
-            let bottomPad: CGFloat = 12
+            let bottomPad: CGFloat = 14
             return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(48, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
         case .usbConnection:
-            let detailsHeight: CGFloat = usbLayout?.usesWings == true ? 29 : 46
+            let detailsHeight: CGFloat = usbLayout?.usesWings == true ? 34 : 52
             return notchHeight + detailsHeight + (usbNotice?.usage == nil ? 0 : 5)
         case .audioConnection:
             guard audioDetailsRevealed else { return notchHeight }
-            if audioWingWidth != nil { return notchHeight + 20 }
-            return notchHeight + (audioNotice?.battery?.hasEarReadings == true ? 48 : 36)
+            if audioWingWidth != nil { return notchHeight + NotchAudioConnectionCard.wideDetailsHeight }
+            return notchHeight + (audioNotice?.battery?.hasEarReadings == true
+                ? NotchAudioConnectionCard.crowdedEarDetailsHeight
+                : NotchAudioConnectionCard.crowdedCompactDetailsHeight)
         case .weatherGreeting:
-            if weatherWingWidth != nil { return notchHeight + 27 }
-            return notchHeight + 46
+            if weatherWingWidth != nil { return notchHeight + NotchWeatherGreetingCard.wideDetailsHeight }
+            return notchHeight + NotchWeatherGreetingCard.crowdedDetailsHeight
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
-            return topPad + 48
+            return topPad + 50
         case .focusHUD:
-            return max(notchHeight + 2, 36)
+            return max(notchHeight + 4, 38)
         case .collapsed, .hoverPeek:
             let isHovering = phase == .hoverPeek
             let badgeRow: CGFloat = restingLayout(isHovering: isHovering).showsBadgesBelowNotch ? 30 : 0
@@ -3140,33 +3142,36 @@ private struct NotchIslandSurfaceView: View {
         }
         return VStack(spacing: 0) {
             if let layout = model.usbLayout, layout.usesWings {
+                // Exclude the top concave ear flare on both outer walls so left glyph and right status
+                // share identical concentric breathing room between the vertical wall and the camera.
+                let usableWing = max(0, layout.wing - earRadius)
                 HStack(spacing: 0) {
-                    // On a crowded bar, fit the scene between the curved outer edge and the camera.
-                    glyph.scaleEffect(min(1, (layout.wing - 12) / 42))
-                        .frame(width: layout.wing)
-                        .offset(x: min(4, max(0, (54 - layout.wing) / 2)))
+                    glyph
+                        .scaleEffect(min(1, usableWing / 52))
+                        .frame(width: usableWing)
                     Color.clear.frame(width: model.notchWidth)
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 4) { indicator; caption }.fixedSize()
+                        HStack(spacing: 4.5) { indicator; caption }.fixedSize()
                         indicator
                     }
-                    .padding(.leading, 4)
-                    .padding(.trailing, 12)
-                    .frame(width: layout.wing)
+                    .padding(.horizontal, 6)
+                    .frame(width: usableWing)
                 }
+                .padding(.horizontal, earRadius)
                 .frame(height: model.notchHeight)
                 detail
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, earRadius + 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 9)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, 5)
             } else {
-                VStack(spacing: 2) {
+                VStack(spacing: 3) {
                     HStack(spacing: 5) { glyph; indicator; caption }
                     detail
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, model.notchHeight)
-                .padding(.bottom, 5)
+                .padding(.horizontal, earRadius + 10)
+                .padding(.top, model.notchHeight + 4)
+                .padding(.bottom, 9)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -3328,7 +3333,7 @@ private struct NotchIslandSurfaceView: View {
                 .padding(.trailing, NotchFocusHUD.outerInset)
                 .frame(width: wing, alignment: .trailing)
         }
-        .frame(height: model.hasHardwareNotch ? model.notchHeight : model.currentHeight)
+        .frame(height: model.currentHeight)
     }
 
     // MARK: - Sub-Notch Compact Schedule Strip (Milestones 1h/30m/15m/10m/5m & Persistent Final-3m Countdown)
@@ -3399,7 +3404,7 @@ private struct NotchIslandSurfaceView: View {
                         shouldSwing: !isFinalCountdown
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, earRadius + 11)
+                    .padding(.leading, earRadius + 15)
 
                     Spacer()
                         .frame(width: model.notchWidth)
@@ -3426,7 +3431,7 @@ private struct NotchIslandSurfaceView: View {
                         .accessibilityLabel(appState.t("notch.action.collapse"))
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, earRadius + 10)
+                    .padding(.trailing, earRadius + 15)
                 }
                 .frame(height: topBarHeight)
             }
@@ -3512,8 +3517,8 @@ private struct NotchIslandSurfaceView: View {
                 onDismissSchedulePeek()
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 10)
-            .padding(.horizontal, earRadius + 13)
-            .padding(.bottom, 10)
+            .padding(.horizontal, earRadius + 15)
+            .padding(.bottom, 11)
         }
     }
 
@@ -3551,7 +3556,7 @@ private struct NotchIslandSurfaceView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, earRadius + 11)
+                .padding(.leading, earRadius + 15)
 
                 Spacer()
                     .frame(width: model.hasHardwareNotch ? model.notchWidth : 0)
@@ -3577,7 +3582,7 @@ private struct NotchIslandSurfaceView: View {
                     .accessibilityLabel(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, earRadius + 11)
+                .padding(.trailing, earRadius + 12)
             }
             .frame(height: topBarHeight)
 
@@ -3620,8 +3625,8 @@ private struct NotchIslandSurfaceView: View {
                 }
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 8)
-            .padding(.horizontal, earRadius + 10)
-            .padding(.bottom, 10)
+            .padding(.horizontal, earRadius + 12)
+            .padding(.bottom, 12)
         }
     }
 

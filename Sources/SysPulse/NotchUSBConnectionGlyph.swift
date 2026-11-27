@@ -200,11 +200,11 @@ private struct USBFlashDriveCanvas: View, Animatable {
         let unit = min(max(insertion, 0), 1)
         let contact = min(1, max(0, (insertion - 0.80) / 0.20))
         let seatPulse = sin(contact * .pi)
-        let portX: CGFloat = 38.5
+        let portX: CGFloat = 35.0
         // Drive body + metal USB connector glide smoothly along the horizontal port axis.
         // At insertion == 1: the metal plug seats fully inside the port slot; drive shoulder sits flush at the bezel.
         // At insertion == 0.28 (.ejected): drive detaches cleanly leftward, exposing the full silver USB connector.
-        let driveCenterX: CGFloat = 16.5 + 13.65 * insertion
+        let driveCenterX: CGFloat = 13.0 + 13.65 * insertion
         let alignTilt: Double = kind == .storageConnected ? -7.0 * (1 - min(1, unit / 0.62)) : 0.0
         let driveOpacity: Double = kind == .disconnected ? (0.54 + 0.46 * unit) : 1.0
 
@@ -373,8 +373,8 @@ private struct USBCablePlugCanvas: View, Animatable {
         let contact = min(1, max(0, (insertion - 0.80) / 0.20))
         let seatPulse = sin(contact * .pi)
         let cableWave = sin(unit * .pi) * 1.5
-        let portX: CGFloat = 38.5
-        let plugCenterX: CGFloat = 20.5 + 11.7 * insertion
+        let portX: CGFloat = 35.0
+        let plugCenterX: CGFloat = 17.0 + 11.7 * insertion
         let cableJoinX = plugCenterX - 7.5
         let plugOpacity: Double = dimming ? (0.54 + 0.46 * unit) : 1.0
 
@@ -382,11 +382,11 @@ private struct USBCablePlugCanvas: View, Animatable {
             ZStack {
                 // Smooth white braided cable curve flowing cleanly into the strain relief
                 Path { path in
-                    path.move(to: CGPoint(x: 1.5, y: 17.5))
+                    path.move(to: CGPoint(x: 3.5, y: 17.0))
                     path.addCurve(
                         to: CGPoint(x: cableJoinX, y: 11.0),
-                        control1: CGPoint(x: 4.5 + 3.0 * unit, y: 17.5 - 1.5 * unit + cableWave),
-                        control2: CGPoint(x: cableJoinX - 5.5, y: 11.0 - cableWave * 0.6)
+                        control1: CGPoint(x: 6.5 + 2.5 * unit, y: 17.0 - 1.5 * unit + cableWave),
+                        control2: CGPoint(x: cableJoinX - 5.0, y: 11.0 - cableWave * 0.6)
                     )
                 }
                 .stroke(
@@ -464,8 +464,8 @@ private struct ExternalDisplayGlyph: View {
             }
             let first = (oldVal == isConnected)
             let anim = isConnected
-                ? Animation.spring(duration: 0.44, bounce: 0.24).delay(first ? 0.10 : 0.0)
-                : Animation.spring(duration: 0.36, bounce: 0.08).delay(first ? 0.08 : 0.0)
+                ? Animation.spring(duration: 0.38, bounce: 0.08).delay(first ? 0.09 : 0.0)
+                : Animation.spring(duration: 0.32, bounce: 0.06).delay(first ? 0.06 : 0.0)
             withAnimation(anim) {
                 wakeProgress = isConnected ? 1 : 0
             }
@@ -485,72 +485,73 @@ private struct ExternalDisplayCanvas: View, Animatable {
     var body: some View {
         let unit = min(max(wake, 0), 1)
         let sweepPulse = sin(unit * .pi)
-        let scale: CGFloat = connected ? (0.88 + 0.12 * wake) : (0.92 + 0.08 * unit)
-        let frameOpacity: Double = connected ? (0.72 + 0.28 * unit) : (0.50 + 0.46 * unit)
+        // Clamp monotonic scale (0.94 -> 1.00) so the display never pops oversized and shrinks back.
+        let scale: CGFloat = connected ? (0.94 + 0.06 * unit) : (0.95 + 0.05 * unit)
+        let frameOpacity: Double = connected ? (0.76 + 0.24 * unit) : (0.50 + 0.46 * unit)
 
         ZStack {
-            // Sleek Studio Display stand neck & minimal foot
+            // Proportioned Studio Display stand centered cleanly on the 42x22 optical axis
             VStack(spacing: 0) {
                 Rectangle()
                     .fill(Color(white: 0.78))
-                    .frame(width: 3.4, height: 3.6)
+                    .frame(width: 3.0, height: 2.8)
                 Capsule(style: .continuous)
                     .fill(Color(white: 0.90))
-                    .frame(width: 10.5, height: 1.5)
+                    .frame(width: 9.4, height: 1.4)
             }
-            .position(x: 21, y: 19.0)
+            .position(x: 21.0, y: 17.6)
 
-            // Display glass & anodized bezel
+            // Display glass & anodized bezel proportioned consistently with USB drive / plug glyphs
             ZStack {
-                RoundedRectangle(cornerRadius: 2.6, style: .continuous)
+                RoundedRectangle(cornerRadius: 2.4, style: .continuous)
                     .fill(Color(white: 0.06))
 
-                // Subtle cool-blue Apple screen illumination when active
-                RoundedRectangle(cornerRadius: 1.8, style: .continuous)
+                // Cool-blue screen illumination + strictly clipped glass wake sheen inside the display viewport
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color(red: 0.36, green: 0.72, blue: 1.0).opacity(0.28 * unit),
+                                Color(red: 0.36, green: 0.72, blue: 1.0).opacity(0.30 * unit),
                                 Color.white.opacity(0.14 * unit)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
-                    .padding(1.7)
+                    .overlay {
+                        if connected && sweepPulse > 0.02 {
+                            Rectangle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [.clear, Color.white.opacity(0.55 * sweepPulse), .clear],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: 6.5, height: 18)
+                                .rotationEffect(.degrees(22))
+                                .offset(x: -13 + 26 * unit)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
+                    .padding(1.6)
 
-                // Crisp diagonal screen-wake sheen sweeping smoothly across the glass
-                if connected && sweepPulse > 0.02 {
-                    Rectangle()
-                        .fill(
-                            LinearGradient(
-                                colors: [.clear, Color.white.opacity(0.50 * sweepPulse), .clear],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: 8, height: 22)
-                        .rotationEffect(.degrees(22))
-                        .offset(x: -14 + 28 * unit)
-                        .mask(RoundedRectangle(cornerRadius: 1.8, style: .continuous).padding(1.6))
-                }
-
-                RoundedRectangle(cornerRadius: 2.6, style: .continuous)
+                RoundedRectangle(cornerRadius: 2.4, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
                             colors: [Color(white: 0.98), Color(white: 0.80)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
-                        lineWidth: 1.5
+                        lineWidth: 1.35
                     )
             }
-            .frame(width: 23.0, height: 15.0)
-            .position(x: 21, y: 9.2)
+            .frame(width: 20.0, height: 12.8)
+            .position(x: 21.0, y: 9.6)
         }
+        .frame(width: 42, height: 22)
         .scaleEffect(scale)
         .opacity(frameOpacity)
-        .frame(width: 42, height: 22)
     }
 }
 

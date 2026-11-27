@@ -20,10 +20,14 @@ struct NotchAudioConnectionCard: View {
         placementSteps.isEmpty ? [notice.placement] : placementSteps
     }
 
+    static let wideDetailsHeight: CGFloat = 28
+    static let crowdedEarDetailsHeight: CGFloat = 56
+    static let crowdedCompactDetailsHeight: CGFloat = 44
+
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
-        // Leave space for the outer corner beyond each content slot.
+        // Reserve outer corner clearance beyond each wing so icons & text breathe cleanly inside the curved wall.
         let available = NotchRestingLayout.sideClearance(cutout: cutout, menuBar: bar, statusFrames: statusFrames) - 10
-        return available >= 44 ? min(58, available) : nil
+        return available >= 44 ? min(72, available) : nil
     }
 
     var body: some View {
@@ -43,17 +47,18 @@ struct NotchAudioConnectionCard: View {
                         earReading(notice.battery?.rightPercent, side: "notch.audio.right_short")
                             .frame(width: wingWidth)
                     }
-                    .frame(height: 20, alignment: .top)
+                    .frame(height: Self.wideDetailsHeight, alignment: .center)
+                    .padding(.bottom, 3)
                     .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
-                VStack(spacing: 0) {
-                    HStack(spacing: 4) {
+                VStack(spacing: 2) {
+                    HStack(spacing: 5) {
                         glyph.scaleEffect(0.79).frame(width: 32)
                         nameLabel.frame(maxWidth: .infinity)
                         indicator.scaleEffect(0.90).frame(width: 32)
                     }
-                    .frame(height: notice.battery?.hasEarReadings == true ? 29 : 36)
+                    .frame(height: notice.battery?.hasEarReadings == true ? 28 : 34)
                     if notice.battery?.hasEarReadings == true {
                         HStack(spacing: 0) {
                             earReading(notice.battery?.leftPercent, side: "notch.audio.left_short")
@@ -61,13 +66,14 @@ struct NotchAudioConnectionCard: View {
                             earReading(notice.battery?.rightPercent, side: "notch.audio.right_short")
                         }
                         .padding(.horizontal, 4)
-                        .frame(height: 19, alignment: .top)
+                        .frame(height: 18, alignment: .center)
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
                 .frame(width: notchWidth)
                 .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
-                .padding(.top, notchHeight)
+                .padding(.top, notchHeight + 2)
             }
         }
         .onAppear {
@@ -278,8 +284,8 @@ private struct WiredHeadphoneGlyph: View, Animatable {
 
     var body: some View {
         let unit = min(max(progress, 0), 1)
-        let portX: CGFloat = 47.0
-        let plugCenterX = 31.5 + 12.4 * progress
+        let portX: CGFloat = 46.5
+        let plugCenterX = 31.0 + 12.4 * progress
         let flex = sin(unit * .pi)
         let seated = min(1, max(0, (progress - 0.78) / 0.22))
         let pulse = sin(seated * .pi)
@@ -291,7 +297,7 @@ private struct WiredHeadphoneGlyph: View, Animatable {
                 Circle()
                     .stroke(.white.opacity(0.45 * (1 - seated)), lineWidth: 1.0)
                     .frame(width: 14 + 10 * seated, height: 14 + 10 * seated)
-                    .position(x: 10.5, y: 11.5)
+                    .position(x: 12.5, y: 11.5)
             }
 
             Image(systemName: "headphones")
@@ -304,15 +310,15 @@ private struct WiredHeadphoneGlyph: View, Animatable {
                     )
                 )
                 .scaleEffect(1.0 + 0.07 * pulse)
-                .position(x: 10.5, y: 11.5)
+                .position(x: 12.5, y: 11.5)
 
             // Mask the right edge at the port slot so the metallic 3.5mm tip slides cleanly into the jack.
             ZStack {
                 Path { cable in
-                    cable.move(to: CGPoint(x: 15.0, y: 18.0))
+                    cable.move(to: CGPoint(x: 17.0, y: 18.0))
                     cable.addCurve(
                         to: CGPoint(x: cableEndX, y: 13.5),
-                        control1: CGPoint(x: 17.0, y: 22.0 + 1.0 * flex),
+                        control1: CGPoint(x: 19.0, y: 22.0 + 1.0 * flex),
                         control2: CGPoint(x: cableEndX - 4.0, y: 13.5 + 3.0 * (1 - unit) - 1.2 * flex)
                     )
                 }

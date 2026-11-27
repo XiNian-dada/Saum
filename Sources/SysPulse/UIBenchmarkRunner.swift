@@ -617,7 +617,15 @@ final class UIBenchmarkRunner {
                                 }
                             }
                             guard preview.model.usbNotice?.isVolume == (effect == .usbDrive) else { exitStatus = 2; continue }
-                            try? await Task.sleep(for: .milliseconds(320))
+                            if effect == .displayConnect, let view = preview.panelContentViewForBench {
+                                let t0 = ContinuousClock.now
+                                for ms in [40, 130, 220, 340] {
+                                    try? await Task.sleep(until: t0.advanced(by: .milliseconds(ms)), clock: .continuous)
+                                    captureViewSnapshot(view, filename: "02_usb_displayConnect_\(ms).png")
+                                }
+                            } else {
+                                try? await Task.sleep(for: .milliseconds(320))
+                            }
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_usb_\(effect.rawValue).png")
                             }
@@ -1524,7 +1532,8 @@ final class UIBenchmarkRunner {
         let singleEarReadout = verifyReadout("05_left_ear_only", title: "AirPods Pro", readings: [("left", 82), ("case", 94)])
         let wide = model.audioDetailsRevealed && controller.audioShownAt == shownAt
             && model.currentWidth == model.notchWidth + 2 * (clearWing + model.currentEarRadius)
-            && model.currentHeight == model.notchHeight + 20 && model.audioNotice == notice && singleEarReadout
+            && model.currentHeight == model.notchHeight + NotchAudioConnectionCard.wideDetailsHeight
+            && model.audioNotice == notice && singleEarReadout
 
         view.layoutSubtreeIfNeeded()
         var centered = false
@@ -1585,7 +1594,8 @@ final class UIBenchmarkRunner {
                                           readings: [("left", 56), ("right", 82), ("case", 90)])
         let belowNotch = model.phase == .audioConnection && model.audioNotice == crowded
             && model.audioDetailsRevealed && model.currentWidth < wideWidth
-            && model.currentHeight == model.notchHeight + 48 && crowdedReadout
+            && model.currentHeight == model.notchHeight + NotchAudioConnectionCard.crowdedEarDetailsHeight
+            && crowdedReadout
         await capture("08_crowded_long_name")
         controller.removeAudioEvent(id: crowded.id)
         controller.updateAudioEvent(crowded)
