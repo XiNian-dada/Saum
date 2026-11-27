@@ -78,6 +78,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>SysPulse optionally displays upcoming calendar events inside the Notch Island when you enable Calendar prompts.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>SysPulse optionally displays upcoming calendar events inside the Notch Island when you enable Calendar prompts.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>SysPulse optionally uses coarse city-level location only when you enable automatic location for daily Notch Island weather greetings.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>SysPulse optionally uses coarse city-level location only when you enable automatic location for daily Notch Island weather greetings.</string>
 </dict>
 </plist>
 PLIST
