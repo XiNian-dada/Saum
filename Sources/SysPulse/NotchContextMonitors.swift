@@ -214,18 +214,23 @@ final class FocusModeMonitor {
     }
 }
 
-/// Event-driven EventKit calendar monitor with zero-cost idle behavior when disabled or unauthorized.
+/// Maintains the agenda snapshot and schedules reminder clock updates while the calendar surface is active.
 @MainActor
 final class CalendarEventMonitor {
     var onEventsUpdated: (([CalendarEventSummary], CalendarAccessStatus) -> Void)?
 
-    private var eventStore: EKEventStore?
-    private var storeObserver: NSObjectProtocol?
+    private var eventStore: CalendarEventStore?
+    private var storeGeneration = 0
     private var wakeObserver: NSObjectProtocol?
     private var minuteTickTask: Task<Void, Never>?
     private var exactWakeTask: Task<Void, Never>?
+    private var accessRequestTask: Task<Void, Never>?
+    private var fetchTask: Task<Void, Never>?
+    private var storeChangeTask: Task<Void, Never>?
+    private var reloadPending = false
+    private var lastAccessStatus: CalendarAccessStatus?
+    private var snapshot: NotchCalendarSnapshot?
     private var isRunning = false
-    private(set) var events: [CalendarEventSummary] = []
 
     static func currentAccessStatus() -> CalendarAccessStatus {
         switch EKEventStore.authorizationStatus(for: .event) {
@@ -243,14 +248,7 @@ final class CalendarEventMonitor {
     func start() {
         guard !isRunning else { return }
         isRunning = true
-
-        let status = Self.currentAccessStatus()
-        if status == .authorized {
-            attachStoreAndFetch()
-        } else {
-            events = []
-            onEventsUpdated?([], status)
-        }
+        refreshIfAuthorized()
 
         // Low-frequency 60s tick solely to keep countdown labels & upcoming reminders accurate.
         minuteTickTask = Task { [weak self] in
@@ -269,7 +267,7 @@ final class CalendarEventMonitor {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isRunning else { return }
-                self.refreshIfAuthorized()
+                self.refreshIfAuthorized(reload: true)
             }
         }
     }
@@ -297,16 +295,12 @@ final class CalendarEventMonitor {
         minuteTickTask = nil
         exactWakeTask?.cancel()
         exactWakeTask = nil
-        if let obs = storeObserver {
-            NotificationCenter.default.removeObserver(obs)
-            storeObserver = nil
-        }
         if let wake = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wake)
             wakeObserver = nil
         }
-        eventStore = nil
-        events = []
+        discardSnapshot()
+        lastAccessStatus = nil
     }
 
     func requestAccess() {
@@ -315,70 +309,146 @@ final class CalendarEventMonitor {
             SystemActions.openCalendarPrivacySettings()
             return
         }
-        let store = ensureStore()
-        Task { @MainActor [weak self] in
-            let granted = (try? await store.requestFullAccessToEvents()) ?? false
-            guard let self else { return }
-            let nextStatus = Self.currentAccessStatus()
-            if granted || nextStatus == .authorized {
-                self.attachStoreAndFetch()
-            } else {
-                self.onEventsUpdated?([], nextStatus)
-            }
-        }
-    }
-
-    func refreshIfAuthorized() {
-        let status = Self.currentAccessStatus()
-        guard status == .authorized else {
-            events = []
-            onEventsUpdated?([], status)
+        if status == .authorized {
+            refreshIfAuthorized()
             return
         }
-        if eventStore == nil {
-            attachStoreAndFetch()
-        } else {
-            fetchRecentEvents()
-        }
-    }
-
-    private func ensureStore() -> EKEventStore {
-        if let existing = eventStore {
-            return existing
-        }
-        let store = EKEventStore()
-        eventStore = store
-        return store
-    }
-
-    private func attachStoreAndFetch() {
-        let store = ensureStore()
-        if storeObserver == nil {
-            storeObserver = NotificationCenter.default.addObserver(
-                forName: .EKEventStoreChanged,
-                object: store,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.fetchRecentEvents()
-                }
+        guard accessRequestTask == nil else { return }
+        let requester = CalendarEventStore()
+        accessRequestTask = Task { [weak self] in
+            await requester.requestAccess()
+            guard let self else { return }
+            self.accessRequestTask = nil
+            // The system prompt can finish after a calendar toggle or a display is disconnected.
+            if self.isRunning {
+                self.refreshIfAuthorized()
+            } else {
+                self.onEventsUpdated?([], Self.currentAccessStatus())
             }
         }
-        fetchRecentEvents()
     }
 
-    private func fetchRecentEvents() {
-        guard let store = eventStore else { return }
-        let now = Date()
-        let cal = Calendar.current
-        let startOfToday = cal.startOfDay(for: now)
-        let dayRange = NotchSchedulePlanner.defaultDayOffsetRange
-        let startOfWindow = cal.date(byAdding: .day, value: dayRange.lowerBound, to: startOfToday)
-            ?? startOfToday.addingTimeInterval(TimeInterval(dayRange.lowerBound) * 86_400)
-        let endOfWindow = cal.date(byAdding: .day, value: dayRange.upperBound + 1, to: startOfToday)
-            ?? startOfToday.addingTimeInterval(TimeInterval(dayRange.upperBound + 1) * 86_400)
+    func refreshIfAuthorized(reload: Bool = false) {
+        guard isRunning else { return }
+        let status = Self.currentAccessStatus()
+        let accessChanged = lastAccessStatus != status
+        lastAccessStatus = status
+        guard status == .authorized else {
+            if accessChanged {
+                discardSnapshot()
+                onEventsUpdated?([], status)
+            }
+            return
+        }
 
-        let predicate = store.predicateForEvents(withStart: startOfWindow, end: endOfWindow, calendars: nil)
+        let window = NotchCalendarWindow(now: Date())
+        if let events = snapshot?.cachedEvents(in: window, reload: reload) {
+            onEventsUpdated?(events, .authorized)
+            return
+        }
+        if fetchTask != nil {
+            reloadPending = reloadPending || reload
+            return
+        }
+        fetchEvents(in: window)
+    }
+
+    private func fetchEvents(in window: NotchCalendarWindow) {
+        let source = eventStore ?? CalendarEventStore()
+        eventStore = source
+        let generation = storeGeneration
+        fetchTask = Task { [weak self] in
+            let result = await source.fetchEvents(in: window) { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.storeGeneration == generation else { return }
+                    self.scheduleStoreRefresh()
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.fetchTask = nil
+            let needsReload = self.reloadPending
+            self.reloadPending = false
+            guard Self.currentAccessStatus() == .authorized else {
+                self.refreshIfAuthorized()
+                return
+            }
+            guard let result else { return }
+            guard result.window == NotchCalendarWindow(now: Date()) else {
+                self.refreshIfAuthorized(reload: true)
+                return
+            }
+            self.snapshot = result
+            self.onEventsUpdated?(result.events, .authorized)
+            if needsReload { self.refreshIfAuthorized(reload: true) }
+        }
+    }
+
+    private func scheduleStoreRefresh() {
+        guard storeChangeTask == nil else { return }
+        storeChangeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            self.storeChangeTask = nil
+            self.refreshIfAuthorized(reload: true)
+        }
+    }
+
+    private func discardSnapshot() {
+        storeGeneration &+= 1
+        fetchTask?.cancel()
+        fetchTask = nil
+        storeChangeTask?.cancel()
+        storeChangeTask = nil
+        reloadPending = false
+        eventStore = nil
+        snapshot = nil
+    }
+}
+
+/// Owns all EventKit objects and blocking queries on a serial queue separate from UI work.
+private actor CalendarEventStore {
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)
+
+    private final class ChangeObserver {
+        let token: NSObjectProtocol
+
+        init(store: EKEventStore, onChange: @escaping @Sendable () -> Void) {
+            token = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: nil) { _ in
+                onChange()
+            }
+        }
+
+        deinit { NotificationCenter.default.removeObserver(token) }
+    }
+
+    private let queue = DispatchSerialQueue(label: "com.syspulse.notch.calendar", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private var store: EKEventStore?
+    private var changeObserver: ChangeObserver?
+    private var meetings = NotchMeetingLinkCache()
+
+    func requestAccess() async {
+        let requester = EKEventStore()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            requester.requestFullAccessToEvents { _, _ in continuation.resume() }
+        }
+        // Keep the permission store alive until EventKit delivers its answer.
+        withExtendedLifetime(requester) {}
+    }
+
+    func fetchEvents(in window: NotchCalendarWindow, onChange: @escaping @Sendable () -> Void) -> NotchCalendarSnapshot? {
+        guard !Task.isCancelled, EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
+        let store: EKEventStore
+        if let existing = self.store {
+            store = existing
+        } else {
+            store = EKEventStore()
+            self.store = store
+            changeObserver = ChangeObserver(store: store, onChange: onChange)
+        }
+
+        let predicate = store.predicateForEvents(withStart: window.start, end: window.end, calendars: nil)
         let rawEvents = store.events(matching: predicate)
 
         var summaries: [CalendarEventSummary] = []
@@ -386,6 +456,7 @@ final class CalendarEventMonitor {
         var seenIDs: Set<String> = []
 
         for ev in rawEvents {
+            guard !Task.isCancelled else { return nil }
             guard ev.status != .canceled else { continue }
 
             let title = ev.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -395,7 +466,8 @@ final class CalendarEventMonitor {
             guard seenIDs.insert(stableID).inserted else { continue }
 
             let (r, g, b) = extractRGB(from: ev.calendar.cgColor)
-            let meeting = NotchSchedulePlanner.extractMeetingURL(
+            let meeting = meetings.link(
+                for: stableID,
                 eventURL: ev.url?.absoluteString,
                 location: ev.location,
                 notes: ev.notes
@@ -420,8 +492,8 @@ final class CalendarEventMonitor {
             )
         }
 
-        events = summaries
-        onEventsUpdated?(summaries, .authorized)
+        meetings.retainEvents(withIDs: seenIDs)
+        return NotchCalendarSnapshot(window: window, events: summaries)
     }
 
     /// Resolves exact trigger dates from EventKit `EKAlarm` entries (both per-event iCalendar `VALARM`s
@@ -450,10 +522,11 @@ final class CalendarEventMonitor {
     }
 
     private func extractRGB(from cgColor: CGColor?) -> (Double, Double, Double) {
-        guard let cgColor,
-              let converted = NSColor(cgColor: cgColor)?.usingColorSpace(.sRGB) else {
+        guard let cgColor, let sRGB = Self.sRGB,
+              let converted = cgColor.converted(to: sRGB, intent: .defaultIntent, options: nil),
+              let components = converted.components, components.count >= 3 else {
             return (0.25, 0.56, 0.96)
         }
-        return (Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent))
+        return (Double(components[0]), Double(components[1]), Double(components[2]))
     }
 }

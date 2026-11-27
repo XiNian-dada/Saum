@@ -480,8 +480,68 @@ public struct DisplayScreenDescriptor: Sendable, Equatable {
     }
 }
 
+package struct NotchCalendarWindow: Equatable, Sendable {
+    package let start: Date
+    package let end: Date
+
+    package init(now: Date, calendar: Calendar = .current) {
+        let today = calendar.startOfDay(for: now)
+        let range = NotchSchedulePlanner.defaultDayOffsetRange
+        start = calendar.date(byAdding: .day, value: range.lowerBound, to: today)
+            ?? today.addingTimeInterval(TimeInterval(range.lowerBound) * 86_400)
+        end = calendar.date(byAdding: .day, value: range.upperBound + 1, to: today)
+            ?? today.addingTimeInterval(TimeInterval(range.upperBound + 1) * 86_400)
+    }
+}
+
+package struct NotchCalendarSnapshot: Sendable {
+    package let window: NotchCalendarWindow
+    package let events: [CalendarEventSummary]
+
+    package init(window: NotchCalendarWindow, events: [CalendarEventSummary]) {
+        self.window = window
+        self.events = events
+    }
+
+    package func cachedEvents(in requestedWindow: NotchCalendarWindow, reload: Bool) -> [CalendarEventSummary]? {
+        guard !reload, window == requestedWindow else { return nil }
+        return events
+    }
+}
+
+package struct NotchMeetingLinkCache {
+    private struct Fields: Equatable {
+        let eventURL: String?
+        let location: String?
+        let notes: String?
+    }
+
+    private var linksByEvent: [String: (fields: Fields, link: String?)] = [:]
+    private let extract: (String?, String?, String?) -> String?
+
+    package init(extract: @escaping (String?, String?, String?) -> String? = NotchSchedulePlanner.extractMeetingURL) {
+        self.extract = extract
+    }
+
+    package mutating func link(for id: String, eventURL: String?, location: String?, notes: String?) -> String? {
+        let fields = Fields(eventURL: eventURL, location: location, notes: notes)
+        if let cached = linksByEvent[id], cached.fields == fields {
+            return cached.link
+        }
+        let link = extract(eventURL, location, notes)
+        linksByEvent[id] = (fields, link)
+        return link
+    }
+
+    package mutating func retainEvents(withIDs ids: Set<String>) {
+        linksByEvent = linksByEvent.filter { ids.contains($0.key) }
+    }
+}
+
 /// Pure calendar filtering, meeting-link extraction, and hardware notch geometry calculator.
 public enum NotchSchedulePlanner {
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
     private static let meetingHosts = [
         "zoom.us",
         "meet.google.com",
@@ -506,9 +566,7 @@ public enum NotchSchedulePlanner {
     }
 
     private static func firstMeetingLink(in text: String) -> String? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return nil
-        }
+        guard let detector = linkDetector else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         for match in detector.matches(in: text, options: [], range: range) {
             guard let url = match.url,

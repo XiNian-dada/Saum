@@ -3,6 +3,44 @@ import XCTest
 @testable import SysPulseCore
 
 final class NotchIslandTests: XCTestCase {
+    func testCalendarSnapshotReuseAndRolloverAcrossDaylightSavingTime() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 1, minute: 59)))
+        let window = NotchCalendarWindow(now: start, calendar: calendar)
+        let clockWindow = NotchCalendarWindow(now: start.addingTimeInterval(60), calendar: calendar)
+        let snapshot = NotchCalendarSnapshot(window: window, events: [])
+        XCTAssertEqual(window.end.timeIntervalSince(window.start), 7 * 86_400 - 3_600)
+        XCTAssertEqual(snapshot.cachedEvents(in: clockWindow, reload: false), [])
+        XCTAssertNil(snapshot.cachedEvents(in: clockWindow, reload: true))
+
+        let nextDay = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: start))
+        XCTAssertNil(snapshot.cachedEvents(in: NotchCalendarWindow(now: nextDay, calendar: calendar), reload: false))
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        XCTAssertNil(snapshot.cachedEvents(in: NotchCalendarWindow(now: start, calendar: calendar), reload: false))
+    }
+
+    func testCalendarLinkCacheReparsesChangedAndEvictedEvents() {
+        var calls = 0
+        var cache = NotchMeetingLinkCache { eventURL, location, notes in
+            calls += 1
+            return NotchSchedulePlanner.extractMeetingURL(eventURL: eventURL, location: location, notes: notes)
+        }
+        for _ in 0..<2 {
+            XCTAssertNil(cache.link(for: "event", eventURL: nil, location: nil, notes: "No room yet"))
+        }
+        XCTAssertEqual(calls, 1)
+
+        let meeting = "https://zoom.us/j/123456"
+        for _ in 0..<2 {
+            XCTAssertEqual(cache.link(for: "event", eventURL: nil, location: nil, notes: meeting), meeting)
+        }
+        XCTAssertEqual(calls, 2)
+
+        cache.retainEvents(withIDs: [])
+        XCTAssertEqual(cache.link(for: "event", eventURL: nil, location: nil, notes: meeting), meeting)
+        XCTAssertEqual(calls, 3)
+    }
     func testUSBWingsUseEqualSpaceOnBothSidesOfTheActiveNotch() {
         let bar = CGRect(x: 0, y: -1117, width: 1728, height: 32)
         let cutout = CGRect(x: 771, y: -1117, width: 185, height: 32)
