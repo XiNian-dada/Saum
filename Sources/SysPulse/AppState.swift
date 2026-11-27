@@ -175,6 +175,8 @@ public final class AppState {
         }
     }
     public var focusedProcessPID: Int32?
+    public var recentlyLocatedProcessPID: Int32?
+    @ObservationIgnored private var processSpotlightTask: Task<Void, Never>?
     @ObservationIgnored public private(set) var expandedProcessPIDs: Set<Int32> = []
     @ObservationIgnored public private(set) var inspectedProcessPID: Int32?
 
@@ -511,6 +513,9 @@ public final class AppState {
         ancestorChainByPID.removeAll(keepingCapacity: false)
         expandedProcessPIDs.removeAll(keepingCapacity: false)
         inspectedProcessPID = nil
+        processSpotlightTask?.cancel()
+        processSpotlightTask = nil
+        recentlyLocatedProcessPID = nil
         derivedProcessDisplay = .empty
         ProcessIconCache.shared.clearCache()
     }
@@ -542,6 +547,14 @@ public final class AppState {
         inspectedProcessPID = focused
         focusedProcessPID = nil
         processSearchQuery = "pid:\(focused)"
+        recentlyLocatedProcessPID = focused
+        processSpotlightTask?.cancel()
+        processSpotlightTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(750))
+            guard !Task.isCancelled, let self, self.recentlyLocatedProcessPID == focused else { return }
+            self.recentlyLocatedProcessPID = nil
+            self.processSpotlightTask = nil
+        }
         commitGuard.noteDisplayInputChanged()
         deriveProcessDisplaySynchronouslyIfFast()
     }

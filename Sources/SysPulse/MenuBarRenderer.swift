@@ -425,6 +425,82 @@ enum MenuBarRenderer {
         return image
     }
 
+    /// Renders a single metric glyph for dark surfaces (such as the expanded Notch Island) so it stays
+    /// 100% consistent with the user's configured menu bar icon style, fill level, tone, and micro-overlay badge.
+    static func darkNotchGlyph(_ item: MetricItem, scale: CGFloat) -> NSImage {
+        let color: NSColor
+        let colorKey: Int
+        switch item.symbolTone {
+        case .monochrome:
+            colorKey = 1
+            color = .white
+        case .green:
+            colorKey = StatusTone.green.rawValue * 2 + 1
+            color = NSColor(srgbRed: 0.24, green: 0.86, blue: 0.46, alpha: 1)
+        case .cyan:
+            colorKey = StatusTone.cyan.rawValue * 2 + 1
+            color = NSColor(srgbRed: 0.34, green: 0.78, blue: 0.98, alpha: 1)
+        case .orange:
+            colorKey = StatusTone.orange.rawValue * 2 + 1
+            color = NSColor(srgbRed: 1, green: 0.67, blue: 0.2, alpha: 1)
+        case .red:
+            colorKey = StatusTone.red.rawValue * 2 + 1
+            color = NSColor(srgbRed: 1, green: 0.38, blue: 0.36, alpha: 1)
+        }
+
+        let role = item.metric == .battery ? 3 : 0
+        guard let sym = cachedSymbol(item.mark, role: role, colorKey: colorKey, color: color, scale: scale) else {
+            return NSImage(size: CGSize(width: 16, height: 16))
+        }
+        guard let overlayName = item.overlaySymbol,
+              let ov = cachedSymbol(.symbol(overlayName), role: 2, colorKey: colorKey, color: color, scale: scale) else {
+            let image = NSImage(cgImage: sym.cgImage, size: sym.size)
+            image.isTemplate = false
+            return image
+        }
+
+        let overhang: CGFloat = 3.0
+        let padBottom: CGFloat = 2.0
+        let totalW = ceil(sym.size.width + overhang)
+        let totalH = ceil(sym.size.height + padBottom)
+        let pxW = max(1, Int(ceil(totalW * scale)))
+        let pxH = max(1, Int(ceil(totalH * scale)))
+        guard let ctx = CGContext(
+            data: nil,
+            width: pxW,
+            height: pxH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            let fallback = NSImage(cgImage: sym.cgImage, size: sym.size)
+            fallback.isTemplate = false
+            return fallback
+        }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.interpolationQuality = .high
+        ctx.draw(sym.cgImage, in: CGRect(x: 0, y: padBottom, width: sym.size.width, height: sym.size.height))
+
+        let ovX = sym.size.width - ov.size.width + overhang
+        let ovY = max(0.5, padBottom - 2.0)
+        let ovRect = CGRect(x: ovX, y: ovY, width: ov.size.width, height: ov.size.height)
+        ctx.saveGState()
+        ctx.setBlendMode(.clear)
+        ctx.fillEllipse(in: ovRect.insetBy(dx: -1.1, dy: -1.1))
+        ctx.restoreGState()
+        ctx.draw(ov.cgImage, in: ovRect)
+
+        guard let cg = ctx.makeImage() else {
+            let fallback = NSImage(cgImage: sym.cgImage, size: sym.size)
+            fallback.isTemplate = false
+            return fallback
+        }
+        let image = NSImage(cgImage: cg, size: NSSize(width: totalW, height: totalH))
+        image.isTemplate = false
+        return image
+    }
+
     private static func cachedSymbol(
         _ mark: MetricMark,
         role: Int,

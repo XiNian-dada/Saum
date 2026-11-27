@@ -323,10 +323,15 @@ struct SettingsView: View {
                 previewRow("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert])
                 previewRow("settings.notch.preview.agenda", [.schedule, .countdown])
                 previewRow("settings.notch.preview.power", [.powerConnected, .powerDisconnected])
+                previewRow("settings.notch.preview.battery", [.batteryLimitReached, .batteryLow])
                 previewRow("settings.notch.usb", [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval])
                 previewRow("settings.notch.displays", [.displayConnect, .displayDisconnect])
                 previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect])
+                previewRow("settings.notch.preview.bluetooth", [.bluetoothKeyboard, .bluetoothMouse])
+                previewRow("settings.notch.preview.volume", [.volumeUp, .volumeMute])
+                previewRow("settings.notch.preview.network", [.networkHotspot, .networkOffline])
                 previewRow("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold])
+                previewRow("settings.notch.preview.timer", [.timerComplete])
                 previewRow("notch.capslock.title", [.capsOn, .capsOff])
             }
         }
@@ -430,6 +435,10 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.usb"), isOn: $state.prefs.notchShowUSBConnections)
                             alignedColumnToggle(state.t("settings.notch.displays"), isOn: $state.prefs.notchShowDisplayConnections)
                             alignedColumnToggle(state.t("settings.notch.audio"), isOn: $state.prefs.notchShowAudioConnections)
+                            alignedColumnToggle(state.t("settings.notch.battery_milestones"), isOn: $state.prefs.notchShowBatteryMilestones)
+                            alignedColumnToggle(state.t("settings.notch.bluetooth"), isOn: $state.prefs.notchShowBluetoothPeripherals)
+                            alignedColumnToggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
+                            alignedColumnToggle(state.t("settings.notch.network"), isOn: $state.prefs.notchShowNetworkStatus)
                             alignedColumnToggle(
                                 state.t("settings.notch.weather"),
                                 isOn: reduceMotion
@@ -1132,6 +1141,9 @@ struct SettingsView: View {
             Image(systemName: granted ? "checkmark.circle.fill" : (optional ? "info.circle" : "exclamationmark.circle"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(granted ? Color.green : (optional ? Color.readableSecondary : Color.orange))
+                .contentTransition(.symbolEffect(.replace))
+                .scaleEffect(granted ? 1.0 : 0.96)
+                .animation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.22), value: granted)
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
                     .font(.system(size: 12, weight: .medium))

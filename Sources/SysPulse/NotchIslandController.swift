@@ -54,6 +54,10 @@ enum NotchIslandPhase: Equatable {
     case audioConnection
     /// Gentle daily morning / midday / afternoon-evening weather greeting card.
     case weatherGreeting
+    /// Apple liquid volume & mute capsule strip anchored around the hardware notch.
+    case volumeHUD
+    /// Unified concentric system event card (battery milestones, Bluetooth HID peripherals, network/hotspot, focus timer complete).
+    case systemEvent
     /// Vertically expanding Apple-style notification stack anchored seamlessly beneath the hardware notch.
     case notificationStack
     /// Full breathing-room minimalist expanded peninsula.
@@ -65,10 +69,15 @@ enum NotchPreviewEffect: String, CaseIterable {
     case focusWork, focusDND, focusOff
     case notification, notificationPair, notificationBurst, alert
     case schedule, countdown
-    case powerConnected, powerDisconnected, capsOn, capsOff
+    case powerConnected, powerDisconnected, batteryLimitReached, batteryLow
+    case capsOn, capsOff
     case usbDrive, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
     case headphonesConnect, airPodsConnect
+    case bluetoothKeyboard, bluetoothMouse
+    case volumeUp, volumeMute
+    case networkHotspot, networkOffline
     case weatherSunny, weatherRainCold
+    case timerComplete
 
     var titleKey: String {
         switch self {
@@ -124,6 +133,13 @@ final class NotchIslandModel {
     var weatherNotice: WeatherGreetingNotice?
     var weatherWingWidth: CGFloat?
     var weatherDetailsRevealed = false
+    var volumeState: NotchVolumeState?
+    var volumeBoundaryImpulse: Int = 0
+    var systemEvent: NotchSystemEventPayload?
+    var systemEventWingWidth: CGFloat?
+    var systemEventDetailsRevealed = false
+    var activeTimer: NotchTimerState?
+    var showTimerPresetBar: Bool = false
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -153,9 +169,14 @@ final class NotchIslandModel {
         return NotchDayAgenda(dayOffset: selectedDayOffset, date: targetDate, primaryEvents: [], completedEvents: [])
     }
 
-    /// Schedule stays on the left. Caps Lock and Focus share the right wing.
+    /// Schedule (or active Focus Timer when no urgent event is present) stays on the left. Caps Lock and Focus share the right wing.
     var hasScheduleBadge: Bool {
         scheduleDigest.urgentEvent != nil
+    }
+
+    var hasTimerBadge: Bool {
+        guard let activeTimer else { return false }
+        return !activeTimer.isFinished(at: clockTick)
     }
 
     var showsCapsLockOnRightEar: Bool {
@@ -167,7 +188,7 @@ final class NotchIslandModel {
     }
 
     var hasLeftEarContent: Bool {
-        hasScheduleBadge
+        hasScheduleBadge || hasTimerBadge
     }
 
     var hasRightEarContent: Bool {
@@ -187,8 +208,8 @@ final class NotchIslandModel {
         switch phase {
         case .expanded: return 13
         case .notificationStack: return 11
-        case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting: return 10
-        case .focusHUD: return 8
+        case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
+        case .focusHUD, .volumeHUD: return 8
         case .collapsed, .hoverPeek: return restingLayout(isHovering: phase == .hoverPeek).earRadius
         }
     }
@@ -208,6 +229,10 @@ final class NotchIslandModel {
             return notchWidth + 2 * ((audioWingWidth ?? 0) + currentEarRadius)
         case .weatherGreeting:
             return notchWidth + 2 * ((weatherWingWidth ?? 0) + currentEarRadius)
+        case .systemEvent:
+            return notchWidth + 2 * ((systemEventWingWidth ?? 0) + currentEarRadius)
+        case .volumeHUD:
+            return min(NotchIslandController.canvasWidth, notchWidth + 2 * 116)
         case .schedulePeek:
             return max(336, notchWidth + 144)
         case .focusHUD:
@@ -288,6 +313,11 @@ final class NotchIslandModel {
         case .weatherGreeting:
             if weatherWingWidth != nil { return notchHeight + NotchWeatherGreetingCard.wideDetailsHeight }
             return notchHeight + NotchWeatherGreetingCard.crowdedDetailsHeight
+        case .systemEvent:
+            if systemEventWingWidth != nil { return notchHeight + NotchSystemEventCard.wideDetailsHeight }
+            return notchHeight + NotchSystemEventCard.crowdedDetailsHeight
+        case .volumeHUD:
+            return max(notchHeight + 4, 38)
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 50
@@ -330,7 +360,15 @@ final class NotchIslandController {
     private let usbMonitor = NotchUSBMonitor()
     private let audioMonitor = NotchAudioMonitor()
     private let weatherMonitor: NotchWeatherMonitor
+    private let volumeMonitor = NotchVolumeMonitor()
+    private let networkMonitor = NotchNetworkMonitor()
+    private let bluetoothHIDMonitor = NotchBluetoothHIDMonitor()
+    private var batteryMilestoneTracker = BatteryMilestoneTracker()
     private var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?
+    private var pendingSystemEvent: (payload: NotchSystemEventPayload, receivedAt: ContinuousClock.Instant)?
+    private var timerTickTask: Task<Void, Never>?
+    private var volumePreviewTask: Task<Void, Never>?
+    private var volumeBoundaryStep = 0
     private var pendingUSB = PendingUSBNotices()
     private var usbShownAt: ContinuousClock.Instant?
     private(set) var audioShownAt: ContinuousClock.Instant?
@@ -444,6 +482,15 @@ final class NotchIslandController {
                 self.appState.weatherDetectedCityName = city
             }
         }
+        volumeMonitor.onVolumeChanged = { [weak self] state in
+            self?.presentVolumeHUD(state)
+        }
+        networkMonitor.onTransition = { [weak self] notice in
+            self?.receiveSystemEvent(.network(notice))
+        }
+        bluetoothHIDMonitor.onNotice = { [weak self] notice in
+            self?.receiveSystemEvent(.bluetooth(notice))
+        }
 
         usbMonitor.onNotice = { [weak self] notice in self?.receiveUSBEvent(notice) }
         usbMonitor.shouldSuppressAccessory = { [weak self] name in
@@ -535,6 +582,7 @@ final class NotchIslandController {
                     syncUSBMonitor()
                     syncAudioMonitor()
                     syncWeatherMonitor()
+                    syncSystemEventMonitors()
                 }
                 if lastSyncedLanguage != lang {
                     lastSyncedLanguage = lang
@@ -587,6 +635,15 @@ final class NotchIslandController {
                 presentPowerChangeHUD(connected: bat.isExternalConnected, percent: bat.chargePercent)
             } else if lastObservedExternalPower == nil {
                 lastObservedExternalPower = bat.isExternalConnected
+            }
+            if appState.prefs.notchShowBatteryMilestones && !appState.suppressPreferencesPersistence {
+                if let milestone = batteryMilestoneTracker.update(
+                    telemetry: bat,
+                    chargeLimitEnabled: appState.prefs.chargeLimitEnabled,
+                    chargeLimitPercent: appState.prefs.chargeLimitPercent
+                ) {
+                    receiveSystemEvent(.battery(milestone))
+                }
             }
         }
     }
@@ -685,6 +742,13 @@ final class NotchIslandController {
         preview.model.weatherNotice = nil
         preview.model.weatherWingWidth = nil
         preview.model.weatherDetailsRevealed = false
+        preview.model.volumeState = nil
+        preview.model.volumeBoundaryImpulse = 0
+        preview.model.systemEvent = nil
+        preview.model.systemEventWingWidth = nil
+        preview.model.systemEventDetailsRevealed = false
+        preview.model.activeTimer = nil
+        preview.model.showTimerPresetBar = false
         preview.model.visibleNotifications = []
         preview.model.notificationOverflowCount = 0
         preview.model.isNotificationStackHovered = false
@@ -710,6 +774,10 @@ final class NotchIslandController {
         case .collapse: .zero
         case .expand, .schedule, .countdown, .alert: .seconds(5)
         case .weatherSunny, .weatherRainCold: .milliseconds(4200)
+        case .volumeUp, .volumeMute: .milliseconds(2400)
+        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline:
+            .milliseconds(3600)
+        case .timerComplete: .milliseconds(4200)
         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
              .headphonesConnect, .airPodsConnect: nil
         }
@@ -889,6 +957,70 @@ final class NotchIslandController {
                 language: appState.language
             )
             receiveWeatherGreeting(notice, forceImmediate: true)
+        case .batteryLimitReached:
+            let limit = appState.prefs.chargeLimitPercent
+            receiveSystemEvent(
+                .battery(BatteryMilestoneNotice(kind: .chargeLimitReached(limitPercent: limit), chargePercent: limit)),
+                forceImmediate: true
+            )
+        case .batteryLow:
+            receiveSystemEvent(
+                .battery(BatteryMilestoneNotice(kind: .low20, chargePercent: 20)),
+                forceImmediate: true
+            )
+        case .bluetoothKeyboard:
+            receiveSystemEvent(
+                .bluetooth(BluetoothPeripheralNotice(
+                    id: "preview-bt-keyboard",
+                    name: appState.t("notch.bt.sample_keyboard"),
+                    kind: .keyboard,
+                    event: .connected,
+                    batteryPercent: 84
+                )),
+                forceImmediate: true
+            )
+        case .bluetoothMouse:
+            receiveSystemEvent(
+                .bluetooth(BluetoothPeripheralNotice(
+                    id: "preview-bt-mouse",
+                    name: appState.t("notch.bt.sample_mouse"),
+                    kind: .mouse,
+                    event: .lowBattery,
+                    batteryPercent: 12
+                )),
+                forceImmediate: true
+            )
+        case .volumeUp:
+            presentVolumeHUD(NotchVolumeState(level: 0.46, isMuted: false))
+            volumePreviewTask?.cancel()
+            volumePreviewTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(260))
+                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
+                self.presentVolumeHUD(NotchVolumeState(level: 0.74, isMuted: false))
+            }
+        case .volumeMute:
+            presentVolumeHUD(NotchVolumeState(level: 0.48, isMuted: false))
+            volumePreviewTask?.cancel()
+            volumePreviewTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
+                self.presentVolumeHUD(NotchVolumeState(level: 0.48, isMuted: true))
+            }
+        case .networkHotspot:
+            receiveSystemEvent(
+                .network(NetworkTransitionNotice(kind: .connectedHotspot)),
+                forceImmediate: true
+            )
+        case .networkOffline:
+            receiveSystemEvent(
+                .network(NetworkTransitionNotice(kind: .wentOffline)),
+                forceImmediate: true
+            )
+        case .timerComplete:
+            receiveSystemEvent(
+                .timerComplete(id: UUID(), duration: 25 * 60),
+                forceImmediate: true
+            )
         }
     }
 
@@ -1176,6 +1308,7 @@ final class NotchIslandController {
         syncUSBMonitor()
         syncAudioMonitor()
         syncWeatherMonitor()
+        syncSystemEventMonitors()
         model.showCalendarSection = appState.prefs.notchShowCalendar
         if appState.prefs.notchShowCalendar {
             calendarMonitor.start()
@@ -1207,7 +1340,16 @@ final class NotchIslandController {
         usbMonitor.stop()
         audioMonitor.stop()
         weatherMonitor.stop()
+        volumeMonitor.stop()
+        networkMonitor.stop()
+        bluetoothHIDMonitor.stop()
+        batteryMilestoneTracker.reset()
+        timerTickTask?.cancel()
+        timerTickTask = nil
+        volumePreviewTask?.cancel()
+        volumePreviewTask = nil
         pendingWeather = nil
+        pendingSystemEvent = nil
         pendingAudio = nil
         audioShownAt = nil
         clearDeferredEjections()
@@ -1226,6 +1368,13 @@ final class NotchIslandController {
         model.weatherNotice = nil
         model.weatherWingWidth = nil
         model.weatherDetailsRevealed = false
+        model.volumeState = nil
+        model.volumeBoundaryImpulse = 0
+        model.systemEvent = nil
+        model.systemEventWingWidth = nil
+        model.systemEventDetailsRevealed = false
+        model.activeTimer = nil
+        model.showTimerPresetBar = false
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1267,10 +1416,13 @@ final class NotchIslandController {
             guard let self, self.isSurfaceActive else { return }
             // Never hijack clicks inside `.expanded`, `.schedulePeek`, or `.notificationStack`.
             switch self.model.phase {
-            case .collapsed, .hoverPeek, .focusHUD:
+            case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.expand()
             case .weatherGreeting:
+                self.collapse(userInitiated: true)
+            case .systemEvent:
+                if case .timerComplete = self.model.systemEvent { break }
                 self.collapse(userInitiated: true)
             case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                 break
@@ -1281,7 +1433,10 @@ final class NotchIslandController {
             if self.model.phase == .notificationStack {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.dismissAllNotifications(userInitiated: true)
-            } else if self.showingPeripheralNotice || self.model.phase == .weatherGreeting {
+            } else if self.showingPeripheralNotice
+                || self.model.phase == .weatherGreeting
+                || self.model.phase == .systemEvent
+                || self.model.phase == .volumeHUD {
                 self.collapse(userInitiated: true)
             }
         }
@@ -1301,10 +1456,13 @@ final class NotchIslandController {
             onTapNotch: { [weak self] in
                 guard let self else { return }
                 switch self.model.phase {
-                case .collapsed, .hoverPeek, .focusHUD:
+                case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     self.expand()
                 case .weatherGreeting:
+                    self.collapse(userInitiated: true)
+                case .systemEvent:
+                    if case .timerComplete = self.model.systemEvent { break }
                     self.collapse(userInitiated: true)
                 case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                     break
@@ -1339,6 +1497,18 @@ final class NotchIslandController {
             },
             onDismissAllNotifications: { [weak self] in
                 self?.dismissAllNotifications(userInitiated: true)
+            },
+            onStartTimer: { [weak self] duration in
+                self?.startTimer(duration: duration)
+            },
+            onToggleTimerPause: { [weak self] in
+                self?.toggleTimerPause()
+            },
+            onCancelTimer: { [weak self] in
+                self?.cancelTimer()
+            },
+            onToggleTimerPresets: { [weak self] in
+                self?.toggleTimerPresetBar()
             },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
@@ -1460,14 +1630,14 @@ final class NotchIslandController {
             MainActor.assumeIsolated {
                 guard let self, self.isSurfaceActive else { return }
                 switch self.model.phase {
-                case .collapsed, .hoverPeek, .focusHUD:
+                case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
                     let mouse = NSEvent.mouseLocation
                     guard mouse.y >= self.cachedPanelTopY - Self.canvasHeight - 24 else { return }
                     if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         self.expand()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection, .weatherGreeting:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
                     break
                 }
             }
@@ -1523,6 +1693,7 @@ final class NotchIslandController {
     private func presentCapsLockHUD(enabled: Bool) {
         guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -1538,6 +1709,8 @@ final class NotchIslandController {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.focusHUD = hud
             model.phase = .focusHUD
         }
@@ -1660,12 +1833,12 @@ final class NotchIslandController {
                 hudDismissTask?.cancel()
                 hudDismissTask = nil
             }
-        case .weatherGreeting:
+        case .weatherGreeting, .systemEvent:
             hudDismissTask?.cancel()
             hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .expanded, .usbConnection, .audioConnection:
+        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .usbConnection, .audioConnection:
             break
         }
     }
@@ -1692,6 +1865,8 @@ final class NotchIslandController {
             }
         case .weatherGreeting:
             scheduleWeatherAutoDismiss(afterSeconds: 1.6)
+        case .systemEvent:
+            scheduleSystemEventAutoDismiss(afterSeconds: 1.8)
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
         case .expanded:
@@ -1701,7 +1876,7 @@ final class NotchIslandController {
                 guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == .expanded else { return }
                 self.collapse()
             }
-        case .collapsed, .focusHUD, .usbConnection, .audioConnection:
+        case .collapsed, .focusHUD, .volumeHUD, .usbConnection, .audioConnection:
             break
         }
     }
@@ -1739,6 +1914,9 @@ final class NotchIslandController {
             model.audioPlacementSteps = []
             model.usbNotice = nil
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.showTimerPresetBar = false
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
@@ -1749,6 +1927,9 @@ final class NotchIslandController {
             model.phase = .expanded
         }
         syncPanelMousePassThrough()
+        if model.activeTimer != nil {
+            scheduleNextTimerTick()
+        }
         if !isPreviewSurface { installDismissMonitors() }
     }
 
@@ -1802,9 +1983,13 @@ final class NotchIslandController {
                 model.selectedDayOffset = 0
                 model.focusHUD = nil
                 model.weatherNotice = nil
+                model.volumeState = nil
+                model.systemEvent = nil
+                model.showTimerPresetBar = false
                 model.previewEvent = nil
                 model.isPersistentSchedulePeek = false
             }
+            if model.activeTimer != nil { scheduleNextTimerTick() }
             return
         } else if !isPreviewSurface,
                   allowCountdownRestore,
@@ -1825,10 +2010,18 @@ final class NotchIslandController {
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
                 model.weatherNotice = nil
+                model.volumeState = nil
+                model.systemEvent = nil
+                model.showTimerPresetBar = false
             }
             presentSchedulePeek(for: countdown, now: Date(), persistent: true)
+            if model.activeTimer != nil { scheduleNextTimerTick() }
+            return
+        } else if settingsPreview == nil, !userInitiated, previousPhase != .systemEvent, showNextPendingSystemEvent() {
+            if model.activeTimer != nil { scheduleNextTimerTick() }
             return
         } else if settingsPreview == nil, !userInitiated, previousPhase != .weatherGreeting, showNextPendingWeather() {
+            if model.activeTimer != nil { scheduleNextTimerTick() }
             return
         } else {
             // Keep all payload clears inside the single collapse transaction so SwiftUI drives smooth
@@ -1846,10 +2039,16 @@ final class NotchIslandController {
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
                 model.weatherNotice = nil
+                model.volumeState = nil
+                model.systemEvent = nil
+                model.showTimerPresetBar = false
                 model.phase = .collapsed
             }
             onPeripheralPreviewCollapsed?()
             onPeripheralPreviewCollapsed = nil
+        }
+        if model.activeTimer != nil {
+            scheduleNextTimerTick()
         }
         syncPanelMousePassThrough()
     }
@@ -1886,7 +2085,7 @@ final class NotchIslandController {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
-        } else if deltaY > 14 && (showingPeripheralNotice || model.phase == .weatherGreeting) {
+        } else if deltaY > 14 && (showingPeripheralNotice || model.phase == .weatherGreeting || model.phase == .systemEvent || model.phase == .volumeHUD) {
             lastScrollGestureAt = now
             collapse(userInitiated: true)
         } else if deltaY > 14 && model.phase == .schedulePeek {
@@ -1988,6 +2187,8 @@ final class NotchIslandController {
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.focusHUD = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.weatherWingWidth = wingWidth
@@ -2031,6 +2232,275 @@ final class NotchIslandController {
             if !self.isPointerInsideIsland {
                 self.collapse()
             }
+        }
+    }
+
+    // MARK: - Zero-Polling System Monitors (Volume HUD, Bluetooth HID, Network, Battery Milestones, Focus Timer)
+
+    private func syncSystemEventMonitors() {
+        let allowLiveMonitors = !appState.suppressPreferencesPersistence && !isPreviewSurface
+
+        if appState.prefs.notchShowVolumeHUD && allowLiveMonitors {
+            volumeMonitor.start()
+        } else {
+            volumeMonitor.stop()
+            if !appState.prefs.notchShowVolumeHUD, model.phase == .volumeHUD {
+                collapse()
+            }
+        }
+
+        if appState.prefs.notchShowNetworkStatus && allowLiveMonitors {
+            networkMonitor.start()
+        } else {
+            networkMonitor.stop()
+            if !appState.prefs.notchShowNetworkStatus {
+                if case .network = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                if model.phase == .systemEvent, case .network = model.systemEvent { collapse() }
+            }
+        }
+
+        if appState.prefs.notchShowBluetoothPeripherals && allowLiveMonitors {
+            bluetoothHIDMonitor.start()
+        } else {
+            bluetoothHIDMonitor.stop()
+            if !appState.prefs.notchShowBluetoothPeripherals {
+                if case .bluetooth = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                if model.phase == .systemEvent, case .bluetooth = model.systemEvent { collapse() }
+            }
+        }
+
+        if !appState.prefs.notchShowBatteryMilestones {
+            batteryMilestoneTracker.reset()
+            if case .battery = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+            if model.phase == .systemEvent, case .battery = model.systemEvent { collapse() }
+        }
+    }
+
+    func presentVolumeHUD(_ next: NotchVolumeState) {
+        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowVolumeHUD else { return }
+        guard [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase) else { return }
+        hudDismissTask?.cancel()
+
+        let alreadyVisible = (model.phase == .volumeHUD)
+        let hitMax = !next.isMuted && next.level >= 0.995
+        let hitMin = next.isMuted || next.level <= 0.005
+        var nextImpulse = model.volumeBoundaryImpulse
+        if hitMax {
+            volumeBoundaryStep += 1
+            nextImpulse = volumeBoundaryStep
+        } else if hitMin {
+            volumeBoundaryStep += 1
+            nextImpulse = -volumeBoundaryStep
+        }
+
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : (alreadyVisible ? Self.morphSpring : Self.hudSpring)) {
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.weatherNotice = nil
+            model.focusHUD = nil
+            model.systemEvent = nil
+            model.volumeState = next
+            model.volumeBoundaryImpulse = nextImpulse
+            model.phase = .volumeHUD
+        }
+        syncPanelMousePassThrough()
+
+        guard !isPreviewSurface else { return }
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1450))
+            guard !Task.isCancelled, let self, self.model.phase == .volumeHUD else { return }
+            self.collapse()
+        }
+    }
+
+    func receiveSystemEvent(_ payload: NotchSystemEventPayload, forceImmediate: Bool = false) {
+        guard isSurfaceActive else { return }
+        let canInterruptImmediately: Bool = {
+            if forceImmediate { return true }
+            if case .timerComplete = payload {
+                return model.phase != .expanded
+            }
+            return settingsPreview == nil
+                && [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase)
+        }()
+        if canInterruptImmediately {
+            showSystemEvent(payload)
+        } else {
+            pendingSystemEvent = (payload, .now)
+        }
+    }
+
+    @discardableResult
+    private func showNextPendingSystemEvent() -> Bool {
+        guard let pending = pendingSystemEvent else { return false }
+        pendingSystemEvent = nil
+        let maxAge: Duration = {
+            if case .timerComplete = pending.payload { return .seconds(60) }
+            return .seconds(12)
+        }()
+        guard pending.receivedAt.duration(to: .now) <= maxAge else { return false }
+        showSystemEvent(pending.payload)
+        return true
+    }
+
+    private func showSystemEvent(_ payload: NotchSystemEventPayload) {
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let start = ContinuousClock.now
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let wingWidth: CGFloat? = peripheralMenuBarGeometry().flatMap {
+            NotchSystemEventCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+        }
+
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
+            model.usbNotice = nil
+            model.audioNotice = nil
+            model.audioInitialPose = nil
+            model.audioPlacementSteps = []
+            model.weatherNotice = nil
+            model.focusHUD = nil
+            model.volumeState = nil
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.systemEventWingWidth = wingWidth
+            model.systemEventDetailsRevealed = reduceMotion
+            model.systemEvent = payload
+            model.phase = .systemEvent
+        }
+        syncPanelMousePassThrough()
+
+        let stableID = payload.stableID
+        let holdMs: Int = {
+            if case .timerComplete = payload { return 12_000 }
+            return 4_200
+        }()
+        hudDismissTask = Task { [weak self] in
+            if !reduceMotion {
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(90)), clock: .continuous)
+                guard !Task.isCancelled, let self,
+                      self.model.phase == .systemEvent,
+                      self.model.systemEvent?.stableID == stableID else { return }
+                withAnimation(.spring(duration: 0.34, bounce: 0.16)) {
+                    self.model.systemEventDetailsRevealed = true
+                }
+            }
+            guard let self, !self.isPreviewSurface else { return }
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(holdMs)), clock: .continuous)
+            guard !Task.isCancelled,
+                  self.model.phase == .systemEvent,
+                  self.model.systemEvent?.stableID == stableID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
+    private func scheduleSystemEventAutoDismiss(afterSeconds seconds: Double) {
+        guard !isPreviewSurface else { return }
+        hudDismissTask?.cancel()
+        let stableID = model.systemEvent?.stableID
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self,
+                  self.model.phase == .systemEvent,
+                  self.model.systemEvent?.stableID == stableID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
+    func startTimer(duration: TimeInterval) {
+        guard isSurfaceActive else { return }
+        let now = Date()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            model.clockTick = now
+            model.activeTimer = NotchTimerState(totalDuration: duration, startedAt: now)
+            model.showTimerPresetBar = false
+            if model.phase == .systemEvent {
+                model.systemEvent = nil
+                model.phase = .collapsed
+            }
+        }
+        syncPanelMousePassThrough()
+        scheduleNextTimerTick()
+    }
+
+    private func toggleTimerPause() {
+        guard let current = model.activeTimer else { return }
+        let now = Date()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
+            model.clockTick = now
+            model.activeTimer = current.isPaused ? current.resumed(at: now) : current.paused(at: now)
+        }
+        scheduleNextTimerTick()
+    }
+
+    private func cancelTimer() {
+        timerTickTask?.cancel()
+        timerTickTask = nil
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            model.activeTimer = nil
+            model.showTimerPresetBar = false
+        }
+        syncPanelMousePassThrough()
+    }
+
+    private func toggleTimerPresetBar() {
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
+            model.showTimerPresetBar.toggle()
+        }
+    }
+
+    /// Low-CPU smart timer scheduler: wakes once per minute while collapsed (>60s),
+    /// and ticks at 1Hz only while expanded or during the final 60 seconds.
+    private func scheduleNextTimerTick() {
+        timerTickTask?.cancel()
+        timerTickTask = nil
+        guard isSurfaceActive, let timer = model.activeTimer, !timer.isPaused else { return }
+        let timerID = timer.id
+        let totalDuration = timer.totalDuration
+        let now = Date()
+        let remaining = timer.remainingSeconds(at: now)
+        if remaining <= 0.2 {
+            model.activeTimer = nil
+            syncPanelMousePassThrough()
+            if !isPreviewSurface {
+                NSSound(named: NSSound.Name("Glass"))?.play()
+            }
+            receiveSystemEvent(.timerComplete(id: UUID(), duration: totalDuration), forceImmediate: true)
+            return
+        }
+
+        let sleepSeconds: TimeInterval
+        if model.phase == .expanded || remaining <= 60.5 {
+            let frac = remaining - floor(remaining)
+            sleepSeconds = max(0.15, min(1.0, frac > 0.05 ? frac : 1.0))
+        } else {
+            let currentMinuteBucket = ceil(remaining / 60.0)
+            let nextBoundaryRemaining = max(60.0, (currentMinuteBucket - 1.0) * 60.0)
+            sleepSeconds = max(0.5, remaining - nextBoundaryRemaining + 0.05)
+        }
+
+        timerTickTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(sleepSeconds))
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.activeTimer?.id == timerID else { return }
+            self.model.clockTick = Date()
+            self.scheduleNextTimerTick()
         }
     }
 
@@ -2134,6 +2604,8 @@ final class NotchIslandController {
         withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.38, bounce: 0.22)) {
             model.usbNotice = nil
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.focusHUD = nil
             model.previewEvent = nil
             model.audioWingWidth = wingWidth
@@ -2262,6 +2734,8 @@ final class NotchIslandController {
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.usbLayout = layout
             model.usbNotice = notice
             model.phase = .usbConnection
@@ -2279,6 +2753,7 @@ final class NotchIslandController {
     private func presentPowerChangeHUD(connected: Bool, percent: Int) {
         guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -2294,6 +2769,8 @@ final class NotchIslandController {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.focusHUD = hud
             model.phase = .focusHUD
         }
@@ -2312,6 +2789,7 @@ final class NotchIslandController {
     private func presentFocusHUD(for focus: FocusModeState) {
         guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
         hudDismissTask?.cancel()
 
         let hud = NotchFocusHUD(
@@ -2327,6 +2805,8 @@ final class NotchIslandController {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.focusHUD = hud
             model.phase = .focusHUD
         }
@@ -2366,6 +2846,8 @@ final class NotchIslandController {
             model.audioPlacementSteps = []
             model.usbNotice = nil
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.focusHUD = nil
             model.previewEvent = event
             model.isPersistentSchedulePeek = persistent
@@ -2601,6 +3083,8 @@ final class NotchIslandController {
             model.audioPlacementSteps = []
             model.usbNotice = nil
             model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
             model.previewEvent = nil
             model.visibleNotifications = visibleNotificationRows()
             model.notificationOverflowCount = notificationQueue.overflowCount
@@ -2726,6 +3210,8 @@ final class NotchIslandController {
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
+        volumePreviewTask?.cancel()
+        volumePreviewTask = nil
     }
 
     static func color(for token: FocusTintToken) -> Color {
@@ -2897,6 +3383,7 @@ private struct NotchPeninsulaShape: Shape {
 
 private struct NotchIslandSurfaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Namespace private var dayPillNamespace
     let appState: AppState
     let model: NotchIslandModel
@@ -2910,6 +3397,10 @@ private struct NotchIslandSurfaceView: View {
     let onOpenNotification: (NotchNotificationItem) -> Void
     let onDismissNotification: (String) -> Void
     let onDismissAllNotifications: () -> Void
+    let onStartTimer: (TimeInterval) -> Void
+    let onToggleTimerPause: () -> Void
+    let onCancelTimer: () -> Void
+    let onToggleTimerPresets: () -> Void
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
@@ -2920,9 +3411,9 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .expanded: return 24
         case .notificationStack: return 20
-        case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting: return 17
+        case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek: return 13
-        case .focusHUD: return 14
+        case .focusHUD, .volumeHUD: return 14
         case .collapsed: return 11
         }
     }
@@ -2931,7 +3422,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .collapsed: return 0.0
         case .hoverPeek: return 0.14
-        case .focusHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting: return 0.14
+        case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.14
         case .expanded: return 0.12
         }
     }
@@ -3012,6 +3503,37 @@ private struct NotchIslandSurfaceView: View {
                         .id(notice.id)
                         .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96, blurRadius: 4))
                     }
+                case .volumeHUD:
+                    if let volume = model.volumeState {
+                        NotchVolumeHUDStrip(
+                            state: volume,
+                            boundaryImpulse: model.volumeBoundaryImpulse,
+                            language: appState.language,
+                            notchWidth: model.notchWidth,
+                            hasHardwareNotch: model.hasHardwareNotch,
+                            totalWidth: width,
+                            totalHeight: height,
+                            reduceMotion: reduceMotion
+                        )
+                        .transition(topAnchorTransition(offsetY: 3, scale: 0.96))
+                    }
+                case .systemEvent:
+                    if let event = model.systemEvent {
+                        NotchSystemEventCard(
+                            payload: event,
+                            language: appState.language,
+                            notchWidth: model.notchWidth,
+                            notchHeight: model.notchHeight,
+                            wingWidth: model.systemEventWingWidth,
+                            detailsRevealed: model.systemEventDetailsRevealed,
+                            reduceMotion: reduceMotion,
+                            onRestartTimer: { duration in onStartTimer(duration) },
+                            onDismiss: onCollapse
+                        )
+                        .frame(height: height, alignment: .top)
+                        .id(event.stableID)
+                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96, blurRadius: 4))
+                    }
                 case .schedulePeek:
                     if let event = model.previewEvent {
                         subNotchSchedulePeek(event)
@@ -3036,9 +3558,12 @@ private struct NotchIslandSurfaceView: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 switch model.phase {
-                case .collapsed, .hoverPeek, .focusHUD:
+                case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
                     onTapNotch()
                 case .weatherGreeting:
+                    onCollapse()
+                case .systemEvent:
+                    if case .timerComplete = model.systemEvent { break }
                     onCollapse()
                 case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                     break
@@ -3246,6 +3771,33 @@ private struct NotchIslandSurfaceView: View {
                         .frame(width: 24, height: 24)
                         .help(tooltipText)
                         .accessibilityLabel(tooltipText)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
+                    } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
+                        let now = model.clockTick
+                        let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
+                        let comps = timer.compactRingComponents(at: now, language: appState.language)
+                        ZStack {
+                            ScheduleCountdownRing(
+                                remainingFraction: timer.remainingFraction(at: now),
+                                color: timer.isPaused ? amber.opacity(0.45) : amber,
+                                size: 24,
+                                lineWidth: 2.1
+                            )
+                            HStack(alignment: .firstTextBaseline, spacing: 0.5) {
+                                Text(verbatim: comps.value)
+                                    .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(timer.isPaused ? 0.65 : 0.96))
+                                    .monospacedDigit()
+                                Text(verbatim: comps.unit)
+                                    .font(.system(size: 5.8, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(timer.isPaused ? 0.45 : 0.68))
+                            }
+                            .lineLimit(1)
+                            .fixedSize()
+                        }
+                        .frame(width: 24, height: 24)
+                        .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
+                        .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
                     }
                 }
@@ -3676,16 +4228,22 @@ private struct NotchIslandSurfaceView: View {
                 // Top-Right Ear: Battery pill + Settings + Collapse
                 HStack(spacing: 5) {
                     if appState.prefs.notchShowSystemPulse, let bat = appState.battery {
+                        let batteryState = MenuBarReading.batteryState(
+                            for: bat,
+                            isDischargeActive: appState.isDischargeActive,
+                            chargeLimitEnabled: appState.prefs.chargeLimitEnabled
+                        )
+                        let batteryItem = MenuBarReading.battery(bat.chargePercent, batteryState)
+                            .item(icon: appState.prefs.menuBarIcons[.battery])
+                        let batteryGlyph = MenuBarRenderer.darkNotchGlyph(batteryItem, scale: displayScale)
                         Button(action: onOpenMainPopover) {
-                            HStack(spacing: 3) {
-                                Image(systemName: Self.batterySymbolName(for: bat))
-                                    .symbolRenderingMode(.palette)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(
-                                        bat.isCharging ? Color.green : .white.opacity(0.88),
-                                        .white.opacity(0.45)
-                                    )
-                                    .contentTransition(.symbolEffect(.replace))
+                            HStack(spacing: 3.5) {
+                                Image(nsImage: batteryGlyph)
+                                    .interpolation(.high)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(height: 14)
+                                    .opacity(batteryItem.symbolTone == .monochrome ? 0.88 : 1.0)
                                 Text("\(bat.chargePercent)%")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.white.opacity(0.84))
@@ -3751,33 +4309,43 @@ private struct NotchIslandSurfaceView: View {
                     .modifier(NotchTierReveal(delay: 0.035, offsetY: 5))
             }
 
-            // Tier 3: Clean Single Footer Strip (Quiet CPU/RAM readout + inline Alerts + Menu Bar Shelf trigger)
-            HStack(spacing: 10) {
+            // Tier 3: Clean Single Footer Strip (Quiet CPU/RAM readout matching menu bar icons + inline Alerts + Focus Timer + Menu Bar Shelf trigger)
+            HStack(spacing: 8) {
                 if appState.prefs.notchShowSystemPulse, let v = appState.vitals {
+                    let cpuItem = MenuBarReading.cpu(v.cpuTotalPercent)
+                        .item(icon: appState.prefs.menuBarIcons[.cpu])
+                    let memItem = MenuBarReading.memory(v.memoryUsedPercent, v.memoryPressure)
+                        .item(icon: appState.prefs.menuBarIcons[.memory])
+                    let cpuGlyph = MenuBarRenderer.darkNotchGlyph(cpuItem, scale: displayScale)
+                    let memGlyph = MenuBarRenderer.darkNotchGlyph(memItem, scale: displayScale)
                     Button(action: onOpenMainPopover) {
                         HStack(spacing: 8) {
                             HStack(spacing: 3.5) {
-                                Image(systemName: "cpu")
-                                    .symbolRenderingMode(.monochrome)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.48))
+                                Image(nsImage: cpuGlyph)
+                                    .interpolation(.high)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(height: 15)
+                                    .opacity(cpuItem.symbolTone == .monochrome ? 0.76 : 1.0)
                                 Text(String(format: "%.0f%%", v.cpuTotalPercent))
                                     .appleNumericRoll(value: v.cpuTotalPercent.rounded())
                             }
                             HStack(spacing: 3.5) {
-                                Image(systemName: "memorychip")
-                                    .symbolRenderingMode(.monochrome)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.48))
+                                Image(nsImage: memGlyph)
+                                    .interpolation(.high)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(height: 15)
+                                    .opacity(memItem.symbolTone == .monochrome ? 0.76 : 1.0)
                                 Text(String(format: "%.0f%%", v.memoryUsedPercent))
                                     .appleNumericRoll(value: v.memoryUsedPercent.rounded())
                             }
                         }
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(.white.opacity(0.76))
                         .monospacedDigit()
                         .fixedSize()
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 2)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -3817,7 +4385,9 @@ private struct NotchIslandSurfaceView: View {
 
                 Spacer(minLength: 4)
 
-                if appState.prefs.menuBarShelfMode != .off {
+                footerTimerControl
+
+                if !model.showTimerPresetBar && appState.prefs.menuBarShelfMode != .off {
                     Button(action: onTriggerMenuBarShelf) {
                         HStack(spacing: 4) {
                             Image(systemName: appState.prefs.menuBarShelfMode == .bartenderBar ? "menubar.dock.rectangle" : "arrow.left.to.line")
@@ -3843,6 +4413,91 @@ private struct NotchIslandSurfaceView: View {
         }
         .padding(.horizontal, earRadius + 14)
         .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    private var footerTimerControl: some View {
+        let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
+        if let timer = model.activeTimer {
+            HStack(spacing: 5) {
+                Image(systemName: "timer")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(amber)
+                Text(verbatim: timer.formattedClock(at: model.clockTick))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(timer.isPaused ? 0.56 : 0.92))
+                    .appleNumericRoll(value: Double(Int(ceil(timer.remainingSeconds(at: model.clockTick)))))
+                Button(action: onToggleTimerPause) {
+                    Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .frame(width: 16, height: 16)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
+
+                Button(action: onCancelTimer) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .frame(width: 16, height: 16)
+                        .background(Color.white.opacity(0.10), in: Circle())
+                }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                .help(appState.t("notch.timer.cancel"))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(amber.opacity(0.16), in: Capsule())
+            .overlay(Capsule().strokeBorder(amber.opacity(0.32), lineWidth: 0.6))
+        } else if model.showTimerPresetBar {
+            HStack(spacing: 4) {
+                ForEach([(5, "notch.timer.preset.5m"), (15, "notch.timer.preset.15m"), (25, "notch.timer.preset.25m")], id: \.0) { mins, key in
+                    Button(appState.t(key)) {
+                        onStartTimer(TimeInterval(mins * 60))
+                    }
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.90))
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        ZStack {
+                            Capsule().fill(amber.opacity(0.18))
+                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
+                        }
+                    )
+                    .clipShape(Capsule())
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                }
+                Button(action: onToggleTimerPresets) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.10), in: Circle())
+                }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+            }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+        } else {
+            Button(action: onToggleTimerPresets) {
+                Image(systemName: "timer")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .frame(width: 24, height: 22)
+                    .background(
+                        ZStack {
+                            Capsule().fill(Color.white.opacity(0.10))
+                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                        }
+                    )
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+            .help(appState.t("notch.timer.start_help"))
+            .accessibilityLabel(appState.t("notch.timer.start_help"))
+        }
     }
 
     @ViewBuilder
@@ -4249,17 +4904,6 @@ private struct NotchIslandSurfaceView: View {
             return appState.t("notch.action.overflow_bar")
         }
         return appState.t(appState.isYieldingMenuBarSpace ? "settings.shelf.restore_now" : "notch.action.yield_bar")
-    }
-
-    private static func batterySymbolName(for bat: BatteryTelemetry) -> String {
-        if bat.isCharging { return "battery.100percent.bolt" }
-        switch bat.chargePercent {
-        case ..<15: return "battery.0percent"
-        case 15..<40: return "battery.25percent"
-        case 40..<65: return "battery.50percent"
-        case 65..<88: return "battery.75percent"
-        default: return "battery.100percent"
-        }
     }
 
     private func primaryEventSubtitle(_ event: CalendarEventSummary, now: Date, omitCountdown: Bool = false) -> String {

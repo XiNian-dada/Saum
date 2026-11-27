@@ -5,6 +5,24 @@ import SysPulseCore
 enum MenuBarReading {
     enum BatteryState { case onBattery, charging, plugged, paused, discharging }
 
+    static func batteryState(
+        for bat: BatteryTelemetry,
+        isDischargeActive: Bool,
+        chargeLimitEnabled: Bool
+    ) -> BatteryState {
+        if bat.isAdapterInhibitedSMC || isDischargeActive {
+            return .discharging
+        } else if bat.isCharging {
+            return .charging
+        } else if !bat.isExternalConnected {
+            return .onBattery
+        } else if bat.isChargingInhibitedSMC || (chargeLimitEnabled && bat.chargePercent < 99) {
+            return .paused
+        } else {
+            return .plugged
+        }
+    }
+
     case gpu(Double)
     case cpu(Double)
     case memory(Double, MemoryPressureLevel)

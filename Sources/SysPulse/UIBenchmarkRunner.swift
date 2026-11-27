@@ -591,6 +591,8 @@ final class UIBenchmarkRunner {
                         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
                         case .headphonesConnect, .airPodsConnect: .audioConnection
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
+                        case .volumeUp, .volumeMute: .volumeHUD
+                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .timerComplete: .systemEvent
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -606,6 +608,18 @@ final class UIBenchmarkRunner {
                             try? await Task.sleep(for: .milliseconds(360))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_weather_\(effect.rawValue).png")
+                            }
+                        }
+                        if [.volumeUp, .volumeMute].contains(effect), let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(680))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_vol_\(effect.rawValue).png")
+                            }
+                        }
+                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .timerComplete].contains(effect), let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(380))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_sys_\(effect.rawValue).png")
                             }
                         }
                         if [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
@@ -638,7 +652,7 @@ final class UIBenchmarkRunner {
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                     while let phase = hooks.settingsPreviewPhase(),
-                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting,
+                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent,
                           ContinuousClock.now < dismissDeadline {
                         try? await Task.sleep(for: .milliseconds(80))
                     }
@@ -1156,7 +1170,7 @@ final class UIBenchmarkRunner {
                 hooks.collapseNotch()
                 try? await Task.sleep(for: .milliseconds(240))
 
-                // Restore in-progress event + expanded peninsula snapshot + 6 smooth expand/collapse cycles
+                // Restore in-progress event + expanded peninsula snapshot + custom icon consistency snapshot + 6 smooth expand/collapse cycles
                 hooks.injectNotchSample(false, sampleEvents)
                 hooks.expandNotch()
                 try? await Task.sleep(for: .milliseconds(500))
@@ -1165,6 +1179,19 @@ final class UIBenchmarkRunner {
                     notchView.window?.displayIfNeeded()
                     captureViewSnapshot(notchView, filename: "06_notch_expanded_ring.png")
                 }
+
+                // Verify expanded Notch Island respects custom MenuBarIconPreferences (e.g. labeled CPU/RAM + segmented battery)
+                let savedIcons = appState.prefs.menuBarIcons
+                appState.prefs.menuBarIcons[.cpu] = .cpuLabel
+                appState.prefs.menuBarIcons[.memory] = .ramLabel
+                appState.prefs.menuBarIcons[.battery] = .cells
+                try? await Task.sleep(for: .milliseconds(160))
+                if let notchView = hooks.notchPanelViewProvider() {
+                    notchView.window?.layoutIfNeeded()
+                    notchView.window?.displayIfNeeded()
+                    captureViewSnapshot(notchView, filename: "06b_notch_expanded_custom_icons.png")
+                }
+                appState.prefs.menuBarIcons = savedIcons
 
                 for _ in 0..<6 {
                     hooks.collapseNotch()

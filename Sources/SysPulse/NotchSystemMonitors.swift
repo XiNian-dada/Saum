@@ -1,0 +1,451 @@
+import AudioToolbox
+import CoreAudio
+import Foundation
+import IOKit.hid
+import Network
+import OSLog
+import SysPulseCore
+
+// MARK: - CoreAudio Zero-Polling Volume & Mute Monitor
+
+/// Event-driven default-output volume & mute observer using CoreAudio property listeners.
+/// Requires zero system permissions and zero background polling.
+@MainActor
+final class NotchVolumeMonitor {
+    var onVolumeChanged: ((NotchVolumeState) -> Void)?
+
+    private struct WatchedProperty: Hashable {
+        let object: AudioObjectID
+        let selector: AudioObjectPropertySelector
+        let scope: AudioObjectPropertyScope
+        let element: AudioObjectPropertyElement
+
+        var address: AudioObjectPropertyAddress {
+            AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+        }
+    }
+
+    private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
+    private static let defaultOutputProperty = WatchedProperty(
+        object: systemObject,
+        selector: kAudioHardwarePropertyDefaultOutputDevice,
+        scope: kAudioObjectPropertyScopeGlobal,
+        element: kAudioObjectPropertyElementMain
+    )
+
+    private var isRunning = false
+    private var generation = 0
+    private var listenerBlock: AudioObjectPropertyListenerBlock?
+    private var watched: Set<WatchedProperty> = []
+    private var activeDeviceID: AudioObjectID = kAudioObjectUnknown
+    private var lastState: NotchVolumeState?
+    private var suppressUntil: ContinuousClock.Instant?
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        generation &+= 1
+        let gen = generation
+        listenerBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, self.generation == gen else { return }
+                self.handleAudioPropertyChange()
+            }
+        }
+        rebindToCurrentDefaultOutput(isBaseline: true)
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        generation &+= 1
+        updateRegistrations(to: [])
+        listenerBlock = nil
+        activeDeviceID = kAudioObjectUnknown
+        lastState = nil
+        suppressUntil = nil
+    }
+
+    private func handleAudioPropertyChange() {
+        let currentDefault = Self.readDefaultOutputDeviceID()
+        if currentDefault != activeDeviceID {
+            // Suppress transient volume jump when switching output routes (e.g. AirPods connect).
+            suppressUntil = ContinuousClock.now.advanced(by: .milliseconds(450))
+            rebindToCurrentDefaultOutput(isBaseline: true)
+            return
+        }
+        guard let next = readCurrentVolumeState(for: activeDeviceID) else { return }
+        guard let previous = lastState else {
+            lastState = next
+            return
+        }
+        guard next.hasMeaningfulChange(from: previous) else { return }
+        lastState = next
+        if let suppressUntil, ContinuousClock.now < suppressUntil {
+            return
+        }
+        onVolumeChanged?(next)
+    }
+
+    private func rebindToCurrentDefaultOutput(isBaseline: Bool) {
+        let deviceID = Self.readDefaultOutputDeviceID()
+        activeDeviceID = deviceID
+
+        var desired: Set<WatchedProperty> = [Self.defaultOutputProperty]
+        if deviceID != kAudioObjectUnknown {
+            let outputScope = kAudioDevicePropertyScopeOutput
+            let candidates: [WatchedProperty] = [
+                WatchedProperty(object: deviceID, selector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: outputScope, element: kAudioObjectPropertyElementMain),
+                WatchedProperty(object: deviceID, selector: kAudioDevicePropertyVolumeScalar, scope: outputScope, element: kAudioObjectPropertyElementMain),
+                WatchedProperty(object: deviceID, selector: kAudioDevicePropertyVolumeScalar, scope: outputScope, element: 1),
+                WatchedProperty(object: deviceID, selector: kAudioDevicePropertyVolumeScalar, scope: outputScope, element: 2),
+                WatchedProperty(object: deviceID, selector: kAudioDevicePropertyMute, scope: outputScope, element: kAudioObjectPropertyElementMain),
+                WatchedProperty(object: deviceID, selector: kAudioDevicePropertyMute, scope: outputScope, element: 1)
+            ]
+            for prop in candidates {
+                var addr = prop.address
+                if AudioObjectHasProperty(prop.object, &addr) {
+                    desired.insert(prop)
+                }
+            }
+        }
+        updateRegistrations(to: desired)
+        if isBaseline, deviceID != kAudioObjectUnknown {
+            lastState = readCurrentVolumeState(for: deviceID)
+        }
+    }
+
+    private func updateRegistrations(to desired: Set<WatchedProperty>) {
+        guard let block = listenerBlock else {
+            watched.removeAll()
+            return
+        }
+        for old in watched.subtracting(desired) {
+            var addr = old.address
+            AudioObjectRemovePropertyListenerBlock(old.object, &addr, DispatchQueue.main, block)
+        }
+        var active = watched.intersection(desired)
+        for added in desired.subtracting(watched) {
+            var addr = added.address
+            if AudioObjectAddPropertyListenerBlock(added.object, &addr, DispatchQueue.main, block) == noErr {
+                active.insert(added)
+            }
+        }
+        watched = active
+    }
+
+    private static func readDefaultOutputDeviceID() -> AudioObjectID {
+        var deviceID = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var addr = defaultOutputProperty.address
+        let status = AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, &deviceID)
+        return status == noErr ? deviceID : AudioObjectID(kAudioObjectUnknown)
+    }
+
+    private func readCurrentVolumeState(for deviceID: AudioObjectID) -> NotchVolumeState? {
+        guard deviceID != kAudioObjectUnknown else { return nil }
+        let level = Self.readVolumeScalar(deviceID: deviceID)
+        let muted = Self.readMuteState(deviceID: deviceID)
+        guard level != nil || muted != nil else { return nil }
+        return NotchVolumeState(
+            level: level ?? (lastState?.level ?? 0),
+            isMuted: muted ?? false,
+            deviceName: Self.readDeviceName(deviceID: deviceID)
+        )
+    }
+
+    private static func readVolumeScalar(deviceID: AudioObjectID) -> Double? {
+        let outputScope = kAudioDevicePropertyScopeOutput
+        let selectors: [(AudioObjectPropertySelector, AudioObjectPropertyElement)] = [
+            (kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyElementMain),
+            (kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyElementMain)
+        ]
+        for (selector, element) in selectors {
+            if let value = readFloat32(deviceID: deviceID, selector: selector, scope: outputScope, element: element) {
+                return Double(value)
+            }
+        }
+        let ch1 = readFloat32(deviceID: deviceID, selector: kAudioDevicePropertyVolumeScalar, scope: outputScope, element: 1)
+        let ch2 = readFloat32(deviceID: deviceID, selector: kAudioDevicePropertyVolumeScalar, scope: outputScope, element: 2)
+        switch (ch1, ch2) {
+        case let (a?, b?): return Double((a + b) * 0.5)
+        case let (a?, nil): return Double(a)
+        case let (nil, b?): return Double(b)
+        case (nil, nil): return nil
+        }
+    }
+
+    private static func readFloat32(
+        deviceID: AudioObjectID,
+        selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope,
+        element: AudioObjectPropertyElement
+    ) -> Float32? {
+        var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+        guard AudioObjectHasProperty(deviceID, &addr) else { return nil }
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    private static func readMuteState(deviceID: AudioObjectID) -> Bool? {
+        let outputScope = kAudioDevicePropertyScopeOutput
+        for element in [kAudioObjectPropertyElementMain, AudioObjectPropertyElement(1)] {
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: outputScope, mElement: element)
+            guard AudioObjectHasProperty(deviceID, &addr) else { continue }
+            var muted: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            if AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &muted) == noErr {
+                return muted != 0
+            }
+        }
+        return nil
+    }
+
+    private static func readDeviceName(deviceID: AudioObjectID) -> String? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &addr) else { return nil }
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &name) == noErr,
+              let cfName = name?.takeRetainedValue() else {
+            return nil
+        }
+        return cfName as String
+    }
+}
+
+// MARK: - Network.framework Zero-Polling Path & Personal Hotspot Monitor
+
+/// Debounced event-driven network & iPhone Personal Hotspot monitor using Apple's `NWPathMonitor`.
+@MainActor
+final class NotchNetworkMonitor {
+    var onTransition: ((NetworkTransitionNotice) -> Void)?
+
+    private var monitor: NWPathMonitor?
+    private var tracker = NetworkTransitionTracker()
+    private var hasReceivedBaseline = false
+    private var debounceTask: Task<Void, Never>?
+    private var isRunning = false
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        hasReceivedBaseline = false
+        tracker = NetworkTransitionTracker()
+
+        let pathMonitor = NWPathMonitor()
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let iface: NetworkInterfaceKind = if path.usesInterfaceType(.wiredEthernet) {
+                .wiredEthernet
+            } else if path.usesInterfaceType(.cellular) {
+                .cellularHotspot
+            } else if path.usesInterfaceType(.wifi) {
+                .wifi
+            } else {
+                .other
+            }
+            let snapshot = NetworkPathSnapshot(
+                isSatisfied: path.status == .satisfied,
+                isExpensive: path.isExpensive,
+                interface: iface
+            )
+            Task { @MainActor [weak self] in
+                self?.handleSnapshot(snapshot)
+            }
+        }
+        let queue = DispatchQueue(label: "com.bernard.SysPulse.networkMonitor", qos: .utility)
+        pathMonitor.start(queue: queue)
+        self.monitor = pathMonitor
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        debounceTask?.cancel()
+        debounceTask = nil
+        monitor?.cancel()
+        monitor = nil
+        hasReceivedBaseline = false
+        tracker = NetworkTransitionTracker()
+    }
+
+    private func handleSnapshot(_ snapshot: NetworkPathSnapshot) {
+        guard isRunning else { return }
+        if !hasReceivedBaseline {
+            hasReceivedBaseline = true
+            _ = tracker.update(snapshot)
+            return
+        }
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            // Debounce brief wake/roaming transitions so transient dropouts never spam the Notch Island.
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            if let notice = self.tracker.update(snapshot) {
+                self.onTransition?(notice)
+            }
+        }
+    }
+}
+
+// MARK: - IOKit HID Zero-Polling Bluetooth Peripheral Monitor (Keyboard / Mouse / Trackpad / Gamepad)
+
+/// Pure event-driven IOHIDManager monitor for wireless Bluetooth keyboards, mice, trackpads, and controllers.
+@MainActor
+final class NotchBluetoothHIDMonitor {
+    static let log = Logger(subsystem: "com.bernard.SysPulse", category: "NotchBluetoothHID")
+
+    var onNotice: ((BluetoothPeripheralNotice) -> Void)?
+
+    private var manager: IOHIDManager?
+    private var tracker = BluetoothPeripheralTracker()
+    private var deviceIDByObject: [ObjectIdentifier: String] = [:]
+    private var delayedTasks: [String: Task<Void, Never>] = [:]
+    private var isRunning = false
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        tracker = BluetoothPeripheralTracker()
+        deviceIDByObject.removeAll()
+
+        let hidManager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let criteria: [[String: Any]] = [
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_Keyboard],
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_Mouse],
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_GamePad],
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_Joystick],
+            [kIOHIDDeviceUsagePageKey: kHIDPage_Digitizer, kIOHIDDeviceUsageKey: kHIDUsage_Dig_TouchPad]
+        ]
+        IOHIDManagerSetDeviceMatchingMultiple(hidManager, criteria as CFArray)
+
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterDeviceMatchingCallback(hidManager, { ctx, _, _, device in
+            guard let ctx else { return }
+            let monitor = Unmanaged<NotchBluetoothHIDMonitor>.fromOpaque(ctx).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                monitor.handleDeviceMatched(device)
+            }
+        }, context)
+
+        IOHIDManagerRegisterDeviceRemovalCallback(hidManager, { ctx, _, _, device in
+            guard let ctx else { return }
+            let monitor = Unmanaged<NotchBluetoothHIDMonitor>.fromOpaque(ctx).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                monitor.handleDeviceRemoved(device)
+            }
+        }, context)
+
+        IOHIDManagerScheduleWithRunLoop(hidManager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        let openResult = IOHIDManagerOpen(hidManager, IOOptionBits(kIOHIDOptionsTypeNone))
+        if openResult != kIOReturnSuccess {
+            Self.log.notice("IOHIDManagerOpen returned \(openResult)")
+        }
+
+        // Seed currently attached wireless HID devices silently before emitting live transitions.
+        var initialDevices: [BluetoothPeripheralDevice] = []
+        if let cfSet = IOHIDManagerCopyDevices(hidManager) as? Set<IOHIDDevice> {
+            for device in cfSet {
+                if let parsed = Self.parseBluetoothHIDDevice(device) {
+                    deviceIDByObject[ObjectIdentifier(device)] = parsed.id
+                    initialDevices.append(parsed)
+                }
+            }
+        }
+        tracker.seedBaseline(initialDevices)
+        self.manager = hidManager
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        for task in delayedTasks.values { task.cancel() }
+        delayedTasks.removeAll()
+        if let hidManager = manager {
+            IOHIDManagerRegisterDeviceMatchingCallback(hidManager, nil, nil)
+            IOHIDManagerRegisterDeviceRemovalCallback(hidManager, nil, nil)
+            IOHIDManagerUnscheduleFromRunLoop(hidManager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+            IOHIDManagerClose(hidManager, IOOptionBits(kIOHIDOptionsTypeNone))
+            manager = nil
+        }
+        deviceIDByObject.removeAll()
+        tracker = BluetoothPeripheralTracker()
+    }
+
+    private func handleDeviceMatched(_ device: IOHIDDevice) {
+        guard isRunning, let parsed = Self.parseBluetoothHIDDevice(device) else { return }
+        deviceIDByObject[ObjectIdentifier(device)] = parsed.id
+        delayedTasks.removeValue(forKey: parsed.id)?.cancel()
+
+        // Wait briefly if battery metadata isn't populated on the initial HID attach frame.
+        if parsed.batteryPercent != nil {
+            if let notice = tracker.deviceConnected(parsed) {
+                onNotice?(notice)
+            }
+            return
+        }
+        let deviceID = parsed.id
+        delayedTasks[deviceID] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            self.delayedTasks.removeValue(forKey: deviceID)
+            let refreshed = Self.parseBluetoothHIDDevice(device) ?? parsed
+            if let notice = self.tracker.deviceConnected(refreshed) {
+                self.onNotice?(notice)
+            }
+        }
+    }
+
+    private func handleDeviceRemoved(_ device: IOHIDDevice) {
+        guard isRunning else { return }
+        let objID = ObjectIdentifier(device)
+        let id = deviceIDByObject.removeValue(forKey: objID) ?? Self.parseBluetoothHIDDevice(device)?.id
+        guard let id else { return }
+        delayedTasks.removeValue(forKey: id)?.cancel()
+        if let notice = tracker.deviceDisconnected(id: id) {
+            onNotice?(notice)
+        }
+    }
+
+    private static func parseBluetoothHIDDevice(_ device: IOHIDDevice) -> BluetoothPeripheralDevice? {
+        let transport = (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String ?? "").lowercased()
+        guard transport.contains("bluetooth") else { return nil }
+
+        let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let usagePage = (IOHIDDeviceGetProperty(device, kIOHIDPrimaryUsagePageKey as CFString) as? NSNumber)?.intValue ?? 0
+        let usage = (IOHIDDeviceGetProperty(device, kIOHIDPrimaryUsageKey as CFString) as? NSNumber)?.intValue ?? 0
+
+        guard let kind = BluetoothPeripheralKind.classify(usagePage: usagePage, usage: usage, productName: product) else {
+            return nil
+        }
+
+        let serial = (IOHIDDeviceGetProperty(device, kIOHIDSerialNumberKey as CFString) as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let uniqueID = (serial?.isEmpty == false) ? serial! : "\(kind.rawValue):\(product.lowercased())"
+        let battery = readBatteryPercent(for: device)
+        return BluetoothPeripheralDevice(id: uniqueID, name: product, kind: kind, batteryPercent: battery)
+    }
+
+    private static func readBatteryPercent(for device: IOHIDDevice) -> Int? {
+        let service = IOHIDDeviceGetService(device)
+        guard service != 0 else { return nil }
+        if let prop = IORegistryEntrySearchCFProperty(
+            service,
+            kIOServicePlane,
+            "BatteryPercent" as CFString,
+            kCFAllocatorDefault,
+            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        ) as? NSNumber {
+            let value = prop.intValue
+            if (0...100).contains(value) { return value }
+        }
+        return nil
+    }
+}

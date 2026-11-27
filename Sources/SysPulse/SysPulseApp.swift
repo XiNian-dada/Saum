@@ -945,6 +945,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchShowDisplayConnections
         _ = state.prefs.notchShowAudioConnections
         _ = state.prefs.notchShowWeatherGreeting
+        _ = state.prefs.notchShowBatteryMilestones
+        _ = state.prefs.notchShowBluetoothPeripherals
+        _ = state.prefs.notchShowVolumeHUD
+        _ = state.prefs.notchShowNetworkStatus
         _ = state.prefs.weatherLocationMode
         _ = (state.prefs.weatherManualCity?.id.isEmpty == false)
         _ = state.prefs.notchShowCalendar
@@ -1001,18 +1005,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 if state.prefs.showMenuBarMemory { append(.memory(v.memoryUsedPercent, v.memoryPressure)) }
                 if state.prefs.showMenuBarGPU, let gpu = v.gpuUtilizationPercent { append(.gpu(gpu)) }
                 if state.prefs.showMenuBarBattery, let bat = state.battery {
-                    let batteryState: MenuBarReading.BatteryState
-                    if bat.isAdapterInhibitedSMC || state.isDischargeActive {
-                        batteryState = .discharging
-                    } else if bat.isCharging {
-                        batteryState = .charging
-                    } else if !bat.isExternalConnected {
-                        batteryState = .onBattery
-                    } else if bat.isChargingInhibitedSMC || (state.prefs.chargeLimitEnabled && bat.chargePercent < 99) {
-                        batteryState = .paused
-                    } else {
-                        batteryState = .plugged
-                    }
+                    let batteryState = MenuBarReading.batteryState(
+                        for: bat,
+                        isDischargeActive: state.isDischargeActive,
+                        chargeLimitEnabled: state.prefs.chargeLimitEnabled
+                    )
                     append(.battery(bat.chargePercent, batteryState))
                 }
                 if state.prefs.showMenuBarPowerWatts, let watts = v.systemPowerW { append(.power(watts)) }

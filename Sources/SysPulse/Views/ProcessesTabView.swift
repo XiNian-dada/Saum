@@ -184,6 +184,7 @@ struct ProcessesTabView: View {
                     ForEach(display.rows) { row in
                         ProcessRowCell(
                             row: row,
+                            isSpotlighted: state.recentlyLocatedProcessPID == row.id,
                             inspectTooltip: inspectTooltip,
                             expandedLabel: expandedLabel,
                             collapsedLabel: collapsedLabel,
@@ -231,6 +232,7 @@ struct ProcessesTabView: View {
 private struct ProcessRowCell: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: DerivedProcessRow
+    let isSpotlighted: Bool
     let inspectTooltip: String
     let expandedLabel: String
     let collapsedLabel: String
@@ -241,6 +243,7 @@ private struct ProcessRowCell: View, Equatable {
 
     nonisolated static func == (lhs: ProcessRowCell, rhs: ProcessRowCell) -> Bool {
         lhs.row == rhs.row
+            && lhs.isSpotlighted == rhs.isSpotlighted
             && lhs.inspectTooltip == rhs.inspectTooltip
             && lhs.expandedLabel == rhs.expandedLabel
             && lhs.collapsedLabel == rhs.collapsedLabel
@@ -328,10 +331,14 @@ private struct ProcessRowCell: View, Equatable {
         .padding(.horizontal, 6)
         .padding(.leading, CGFloat(min(row.depth, 5) * 14))
         .background(
-            row.isInspected
-                ? RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.09))
-                : nil
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.accentColor.opacity(isSpotlighted ? 0.22 : (row.isInspected ? 0.09 : 0.0)))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.42), value: isSpotlighted)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(isSpotlighted ? 0.62 : 0.0), lineWidth: 1.2)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.42), value: isSpotlighted)
         )
         .interactiveRow(cornerRadius: 10)
     }
