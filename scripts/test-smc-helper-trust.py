@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Check native code identity and the installer verifier without launchd or SMC."""
+
+import hashlib
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parent.parent
+SMC = ROOT / "Sources/SysPulseSMC"
+IDENTITY = os.environ.get("SYSPULSE_CODESIGN_IDENTITY", "SysPulse Local Signing")
+
+
+def run(*arguments, **options):
+    return subprocess.run(arguments, check=True, text=True, **options)
+
+
+def sign(executable, identifier, *options):
+    run("/usr/bin/codesign", "--force", "--options", "runtime", "--identifier", identifier,
+        "--sign", IDENTITY, *options, executable, capture_output=True)
+
+
+def sha256(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def check(directory):
+    app = directory / "Signed Fixture.app"
+    macos = app / "Contents/MacOS"
+    macos.mkdir(parents=True)
+    executable = macos / "SysPulse"
+    helper = macos / "syspulse-smc"
+    info = app / "Contents/Info.plist"
+    main = directory / "main.swift"
+    fixture = directory / "fixture.swift"
+    sources = [SMC / file for file in [
+        "SMCHelperIdentity.swift", "SMCHelperProtocol.swift", "MonotonicDeadline.swift"
+    ]]
+
+    main.write_text("""
+import Darwin
+import Foundation
+
+if CommandLine.arguments.contains("--expect-rejection") {
+    precondition(SMCHelperIdentity.currentAppCodeHash() == nil)
+    exit(0)
+}
+
+let hash = SMCHelperIdentity.currentAppCodeHash()!
+var sockets: [Int32] = [-1, -1]
+precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0)
+let trust = SMCHelperIdentity(allowedUID: getuid(), codeHash: hash)!
+precondition(trust.allowsConnection(sockets[0]))
+precondition(!trust.allows(uid: getuid(), auditToken: { nil }))
+let wrongHash = SMCHelperIdentity(allowedUID: getuid(), codeHash: String(repeating: "a", count: 40))!
+precondition(!wrongHash.allowsConnection(sockets[0]))
+let wrongUID = SMCHelperIdentity(allowedUID: getuid() == 501 ? 502 : 501, codeHash: hash)!
+precondition(!wrongUID.allowsConnection(sockets[0]))
+print(hash)
+""")
+    fixture.write_text('print("benign offline test fixture")')
+    run("/usr/bin/swiftc", *sources, main, "-o", executable)
+    run("/usr/bin/swiftc", fixture, "-o", helper)
+    sign(helper, "syspulse-smc")
+    bundle_info = {
+        "CFBundlePackageType": "APPL",
+        "CFBundleIdentifier": "com.bernard.SysPulse",
+        "CFBundleExecutable": "SysPulse",
+        "SysPulseSMCHelperSHA256": sha256(helper),
+    }
+    info.write_bytes(plistlib.dumps(bundle_info))
+    run("/usr/bin/codesign", "--force", "--options", "runtime", "--identifier", "com.bernard.SysPulse",
+        "--sign", "-", app, capture_output=True)
+    run(executable, "--expect-rejection")
+    entitlements = directory / "debug.plist"
+    entitlements.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
+    sign(app, "com.bernard.SysPulse", "--entitlements", entitlements)
+    run(executable, "--expect-rejection")
+    sign(app, "com.bernard.SysPulse")
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+
+    code_hash = run(executable, capture_output=True).stdout.strip()
+    assert re.fullmatch("[0-9a-f]{40}", code_hash)
+    print("PASS  hardened live identity, kernel peer token, wrong UID and hash, missing token, ad hoc, debug entitlement")
+
+    run("/usr/bin/codesign", "--display", "--extract-certificates=leaf", app,
+        cwd=directory, capture_output=True)
+    publisher = sha256(directory / "leaf0")
+    helper_dir = directory / "tools"
+    service_dir = directory / "services"
+    helper_dir.mkdir()
+    service_dir.mkdir()
+    publisher_file = helper_dir / "com.bernard.syspulse.smc-publisher"
+    publisher_file.write_text(publisher + "\n")
+
+    # Use the production renderer and verifier, pointing the protected-path
+    # checks at private test directories owned by this unprivileged process.
+    # Never emit launchd or one-shot invocation commands.
+    installer = (ROOT / "Sources/SysPulseCore/SMCHelperInstallation.swift").read_text()
+    installer = installer[:installer.index("    static func verifyVersion(")] + "}\n"
+    installer = (installer.replace("import SysPulseSMC\n", "")
+                  .replace("/Library/PrivilegedHelperTools", str(helper_dir))
+                  .replace("/Library/LaunchDaemons", str(service_dir))
+                  .replace("for dir in / /Library '", "for dir in '")
+                  .replace(')" = 0 ]', f')" = {os.getuid()} ]'))
+    renderer_source = directory / "verification.swift"
+    renderer_source.write_text(installer)
+    protocol_fixture = directory / "SMCHelperProtocol.swift"
+    protocol_fixture.write_text((SMC / protocol_fixture.name).read_text()
+                                .replace("/Library/PrivilegedHelperTools", str(helper_dir))
+                                .replace("/Library/LaunchDaemons", str(service_dir)))
+    main.write_text("""
+print(SMCHelperInstallation.shellCommand(
+    SMCHelperInstallation.prepareVerifiedHelper + "\\nprintf 'verified\\\\n'\\n",
+    arguments: Array(CommandLine.arguments.dropFirst())
+))
+""")
+    renderer = directory / "render"
+    run("/usr/bin/swiftc", *(path for path in sources if path.name != protocol_fixture.name),
+        protocol_fixture, renderer_source, main, "-o", renderer)
+
+    def verify(label, requested_hash=code_hash, rejection="SYSPULSE_HELPER_SIGNATURE"):
+        shell = run(renderer, app, requested_hash, capture_output=True).stdout
+        run("/bin/sh", "-n", "-c", shell)
+        result = subprocess.run(["/bin/sh", "-c", shell], capture_output=True, text=True, timeout=10)
+        assert not list(helper_dir.glob(".syspulse.*")), "Leaked verifier staging directory"
+        if rejection is None:
+            assert result.returncode == 0 and result.stdout.strip() == "verified", result.stderr
+        else:
+            assert result.returncode == 1 and rejection in result.stderr, result
+            assert result.stdout.strip() != "verified"
+        print(f"PASS  {label}")
+
+    verify("trusted staged release", rejection=None)
+    verify("wrong app code hash", requested_hash="a" * 40)
+    publisher_file.write_text("f" * 64 + "\n")
+    verify("different enrolled publisher")
+    publisher_file.write_text(publisher + "\n")
+
+    original_helper = helper.read_bytes()
+    fixture.write_text('print("second benign offline test fixture")')
+    run("/usr/bin/swiftc", fixture, "-o", helper)
+    sign(helper, "syspulse-smc")
+    verify("different helper signed by the same publisher")
+    helper.unlink()
+    helper.symlink_to(fixture)
+    verify("symlink helper source", rejection="SYSPULSE_HELPER_STAGE")
+    helper.unlink()
+    os.mkfifo(helper)
+    verify("non-regular helper source", rejection="SYSPULSE_HELPER_STAGE")
+    helper.unlink()
+    helper.write_bytes(original_helper)
+    bundle_info["SysPulseSMCHelperSHA256"] = "a" * 64
+    info.write_bytes(plistlib.dumps(bundle_info))
+    verify("edited sealed Info.plist")
+    bundle_info["SysPulseSMCHelperSHA256"] = sha256(helper)
+    info.write_bytes(plistlib.dumps(bundle_info))
+    verify("restored staged release", rejection=None)
+
+
+if __name__ == "__main__":
+    if os.geteuid() == 0 or IDENTITY == "-":
+        raise SystemExit("Run as a regular user with a certificate-backed codesigning identity.")
+    with tempfile.TemporaryDirectory(prefix="syspulse-helper-trust-") as temporary_directory:
+        check(Path(temporary_directory))

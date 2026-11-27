@@ -76,7 +76,7 @@ flowchart LR
 
 - **操作系统**：macOS 14.0 Sonoma 及以上（在 macOS 26 Tahoe SDK 下编译可启用原生 Liquid Glass 外观）
 - **工具链**：Xcode 16+ / Swift 6.0+（Apple Silicon 原生支持）
-- **特权说明**：所有硬件温度、功耗、风扇转速、进程与端口读取均**无需管理员权限**；仅写入 AppleSMC（限制充电、强制放电、手动调风扇）时需在界面内按需安装按需唤醒的本地 Socket Helper。
+- **特权说明**：硬件与系统监控可免管理员权限运行。AppleSMC 写入需要已登记证书签名的 SysPulse 应用包，可按次授权或安装免密助手。
 
 ### 编译、测试与运行 (Installation & Usage)
 
@@ -100,6 +100,33 @@ open dist/SysPulse.app
 ```bash
 swift run -c release syspulse-smc status
 ```
+
+### 启用 AppleSMC 写入
+
+请管理员从独立可信渠道取得发布者的签名证书（DER）和其 SHA‑256 指纹。核对 `/usr/bin/shasum -a 256 /path/to/publisher.cer` 的结果后，在管理员终端登记该指纹。自建版本使用 `SYSPULSE_CODESIGN_IDENTITY='签名身份' ./scripts/build-app.sh`，证书可自签，私钥应仅供可信构建环境使用。具备 AppleSMC 写权限的应用启用 Hardened Runtime，并保持签名 entitlement 为空。临时 ad hoc 签名的包仍可运行监控功能。
+
+```bash
+# 输入已核验的 SHA‑256 指纹，64 位小写十六进制
+IFS= read -r SYSPULSE_PUBLISHER_SHA256
+sudo /bin/sh -eu -c '
+    dir=/Library/PrivilegedHelperTools
+    [ -d "$dir" ] || /bin/mkdir -m 0755 "$dir"
+    [ ! -L "$dir" ] && [ "$(/usr/bin/stat -f "%u" "$dir")" = 0 ]
+    unsafe=$(/usr/bin/find "$dir" -maxdepth 0 \( -perm +022 -o -acl \) -print)
+    [ -z "$unsafe" ]
+    printf "%s\n" "$1" | /usr/bin/grep -Eq "^[0-9a-f]{64}$"
+    pin=$(/usr/bin/mktemp "$dir/.syspulse-publisher.XXXXXXXX")
+    trap '\''/bin/rm -f "$pin"'\'' EXIT
+    printf "%s\n" "$1" > "$pin"
+    /bin/chmod -N "$pin"
+    /bin/chmod 0644 "$pin"
+    /bin/mv -fh "$pin" "$dir/com.bernard.syspulse.smc-publisher"
+' syspulse-enroll "$SYSPULSE_PUBLISHER_SHA256"
+```
+
+在「风扇」或「电池」中点击安装或升级。每次构建的代码身份发生变化时，都需要升级免密助手一次。旧版助手在明确执行升级或卸载前仍注册在系统中。更换签名证书时，先卸载助手，核验新证书的指纹并按上方步骤重新登记，再从新版本安装。撤销发布者信任时，卸载助手后由管理员删除上方的指纹文件。
+
+使用 `python3 scripts/test-smc-helper-trust.py` 可验证签名和 IPC 身份。测试使用本地签名身份或 `SYSPULSE_CODESIGN_IDENTITY` 指定的身份，在临时目录运行。
 
 ## 性能基准 (Benchmark)
 

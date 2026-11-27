@@ -61,6 +61,7 @@ public enum SMCHelperClient {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", String(cString: strerror(errno)))))
         }
         defer { close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
 
         var noSigPipe: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -91,6 +92,14 @@ public enum SMCHelperClient {
         }
         guard connectRes == 0 else {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", String(cString: strerror(errno)))))
+        }
+
+        if socketPath == SMCHelperProtocol.helperSocketPath {
+            var uid: uid_t = 0
+            var gid: gid_t = 0
+            guard getpeereid(fd, &uid, &gid) == 0, uid == 0 else {
+                return .failure(.permissionDenied(L10n.string("error.helper.untrusted_service")))
+            }
         }
 
         guard applyRemainingSocketTimeouts(fd: fd, deadline: deadline) else {
@@ -127,7 +136,7 @@ public enum SMCHelperClient {
         }
 
         let reply = String(decoding: accumulated, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if reply.hasPrefix("OK") {
+        if reply == "OK" || reply.hasPrefix("OK ") {
             let rest = String(reply.dropFirst(2)).trimmingCharacters(in: .whitespaces)
             return .success(rest)
         }

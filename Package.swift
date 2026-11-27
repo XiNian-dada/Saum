@@ -18,7 +18,8 @@ let package = Package(
         .target(
             name: "SysPulseSMC",
             linkerSettings: [
-                .linkedFramework("IOKit")
+                .linkedFramework("IOKit"),
+                .linkedFramework("Security")
             ]
         ),
         .target(

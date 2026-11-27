@@ -163,7 +163,7 @@
 "fans.control.synced_scale_note_fmt" = "Synced range %.0f–%.0f RPM (same RPM for all fans); 0 RPM idle is System Auto";
 "fans.control.synced_diff_max_note_fmt" = "Synced range %.0f–%.0f RPM (same RPM for all fans); turn off Sync for per-fan max";
 "fans.control.single_scale_note_fmt" = "Manual range %.0f–%.0f RPM; 0 RPM idle is managed by System Auto";
-"fans.helper.upgrade_subtitle" = "Installed SMC helper is outdated. Upgrade once for instant fan and battery control.";
+"fans.helper.upgrade_subtitle" = "Upgrade the helper to use hardware controls with this build, or uninstall it to remove the old service.";
 "fans.control.title" = "Manual Fan Control";
 "fans.control.sync_all" = "Sync all fans";
 "fans.control.auto" = "Auto";
@@ -174,7 +174,7 @@
 "fans.helper.installed_subtitle" = "On-demand socket activation · 0 RAM / 0% CPU when idle (10s auto-exit)";
 "fans.helper.uninstall" = "Uninstall";
 "fans.helper.missing_title" = "One-Time Prompt Mode";
-"fans.helper.missing_subtitle" = "Each adjustment asks for password unless you install the helper once.";
+"fans.helper.missing_subtitle" = "Hardware controls require a verified SysPulse build and an enrolled publisher certificate.";
 "fans.helper.install" = "Install Helper (1× Auth)";
 "fans.helper.note_installed" = "Applied instantly without password prompt via socket helper";
 "fans.helper.note_prompt" = "Uses one-time Touch ID / admin prompt · no background root daemon";
@@ -234,6 +234,21 @@
 "error.helper.cancelled" = "Administrator authorization cancelled.";
 "error.helper.timeout" = "Authorization timed out.";
 "error.helper.osascript_exit_fmt" = "osascript exited with code %d.";
+"error.helper.publisher" = "Ask an administrator to enroll the verified publisher certificate. See “Enable AppleSMC Writes” in the SysPulse README.";
+"error.helper.app_signature" = "This build could not be verified for hardware control. Open a release signed by the enrolled publisher.";
+"error.helper.path" = "The helper installation directories are missing or have unsafe permissions.";
+"error.helper.stage" = "SysPulse could not prepare verified helper files. Check the system drive and try again.";
+"error.helper.stop" = "SysPulse could not stop or remove the installed helper. Try uninstalling again.";
+"error.helper.install" = "SysPulse could not replace the helper files. Retry the upgrade or uninstall the helper.";
+"error.helper.start" = "macOS could not start the new helper. Try installing it again.";
+"error.helper.version_fmt" = "The activated helper reported an unexpected version (%@). Upgrade the helper and try again.";
+"error.helper.unexpected_health" = "The new helper could not verify this build. Try upgrading or uninstall the helper.";
+"error.helper.untrusted_service" = "The SMC helper service could not be authenticated.";
+"error.helper.busy" = "The SMC helper is busy. Try again after helper maintenance finishes.";
+"error.helper.upgrade_required" = "Upgrade the installed helper to use hardware controls with this build.";
+"error.helper.service_required" = "This automatic action requires an installed, verified SMC helper.";
+"error.helper.fan_targets" = "One or more fan targets are invalid.";
+"error.helper.fan_recovery_fmt" = "Fan control failed and SysPulse could not verify restoration of these SMC keys: %@.";
 
 "error.smc.no_service" = "AppleSMC IOKit service not found on this Mac.";
 "error.smc.open_failed_fmt" = "Failed to open AppleSMC connection (kern_return=%d).";

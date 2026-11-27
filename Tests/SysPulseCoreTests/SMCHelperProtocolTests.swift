@@ -47,7 +47,8 @@ final class SMCHelperProtocolTests: XCTestCase {
     }
 
     func testGeneratedLaunchDaemonPlistIsValid() throws {
-        let xml = SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501)
+        let hash = String(repeating: "a", count: 40)
+        let xml = try XCTUnwrap(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, codeHash: hash))
         let data = Data(xml.utf8)
         let raw = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         let dict = try XCTUnwrap(raw as? [String: Any])
@@ -55,7 +56,7 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertEqual(dict["Label"] as? String, SMCHelperProtocol.helperLabel)
         XCTAssertEqual(
             dict["ProgramArguments"] as? [String],
-            [SMCHelperProtocol.helperBinaryPath, "daemon", "--allowed-uid", "501"]
+            [SMCHelperProtocol.helperBinaryPath, "daemon", "--allowed-uid", "501", "--app-cdhash", hash]
         )
         let sockets = try XCTUnwrap(dict["Sockets"] as? [String: Any])
         let listeners = try XCTUnwrap(sockets["Listeners"] as? [String: Any])
@@ -242,72 +243,101 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertEqual(FanMode.manual.rawLabel, "manual")
     }
 
-    func testHelperUpgradeDetectionFlagsLegacyV2AndUnreachableHelpers() {
-        XCTAssertEqual(SMCHelperProtocol.currentProtocolVersion, "PONG v3")
+    func testHelperUpgradeDetectionRejectsAllLegacyVersions() async {
+        let currentVersion = SMCHelperProtocol.currentProtocolVersion
+        XCTAssertEqual(currentVersion, "PONG v4")
         XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: nil))
-        XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: "PONG"))
-        XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: "PONG v2"))
-        XCTAssertFalse(SMCHelperProtocol.needsUpgrade(installedVersion: "PONG v3"))
+        for legacy in ["PONG", "PONG v2", "PONG v3"] {
+            XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: legacy))
+            let result = await SMCHelperInstallation.verifyVersion(attempts: { .success(legacy) }, language: .en)
+            if case .success = result { XCTFail("Accepted legacy health reply \(legacy)") }
+        }
+        XCTAssertFalse(SMCHelperProtocol.needsUpgrade(installedVersion: currentVersion))
+        let result = await SMCHelperInstallation.verifyVersion(attempts: { .success(currentVersion) }, language: .en)
+        if case .failure(let error) = result { XCTFail("Rejected current health reply: \(error)") }
     }
 
-    func testSendFanBatchFallsBackToSequentialSetForLegacyV2Helper() async throws {
-        let sockPath = "/tmp/sp-v2-\(getpid())-\(Int.random(in: 1000...9999)).sock"
-        unlink(sockPath)
-        defer { unlink(sockPath) }
+    func testLaunchConfigRejectsInvalidIdentityFields() {
+        let hash = String(repeating: "a", count: 40)
+        XCTAssertNil(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 0, codeHash: hash))
+        XCTAssertNil(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, codeHash: hash + "\n"))
+        XCTAssertNil(SMCHelperIdentity(allowedUID: 501, codeHash: "invalid"))
+        XCTAssertNotNil(SMCHelperIdentity(allowedUID: 501, codeHash: hash))
+    }
 
-        let listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
-        XCTAssertGreaterThanOrEqual(listenFD, 0)
-        defer { close(listenFD) }
+    func testPeerWithoutAuthorizedCodeFailsClosed() throws {
+        var sockets: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets), 0)
+        defer { for socket in sockets { close(socket) } }
 
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(sockPath.utf8CString)
-        withUnsafeMutableBytes(of: &addr.sun_path) { dest in
-            for (idx, b) in pathBytes.enumerated() { dest[idx] = UInt8(bitPattern: b) }
-        }
-        let bindRes = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        let hash = String(repeating: "a", count: 40)
+        let sameUID = try XCTUnwrap(SMCHelperIdentity(allowedUID: getuid(), codeHash: hash))
+        let otherUID = try XCTUnwrap(SMCHelperIdentity(allowedUID: getuid() == 501 ? 502 : 501, codeHash: hash))
+        XCTAssertFalse(sameUID.allowsConnection(sockets[0]))
+        XCTAssertFalse(otherUID.allowsConnection(sockets[0]))
+        XCTAssertFalse(sameUID.allowsConnection(-1))
+    }
+
+    func testGeneratedRootShellParsesWithoutRunningAnyCommands() async {
+        for part in [SMCHelperInstallation.install, SMCHelperInstallation.uninstall, SMCHelperInstallation.invoke] {
+            let shell = SMCHelperInstallation.shellCommand(part, arguments: ["/Test's Bundle.app", String(repeating: "a", count: 40), "501"])
+            for script in [shell, part, SMCHelperInstallation.protectedPaths] {
+                let result = await CommandRunner.run(executable: "/bin/sh", arguments: ["-n", "-c", script], timeout: 1)
+                XCTAssertEqual(result.exitCode, 0, result.stderr)
             }
         }
-        XCTAssertEqual(bindRes, 0)
-        XCTAssertEqual(listen(listenFD, 8), 0)
+    }
 
-        let receivedCommands = OSAllocatedUnfairLock(initialState: [String]())
-        let serverTask = Task.detached {
-            // Simulate a legacy v2 helper that rejects `BATCH` with `ERR invalid command` and accepts `SET`.
-            for _ in 0..<3 {
-                var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
-                guard poll(&pfd, 1, 2_000) > 0 else { break }
-                let clientFD = accept(listenFD, nil, nil)
-                guard clientFD >= 0 else { continue }
-                defer { close(clientFD) }
-                let (data, _) = SMCSocketIO.readLineWithDeadline(fd: clientFD, maxBytes: 512, timeoutSeconds: 1.0)
-                let line = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                receivedCommands.withLock { $0.append(line) }
-                let reply = line.hasPrefix("BATCH ") ? "ERR invalid command\n" : "OK\n"
-                let bytes = Array(reply.utf8)
-                _ = bytes.withUnsafeBytes { write(clientFD, $0.baseAddress!, $0.count) }
+    func testFailedStageOrFileReplacementCannotBootstrap() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stagePath = directory.path
+        let stagedHelper = directory.appendingPathComponent("helper")
+        let script = SMCHelperInstallation.install
+        let tail = String(try XCTUnwrap(script.components(separatedBy: SMCHelperInstallation.prepareVerifiedHelper).last))
+        let prepareStub = """
+        fail() { printf '%s\\n' "$1" >&2; exit 1; }
+        is_protected() { return 0; }
+        stage="$1"
+        app_hash="$2"
+        """
+        let safeTail = tail
+            .replacingOccurrences(of: SMCHelperProtocol.helperPlistPath, with: stagePath + "/installed.plist")
+            .replacingOccurrences(of: SMCHelperProtocol.helperBinaryPath, with: stagePath + "/installed-helper")
+            .replacingOccurrences(of: "'\(SMCHelperProtocol.helperSocketPath)'", with: "'\(stagePath)/socket'")
+            .replacingOccurrences(of: SMCHelperProtocol.legacySocketPath, with: stagePath + "/old-socket")
+            .replacingOccurrences(of: "/bin/launchctl", with: "fake_launchctl")
+            .replacingOccurrences(of: "/bin/mv", with: "fake_mv")
+        let fakeCommands = """
+        fake_launchctl() {
+            case "$1" in
+                print) return 113 ;;
+                bootstrap) printf 'activated\\n' ;;
+                *) return 1 ;;
+            esac
+        }
+        fake_mv() {
+            if [ "$FAIL_REPLACE" = "$3" ]; then return 1; fi
+            /bin/mv "$@"
+        }
+        """
+        let arguments = ["test", stagePath, String(repeating: "a", count: 40), "501"]
+        for failurePath in ["", stagePath + "/installed-helper", stagePath + "/installed.plist", "none"] {
+            if !failurePath.isEmpty {
+                try Data("fixture".utf8).write(to: stagedHelper)
+            }
+            let command = ["set -eu", prepareStub, fakeCommands, "FAIL_REPLACE='\(failurePath)'", safeTail]
+                .joined(separator: "\n")
+            let result = await CommandRunner.run(executable: "/bin/sh", arguments: ["-c", command] + arguments, timeout: 2)
+            if failurePath == "none" {
+                XCTAssertEqual(result.exitCode, 0, result.stderr)
+                XCTAssertEqual(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "activated")
+            } else {
+                XCTAssertNotEqual(result.exitCode, 0)
+                XCTAssertTrue(result.stderr.contains(failurePath.isEmpty ? "SYSPULSE_HELPER_STAGE" : "SYSPULSE_HELPER_INSTALL"), result.stderr)
+                XCTAssertFalse(result.stdout.contains("activated"))
             }
         }
-        defer { serverTask.cancel() }
-
-        let res = await SystemActions.sendFanBatchToHelper(
-            [(fanIndex: 0, rpm: 2400), (fanIndex: 1, rpm: 3100)],
-            socketPath: sockPath,
-            timeoutSeconds: 2.0
-        )
-        await serverTask.value
-
-        switch res {
-        case .success:
-            break
-        case .failure(let err):
-            XCTFail("Expected v2 fallback to succeed, got \(err)")
-        }
-        XCTAssertEqual(
-            receivedCommands.withLock { $0 },
-            ["BATCH 0:2400 1:3100", "SET 0 2400", "SET 1 3100"]
-        )
     }
 }

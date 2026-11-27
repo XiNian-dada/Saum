@@ -87,7 +87,12 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 echo "Signing with identity: $SIGN_IDENTITY"
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
+codesign --force --identifier syspulse-smc --options runtime --sign "$SIGN_IDENTITY" "$MACOS_DIR/syspulse-smc"
+# The helper digest is included in the main executable's signed Info.plist
+# slot. Sign the nested executable first so signing cannot invalidate it.
+HELPER_SHA256="$(/usr/bin/shasum -a 256 "$MACOS_DIR/syspulse-smc")"
+/usr/libexec/PlistBuddy -c "Add :SysPulseSMCHelperSHA256 string ${HELPER_SHA256%% *}" "$CONTENTS_DIR/Info.plist"
+codesign --force --options runtime --sign "$SIGN_IDENTITY" "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 
 echo "Packaged and verified: $APP_DIR"

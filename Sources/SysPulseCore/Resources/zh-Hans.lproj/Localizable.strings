@@ -163,7 +163,7 @@
 "fans.control.synced_scale_note_fmt" = "同步可调范围 %.0f–%.0f RPM（所有风扇同速）；0 RPM 停转由系统自动控制";
 "fans.control.synced_diff_max_note_fmt" = "同步可调范围 %.0f–%.0f RPM（所有风扇同速）；关闭同步可单独调至各风扇上限";
 "fans.control.single_scale_note_fmt" = "手动可调范围 %.0f–%.0f RPM；0 RPM 停转由系统自动控制";
-"fans.helper.upgrade_subtitle" = "检测到旧版免密 SMC 助手，升级一次即可恢复无感调速与限充。";
+"fans.helper.upgrade_subtitle" = "请升级助手以在当前版本中控制硬件，或卸载以移除旧服务。";
 "fans.control.title" = "手动风扇控制";
 "fans.control.sync_all" = "同步所有风扇";
 "fans.control.auto" = "自动";
@@ -174,7 +174,7 @@
 "fans.helper.installed_subtitle" = "Socket 按需唤醒 · 空闲 10 秒自动退出（0 内存 / 0% CPU）";
 "fans.helper.uninstall" = "卸载助手";
 "fans.helper.missing_title" = "单次授权模式";
-"fans.helper.missing_subtitle" = "每次调节需输密码；安装一次免密助手后即可无感瞬时调速。";
+"fans.helper.missing_subtitle" = "控制硬件需使用通过验证的 SysPulse，并由管理员登记发布证书。";
 "fans.helper.install" = "安装免密助手（仅需授权 1 次）";
 "fans.helper.note_installed" = "通过按需 Socket 助手瞬时生效，无需再次输入密码";
 "fans.helper.note_prompt" = "单次 Touch ID / 管理员授权生效 · 无常驻后台进程";
@@ -234,6 +234,21 @@
 "error.helper.cancelled" = "已取消管理员授权。";
 "error.helper.timeout" = "授权等待超时。";
 "error.helper.osascript_exit_fmt" = "授权命令退出码为 %d。";
+"error.helper.publisher" = "请管理员登记已核验的发布证书，见 SysPulse README 的「启用 AppleSMC 写入」。";
+"error.helper.app_signature" = "无法验证此版本的硬件控制权限。请打开由已登记发布者签名的版本。";
+"error.helper.path" = "助手安装目录不存在或权限不安全。";
+"error.helper.stage" = "无法准备待验证的助手文件。请检查系统磁盘后重试。";
+"error.helper.stop" = "无法停止或移除已安装的助手。请重试卸载。";
+"error.helper.install" = "无法替换助手文件。请重试升级或卸载助手。";
+"error.helper.start" = "macOS 无法启动新版助手。请重试安装。";
+"error.helper.version_fmt" = "助手启动后报告了意外版本（%@）。请升级助手后重试。";
+"error.helper.unexpected_health" = "新版助手无法核验当前应用。请重试升级或卸载助手。";
+"error.helper.untrusted_service" = "无法验证 SMC 助手服务的身份。";
+"error.helper.busy" = "SMC 助手正忙，请在助手维护完成后重试。";
+"error.helper.upgrade_required" = "请升级已安装的助手，以在当前版本中控制硬件。";
+"error.helper.service_required" = "此自动操作需要已安装并通过验证的 SMC 助手。";
+"error.helper.fan_targets" = "一个或多个风扇目标无效。";
+"error.helper.fan_recovery_fmt" = "风扇控制失败，无法确认以下 SMC 键已恢复：%@。";
 
 "error.smc.no_service" = "当前 Mac 未找到 AppleSMC IOKit 服务。";
 "error.smc.open_failed_fmt" = "打开 AppleSMC 连接失败（kern_return=%d）。";

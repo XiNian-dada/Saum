@@ -200,241 +200,152 @@ public enum SystemActions {
         }
     }
 
-    /// Resolves the bundled or sibling `syspulse-smc` executable path.
-    public static func resolveSMCHelperPath() -> String? {
-        let fm = FileManager.default
-        if let mainExec = Bundle.main.executableURL {
-            let sibling = mainExec.deletingLastPathComponent().appendingPathComponent("syspulse-smc").path
-            if fm.isExecutableFile(atPath: sibling) {
-                return sibling
-            }
-        }
-        if let arg0 = CommandLine.arguments.first {
-            let execURL = URL(fileURLWithPath: arg0).resolvingSymlinksInPath()
-            let sibling = execURL.deletingLastPathComponent().appendingPathComponent("syspulse-smc").path
-            if fm.isExecutableFile(atPath: sibling) {
-                return sibling
-            }
-        }
-        return nil
-    }
-
+    /// Includes incomplete and legacy installations so they can be repaired or removed.
     public static func isSMCHelperInstalled() -> Bool {
-        let fm = FileManager.default
-        return fm.isExecutableFile(atPath: SMCHelperProtocol.helperBinaryPath)
-            && fm.fileExists(atPath: SMCHelperProtocol.helperPlistPath)
+        let files = FileManager.default
+        return [
+            SMCHelperProtocol.helperBinaryPath,
+            SMCHelperProtocol.helperPlistPath,
+            SMCHelperProtocol.helperSocketPath,
+            SMCHelperProtocol.legacySocketPath
+        ].contains(where: files.fileExists(atPath:))
     }
 
-    /// Probes the installed helper socket and returns `"PONG v3"` / `"PONG v2"` / `"PONG"` if reachable.
+    /// Reports the current version only when the daemon accepts this running build.
     public static func checkHelperVersion() -> String? {
-        guard isSMCHelperInstalled() else { return nil }
-        switch SMCHelperClient.send(.ping, timeoutSeconds: 1.5) {
-        case .success(let payload):
-            return payload
-        case .failure:
-            return nil
-        }
+        guard isSMCHelperInstalled(),
+              case .success(SMCHelperProtocol.currentProtocolVersion) = SMCHelperClient.send(.ping, timeoutSeconds: 1.5)
+        else { return nil }
+        return SMCHelperProtocol.currentProtocolVersion
     }
 
-    /// Installs the on-demand socket-activated root LaunchDaemon via a single administrator authorization prompt.
     public static func installSMCHelper(language: AppLanguage = .system) async -> Result<Void, ActionError> {
-        guard let bundledHelper = resolveSMCHelperPath() else {
-            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
-        }
-
-        let plistContent = SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: getuid())
-        let tempPlist = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("syspulse-smc-helper-\(UUID().uuidString).plist")
-
-        do {
-            try plistContent.write(to: tempPlist, atomically: true, encoding: .utf8)
-        } catch {
-            return .failure(.executionFailed(error.localizedDescription))
-        }
-        defer { try? FileManager.default.removeItem(at: tempPlist) }
-
-        let shellCmd = [
-            "mkdir -p /Library/PrivilegedHelperTools",
-            "install -m 755 -o root -g wheel \(shellQuote(bundledHelper)) \(shellQuote(SMCHelperProtocol.helperBinaryPath))",
-            "install -m 644 -o root -g wheel \(shellQuote(tempPlist.path)) \(shellQuote(SMCHelperProtocol.helperPlistPath))",
-            "launchctl bootout system/\(SMCHelperProtocol.helperLabel) 2>/dev/null || true",
-            "launchctl bootstrap system \(shellQuote(SMCHelperProtocol.helperPlistPath))"
-        ].joined(separator: " && ")
-
-        let authResult = await runPrivilegedShell(shellCmd, language: language)
-        if case .failure(let err) = authResult {
-            return .failure(err)
-        }
-
-        // Verify socket activation works immediately.
-        switch await SMCHelperClient.sendAsync(.ping, timeoutSeconds: 3.0) {
+        let uid = getuid()
+        guard uid != 0 else { return .failure(.permissionDenied(L10n.string("error.helper.app_signature", language: language))) }
+        switch await runVerifiedHelper(SMCHelperInstallation.install, arguments: [String(uid)], language: language) {
+        case .failure(let error):
+            return .failure(error)
         case .success:
-            return .success(())
-        case .failure:
-            try? await Task.sleep(for: .milliseconds(250))
-            switch await SMCHelperClient.sendAsync(.ping, timeoutSeconds: 3.0) {
-            case .success:
-                return .success(())
-            case .failure(let err):
-                return .failure(err)
-            }
+            return await SMCHelperInstallation.verifyVersion(attempts: {
+                let first = await SMCHelperClient.sendAsync(.ping, timeoutSeconds: 3.0)
+                guard case .failure = first, !Task.isCancelled else { return first }
+                try? await Task.sleep(for: .milliseconds(250))
+                return await SMCHelperClient.sendAsync(.ping, timeoutSeconds: 3.0)
+            }, language: language)
         }
     }
 
-    /// Uninstalls the socket-activated SMC LaunchDaemon and binary via one administrator authorization prompt.
     public static func uninstallSMCHelper(language: AppLanguage = .system) async -> Result<Void, ActionError> {
-        let shellCmd = [
-            "launchctl bootout system/\(SMCHelperProtocol.helperLabel) 2>/dev/null || true",
-            "rm -f \(shellQuote(SMCHelperProtocol.helperPlistPath)) \(shellQuote(SMCHelperProtocol.helperBinaryPath)) \(shellQuote(SMCHelperProtocol.helperSocketPath))"
-        ].joined(separator: " && ")
-
-        switch await runPrivilegedShell(shellCmd, language: language) {
-        case .success:
-            return .success(())
-        case .failure(let err):
-            return .failure(err)
-        }
+        let shell = SMCHelperInstallation.shellCommand(SMCHelperInstallation.uninstall, arguments: [])
+        return await runPrivilegedShell(shell, language: language).map { _ in () }
     }
 
-    /// Applies manual or auto fan control, routing passwordlessly through the socket helper when installed.
     public static func applyFanControl(
         request: FanControlRequest,
+        allowInteractiveFallback: Bool = true,
         language: AppLanguage = .system
     ) async -> Result<String, ActionError> {
-        if isSMCHelperInstalled() {
-            let cmd: SMCHelperProtocol.Command
-            switch request {
-            case .restoreAuto(let fanIndex):
-                cmd = .auto(fanIndex: fanIndex)
-            case .setTargetRPM(let fanIndex, let rpm):
-                cmd = .set(fanIndex: fanIndex, rpm: max(1, Int(rpm.rounded())))
-            }
-            return await SMCHelperClient.sendAsync(cmd, timeoutSeconds: 4.0)
-        }
-
+        let command: SMCHelperProtocol.Command
         switch request {
-        case .restoreAuto(let fanIndex):
-            let target = fanIndex.map { String($0) } ?? "all"
-            return await runPrivilegedSMCShellCommands([["auto", target]], language: language)
-        case .setTargetRPM(let fanIndex, let rpm):
-            let target = fanIndex.map { String($0) } ?? "all"
-            let intRPM = max(1, Int(rpm.rounded()))
-            return await runPrivilegedSMCShellCommands([["set", target, String(intRPM)]], language: language)
+        case .restoreAuto(let index):
+            command = .auto(fanIndex: index)
+        case .setTargetRPM(let index, let rpm):
+            guard let target = validatedRPM(rpm) else { return invalidFanTargets(language: language) }
+            command = .set(fanIndex: index, rpm: target)
         }
+        return await executeSMC(command, allowInteractiveFallback: allowInteractiveFallback, language: language)
     }
 
-    /// Applies multiple per-fan RPM targets inside one socket request or one administrator prompt.
     public static func applyFanBatch(
         _ targets: [(fanIndex: Int, rpm: Double)],
+        allowInteractiveFallback: Bool = true,
         language: AppLanguage = .system
     ) async -> Result<String, ActionError> {
-        let validPairs = targets.compactMap { entry -> (fanIndex: Int, rpm: Int)? in
-            guard entry.fanIndex >= 0 else { return nil }
-            return (fanIndex: entry.fanIndex, rpm: max(1, Int(entry.rpm.rounded())))
+        var pairs: [(fanIndex: Int, rpm: Int)] = []
+        for target in targets {
+            guard let rpm = validatedRPM(target.rpm) else { return invalidFanTargets(language: language) }
+            pairs.append((target.fanIndex, rpm))
         }
-        guard !validPairs.isEmpty else {
-            return .failure(.executionFailed("No valid fan targets specified."))
-        }
-
-        if isSMCHelperInstalled() {
-            return await sendFanBatchToHelper(validPairs)
-        }
-
-        let commands = validPairs.map { ["set", String($0.fanIndex), String($0.rpm)] }
-        return await runPrivilegedSMCShellCommands(commands, language: language)
+        return await executeSMC(.batch(pairs), allowInteractiveFallback: allowInteractiveFallback, language: language)
     }
 
-    static func sendFanBatchToHelper(
-        _ validPairs: [(fanIndex: Int, rpm: Int)],
-        socketPath: String = SMCHelperProtocol.helperSocketPath,
-        timeoutSeconds: Double = 4.0
-    ) async -> Result<String, ActionError> {
-        let batchResult = await SMCHelperClient.sendAsync(
-            .batch(validPairs),
-            socketPath: socketPath,
-            timeoutSeconds: timeoutSeconds
-        )
-        if case .failure(.executionFailed(let message)) = batchResult,
-           message.localizedCaseInsensitiveContains("invalid command") {
-            // Backward compatibility for an already-installed v2 helper before the user clicks Upgrade:
-            // fall back to sequential `SET` commands over the existing socket.
-            var lastReply = ""
-            for pair in validPairs {
-                let step = await SMCHelperClient.sendAsync(
-                    .set(fanIndex: pair.fanIndex, rpm: pair.rpm),
-                    socketPath: socketPath,
-                    timeoutSeconds: timeoutSeconds
-                )
-                switch step {
-                case .success(let reply):
-                    lastReply = reply
-                case .failure(let err):
-                    return .failure(err)
-                }
-            }
-            return .success(lastReply)
-        }
-        return batchResult
-    }
-
-    /// Enables or pauses battery charging. Automated loops pass `allowInteractiveFallback = false` to never interrupt with password prompts.
     public static func applyBatteryChargeAllowed(
         _ allowed: Bool,
         allowInteractiveFallback: Bool = true,
         language: AppLanguage = .system
     ) async -> Result<String, ActionError> {
-        if isSMCHelperInstalled() {
-            return await SMCHelperClient.sendAsync(.charge(allowed: allowed), timeoutSeconds: 4.0)
-        }
-        guard allowInteractiveFallback else {
-            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
-        }
-        return await runPrivilegedSMCShellCommands([["charge", allowed ? "allow" : "pause"]], language: language)
+        await executeSMC(.charge(allowed: allowed), allowInteractiveFallback: allowInteractiveFallback, language: language)
     }
 
-    /// Enables or disables adapter discharge mode while plugged in.
     public static func applyBatteryDischarge(
         _ enabled: Bool,
         allowInteractiveFallback: Bool = true,
         language: AppLanguage = .system
     ) async -> Result<String, ActionError> {
-        if isSMCHelperInstalled() {
-            return await SMCHelperClient.sendAsync(.discharge(enabled: enabled), timeoutSeconds: 4.0)
-        }
-        guard allowInteractiveFallback else {
-            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
-        }
-        return await runPrivilegedSMCShellCommands([["discharge", enabled ? "on" : "off"]], language: language)
+        await executeSMC(.discharge(enabled: enabled), allowInteractiveFallback: allowInteractiveFallback, language: language)
     }
 
-    private static func runPrivilegedSMCShellCommands(
-        _ invocations: [[String]],
+    private static func validatedRPM(_ rpm: Double) -> Int? {
+        Int(exactly: rpm.rounded()).flatMap { (1...30_000).contains($0) ? $0 : nil }
+    }
+
+    private static func invalidFanTargets(language: AppLanguage) -> Result<String, ActionError> {
+        .failure(.executionFailed(L10n.string("error.helper.fan_targets", language: language)))
+    }
+
+    private static func executeSMC(
+        _ command: SMCHelperProtocol.Command,
+        allowInteractiveFallback: Bool,
         language: AppLanguage
     ) async -> Result<String, ActionError> {
-        guard let helperPath = resolveSMCHelperPath() else {
-            return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language)))
+        let wireCommand = SMCHelperProtocol.serialize(command)
+        guard SMCHelperProtocol.parse(wireCommand) == command else { return invalidFanTargets(language: language) }
+        if isSMCHelperInstalled() {
+            guard FileManager.default.fileExists(atPath: SMCHelperProtocol.helperSocketPath) else {
+                return .failure(.permissionDenied(L10n.string("error.helper.upgrade_required", language: language)))
+            }
+            let reply = await SMCHelperClient.sendAsync(command, timeoutSeconds: 4.0)
+            return reply.mapError { localizeHelperError($0, language: language) }
+        }
+        guard allowInteractiveFallback else {
+            return .failure(.helperNotFound(L10n.string("error.helper.service_required", language: language)))
+        }
+        let arguments = wireCommand.split(separator: " ").map { $0.lowercased() }
+        return await runVerifiedHelper(SMCHelperInstallation.invoke, arguments: arguments, language: language)
+    }
+
+    private static func runVerifiedHelper(
+        _ script: String,
+        arguments: [String],
+        language: AppLanguage
+    ) async -> Result<String, ActionError> {
+        let bundle = Bundle.main
+        guard bundle.bundleURL.pathExtension == "app",
+              FileManager.default.isExecutableFile(atPath: bundle.bundleURL.appendingPathComponent("Contents/MacOS/syspulse-smc").path)
+        else { return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language))) }
+        guard FileManager.default.fileExists(atPath: SMCHelperInstallation.publisherPath) else {
+            return .failure(.permissionDenied(L10n.string("error.helper.publisher", language: language)))
+        }
+        guard let codeHash = SMCHelperIdentity.currentAppCodeHash() else {
+            return .failure(.permissionDenied(L10n.string("error.helper.app_signature", language: language)))
         }
 
-        let quotedHelper = shellQuote(helperPath)
-        let joinedShell = invocations.map { args in
-            ([quotedHelper] + args.map(shellQuote)).joined(separator: " ")
-        }.joined(separator: " && ")
-
-        return await runPrivilegedShell(joinedShell, language: language)
+        let shell = SMCHelperInstallation.shellCommand(script, arguments: [bundle.bundleURL.path, codeHash] + arguments)
+        return await runPrivilegedShell(shell, language: language)
     }
 
     private static func runPrivilegedShell(
         _ shellCommand: String,
         language: AppLanguage
     ) async -> Result<String, ActionError> {
-        let escapedForAppleScript = shellCommand
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-
-        let script = "do shell script \"\(escapedForAppleScript)\" with administrator privileges"
+        let script = """
+        on run argv
+            do shell script (item 1 of argv) with administrator privileges
+        end run
+        """
         let res = await CommandRunner.run(
             executable: "/usr/bin/osascript",
-            arguments: ["-e", script],
+            arguments: ["-e", script, "--", shellCommand],
             timeout: 45.0,
             qos: .userInitiated
         )
@@ -446,14 +357,38 @@ public enum SystemActions {
             return .success(res.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         let err = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        if err.contains("-128") || err.localizedCaseInsensitiveContains("cancelled") || err.localizedCaseInsensitiveContains("canceled") {
+        if err.contains("(-128)") {
             return .failure(.userCancelled)
         }
-        return .failure(.executionFailed(err.isEmpty ? L10n.format("error.helper.osascript_exit_fmt", language: language, res.exitCode) : err))
+        let detail = err.isEmpty ? L10n.format("error.helper.osascript_exit_fmt", language: language, res.exitCode) : err
+        return .failure(localizeHelperError(.executionFailed(detail), language: language))
     }
 
-    private static func shellQuote(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    private static func localizeHelperError(_ error: ActionError, language: AppLanguage) -> ActionError {
+        guard case .executionFailed(let message) = error else { return error }
+        let markers = [
+            ("SYSPULSE_HELPER_PATH", "error.helper.path"),
+            ("SYSPULSE_HELPER_PUBLISHER", "error.helper.publisher"),
+            ("SYSPULSE_HELPER_SIGNATURE", "error.helper.app_signature"),
+            ("SYSPULSE_HELPER_STAGE", "error.helper.stage"),
+            ("SYSPULSE_HELPER_STOP", "error.helper.stop"),
+            ("SYSPULSE_HELPER_INSTALL", "error.helper.install"),
+            ("SYSPULSE_HELPER_START", "error.helper.start")
+        ]
+        if let match = markers.first(where: { message.contains($0.0) }) {
+            return .executionFailed(L10n.string(match.1, language: language))
+        }
+        if message == "unauthorized" {
+            return .permissionDenied(L10n.string("error.helper.upgrade_required", language: language))
+        }
+        if message == "service busy" {
+            return .executionFailed(L10n.string("error.helper.busy", language: language))
+        }
+        if let marker = message.range(of: "FAN_RECOVERY_UNVERIFIED ") {
+            let keys = message[marker.upperBound...].prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == ",") }
+            return .executionFailed(L10n.format("error.helper.fan_recovery_fmt", language: language, String(keys)))
+        }
+        return error
     }
 
     /// Formats a clean Markdown diagnostic snapshot for clipboard sharing.

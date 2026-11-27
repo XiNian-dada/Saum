@@ -15,9 +15,10 @@ private func printUsage() {
       syspulse-smc status [--json]
       syspulse-smc auto [fanIndex|all]
       syspulse-smc set <fanIndex|all> <rpm>
+      syspulse-smc batch <fanIndex:rpm>...
       syspulse-smc charge <allow|pause>
       syspulse-smc discharge <on|off>
-      syspulse-smc daemon --allowed-uid <uid>
+      syspulse-smc daemon --allowed-uid <uid> --app-cdhash <cdhash>
     """
     print(usage)
 }
@@ -89,7 +90,7 @@ private func writeReply(_ fd: Int32, _ message: String) {
     }
 }
 
-private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
+private func runDaemon(identity: SMCHelperIdentity, client: SMCClient) -> Int32 {
     guard geteuid() == 0 else {
         printError("Error: 'syspulse-smc daemon' must be run as root by launchd.")
         return 1
@@ -98,12 +99,13 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
     var rawFDs: UnsafeMutablePointer<Int32>?
     var fdCount: Int = 0
     let err = launch_activate_socket("Listeners", &rawFDs, &fdCount)
-    guard err == 0, let fds = rawFDs, fdCount >= 1 else {
+    guard err == 0, let fds = rawFDs, fdCount == 1 else {
         printError("Error: launch_activate_socket failed (err=\(err)).")
         return 1
     }
     let listenFD = fds[0]
     free(fds)
+    defer { close(listenFD) }
 
     // Exit automatically after 10 seconds idle so memory & CPU return to 0.
     let idleTimeoutMs: Int32 = 10_000
@@ -124,6 +126,7 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
             if errno == EINTR { continue }
             continue
         }
+        defer { close(clientFD) }
 
         var noSigPipe: Int32 = 1
         _ = setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -133,12 +136,8 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
             _ = setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
         }
 
-        var peerUID: uid_t = 0
-        var peerGID: gid_t = 0
-        guard getpeereid(clientFD, &peerUID, &peerGID) == 0,
-              peerUID == allowedUID || peerUID == 0 else {
+        guard identity.allowsConnection(clientFD) else {
             writeReply(clientFD, "ERR unauthorized")
-            close(clientFD)
             continue
         }
 
@@ -149,14 +148,25 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
         )
         if readTimedOut {
             writeReply(clientFD, "ERR timeout")
-            close(clientFD)
             continue
         }
 
         let line = String(decoding: lineData, as: UTF8.self)
         guard let cmd = SMCHelperProtocol.parse(line) else {
             writeReply(clientFD, "ERR invalid command")
-            close(clientFD)
+            continue
+        }
+
+        // An authorized install or removal takes the same lock exclusively.
+        // Let any running hardware transaction finish before launchd stops us.
+        let lockFD = open(SMCHelperProtocol.helperLockPath, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard lockFD >= 0 else {
+            writeReply(clientFD, "ERR service busy")
+            continue
+        }
+        defer { close(lockFD) }
+        guard flock(lockFD, LOCK_SH | LOCK_NB) == 0 else {
+            writeReply(clientFD, "ERR service busy")
             continue
         }
 
@@ -185,7 +195,6 @@ private func runDaemon(allowedUID: uid_t, client: SMCClient) -> Int32 {
             writeReply(clientFD, "ERR \(error.localizedDescription)")
         }
 
-        close(clientFD)
     }
 }
 
@@ -216,9 +225,8 @@ do {
             exit(1)
         }
         try client.setFanAuto(fanIndex: target)
-        let updated = try client.readFans()
         print("Restored automatic thermal control.")
-        print(formatFans(updated, json: false))
+        if let updated = try? client.readFans() { print(formatFans(updated, json: false)) }
         exit(0)
 
     case "set":
@@ -238,9 +246,19 @@ do {
             printError("Error: invalid RPM '\(args[2])'.")
             exit(1)
         }
-        let updated = try client.setFanTargetRPM(fanIndex: target, rpm: rpm)
+        _ = try client.setFanTargetRPM(fanIndex: target, rpm: rpm, readBack: false)
         print("Applied manual fan target.")
-        print(formatFans(updated, json: false))
+        if let updated = try? client.readFans() { print(formatFans(updated, json: false)) }
+        exit(0)
+
+    case "batch":
+        guard geteuid() == 0,
+              case .batch(let pairs) = SMCHelperProtocol.parse("BATCH " + args.dropFirst().joined(separator: " ")) else {
+            printError("Usage (requires root): syspulse-smc batch <fanIndex:rpm>...")
+            exit(1)
+        }
+        _ = try client.setFanTargetsBatch(pairs.map { ($0.fanIndex, Double($0.rpm)) }, readBack: false)
+        print("Applied manual fan targets.")
         exit(0)
 
     case "charge":
@@ -272,11 +290,12 @@ do {
         exit(0)
 
     case "daemon":
-        guard args.count == 3, args[1] == "--allowed-uid", let uidVal = UInt32(args[2]) else {
-            printError("Usage: syspulse-smc daemon --allowed-uid <uid>")
+        guard args.count == 5, args[1] == "--allowed-uid", args[3] == "--app-cdhash",
+              let uid = UInt32(args[2]), let identity = SMCHelperIdentity(allowedUID: uid, codeHash: args[4]) else {
+            printError("Usage: syspulse-smc daemon --allowed-uid <uid> --app-cdhash <cdhash>")
             exit(1)
         }
-        exit(runDaemon(allowedUID: uid_t(uidVal), client: client))
+        exit(runDaemon(identity: identity, client: client))
 
     case "-h", "--help", "help":
         printUsage()

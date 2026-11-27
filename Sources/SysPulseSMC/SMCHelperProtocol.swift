@@ -6,9 +6,11 @@ public enum SMCHelperProtocol {
     public static let helperLabel = "com.bernard.syspulse.smc-helper"
     public static let helperBinaryPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc-helper"
     public static let helperPlistPath = "/Library/LaunchDaemons/com.bernard.syspulse.smc-helper.plist"
-    public static let helperSocketPath = "/var/run/com.bernard.syspulse.smc.sock"
-    /// Expected `PING` reply payload for the current lightweight `SysPulseSMC` helper with `BATCH` support.
-    public static let currentProtocolVersion = "PONG v3"
+    public static let helperLockPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc-lock"
+    public static let legacySocketPath = "/var/run/com.bernard.syspulse.smc.sock"
+    public static let helperSocketPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc.sock"
+    /// Expected reply to an authenticated `PING`.
+    public static let currentProtocolVersion = "PONG v4"
 
     public static func needsUpgrade(installedVersion: String?) -> Bool {
         installedVersion != currentProtocolVersion
@@ -126,9 +128,10 @@ public enum SMCHelperProtocol {
         return nil
     }
 
-    /// Generates an on-demand socket-activated LaunchDaemon plist (`SockPathMode = 438` / `0666`; UID verified via `getpeereid`).
-    public static func generateLaunchDaemonPlist(allowedUID: UInt32) -> String {
-        """
+    /// Generates the fixed service definition used by the authorized installer.
+    public static func generateLaunchDaemonPlist(allowedUID: UInt32, codeHash: String) -> String? {
+        guard allowedUID != 0, SMCHelperIdentity.isCodeHash(codeHash) else { return nil }
+        return """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0">
@@ -141,6 +144,8 @@ public enum SMCHelperProtocol {
                 <string>daemon</string>
                 <string>--allowed-uid</string>
                 <string>\(allowedUID)</string>
+                <string>--app-cdhash</string>
+                <string>\(codeHash)</string>
             </array>
             <key>Sockets</key>
             <dict>
