@@ -599,6 +599,7 @@
 "notch.usb.state.disconnected" = "已断开";
 "settings.notch.preview.usbEject" = "推出";
 "settings.notch.preview.usbUnsafeRemoval" = "未推出拔出";
+"settings.notch.preview.usbUnsafeRemoval.help" = "未推出就拔出 USB 存储设备";
 "notch.usb.state.ejected" = "已推出";
 "notch.usb.state.unsafe" = "未推出";
 "notch.usb.eject_first" = "下次请先推出";

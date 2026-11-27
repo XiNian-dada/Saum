@@ -343,11 +343,23 @@ struct SettingsView: View {
 
     private func previewButtons(_ effects: [NotchPreviewEffect]) -> some View {
         ForEach(effects, id: \.self) { effect in
-            Button(state.t(effect.titleKey)) { state.onPreviewNotchEffect?(effect) }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!state.hasHardwareNotchScreen)
-                .accessibilityIdentifier("notchPreview.\(effect.rawValue)")
+            let button = Button { state.onPreviewNotchEffect?(effect) } label: {
+                Text(state.t(effect.titleKey))
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!state.hasHardwareNotchScreen)
+            .accessibilityIdentifier("notchPreview.\(effect.rawValue)")
+
+            if effect == .usbUnsafeRemoval {
+                let description = state.t("settings.notch.preview.usbUnsafeRemoval.help")
+                button.help(description).accessibilityLabel(description)
+            } else {
+                button
+            }
         }
     }
 
