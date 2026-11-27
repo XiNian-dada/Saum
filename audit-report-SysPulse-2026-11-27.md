@@ -1,0 +1,541 @@
+# SysPulse 性能、设计与安全审查
+
+2026-11-27 · 基线 `f6fb4434de94a6e9153d3d3912001f755c25d376` · Release 0.5.6（19）· 本地 macOS 实机
+
+## 1. 审查结论（Executive Summary）
+
+优先处理 SMC 助手的提权输入验证。当前安装流程会把用户可写位置的二进制和服务定义交给管理员授权的安装步骤，构建时的签名检查没有延伸到最终安装输入。这个边界可以从源码和文件权限核实；实际提权未验证。
+
+最明确的性能开销来自概览页实时数字滚动。在相同机器和测量入口上，保留过渡的两轮 60 秒平均 CPU 为 **15.53% / 13.23%**；仅移除共享数字过渡和关联动画后为 **2.56% / 2.61%**。两组结束时的物理内存分别为 **208.0 / 183.6 MiB** 和 **49.4 / 52.2 MiB**。第 5 节给出启动、静置和关窗三种口径。
+
+用户会看到的误判也已复核：IPv4、IPv6 指定接口监听会标成“仅本机”；本机 4 个实际运行的系统守护进程在模型中均为未加载、未运行；两把转速范围不同的风扇即使选择曲线 100%，也会收到同一个目标 RPM。
+
+### 维度评分（Score Dashboard）
+
+评分是本次证据的工程判断，满分 10；复现条件和影响范围见各条目。
+
+| 维度 | 分数 / 等级 | 依据 |
+|---|---:|---|
+| 性能 | 6.5 / B | 概览数字过渡有两轮对照，日历批量解析有独立计时；窗口与进程树回收检查通过。 |
+| 设计 | 6.5 / B | 守护进程身份域、风扇百分比换算和硬件部分成功会影响用户决策；英文设置存在一处实测裁切。 |
+| 安全 | 5.5 / B | 提权输入缺少身份验证，免密通道按 UID 授权，通知生命周期和端口可信分类存在可定位缺口。 |
+
+### 数量（Finding Statistics）
+
+| 严重性 | 数量 |
+|---|---:|
+| Critical | 0 |
+| High | 1 |
+| Medium | 10 |
+| Low | 1 |
+| Info | 0 |
+| **Total** | **12** |
+
+“已确认”指条目中的具体行为、授权条件或控制流。与之关联的风险后果分别标明实机、离线、故障替身或静态复核。长期泄漏、真实提权、硬件损害均无本次实测证据。
+
+## 2. 项目与覆盖（Project Map）
+
+从干净的本地 `main` 导出固定提交，在临时目录完成编译、运行和对照，日常运行的 `dist/SysPulse.app` 保留。基线含 75 个受跟踪文件、53 个产品 Swift 文件和 12 个 XCTest 文件。以下为重点调用链。
+
+| 入口 | 主要路径 | 外部边界 |
+|---|---|---|
+| 菜单栏与弹窗 | `SysPulseApp → AppState → VitalsSampler / ProcessMonitor → OverviewTabView / ProcessDisplayDeriver` | Mach、Darwin、IOKit、AppKit/SwiftUI 窗口 |
+| 启动项与端口 | `LaunchdAuditor / NetworkLogAuditor → AnomalyEngine → StartupTabView / PortsLogsTabView` | 当前会话及系统 launchd 域、本机进程与监听信息 |
+| 风扇与电池 | `AppState → SystemActions → SMCHelperClient → syspulse-smc → SMCClient` | 管理员授权、Unix socket、root 守护进程、硬件 |
+| 灵动半岛 | `SettingsView → NotchIslandController → CalendarEventMonitor / NotchNotificationMonitor` | EventKit、辅助功能、受保护的本地通知数据库 |
+| 发布与验证 | `Package.swift`、`scripts/build-app.sh`、`.forgejo/workflows/ci.yml`、`UIBenchmarkRunner` | SwiftPM、系统框架、签名、实机桌面会话 |
+
+### 覆盖矩阵（Coverage Matrix）
+
+| 维度 | 覆盖信心 | 已检查 | 边界 |
+|---|---|---|---|
+| 性能 | 高（此机与选定负载） | Release 六页、菜单栏、设置、收纳栏、半岛、进程树、缓存扫描、自然回收、两组长时静置对照、`sample` 和 `vmmap` | 单台 Apple Silicon；无数小时驻留、耗电量或历史版本同条件 A/B。实验采用基准模式和当前机器配置。 |
+| 设计 | 中 | 模型到 UI 的语义、警告与报告、启动项域、曲线、部分写入、权限启停；检查 34 张截图中的中英、明暗、指定高对比度、滚动底部、半岛状态 | 视觉基准混合实况和注入示例；未逐项操作 VoiceOver、所有显示器或实物 USB。 |
+| 安全 | 中 | 提权与输入出处、IPC 对端识别、指令边界、通知订阅、端口分类；核对命令超时、诊断脱敏、系统权限入口和包依赖 | 权限边界采用源码与只读属性；无真实提权、修改权限、硬件写入、外部网络可达性测试。未审查 Git 历史中的秘密或第三方平台本身。 |
+
+主机为 MacBookPro18,1、Apple M1 Pro、10 核、32 GiB、macOS 26.5.2（25F84）、Apple Swift 6.3.3。附录 A–D 从同一提交重建；字节、CPU 和进程数随机器及后台负载变化。
+
+## 3. 优先风险（Top Risks）
+
+| 优先级 | 条目 | 决策依据 |
+|---|---|---|
+| 1 | S1 提权安装输入 | 潜在影响跨越普通账户和 root，应先收紧管理员授权最终接受的内容。 |
+| 2 | S4 通知监听、D3 风扇部分写入 | 用户已关闭功能或收到失败提示，但底层操作仍可能存在。两个生命周期问题均用替身复现。 |
+| 3 | P1 概览数字过渡 | 对照结果量化了实际代价，可做局部修改并据实选择保留哪些动效。 |
+| 4 | S3/S5 监听端口、D1 守护进程 | 用户依赖这些状态作排障和信任决策；有离线或实机只读核对方法。 |
+
+## 4. 逐项证据（Detailed Findings）
+
+路径均相对审查提交。仅写文件名的后续引用沿用同一组件目录；`Views` 位于 `Sources/SysPulse`。工时为单人修复和局部回归的估计。
+
+### Finding: S1 · 提权安装时缺少对输入来源的独立验证
+
+- Severity: High
+- Confidence: High
+- Category: Security
+- Status: Confirmed
+- Affected area: SMC 助手的安装、升级及未安装时的交互式调用。
+- Evidence: `Sources/SysPulseCore/SystemActions.swift:201–215,237–261,407–435`；`scripts/build-app.sh:90–91`。本地部署包中助手及其父目录均由登录用户拥有，所有者可写。构建时签名验证成功。 [SystemActions](Sources/SysPulseCore/SystemActions.swift#L237)
+- Problem: 安装逻辑接受可执行的同目录助手，同时从用户临时目录取得服务定义。授权端按路径装入文件，代码中找不到对实际将安装的文件及服务定义的独立真实性检查。
+- Why it matters: 这些输入跨入 root 执行边界，系统授权面板给出的授权不会替应用验证输入的发布身份。
+- Realistic failure scenario: 前提是本地账户环境的输入完整性已受影响，用户随后批准一次合法安装、升级或交互式操作。静态路径确认了信任缺口，未经授权执行、持久化和真实提权均未实测。
+- Minimal fix: 优先迁移到系统管理的已签名服务注册机制，固定发布身份，把服务定义纳入签名包；在迁移前使用受保护的暂存副本，在受信端验证最终文件身份及配置后再激活。
+- Better long-term fix: 安装、升级和临时调用共用同一条身份验证路径；为本地自签安装显式定义可信身份与升级策略。
+- Regression test suggestion: 在不具备提权能力的安装器替身上验证有效、签名不匹配、配置偏差和验证后来源变化四种输入；后三项须在激活前失败。
+- Estimated effort: 2–4 人日。
+
+### Finding: S2 · 免密硬件控制授权覆盖整个登录账户
+
+- Severity: Medium
+- Confidence: High
+- Category: Security
+- Status: Confirmed
+- Affected area: 已安装的按需启动 SMC 守护进程。
+- Evidence: `Sources/syspulse-smc/main.swift:136–163,165–185`、`Sources/SysPulseSMC/SMCHelperProtocol.swift:129–154`。接收端调用 `getpeereid`，允许安装者 UID 或 root，随后分派有限的硬件命令。 [守护进程授权判断](Sources/syspulse-smc/main.swift#L136)
+- Problem: 助手区分账户，未进一步验证调用应用。同一 UID 下的其他获准访问该本地服务的进程也处于授权边界内。
+- Why it matters: 安装后，风扇、电池操作的授权面比应用内的确认界面更广。协议白名单和硬件限幅仍然生效。
+- Realistic failure scenario: 预先安装助手，且同一账户中有不受信任的本地进程；其身份能满足当前账户检查。这里只核对授权条件，没有发送硬件写请求。
+- Minimal fix: 将写操作绑定到受信客户端身份，例如在可获得审计令牌的 XPC 边界校验签名要求，同时保留 UID、命令白名单和限幅。
+- Better long-term fix: 把只读状态与硬件写能力分别授权，保留可撤销的安装流程。
+- Regression test suggestion: 对授权函数注入同一 UID 的两个不同应用身份，再加入其他 UID、身份不可用与可信客户端，用空操作硬件后端验证。
+- Estimated effort: 1–3 人日，与 S1 共用身份设计。
+
+### Finding: S3 · 绑定具体网卡地址的 TCP 服务显示为“仅本机”
+
+- Severity: Medium
+- Confidence: High
+- Category: Security
+- Status: Confirmed
+- Affected area: 端口列表、暴露告警与诊断报告。
+- Evidence: `Sources/SysPulseCore/NetworkLogAuditor.swift:321–342`、`Sources/SysPulseCore/AnomalyEngine.swift:234–244`、`Sources/SysPulse/Views/PortsLogsTabView.swift:157–174`。附录 B 实际调用 Release 解析器，文档用 IPv4、IPv6 单播地址均返回 `false`，通配地址返回 `true`。 [端口分类](Sources/SysPulseCore/NetworkLogAuditor.swift#L321) · [列表标签](Sources/SysPulse/Views/PortsLogsTabView.swift#L162)
+- Problem: 解析器只将通配绑定归入对外监听；其余全部落到“仅本机”，同一布尔值还筛掉告警和诊断中的对外监听。
+- Why it matters: 服务即使绑定到局域网或 VPN 接口，也会和回环监听得到相同的安全提示。
+- Realistic failure scenario: 用户将开发服务绑定特定网卡地址后查看端口页。实际可达性取决于路由和防火墙，SysPulse 已在判断绑定范围时丢失了区别。
+- Minimal fix: 区分回环、通配、指定非回环接口和无法识别的地址。对指定接口描述其绑定范围，并在告警与诊断中一致使用。
+- Better long-term fix: 将绑定范围建模为枚举，单独表示可达性未知。
+- Regression test suggestion: 用附录 B 的五个端点验证解析、列表标签及告警，以 IPv6 scope、IPv4 映射地址和无法解析输入补足边界。
+- Estimated effort: 0.5–1 人日。
+
+### Finding: S4 · 关闭灵动半岛后，打开设置可重新启动通知监听
+
+- Severity: Medium
+- Confidence: High
+- Category: Security / Privacy
+- Status: Confirmed
+- Affected area: 通知数据库和辅助功能监听的启停。
+- Evidence: `Sources/SysPulse/Views/SettingsView.swift:81–85` → `SysPulseApp.swift:164–170` → `NotchIslandController.swift:539–546`。停用路径在同文件 `1014–1028`。`NotchNotificationMonitor.swift:55–74,88–106` 的 `stop()` 释放订阅并保留模式；刷新先检查旧模式并可重启后端。附录 C 使用原方法体和替身得到 `false → true`。 [关闭与刷新](Sources/SysPulse/NotchNotificationMonitor.swift#L66) · [总开关检查](Sources/SysPulse/NotchIslandController.swift#L539)
+- Problem: 总开关的判断晚于监听重启动作。即使从未选择数据库模式，启动时的状态刷新也会查找数据库文件并尝试只读打开，以探测权限。
+- Why it matters: 已授权的通知数据源可在功能关闭后继续被读取或解析。接收界面会在表面停用时丢弃事件，仍会发生上游工作。
+- Realistic failure scenario: 曾启用数据库通知且已有权限，关闭半岛后再次打开设置。此时旧模式保留，订阅对象已清空，刷新条件成立。权限探测本身只打开并关闭文件。
+- Minimal fix: 让活动表面和当前模式共同决定后端生命周期；拆开纯权限查询与启动订阅，关闭状态的刷新不得启动监听。
+- Better long-term fix: 按选中的数据源探测能力，将开启、停止、重新授权放进同一个可测试状态机。
+- Regression test suggestion: 空数据库及 AX 替身覆盖关闭、设置重开、拔掉刘海显示器和恢复授权；关闭状态的订阅启动计数应恒为零。
+- Estimated effort: 0.5–1 人日。
+
+### Finding: S5 · 端口页用进程名称授予“系统服务”待遇
+
+- Severity: Medium
+- Confidence: High
+- Category: Security
+- Status: Confirmed
+- Affected area: 预期系统监听的识别、默认隐藏和告警。
+- Evidence: `Sources/SysPulseCore/NetworkLogAuditor.swift:5–13,294–324`，`Sources/SysPulse/AppState.swift:191,386–388`，`Sources/SysPulseCore/AnomalyEngine.swift:234`。识别依据包含进程显示名和 `lsof` 短名称；数据流没有可执行文件的系统来源或签名证明。 [系统服务判定](Sources/SysPulseCore/NetworkLogAuditor.swift#L321)
+- Problem: 面向展示的字符串兼作受信身份。原始短名的匹配还可以独立于已解析的进程名称决定结果。
+- Why it matters: 身份未经确认的监听项可能被默认折叠，并被排除在对外监听告警之外。
+- Realistic failure scenario: 本机存在名称相同但来源不同的程序，且服务在非回环地址上监听。这里确认了误分类条件，未在系统中启动任何仿冒服务。
+- Minimal fix: 只对已验证系统来源的进程应用系统豁免；无法取到身份时显示为普通或未知服务。
+- Better long-term fix: 把显示名称、可执行文件身份和用户主动信任选项分开建模。
+- Regression test suggestion: 在离线分类器中使用相同显示名但不同来源、短名有歧义及身份解析失败的元数据；仅已验证来源可以获得系统豁免。
+- Estimated effort: 0.5–1.5 人日。
+
+### Finding: P1 · 概览页静置时，实时数字动效显著增加 CPU 与物理内存
+
+- Severity: Medium
+- Confidence: High
+- Category: Performance
+- Status: Confirmed
+- Affected area: 打开概览、采样继续运行、鼠标无输入。
+- Evidence: `Sources/SysPulse/DesignSystem.swift:43–51` 的共享数字过渡被概览的九处读数调用，例如 `Views/OverviewTabView.swift:541,604,767,834–838`。原版、延长观测版和关闭数字过渡的对照数据见第 5 节。 [数字过渡](Sources/SysPulse/DesignSystem.swift#L43) · [概览读数](Sources/SysPulse/Views/OverviewTabView.swift#L541)
+- Problem: 原版三次短测为 18.82%–20.76% 自身 CPU。延长的两个对照基线在另加的一分钟内仍消耗明显 CPU，物理内存升至约 200 MiB。
+- Why it matters: 对常开监控窗，持续占用影响电池和其他前台任务。第二轮 `vmmap` 显示增长主要落在小对象堆区域；两轮间存在回落，现有证据不足以判定泄漏。
+- Realistic failure scenario: 约千进程的 M1 Pro 机器上保持概览开启。持续变化的读数反复触发过渡；4 秒启动样本还混有初次审计，60 秒测量单列。
+- Minimal fix: 优先给高频遥测读数使用静态等宽数字；低频状态变化再逐项恢复过渡，用相同窗口复测 CPU、峰值和关闭后的回收。
+- Better long-term fix: 在固定配置上保留热身后 60 秒静置门禁，记录读数变化次数，使动画回归与系统背景负载可分辨。
+- Regression test suggestion: 按附录 D 对同一基线串行运行两种构建，保持同一工作负载；另测关闭弹窗与系统减少动态效果。
+- Estimated effort: 0.5–1 人日实施，另留多机基准时间。
+
+### Finding: P2 · 日历刷新在主线程反复解析整周会议链接
+
+- Severity: Medium
+- Confidence: High
+- Category: Performance
+- Status: Confirmed
+- Affected area: 已授权并开启的日历提示，尤其是多个工作日历。
+- Evidence: `Sources/SysPulse/NotchContextMonitors.swift:218,255–261,331–343,354–367,370–402`；`Sources/SysPulseCore/NotchIslandModels.swift:498–513,532`。Release 测试用固定地点、备注和会议地址，25 / 100 / 250 条记录的解析中位数为 4.62 / 18.56 / 46.20 ms。 [日程刷新](Sources/SysPulse/NotchContextMonitors.swift#L370) · [链接检测器](Sources/SysPulseCore/NotchIslandModels.swift#L508)
+- Problem: 每分钟以及 EventKit 变更时同步查询七天日程，每个非空候选字段重新建立链接检测器。主线程要同时承担查询、解析和界面事件。
+- Why it matters: 100 条输入仅解析阶段已超过 60 Hz 下一帧的 16.7 ms 预算；EventKit 查询和页面布局尚未计入。
+- Realistic failure scenario: 日历已授权且七天窗口内有大量含地点和备注的日程，同步变更或分钟刷新恰好遇到指针或展开操作。
+- Minimal fix: 复用链接检测器，按事件内容变更缓存解析结果；分钟倒计时从现有日程更新，避免每分钟重新查询未变化的数据。
+- Better long-term fix: 用独立串行执行上下文拥有 EventKit 存储并交付纯值快照，合并密集的存储更新通知。
+- Regression test suggestion: 按附录 B 重复 25、100、250 条固定输入；以假的日历存储计数，验证分钟更新复用快照，再用脱敏日程测端到端耗时。
+- Estimated effort: 1–2 人日。
+
+### Finding: D1 · 启动项使用当前会话的服务表判断系统守护进程
+
+- Severity: Medium
+- Confidence: High
+- Category: Design
+- Status: Confirmed
+- Affected area: 启动项列表和系统域状态。原则 3.1、7.3。
+- Evidence: `Sources/SysPulseCore/LaunchdAuditor.swift:50–84,167–173,206–215`，`Sources/SysPulse/Views/StartupTabView.swift:282–292`。本机 4 个系统域服务的公开状态都是 `running`；同一批审计模型全部返回 `isLoaded=false, isRunning=false, isDisabled=false`。 [域状态查找](Sources/SysPulseCore/LaunchdAuditor.swift#L167) · [界面状态](Sources/SysPulse/Views/StartupTabView.swift#L282)
+- Problem: GUI 域的 `launchctl list` 被当作所有条目的运行状态来源。系统域的 `print-disabled` 只描述禁用策略，无法补回运行状态。
+- Why it matters: 正常工作的第三方守护进程被显示为闲置；遇到两域同名标签时还有串用状态的可能。
+- Realistic failure scenario: 打开启动页检查系统级后台服务。附录 B 只显示配对的布尔值和系统状态，不需提供本机软件名称。
+- Minimal fix: 按 domain 和 label 建索引，系统服务使用 system 域快照。无法获得快照时显示未知并保留采样来源。
+- Better long-term fix: 以 `(domain, label)` 贯穿采样、分类、缓存和测试，并对实际使用的查询设置时间和输出上限。
+- Regression test suggestion: 覆盖仅系统域运行、两域同名且状态相反、系统域读取失败和禁用但已加载四组输入。
+- Estimated effort: 1–2 人日。
+
+### Finding: D2 · 自动风扇曲线把第一把风扇的 RPM 套用到所有风扇
+
+- Severity: Medium
+- Confidence: High
+- Category: Design
+- Status: Confirmed
+- Affected area: 自动曲线的百分比与多风扇调速；原则 3.1、7.2。
+- Evidence: `Sources/SysPulse/AppState.swift:1594–1599,1628–1634`、`Sources/SysPulseSMC/SMCClient.swift:310–319,345–359`、`Sources/SysPulseSMC/FanModels.swift:49`。只读 `status --json` 得到两把风扇范围 1499–4296、1499–4744 RPM。 [曲线目标计算](Sources/SysPulse/AppState.swift#L1628)
+- Problem: 曲线选择第一把风扇为参考，只换算一个转速给全组，另一把仅做上下限裁剪。
+- Why it matters: 设置 100% 时，第二把目标会是 4296 RPM，比自身最高值少 448 RPM，对应其可调区间的 86.2%。
+- Realistic failure scenario: 异构双风扇进入曲线高温档。数值是对真实硬件区间按生产公式计算的目标；未设定转速，也未测温升。
+- Minimal fix: 让每把风扇按自身区间换算，共用已有批量目标 API，保留当前迟滞和写入合并逻辑。
+- Better long-term fix: 将百分比到各风扇 RPM 的映射提取为纯函数，手动同步 RPM 的规则保持单独表达。
+- Regression test suggestion: 用本机两组范围，断言 100% 分别得到 4296 与 4744，然后覆盖单风扇和相同范围。
+- Estimated effort: 0.5 人日。
+
+### Finding: D3 · 多风扇写入中途失败会留下部分手动状态
+
+- Severity: Medium
+- Confidence: High
+- Category: Design
+- Status: Confirmed
+- Affected area: 手动、批量与曲线共享的 SMC 写入路径；原则 4.4、6.3。
+- Evidence: `Sources/SysPulseSMC/SMCClient.swift:324–360`，`Sources/SysPulse/AppState.swift:799–817,827–841`。附录 C 调用了原始写入方法体，第二把的目标写入报错后，两把已记录为手动，只有第一把记录有新目标。 [批量写入](Sources/SysPulseSMC/SMCClient.swift#L340)
+- Problem: 各风扇分别按“改模式、写目标”执行；后续失败直接抛出，前面成功的更改没有补偿。手动 UI 的失败分支只设错误消息。
+- Why it matters: 用户看到请求失败，设备可能已部分改变，不能据此判断当前由谁控制散热。写入失败在真实硬件上的概率尚未测量。
+- Realistic failure scenario: 第二个目标写入被驱动拒绝，或多风扇中后一个数据类型不支持。测试后端只记录调用，完全不接触 SMC。
+- Minimal fix: 先验证全部目标和编码；保存原状态并跟踪已改风扇。失败后按可验证的恢复策略逐项处理、立即回读，明确报告未能恢复的风扇。
+- Better long-term fix: 让硬件后端可注入，对部分成功返回结构化结果；将恢复失败作为独立 UI 状态。
+- Regression test suggestion: 对每一个写入位置注入错误，覆盖原本自动、原本手动、补偿失败，核对最终模式与 UI。
+- Estimated effort: 1–2 人日，硬件验收单列。
+
+### Finding: D4 · 助手升级的容错分支会掩盖前序安装失败
+
+- Severity: Medium
+- Confidence: High
+- Category: Design
+- Status: Confirmed
+- Affected area: 管理员授权安装器的多步骤错误处理；原则 4.4、6.1。
+- Evidence: `Sources/SysPulseCore/SystemActions.swift:253–274`。安装器用 `&&` 拼接步骤，一个元素中含有未分组的 `|| true`。无害等价式 `/bin/sh -c 'false && true && true || true && true'` 返回 0；只对第三步分组后返回 1。 [安装步骤](Sources/SysPulseCore/SystemActions.swift#L253)
+- Problem: 本想容忍卸载旧服务失败，实际也允许此前安装失败后继续 bootstrap。最终检查接受任意成功的 ping 响应。
+- Why it matters: 在旧文件仍然可启动的环境中，升级可能显示成功，实际运行旧版或部分更新版本。
+- Realistic failure scenario: 磁盘或文件操作使复制失败，同时机器上保留着可用的旧文件。复核只使用纯布尔命令，未运行安装器。
+- Minimal fix: 只包住允许失败的旧服务卸载步骤，复制失败立即中断；将 ping 的版本与期望值比较。
+- Better long-term fix: 对安装、激活及版本核验分别返回结果，保留可诊断和可恢复的升级状态。
+- Regression test suggestion: 用替身让每一步分别失败；复制失败时 bootstrap 调用次数应为零，旧版本的成功 ping 不得算升级成功。
+- Estimated effort: 0.5–1 人日。
+
+### Finding: D5 · 英文设置页裁掉了 USB 预览按钮的关键文字
+
+- Severity: Low
+- Confidence: High
+- Category: Design / UI
+- Status: Confirmed
+- Affected area: 设置 → 灵动半岛 → 动画预览；原则 3.1。
+- Evidence: `Sources/SysPulse/Views/SettingsView.swift:321,328–350` 和英文资源 `Localizable.strings:601`。检查 1012×1272 的 `va_07_settings_notch_en.png`，按钮显示 “Unplug without…”，完整标签为 “Unplug without ejecting”。 [预览按钮布局](Sources/SysPulse/Views/SettingsView.swift#L328)
+- Problem: 80 点固定标签列和最小 92 点的网格共同限制按钮文字；截断的位置恰好隐藏了区分普通拔出和未推出拔出的词。
+- Why it matters: 旁边同时出现 Disconnect 和 Eject，用户必须猜最后一个场景，或点击后观察。
+- Realistic failure scenario: 有刘海的 Mac，切换英文，进入设置的 Notch 分页，在默认弹窗宽度下查看 USB Devices。
+- Minimal fix: 改用简洁的本地化标签，例如 “Unsafe removal”；为完整说明提供帮助文本并保持辅助功能标签可读。
+- Better long-term fix: 在默认宽度和较长本地化文本下做截图验收，必要时允许预览按钮自然换行。
+- Regression test suggestion: 重跑附录 A 的视觉场景，检视对应按钮三个相近动作均可辨认，再用键盘焦点检查完整标签。
+- Estimated effort: 约 1 小时。
+
+## 5. 性能实测（Performance）
+
+**原版验收。** `swift test` 执行 123 项 XCTest，0 失败。Release 构建和 `codesign --verify --deep --strict` 成功。单测与打包日志均无编译警告。打包应用的全套 22 个阶段、独立自然回收和视觉场景退出码均为 0。CPU 以单核 100% 计；selfCPU 是该进程用户态和内核态时间之和，子进程另计。下表内存为进程物理占用 `phys_footprint`。
+
+| 原版场景 | 结果 |
+|---|---|
+| 打开概览，无输入 | 全套运行首段 4.04 秒，23.98% selfCPU；三次独立首段为 20.42%、20.76%、18.82%。全套刚就绪时 986 个进程、815 个根，启动项/端口首轮采样尚未结束。 |
+| 概览扫动 | 普通扫动 18.43% selfCPU，360 次事件、实际 85.5 Hz；CALayer 交叉扫动 24.15%、79.0 Hz；顶部导航 20.46%、78.7 Hz。这是事件投递频率。 |
+| 六页与进程检索 | 六页切换缓存最多 2 页，`lruVerified=true`。实际树展开/收起验证 20/20；10 个带防抖查询的模型 P95 为 99.6 ms，提交布局后 P95 为 108.2 ms，超时 0。后一个数包括 AppKit 布局和 `CATransaction.flush()`，没有测屏幕出光。 |
+| 开合、半岛及缓存 | 弹窗 10 次开合完成，折叠半岛的 2 秒静置为 0.76% selfCPU，USB/通知交接、收纳栏释放及缓存扫描取消后重启均通过。全套各阶段采样峰值为 253.9 MiB。 |
+| 自然回收 | 关窗前 71.9 MiB、817 个根；11 秒 64.0 MiB，根和窗口仍在；13 和 16 秒各 60.2 MiB，根为 0，窗口已释放，`reclaimVerified=true`。实际释放时刻落在采样之间。 |
+
+**概览 60 秒对照。** 在隔离副本内，A 仅为 `open_idle` 增加六个 10 秒无输入阶段。B 继承相同的测量代码，仅移除共享修饰器的数字内容过渡及其关联动画，保留等宽数字、采样与布局。A、B 各启动两次，串行运行；A2 额外用了系统采样工具。CPU 为这六段总 CPU 时间除以总墙钟时间。峰值按原工具每 150 ms 采样，可能漏掉短峰。
+
+| 构建 / 轮次 | 60 秒平均 selfCPU | 本轮起点 → 终点（MiB） | 60 秒采样峰值（MiB） |
+|---|---:|---:|---:|
+| A1 原动效 | 15.53% | 75.7 → 208.0 | 230.0 |
+| A2 原动效，附采样 | 13.23% | 77.9 → 183.6 | 240.5 |
+| B1 关闭数字过渡 | 2.56% | 55.4 → 49.4 | 57.7 |
+| B2 关闭数字过渡 | 2.61% | 55.8 → 52.2 | 57.6 |
+
+A2 的两份 `vmmap -summary` 快照分别为 82.1 和 216.4 MiB；`MALLOC_SMALL` 脏页从 58.8 增至 184.2 MiB，IOSurface 驻留均为 5616 KiB。4 秒栈采样可见 CoreAnimation 提交、SwiftUI / RenderBox 绘字与插值。对照仅定位到共享数字动效，不足以把分配归给某个具体指标。README 第 117–135 行的数值标注为 v0.5.4，本文的测量对应 0.5.6。自然回收和长时间打开后强制回收也是不同工作负载。
+
+**宽进程树。** 纯派生器每种形状预热一次、计时 20 次。不搜索时，25、250、1000 个直接子节点分别生成 26、251、1001 行，中位数 0.10、0.79、2.57 ms；搜索 `Worker` 时，1000 个子节点只产生 180 行，中位数 3.74 ms。默认的 `maxTreeVisibleRows` 只限制搜索展开；手动展开在主线程同步执行。这组数据支持修正函数中“<0.1ms”的假设，尚不能认定手动展开必然掉帧。实机全套运行的单根最大直接子节点数为 27。定位在 `AppState.swift:509–516,1907–1938`、`ProcessMonitor.swift:313–315,458–460,505–508`。
+
+## 6. 界面与交互（Design）
+
+对实机输出检查了 34 张 PNG，其中 22 张弹窗原图来自 WindowServer；另外包括半岛视图截图和灰度派生图。英文 Notch 设置页的 USB 按钮可复现 D5。中英设置、明暗概览、进程与启动项底部、通知堆栈均有对应输出，命令见附录 A。完整截图可能含本机进程或界面信息，报告用文件名与重跑方法定位证据。
+
+截图还有一个影响验收的限制：英文概览图中的两条中文告警来自 `UIBenchmarkRunner.swift:1698–1744` 硬编码的视觉样本。该场景也直接覆写告警数组，而顶部计数另取 `PopoverRootView.swift:94–97` 的派生字段。它适合核对边距和截断；单凭这张图无法判断正式数据的英文翻译或告警计数有误。生产路径在切换语言时会重新计算两类告警（`AppState.swift:38–47`）。
+
+## 7. 安全边界（Security）
+
+- 主程序和 SMC 底层分为不同目标，包清单无第三方 SwiftPM 依赖。控制台显示打包时使用本地签名身份，深度签名一致性校验成功。运行时安装输入和守护进程客户端的身份依然要分别验证，见 S1、S2。
+- 命令执行器和 socket 设有超时、输出或输入上限。命令解析采用限定指令集合；已有测试覆盖慢对端、队列等待、旧版协议回退及脱敏诊断。终止进程前会重查 UID 和进程启动时间，测试覆盖确认期间目标退出。
+- 日历链接检测限制 HTTP(S)、已允许的主机及其真实子域。通知数据库以只读方式打开，有页大小和单记录拷贝上限。S4 关系到何时订阅和读取；没有观察到应用向外部发送通知内容。
+
+## 8. 工程原则（Principles Compliance）
+
+| 原则 | 具体判断 |
+|---|---|
+| 4.6 最小权限、5.3 避免隐藏副作用 | S1/S2 的可信身份粒度与 S4 的设置页刷新应优先处理。 |
+| 3.1 最小意外、7.3 显式依赖 | D1 的域必须成为身份的一部分，D2 的曲线百分比必须绑定各自风扇的量程。 |
+| 4.4 及早发现失败、6.3 覆盖失败分支 | D3、D4 都需要把部分成功反映在操作结果中。 |
+| 10.1 避免阻塞、8.1 验证行为 | P2 在 UI 执行上下文中做同步工作；现有生命周期、LRU 与协议测试提供了可沿用的验证入口。 |
+
+## 9. 修复顺序（Recommended Fix Order）
+
+1. **先定特权边界。** 明确支持的签名与本地安装策略，一起设计 S1、S2；D4 可先独立修复，用失败返回值和版本核验守住升级路径。
+2. **修复关闭和失败之后的真实状态。** S4 验证订阅计数，D3 验证部分失败和恢复失败，随后 D2 验证各风扇独立换算。
+3. **按测量收益修正性能。** P1 以 60 秒静置数据作 A/B，P2 以输入规模和主线程时间作验收。
+4. **恢复监控结果的可信度。** S3、S5、D1 分别覆盖地址范围、进程来源和 launchd 域，再处理 D5 的文字裁切。
+
+## 10. 小范围修正（Quick Wins）
+
+D4 可用无硬件替身验证错误传播；D2 已有每风扇批量 API；D5 可先采用短文案并重新截图。三项都可以各自独立提交和验收。
+
+## 附录 A · 重跑原版验收
+
+在有图形登录会话的 macOS 上，从 SysPulse 仓库根目录开始。性能复测尽量固定屏幕、可见卡片、应用语言和后台负载。UI 基准会打开测试窗口；入口设置 `suppressPreferencesPersistence=true`、`hardwareControlEnabled=false`。设备和通知混合场景使用基准注入的数据。
+
+```sh
+base=f6fb4434de94a6e9153d3d3912001f755c25d376
+audit_dir=$(mktemp -d -t syspulse-review)
+mkdir -p "$audit_dir/src" "$audit_dir/visual"
+git archive "$base" | tar -x -C "$audit_dir/src"
+cd "$audit_dir/src"
+swift test
+./scripts/build-app.sh
+codesign --verify --deep --strict dist/SysPulse.app
+appbin=dist/SysPulse.app/Contents/MacOS/SysPulse
+"$appbin" --ui-bench > "$audit_dir/all.log" 2>&1
+"$appbin" --ui-bench=natural_reclaim > "$audit_dir/reclaim.log" 2>&1
+"$appbin" --ui-bench=visual_audit "--ui-bench-capture=$audit_dir/visual" > "$audit_dir/screens.log" 2>&1
+for i in 1 2 3; do
+    "$appbin" --ui-bench=open_idle > "$audit_dir/idle-$i.log" 2>&1
+done
+rg '^(DATA_READY|PHASE_END|NATURAL_RECLAIM preClose|UI_BENCH_RESULT)' "$audit_dir"/*.log
+```
+
+每个原版场景的日志末尾应有 `UI_BENCH_RESULT exitStatus=0`，自然回收还应有 `verified=PASS`。D5 查看 `visual/va_07_settings_notch_en.png`。D2 使用同目录的 `dist/SysPulse.app/Contents/MacOS/syspulse-smc status --json` 只读列出各风扇范围，将第一把的最高 RPM 代入第二把的 `(目标−最低)/(最高−最低)`。S1 可用 `stat -f '%Sp %Su %Sg %N' dist/SysPulse.app/Contents/MacOS{,/syspulse-smc}` 核对本地打包来源的权限；S1、S2 的行为按条目中的源码行复查。
+
+## 附录 B · 离线输入及启动项实机交叉核对
+
+在附录 A 的 `"$audit_dir/src"` 中，把下段保存为上一级的 `Probe.swift`。它直接链接本提交生成的 Release 对象，无需安装额外 Swift 包。端口地址为文档示例地址，探针仅解析文本。可选的 `--startup` 读取本机 launchd 状态，不打印标签、环境变量或命令行。
+
+```swift
+import Foundation
+import SysPulseCore
+import SysPulseSMC
+
+@main struct Probe {
+    static func main() async {
+        if CommandLine.arguments.contains("--startup") {
+            let snapshot = await LaunchdAuditor.auditSnapshot()
+            for item in snapshot.entries where item.scope == .globalDaemon {
+                let result = await CommandRunner.run(executable: "/bin/launchctl", arguments: ["print", "system/\(item.label)"], timeout: 3)
+                if result.exitCode == 0 && LaunchdAuditor.parseLaunchctlPrintSummary(result.stdout).state == "running" {
+                    print("system.running => report.loaded=\(item.isLoaded) running=\(item.isRunning) disabled=\(item.isDisabled) problem=\(item.issue.hasProblem)")
+                }
+            }
+            return
+        }
+        for endpoint in ["127.0.0.1:8080", "[::1]:8080", "*:8080", "192.0.2.10:8080", "[2001:db8::10]:8080"] {
+            let proto = endpoint.contains("[") ? "IPv6" : "IPv4"
+            let line = "Demo 4321 demo 8u \(proto) 0x1 0t0 TCP \(endpoint) (LISTEN)"
+            if let port = NetworkLogAuditor.parseLsofListening(line).first { print(endpoint, port.isExposedToNetwork) }
+        }
+        for children in [25, 250, 1000] {
+            let rows = (0...children).map { n in
+                ProcessEntry(pid: Int32(n+10), ppid: n==0 ? 1 : 10, uid: 501, cpuPercent: 1, rssBytes: 4096, elapsedText: "1:00", name: "Worker", executablePath: "/bin/worker", isOwnedByCurrentUser: true, sustainedHighCPUSeconds: 0)
+            }
+            let tree = ProcessTreeBuilder.buildTree(from: rows, sortByCPU: true)
+            for query in ["","Worker"] {
+                var times = [Double]()
+                var count = 0
+                for run in 0...20 {
+                    let start = ProcessInfo.processInfo.systemUptime
+                    count = ProcessDisplayDeriver.derive(isTreeMode: true, sortByCPU: true, query: query, roots: tree.roots, flatEntries: rows, ancestorChainByPID: tree.ancestorChainByPID, expandedPIDs: [10], inspectedPID: nil, runawayThresholdSeconds: 180, language: .en).rows.count
+                    if run > 0 { times.append((ProcessInfo.processInfo.systemUptime-start)*1000) }
+                }
+                times.sort()
+                print("tree children=\(children) query='\(query)' rows=\(count) median/p95 ms", String(format:"%.2f/%.2f", times[10], times[18]))
+            }
+        }
+        let fields = ["Room 101", "Planning notes for this week", "https://meet.google.com/abc-defg-hij"]
+        for n in [25, 100, 250] {
+            var times = [Double]()
+            var hits = 0
+            for run in 0...9 {
+                let start = ProcessInfo.processInfo.systemUptime
+                hits = 0
+                for _ in 0..<n {
+                    if NotchSchedulePlanner.extractMeetingURL(eventURL: nil, location: fields[0], notes: fields[1] + " " + fields[2]) != nil { hits += 1 }
+                }
+                if run > 0 { times.append((ProcessInfo.processInfo.systemUptime-start)*1000) }
+            }
+            times.sort()
+            print("calendar events=\(n) hits=\(hits) median ms", String(format:"%.2f",times[4]))
+        }
+    }
+}
+```
+
+```sh
+bin=$(swift build -c release --show-bin-path)
+swiftc -O -parse-as-library -I "$bin/Modules" ../Probe.swift \
+    "$bin"/SysPulseCore.build/*.o "$bin"/SysPulseSMC.build/*.o -o "$bin/AuditProbe"
+"$bin/AuditProbe"
+"$bin/AuditProbe" --startup
+```
+
+输出应能区分回环和通配两组对照，再观察两个指定接口地址。日历清单的地点使用普通房间名，备注带一个可识别会议链接；解析成功条数应与输入数相同。启动项分支需要至少一个运行中的第三方系统守护进程；没有这样的服务时输出为空。各计时批次都丢弃首轮。
+
+## 附录 C · 不接触硬件或通知内容的故障替身
+
+将下段保存为 `"$audit_dir/fault.py"`，在 `"$audit_dir/src"` 中运行。它从固定提交提取风扇写入、通知停止和权限刷新三个方法体。假驱动只保存字典；虚拟通知数据库只使用一个整数标记订阅状态。UI 如何调用这些方法由 D3、S4 的源码行定位。
+
+```python
+from pathlib import Path
+folder = Path.cwd()
+def extract(file, signature):
+    s = (folder/file).read_text()
+    start = s.index(signature)
+    body = s.index('{',start)
+    level=0
+    for end in range(body,len(s)):
+        if s[end]=='{': level+=1
+        if s[end]=='}': level-=1
+        if not level: return s[start:end+1]
+    raise ValueError(signature)
+smc='Sources/SysPulseSMC/SMCClient.swift'
+notif='Sources/SysPulse/NotchNotificationMonitor.swift'
+fans=extract(smc,'    private func writeFanTargets(')
+refresh=extract(notif,'    func refreshPermissionsAndRestartIfNeeded()')
+stop=extract(notif,'    func stop()')
+swift=r'''import Foundation
+import SysPulseSMC
+import IOKit
+enum Failure: Error { case simulated }
+struct FanInfo { let minRPM: Double; let maxRPM: Double; let rpmDataType: String }
+enum SMCError: Error { case unsupportedType(String) }
+final class FakeFanIO {
+    static func clampRPM(_ rpm: Double, min low: Double, max high: Double) -> Double { SMCClient.clampRPM(rpm, min:low, max:high) }
+    static let encodeFloat = SMCClient.encodeFloat
+    static let encodeFPE2 = SMCClient.encodeFPE2
+    var mode: [String: UInt8] = [:]
+    var target = [String: [UInt8]]()
+    func keyExists(_ key: String, on conn: io_connect_t) -> Bool { false }
+    func writeKey(_ key: String, bytes: [UInt8], on conn: io_connect_t) throws {
+        if key == "F1Tg" { throw Failure.simulated }
+        if key.hasSuffix("Md") { mode[key]=bytes[0] } else { target[key]=bytes }
+    }
+    func run() {
+        let fans = Array(repeating: FanInfo(minRPM:1500,maxRPM:5000,rpmDataType:"fpe2"),count:2)
+        do { try writeFanTargets([(0,3000),(1,3000)],fans:fans,on:0) }
+        catch { print("fault returned; modes=",mode.sorted(by:{$0.key<$1.key}),"targets=",target.keys.sorted()) }
+    }
+__FAN__
+}
+final class FakeMonitor {
+    enum Mode {case off, sysPulseOnly, accessibilityBanner, notificationDatabase}
+    let mode=Mode.notificationDatabase
+    var hasAccessibilityAccess=false, hasNotificationDBAccess=true
+    var axObserver:Int?, dbDirSource:Int?=1, localizedAppURLIndex:Int?
+    var iconCache=[String:Int](), iconCacheOrder=[String]()
+    var starts=0
+    func refreshPermissions() {}
+    func startAXBackend() {axObserver=1}
+    func stopAXBackend() {axObserver=nil}
+    func startDBBackend() {dbDirSource=1; starts+=1}
+    func stopDBBackend() {dbDirSource=nil}
+__STOP__
+__REFRESH__
+}
+FakeFanIO().run()
+let n=FakeMonitor()
+n.stop()
+print("after stop",n.dbDirSource != nil)
+n.refreshPermissionsAndRestartIfNeeded()
+print("after settings refresh",n.dbDirSource != nil,"start count",n.starts)
+'''
+(folder.parent/'FaultAudit.swift').write_text(swift.replace('__FAN__',fans).replace('__STOP__',stop).replace('__REFRESH__',refresh))
+```
+
+```sh
+python3 ../fault.py
+bin=$(swift build -c release --show-bin-path)
+swiftc -O -I "$bin/Modules" ../FaultAudit.swift "$bin"/SysPulseSMC.build/*.o -o ../fault-check
+../fault-check
+```
+
+本次返回 `F0Md=1, F1Md=1`、已写目标仅有 `F0Tg`；虚拟数据库在停止后为 `false`，在设置刷新后为 `true`，启动计数为 1。真实驱动失败率、权限提示和真实通知内容读取均未在该夹具中测量。
+
+## 附录 D · 复现概览 60 秒对照
+
+以下实验只修改附录 A 导出的副本。先运行 A 两次，再从同一副本制作 B。两组分别保留原始日志，记录每个阶段的 `selfCPU`、`fp`、`peak`；可从 `UI_BENCH_JSON` 按墙钟时间加权。
+
+```sh
+cd "$audit_dir/src"
+python3 - <<'PY'
+from pathlib import Path
+p = Path("Sources/SysPulse/UIBenchmarkRunner.swift")
+s = p.read_text()
+marker = "        // 2a. Realistic cursor sweep"
+assert s.count(marker) == 1
+extra = r'''        if filter == "open_idle" {
+            for i in 1...6 {
+                await measure("audit_warm_\(i)") {
+                    try? await Task.sleep(for: .seconds(10))
+                    return "no_input"
+                }
+            }
+        }
+'''
+p.write_text(s.replace(marker, extra + marker))
+PY
+./scripts/build-app.sh
+for i in 1 2; do
+    "$appbin" --ui-bench=open_idle > "$audit_dir/A-$i.log" 2>&1
+done
+
+python3 - <<'PY'
+from pathlib import Path
+p = Path("Sources/SysPulse/DesignSystem.swift")
+s = p.read_text()
+old = ("            .contentTransition(.numericText(value: value))\n"
+       "            .animation(reduceMotion ? nil : SysPulseMotion.numericRoll, value: value)\n")
+assert s.count(old) == 1
+p.write_text(s.replace(old, ""))
+PY
+./scripts/build-app.sh
+for i in 1 2; do
+    "$appbin" --ui-bench=open_idle > "$audit_dir/B-$i.log" 2>&1
+done
+rg '^PHASE_END audit_warm_|^UI_BENCH_RESULT' "$audit_dir"/[AB]-*.log
+```
+
+六段的平均 CPU 百分比为 `Σ(selfUserMs + selfSysMs) / (10 × ΣwallSeconds)`。A2 的补充工具仅对独立测试进程使用：启动后约 7 秒采集第一次 `vmmap -summary`，随后以 `sample PID 4 10` 采样，再在同一窗口约第 50 秒取第二次内存快照。长时基准的回收是强制路径；专门检验自然回收请使用附录 A。
