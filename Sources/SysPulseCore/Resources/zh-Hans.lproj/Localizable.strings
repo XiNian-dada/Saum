@@ -633,6 +633,9 @@
 "notch.audio.headphones" = "有线耳机";
 "notch.audio.airpods" = "AirPods";
 "notch.audio.connected" = "已连接";
+"notch.audio.both_in_case" = "双耳已入盒";
+"notch.audio.left_in_case" = "左耳已入盒";
+"notch.audio.right_in_case" = "右耳已入盒";
 "notch.audio.preview_name" = "AirPods Pro";
 "notch.audio.left_short" = "左";
 "notch.audio.right_short" = "右";

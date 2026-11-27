@@ -633,6 +633,9 @@
 "notch.audio.headphones" = "Wired Headphones";
 "notch.audio.airpods" = "AirPods";
 "notch.audio.connected" = "Connected";
+"notch.audio.both_in_case" = "Both earbuds in case";
+"notch.audio.left_in_case" = "Left earbud in case";
+"notch.audio.right_in_case" = "Right earbud in case";
 "notch.audio.preview_name" = "AirPods Pro";
 "notch.audio.left_short" = "L";
 "notch.audio.right_short" = "R";

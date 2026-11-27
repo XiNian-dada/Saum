@@ -317,6 +317,8 @@ final class NotchIslandController {
     private var pendingUSB = PendingUSBNotices()
     private var usbShownAt: ContinuousClock.Instant?
     private(set) var audioShownAt: ContinuousClock.Instant?
+    private var audioHoldUntil: ContinuousClock.Instant?
+    private var audioReturning = false
     private var pendingAudio: (notice: NotchAudioNotice, receivedAt: ContinuousClock.Instant)?
     private var displayDevices = ExternalDisplayConnections()
     private var displayChangeTask: Task<Void, Never>?
@@ -757,10 +759,24 @@ final class NotchIslandController {
         case .headphonesConnect:
             receiveAudioEvent(NotchAudioNotice(id: UUID().uuidString, kind: .headphones))
         case .airPodsConnect:
-            receiveAudioEvent(NotchAudioNotice(
-                id: UUID().uuidString, kind: .airPods, displayName: appState.t("notch.audio.preview_name"),
-                battery: .init(leftPercent: 82, rightPercent: 85, casePercent: 41)
-            ))
+            let id = UUID().uuidString
+            let name = appState.t("notch.audio.preview_name")
+            let battery = NotchAudioNotice.Battery(leftPercent: 82, rightPercent: 85, casePercent: 41)
+            let left = NotchAudioNotice.Placement(left: true, right: false)
+            receiveAudioEvent(.init(id: id, kind: .airPods, displayName: name, battery: battery, placement: left))
+            let start = ContinuousClock.now
+            settingsPreviewTask?.cancel()
+            settingsPreviewTask = Task { [weak self] in
+                var previous = left
+                for (delay, placement) in [(650, NotchAudioNotice.Placement(left: true, right: true)),
+                                           (1350, .init(left: false, right: true)), (2000, .init(left: false, right: false))] {
+                    try? await Task.sleep(until: start.advanced(by: .milliseconds(delay)), clock: .continuous)
+                    guard !Task.isCancelled, let self, model.audioNotice?.id == id, isSurfaceActive else { return }
+                    updateAudioEvent(.init(id: id, kind: .airPods, displayName: name, battery: battery,
+                                           placement: placement, previousPlacement: previous))
+                    previous = placement
+                }
+            }
         }
     }
 
@@ -1757,20 +1773,29 @@ final class NotchIslandController {
     }
 
     func updateAudioEvent(_ notice: NotchAudioNotice) {
-        guard isSurfaceActive else { return }
+        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections else { return }
         if model.phase == .audioConnection, model.audioNotice?.id == notice.id {
+            if notice.previousPlacement != nil {
+                audioHoldUntil = .now.advanced(by: .milliseconds(750))
+                audioReturning = notice.showsCaseReturn
+            }
             let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                 model.audioNotice = notice
             }
         } else if let pending = pendingAudio, pending.notice.id == notice.id {
             pendingAudio = (notice, pending.receivedAt)
+        } else if notice.previousPlacement != nil {
+            receiveAudioEvent(notice)
         }
     }
 
     func removeAudioEvent(id: String) {
-        if pendingAudio?.notice.id == id { pendingAudio = nil }
-        if model.phase == .audioConnection, model.audioNotice?.id == id { collapse() }
+        if pendingAudio?.notice.id == id, pendingAudio?.notice.showsCaseReturn != true { pendingAudio = nil }
+        if model.phase == .audioConnection, model.audioNotice?.id == id {
+            if audioReturning, let audioHoldUntil, audioHoldUntil > .now { return }
+            collapse()
+        }
     }
 
     private func showAudio(_ notice: NotchAudioNotice) {
@@ -1780,6 +1805,8 @@ final class NotchIslandController {
         hudDismissTask?.cancel()
         let start = ContinuousClock.now
         audioShownAt = start
+        audioReturning = notice.showsCaseReturn
+        audioHoldUntil = notice.previousPlacement != nil ? start.advanced(by: .milliseconds(750)) : nil
         let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let wingWidth: CGFloat?
         if let geometry = peripheralMenuBarGeometry() {
@@ -1808,6 +1835,10 @@ final class NotchIslandController {
             }
             try? await Task.sleep(until: start.advanced(by: .milliseconds(2800)), clock: .continuous)
             guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+            while let deadline = audioHoldUntil, deadline > .now {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                guard !Task.isCancelled, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+            }
             collapse()
         }
     }
@@ -2346,6 +2377,7 @@ final class NotchIslandController {
     }
 
     private func cancelPendingTimers() {
+        if isPreviewSurface { settingsPreviewTask?.cancel(); settingsPreviewTask = nil }
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
         hoverEnterTask?.cancel()
