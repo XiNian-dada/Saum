@@ -495,7 +495,8 @@
 "settings.shelf.realign" = "重新对齐";
 "settings.shelf.desc.off" = "关闭菜单栏收纳。轻按图标正常打开主面板。";
 "settings.shelf.desc.yield" = "重按或右键点击菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
-"settings.shelf.desc.bartender" = "重按或右键点击 SysPulse 可展开或收起扩展栏。使用栏内图标后，扩展栏会保持打开。";
+"settings.shelf.desc.bartender" = "重按或右键点击 SysPulse 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
+"settings.shelf.auto_hide" = "闲置后收起";
 "settings.shelf.auto_restore" = "自动恢复";
 "settings.shelf.restore.5s" = "5 秒";
 "settings.shelf.restore.8s" = "8 秒";

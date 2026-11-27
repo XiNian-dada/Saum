@@ -495,7 +495,8 @@
 "settings.shelf.realign" = "Re-align";
 "settings.shelf.desc.off" = "Disable shelf actions. Click SysPulse normally to open the main panel.";
 "settings.shelf.desc.yield" = "Force Click or right-click SysPulse to temporarily yield space for hidden native icons.";
-"settings.shelf.desc.bartender" = "Force click or right-click SysPulse to open or close the overflow bar. It stays open while you use its icons.";
+"settings.shelf.desc.bartender" = "Force click or right-click SysPulse to toggle the overflow bar. It stays open while the pointer is over it or you’re using its menu.";
+"settings.shelf.auto_hide" = "Hide When Idle";
 "settings.shelf.auto_restore" = "Auto-Restore";
 "settings.shelf.restore.5s" = "5s";
 "settings.shelf.restore.8s" = "8s";

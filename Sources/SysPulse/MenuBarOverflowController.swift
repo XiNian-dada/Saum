@@ -95,7 +95,11 @@ final class MenuBarOverflowController {
 
     private var requiresVisibleIcon: Set<UInt32> = []
     private var panel: NSPanel?
-    private var forwardingTask: Task<Void, Never>?
+    private var idleTask: Task<Void, Never>?
+    private var nativeInterfaceIsOpen: (() -> Bool)?
+    private var forwardingTask: Task<Void, Never>? {
+        didSet { resetIdleCountdown() }
+    }
     private var postClickRestoreTask: Task<Void, Never>?
     private var forwardingReveal: ForwardingReveal?
     private var forwardingFeedback: String?
@@ -105,7 +109,7 @@ final class MenuBarOverflowController {
     private var lastScanScale: CGFloat?
     private var lastScanAppearance: NSAppearance.Name?
     private var isLoading = false
-    private var inlineMenu: NSMenu?
+    private var inlineMenu: NSMenu? { didSet { resetIdleCountdown() } }
     private var panelNeedsContentUpdate = false
     private var capturedItems: [CapturedOverflowItem] = []
 
@@ -220,6 +224,7 @@ final class MenuBarOverflowController {
 
     func show(takingKeyboardFocus: Bool = false, asSettingsPreview: Bool = false) {
         cancelForwarding()
+        nativeInterfaceIsOpen = nil
         inlineMenu?.cancelTracking()
         shelfAnchorX = nil
         closeButtonFrame = .zero
@@ -236,11 +241,46 @@ final class MenuBarOverflowController {
         presentOrUpdatePanel()
         if takingKeyboardFocus { panel?.makeKey() }
         reloadItems()
+        resetIdleCountdown()
+    }
+
+    /// No polling while the pointer is on the shelf. Recheck the real screen position at
+    /// expiry as a panel resize, menu tracking or Space switch can swallow an enter event.
+    func resetIdleCountdown() {
+        idleTask?.cancel()
+        idleTask = nil
+        guard isShown, let panel, !panel.frame.contains(NSEvent.mouseLocation),
+              inlineMenu == nil, forwardingTask == nil else { return }
+        let delay = state.prefs.menuBarOverflowIdleSeconds
+        guard delay.isFinite, delay > 0 else { return }
+        idleTask = Task { [weak self, weak panel] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, let panel, self.panel === panel, self.isShown,
+                  !panel.frame.contains(NSEvent.mouseLocation), self.inlineMenu == nil, self.forwardingTask == nil else { return }
+            // A third-party menu tracks input in its owner's process. Look up just that
+            // interface once per grace period and restart the delay after it disappears.
+            if let isOpen = self.nativeInterfaceIsOpen {
+                if !isOpen() { self.nativeInterfaceIsOpen = nil }
+                self.resetIdleCountdown()
+                return
+            }
+            self.close(animated: true)
+        }
+    }
+
+    private func rememberNativeWindow(_ id: CGWindowID, pid: pid_t) {
+        nativeInterfaceIsOpen = {
+            guard let window = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first else { return false }
+            return window[kCGWindowOwnerPID as String] as? Int32 == pid && window[kCGWindowIsOnscreen as String] as? Bool == true
+        }
     }
 
     func close(animated: Bool = false) {
         cancelForwarding()
         inlineMenu?.cancelTracking()
+        idleTask?.cancel()
+        idleTask = nil
+        nativeInterfaceIsOpen = nil
         activeLoadTask?.cancel()
         activeLoadTask = nil
         closeAnimTask?.cancel()
@@ -930,6 +970,8 @@ final class MenuBarOverflowController {
 
     private func activateItem(_ item: CapturedOverflowItem, isRightClick: Bool, destination: PanelAnchor?) {
         guard isShown, inlineMenu == nil, forwardingTask == nil else { return }
+        nativeInterfaceIsOpen = nil
+        resetIdleCountdown()
         cancelForwarding()
         forwardingFeedback = nil
 
@@ -1159,9 +1201,12 @@ final class MenuBarOverflowController {
                 let deadline = ContinuousClock.now.advanced(by: .milliseconds(hasNativeMenu ? 600 : 160))
                 repeat {
                     guard !Task.isCancelled else { return false }
-                    if Self.openedInterface(primaryPIDs: primaryPIDs, proxyPID: hasNativeMenu ? nil : proxyPID,
+                    if let opened = Self.openedInterface(primaryPIDs: primaryPIDs, proxyPID: hasNativeMenu ? nil : proxyPID,
                                             baselineOnScreenIDs: baselineOnScreenIDs,
-                                            menuOn: hasNativeMenu ? displayBounds : nil) != nil { return true }
+                                            menuOn: hasNativeMenu ? displayBounds : nil) {
+                        self.rememberNativeWindow(opened.id, pid: opened.pid)
+                        return true
+                    }
                     try? await Task.sleep(for: .milliseconds(15))
                 } while ContinuousClock.now < deadline
                 return false
@@ -1421,6 +1466,7 @@ final class MenuBarOverflowController {
                     let fresh = panels.filter { candidate in !previous.contains(where: { CFEqual($0, candidate) }) }
                     if fresh.count == 1, let window = fresh.first, let frame = Self.axRect(of: window), frame.height > 40 {
                         self.forwardingTask = nil
+                        self.nativeInterfaceIsOpen = { Self.statusPanels(of: pid).contains { CFEqual($0, window) } }
                         let content = Self.visiblePanelContent(of: window, frame: frame)
                         if Self.place(window, at: destination, content: content, centered: true) { return }
                         if self.cocoaToQuartz(self.panel?.screen?.frame ?? .zero).intersects(frame) { return }
@@ -1481,6 +1527,7 @@ final class MenuBarOverflowController {
                                                                baselineOnScreenIDs: baselineOnScreenIDs, anchoredTo: itemBounds, tracking: trackedID) {
                     if trackedID == nil {
                         trackedID = id
+                        self.rememberNativeWindow(id, pid: pid)
                     }
                     // The native opening animation owns the frame until it settles. Make at most one move.
                     guard let destination else { self.endReveal(); return }
@@ -1597,6 +1644,7 @@ final class MenuBarOverflowController {
             self.close()
             if self.isSettingsPreview { self.onOpenOverflowSettings?() }
         }
+        p.onActivity = { [weak self] in self?.resetIdleCountdown() }
         p.barTitle = state.t("settings.section.shelf")
         p.setAccessibilityRole(.window)
         p.setAccessibilityIdentifier("SysPulseOverflowBar")
@@ -1660,6 +1708,7 @@ final class MenuBarOverflowController {
         } else {
             hosting = NSHostingController(rootView: rootView)
             p.contentViewController = hosting
+            hosting.view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: p, userInfo: nil))
         }
         p.recalculateKeyViewLoop()
         let fitting = hosting.view.fittingSize
@@ -1693,6 +1742,7 @@ final class MenuBarOverflowController {
         let clampedX = min(max(desiredX, visible.minX + 10), visible.maxX - size.width - 10)
         let topY = visible.maxY - size.height - 4
         panel.setFrameOrigin(NSPoint(x: clampedX, y: topY))
+        resetIdleCountdown()
     }
 
     // MARK: - Coordinate Helpers
@@ -1722,6 +1772,16 @@ final class MenuBarOverflowController {
 // MARK: - Liquid Glass Floating Overflow Bar UI
 
 private final class OverflowKeyboardPanel: NSPanel {
+    var onActivity: (() -> Void)?
+    override func mouseEntered(with event: NSEvent) { onActivity?() }
+    override func mouseExited(with event: NSEvent) { onActivity?() }
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel: onActivity?()
+        default: break
+        }
+        super.sendEvent(event)
+    }
     var barTitle: String = ""
     var onCancel: (() -> Void)?
     override func cancelOperation(_ sender: Any?) { onCancel?() }

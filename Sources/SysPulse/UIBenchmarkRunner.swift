@@ -659,6 +659,14 @@ final class UIBenchmarkRunner {
             }
         }
 
+        if shouldRun("shelf_idle"), let hooks = featureHooks {
+            await measure("9d_shelf_idle_collapse") {
+                let (passed, note) = await verifyShelfIdle(hooks)
+                if !passed { exitStatus = 2 }
+                return note
+            }
+        }
+
         // 10. Menu Bar Shelf: Force-Touch yield width reduction, hide barrier lifecycle, and Bartender-style bar
         if shouldRun("menubar_shelf"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
@@ -1216,6 +1224,43 @@ final class UIBenchmarkRunner {
         let xDelta = positions.max()! - positions.min()!
         let passed = widthDelta == 0 && xDelta <= 1 / window.backingScaleFactor
         return (passed, "samples=9,10,99,100,9 frames=\(widths.count) imageWidth=\(widths[0]) widthDelta=\(widthDelta) settingsXDelta=\(xDelta) verified=\(passed)")
+    }
+
+    private func verifyShelfIdle(_ hooks: FeatureHooks) async -> (Bool, String) {
+        let saved = appState.prefs
+        if hooks.overflowPanelViewProvider() != nil { hooks.toggleOverflowBar() }
+        defer {
+            if hooks.overflowPanelViewProvider() != nil { hooks.toggleOverflowBar() }
+            appState.prefs = saved
+        }
+        appState.prefs.menuBarShelfMode = .bartenderBar
+        appState.prefs.menuBarOverflowIdleSeconds = 0
+        hooks.toggleOverflowBar()
+        try? await Task.sleep(for: .milliseconds(500))
+        guard let window = hooks.overflowPanelViewProvider()?.window,
+              let screen = window.screen else { return (false, "missing shelf window") }
+        let originalOrigin = window.frame.origin
+        let mouse = NSEvent.mouseLocation
+        // Move the test panel around the stationary cursor; never warp the user's pointer.
+        let width = window.frame.width
+        let inside = NSPoint(x: mouse.x - width / 2, y: mouse.y - window.frame.height / 2)
+        let outsideX = mouse.x < screen.frame.midX ? screen.frame.maxX - width : screen.frame.minX
+        let outside = NSPoint(x: outsideX, y: originalOrigin.y)
+        window.setFrameOrigin(outside)
+        appState.prefs.menuBarOverflowIdleSeconds = 0.65
+        try? await Task.sleep(for: .milliseconds(100))
+        window.setFrameOrigin(inside)
+        try? await Task.sleep(for: .milliseconds(900))
+        guard hooks.overflowPanelViewProvider()?.window === window else { return (false, "closed under stationary pointer") }
+        window.setFrameOrigin(outside)
+        try? await Task.sleep(for: .milliseconds(150))
+        guard hooks.overflowPanelViewProvider()?.window === window else { return (false, "closed before grace period") }
+        try? await Task.sleep(for: .milliseconds(950))
+        guard hooks.overflowPanelViewProvider() == nil else { return (false, "did not close after exit") }
+        appState.prefs.menuBarOverflowIdleSeconds = 0
+        hooks.toggleOverflowBar()
+        try? await Task.sleep(for: .milliseconds(900))
+        return (hooks.overflowPanelViewProvider() != nil, "hoverHeld=true exitDelay=true manualReopen=true")
     }
 
     private func verifyMenuBarAppearance(_ hooks: FeatureHooks) async -> (Bool, String) {

@@ -151,6 +151,7 @@ final class MenuBarOverflowTests: XCTestCase {
         let decodedLegacy = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(decodedLegacy.menuBarShelfMode, .yieldSpace)
         XCTAssertEqual(decodedLegacy.menuBarLayoutStyle, .append)
+        XCTAssertEqual(decodedLegacy.menuBarOverflowIdleSeconds, 8)
         XCTAssertEqual(decodedLegacy.menuBarYieldAutoRestoreSeconds, 8)
         XCTAssertFalse(decodedLegacy.menuBarUseHideBarrier)
         XCTAssertEqual(decodedLegacy.menuBarOverflowRightZonePt, 640)
@@ -158,6 +159,7 @@ final class MenuBarOverflowTests: XCTestCase {
         var prefs = UserPreferences()
         prefs.menuBarShelfMode = .bartenderBar
         prefs.menuBarLayoutStyle = .cleanMinimal
+        prefs.menuBarOverflowIdleSeconds = 0
         prefs.menuBarYieldAutoRestoreSeconds = 15
         prefs.menuBarUseHideBarrier = true
         prefs.menuBarOverflowRightZonePt = 580
@@ -166,6 +168,7 @@ final class MenuBarOverflowTests: XCTestCase {
         let roundTrip = try JSONDecoder().decode(UserPreferences.self, from: encoded)
         XCTAssertEqual(roundTrip.menuBarShelfMode, .bartenderBar)
         XCTAssertEqual(roundTrip.menuBarLayoutStyle, .cleanMinimal)
+        XCTAssertEqual(roundTrip.menuBarOverflowIdleSeconds, 0)
         XCTAssertEqual(roundTrip.menuBarYieldAutoRestoreSeconds, 15)
         XCTAssertTrue(roundTrip.menuBarUseHideBarrier)
         XCTAssertEqual(roundTrip.menuBarOverflowRightZonePt, 580)

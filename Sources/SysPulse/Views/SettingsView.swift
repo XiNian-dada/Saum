@@ -607,22 +607,22 @@ struct SettingsView: View {
                 if state.prefs.menuBarShelfMode != .off {
                     rowDivider
 
-                    if state.prefs.menuBarShelfMode == .yieldSpace {
-                        HStack(spacing: 8) {
-                            Text(state.t("settings.shelf.auto_restore"))
-                                .font(.system(size: 12.5))
-                            Spacer(minLength: 8)
-                            Picker(state.t("settings.shelf.auto_restore"), selection: $state.prefs.menuBarYieldAutoRestoreSeconds) {
-                                Text(state.t("settings.shelf.restore.5s")).tag(5.0)
-                                Text(state.t("settings.shelf.restore.8s")).tag(8.0)
-                                Text(state.t("settings.shelf.restore.15s")).tag(15.0)
-                                Text(state.t("settings.shelf.restore.manual")).tag(0.0)
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .controlSize(.small)
-                            .fixedSize()
+                    let isOverflowBar = state.prefs.menuBarShelfMode == .bartenderBar
+                    let timerLabel = state.t(isOverflowBar ? "settings.shelf.auto_hide" : "settings.shelf.auto_restore")
+                    HStack(spacing: 8) {
+                        Text(timerLabel)
+                            .font(.system(size: 12.5))
+                        Spacer(minLength: 8)
+                        Picker(timerLabel, selection: isOverflowBar ? $state.prefs.menuBarOverflowIdleSeconds : $state.prefs.menuBarYieldAutoRestoreSeconds) {
+                            Text(state.t("settings.shelf.restore.5s")).tag(5.0)
+                            Text(state.t("settings.shelf.restore.8s")).tag(8.0)
+                            Text(state.t("settings.shelf.restore.15s")).tag(15.0)
+                            Text(state.t("settings.shelf.restore.manual")).tag(0.0)
                         }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .fixedSize()
                     }
 
                     VStack(alignment: .leading, spacing: 6) {

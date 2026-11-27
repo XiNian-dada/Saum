@@ -66,6 +66,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
     public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
     public var menuBarLayoutStyle: MenuBarLayoutStyle = .append
+    public var menuBarOverflowIdleSeconds: Double = 8
     public var menuBarYieldAutoRestoreSeconds: Double = 8
     public var menuBarUseHideBarrier: Bool = false
     public var menuBarOverflowRightZonePt: Double = 640
@@ -142,6 +143,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
 
         self.menuBarShelfMode = try c.decodeIfPresent(MenuBarShelfMode.self, forKey: .menuBarShelfMode) ?? d.menuBarShelfMode
         self.menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? d.menuBarLayoutStyle
+        self.menuBarOverflowIdleSeconds = try c.decodeIfPresent(Double.self, forKey: .menuBarOverflowIdleSeconds) ?? d.menuBarOverflowIdleSeconds
         self.menuBarYieldAutoRestoreSeconds = try c.decodeIfPresent(Double.self, forKey: .menuBarYieldAutoRestoreSeconds) ?? d.menuBarYieldAutoRestoreSeconds
         self.menuBarUseHideBarrier = try c.decodeIfPresent(Bool.self, forKey: .menuBarUseHideBarrier) ?? d.menuBarUseHideBarrier
         self.menuBarOverflowRightZonePt = try c.decodeIfPresent(Double.self, forKey: .menuBarOverflowRightZonePt) ?? d.menuBarOverflowRightZonePt

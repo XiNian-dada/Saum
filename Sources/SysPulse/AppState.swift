@@ -52,6 +52,7 @@ public final class AppState {
         didSet {
             guard prefs != oldValue else { return }
             schedulePreferencesSave()
+            if prefs.menuBarOverflowIdleSeconds != oldValue.menuBarOverflowIdleSeconds { onOverflowIdleDelayChanged?() }
 
             let tabsChanged = prefs.showProcessesTab != oldValue.showProcessesTab
                 || prefs.showBatteryTab != oldValue.showBatteryTab
@@ -245,6 +246,7 @@ public final class AppState {
     public var hasNotchNotificationAXSubscription = false
 
     @ObservationIgnored public var onToggleYieldSpace: (() -> Void)?
+    @ObservationIgnored var onOverflowIdleDelayChanged: (() -> Void)?
     @ObservationIgnored public var onPreviewOverflowBar: (() -> Void)?
     @ObservationIgnored public var onRefreshOverflowPermissions: (() -> Void)?
     @ObservationIgnored public var onRequestScreenRecordingPermission: (() -> Void)?

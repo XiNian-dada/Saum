@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.onToggleYieldSpace = { [weak self] in
             self?.toggleYieldMenuBarSpace()
         }
+        state.onOverflowIdleDelayChanged = { [weak overflow] in overflow?.resetIdleCountdown() }
         state.onPreviewOverflowBar = { [weak self] in
             self?.overflowController?.show(asSettingsPreview: true)
         }
