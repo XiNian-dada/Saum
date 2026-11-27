@@ -363,8 +363,12 @@ public final class AppState {
         return list
     }
 
+    public var helperIsReady: Bool {
+        isSMCHelperInstalled && hasCheckedHelperVersion && !SMCHelperProtocol.needsUpgrade(installedVersion: helperVersion)
+    }
+
     public var helperNeedsUpgrade: Bool {
-        hasCheckedHelperVersion && isSMCHelperInstalled && SMCHelperProtocol.needsUpgrade(installedVersion: helperVersion)
+        isSMCHelperInstalled && hasCheckedHelperVersion && !helperIsReady
     }
 
     private var hasActiveFullProcessConsumer: Bool {
@@ -846,7 +850,7 @@ public final class AppState {
         guard hardwareControlEnabled, !isApplyingFan, !isManagingHelper,
               prefs.fanAutoCurveEnabled != enabled else { return }
         if enabled {
-            guard isSMCHelperInstalled else { return }
+            guard helperIsReady else { return }
             lastFanCurveCheckAt = nil
             lastCurveAppliedPercent = nil
             fanActionMessage = nil
@@ -868,7 +872,7 @@ public final class AppState {
             setBatteryError(t("battery.aldente_conflict"))
             return
         }
-        guard isSMCHelperInstalled else {
+        guard helperIsReady else {
             setBatteryError(t("battery.msg.limit_requires_helper"))
             return
         }
@@ -1530,7 +1534,7 @@ public final class AppState {
     }
 
     private func enforceBatteryPolicyIfNeeded(telemetry: BatteryTelemetry? = nil) async {
-        guard hardwareControlEnabled, isSMCHelperInstalled, !isApplyingBattery,
+        guard hardwareControlEnabled, helperIsReady, !isApplyingBattery,
               !isManagingHelper,
               let bat = telemetry ?? latestSampledBattery ?? battery else { return }
         guard prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || bat.isAdapterInhibitedSMC else { return }
@@ -1595,9 +1599,9 @@ public final class AppState {
         let resolvedTempC = sampledTempC ?? latestSampledVitals?.socPeakTempC ?? vitals?.socPeakTempC
         let resolvedFans = currentFans ?? (latestSampledFans.isEmpty ? fans : latestSampledFans)
         guard hardwareControlEnabled, prefs.fanAutoCurveEnabled, !isApplyingFan, !isManagingHelper,
-              isSMCHelperInstalled,
+              helperIsReady,
               let tempC = resolvedTempC,
-              let refFan = resolvedFans.first else {
+              !resolvedFans.isEmpty else {
             return
         }
 
@@ -1618,21 +1622,22 @@ public final class AppState {
         guard decision != .keepCurrent else { return }
         isApplyingFan = true
         defer { isApplyingFan = false }
-        let request: FanControlRequest
+        let result: Result<String, ActionError>
         let appliedPercent: Double?
         switch decision {
         case .keepCurrent:
             return
         case .restoreAuto:
-            request = .restoreAuto(fanIndex: nil)
+            result = await SystemActions.applyFanControl(
+                request: .restoreAuto(fanIndex: nil), allowInteractiveFallback: false, language: language
+            )
             appliedPercent = nil
         case .setPercent(let pct):
-            let fraction = min(100, max(0, pct)) / 100.0
-            let rpm = refFan.minRPM + (refFan.maxRPM - refFan.minRPM) * fraction
-            request = .setTargetRPM(fanIndex: nil, rpm: rpm)
+            let targets = FanCurveController.targets(for: resolvedFans, percent: pct)
+            result = await SystemActions.applyFanBatch(targets, allowInteractiveFallback: false, language: language)
             appliedPercent = pct
         }
-        switch await SystemActions.applyFanControl(request: request, language: language) {
+        switch result {
         case .success:
             lastCurveAppliedPercent = appliedPercent
             if fanActionIsError { fanActionMessage = nil }

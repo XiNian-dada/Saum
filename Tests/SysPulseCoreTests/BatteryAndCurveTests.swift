@@ -158,6 +158,20 @@ final class BatteryAndCurveTests: XCTestCase {
         )
     }
 
+    func testCurveUsesEachFansRange() {
+        func fan(_ index: Int, maximum: Double) -> FanInfo {
+            FanInfo(index: index, name: "test", actualRPM: 1800, minRPM: 1499, maxRPM: maximum,
+                    targetRPM: 2000, mode: .auto, rpmDataType: "fpe2")
+        }
+        let fans = [fan(0, maximum: 4296), fan(1, maximum: 4744)]
+        let targets = FanCurveController.targets(for: fans, percent: 100)
+        XCTAssertEqual(targets.map(\.fanIndex), [0, 1])
+        XCTAssertEqual(targets.map(\.rpm), [4296, 4744])
+        XCTAssertEqual(FanCurveController.targets(for: [fans[1]], percent: 50).first?.rpm, 3121.5)
+        XCTAssertEqual(FanCurveController.targets(for: fans, percent: -1).map(\.rpm), [1499, 1499])
+        XCTAssertEqual(FanCurveController.targets(for: [fans[0], fan(1, maximum: 4296)], percent: 50).map(\.rpm), [2897.5, 2897.5])
+    }
+
     func testFanCurveEvaluationAndHysteresis() {
         // Below start & auto -> keepCurrent
         XCTAssertEqual(

@@ -146,6 +146,10 @@ struct FansTabView: View {
                     ProgressView()
                         .controlSize(.small)
                 } else {
+                    if state.helperNeedsUpgrade {
+                        Button(state.t("fans.helper.uninstall")) { state.uninstallSMCHelper() }
+                            .compactPillButton(.neutral)
+                    }
                     Button(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.install")) {
                         state.installSMCHelper()
                     }
@@ -470,7 +474,7 @@ struct FansTabView: View {
                     }
                 }
 
-                if state.isSMCHelperInstalled && !state.helperNeedsUpgrade {
+                if state.helperIsReady {
                     Rectangle()
                         .fill(Color.primary.opacity(0.06))
                         .frame(height: 0.7)
@@ -535,10 +539,10 @@ struct FansTabView: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(.system(size: 12))
-                        .disabled(state.isApplyingFan || state.isManagingHelper || (!state.isSMCHelperInstalled && !state.prefs.fanAutoCurveEnabled))
+                        .disabled(state.isApplyingFan || state.isManagingHelper || (!state.helperIsReady && !state.prefs.fanAutoCurveEnabled))
                 }
 
-                if !state.isSMCHelperInstalled {
+                if !state.helperIsReady {
                     Text(state.t("fans.curve.requires_helper"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.readableSecondary)
@@ -604,12 +608,12 @@ struct FansTabView: View {
         isEditingManual = true
         userEditedDraft = true
         let range = syncedRPMRange
-        let syncedRPM = rpmForPercent(pct, min: range.lowerBound, max: range.upperBound)
+        let syncedRPM = FanCurveController.rpmForPercent(pct, min: range.lowerBound, max: range.upperBound)
         sharedTargetRPM = syncedRPM
         for fan in state.fans {
             draftRPMByIndex[fan.index] = syncAllFans
                 ? SMCClient.clampRPM(syncedRPM, min: fan.minRPM, max: fan.maxRPM)
-                : rpmForPercent(pct, min: fan.minRPM, max: fan.maxRPM)
+                : FanCurveController.rpmForPercent(pct, min: fan.minRPM, max: fan.maxRPM)
         }
     }
 
@@ -622,7 +626,7 @@ struct FansTabView: View {
         if anySpinning, let ref = state.fans.first {
             seedRPM = SMCClient.clampRPM(ref.actualRPM, min: range.lowerBound, max: range.upperBound)
         } else {
-            seedRPM = rpmForPercent(35.0, min: range.lowerBound, max: range.upperBound)
+            seedRPM = FanCurveController.rpmForPercent(35.0, min: range.lowerBound, max: range.upperBound)
         }
         sharedTargetRPM = seedRPM
         for fan in state.fans {
@@ -657,10 +661,5 @@ struct FansTabView: View {
         } else {
             pendingChange = .targets(targets)
         }
-    }
-
-    private func rpmForPercent(_ pct: Double, min: Double, max: Double) -> Double {
-        let clampedPct = Swift.min(100, Swift.max(0, pct)) / 100.0
-        return SMCClient.clampRPM(min + (max - min) * clampedPct, min: min, max: max)
     }
 }

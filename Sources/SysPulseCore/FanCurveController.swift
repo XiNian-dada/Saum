@@ -8,6 +8,17 @@ public enum FanCurveController {
         case setPercent(Double)
     }
 
+    public static func rpmForPercent(_ pct: Double, min: Double, max: Double) -> Double {
+        let clampedPct = Swift.min(100, Swift.max(0, pct)) / 100.0
+        return SMCClient.clampRPM(min + (max - min) * clampedPct, min: min, max: max)
+    }
+
+    public static func targets(for fans: [FanInfo], percent: Double) -> [(fanIndex: Int, rpm: Double)] {
+        fans.map { fan in
+            (fan.index, rpmForPercent(percent, min: fan.minRPM, max: fan.maxRPM))
+        }
+    }
+
     public static func evaluate(
         tempC: Double,
         startTempC: Double,

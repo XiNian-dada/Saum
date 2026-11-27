@@ -111,6 +111,10 @@ struct BatteryTabView: View {
                     ProgressView()
                         .controlSize(.small)
                 } else {
+                    if state.helperNeedsUpgrade {
+                        Button(state.t("fans.helper.uninstall")) { state.uninstallSMCHelper() }
+                            .compactPillButton(.neutral)
+                    }
                     Button(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.install")) {
                         state.installSMCHelper()
                     }
@@ -207,7 +211,7 @@ struct BatteryTabView: View {
                     .controlSize(.small)
                     .font(.system(size: 12))
                     .fixedSize()
-                    .disabled(state.isApplyingBattery || state.isManagingHelper || (state.isAlDenteRunning && !state.prefs.chargeLimitEnabled))
+                    .disabled(state.isApplyingBattery || state.isManagingHelper || ((state.isAlDenteRunning || !state.helperIsReady) && !state.prefs.chargeLimitEnabled))
                 }
 
                 // Capsule battery gauge with adaptive high-contrast charge limit marker
