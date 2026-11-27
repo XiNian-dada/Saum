@@ -4427,6 +4427,8 @@ private struct NotchIslandSurfaceView: View {
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(timer.isPaused ? 0.56 : 0.92))
                     .appleNumericRoll(value: Double(Int(ceil(timer.remainingSeconds(at: model.clockTick)))))
+                    .lineLimit(1)
+                    .fixedSize()
                 Button(action: onToggleTimerPause) {
                     Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 8.5, weight: .bold))
@@ -4451,6 +4453,7 @@ private struct NotchIslandSurfaceView: View {
             .padding(.vertical, 3)
             .background(amber.opacity(0.16), in: Capsule())
             .overlay(Capsule().strokeBorder(amber.opacity(0.32), lineWidth: 0.6))
+            .fixedSize()
         } else if model.showTimerPresetBar {
             HStack(spacing: 4) {
                 ForEach([(5, "notch.timer.preset.5m"), (15, "notch.timer.preset.15m"), (25, "notch.timer.preset.25m")], id: \.0) { mins, key in

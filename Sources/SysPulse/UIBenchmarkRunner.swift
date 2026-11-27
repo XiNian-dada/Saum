@@ -1307,6 +1307,8 @@ final class UIBenchmarkRunner {
 
         if filter == "visual_audit" {
             await runVisualAudit()
+        } else if filter == "gif_showcase" {
+            await runGifShowcase()
         } else if filter == "natural_reclaim" {
             for tab in appState.visibleTabs {
                 appState.selectedTab = tab
@@ -3046,6 +3048,240 @@ final class UIBenchmarkRunner {
             try? pngData.write(to: dest)
             log("CAPTURE_SAVED \(dest.path) size=\(Int(bounds.width))x\(Int(bounds.height))")
         }
+    }
+
+    /// Captures deterministic 25fps frame sequences of Notch Island animations for README showcase GIFs.
+    private func runGifShowcase() async {
+        guard let dir = captureDirectory,
+              let hooks = featureHooks,
+              appState.hasHardwareNotchScreen else {
+            log("GIF_SHOWCASE skipped (requires --ui-bench-capture and notched display)")
+            return
+        }
+
+        let savedPrefs = appState.prefs
+        let savedLang = appState.language
+        closeAction()
+
+        appState.language = .zhHans
+        appState.prefs.notchIslandEnabled = true
+        appState.prefs.notchShowCalendar = true
+        appState.prefs.notchShowSystemPulse = true
+        appState.prefs.notchShowFocusPrompts = true
+        appState.prefs.notchShowUSBConnections = true
+        appState.prefs.notchShowDisplayConnections = true
+        appState.prefs.notchShowAudioConnections = true
+        appState.prefs.notchShowWeatherGreeting = true
+        appState.prefs.notchShowBatteryMilestones = true
+        appState.prefs.notchShowBluetoothPeripherals = true
+        appState.prefs.notchShowVolumeHUD = true
+        appState.prefs.notchShowNetworkStatus = true
+        appState.prefs.menuBarIcons[.cpu] = .cpuLabel
+        appState.prefs.menuBarIcons[.memory] = .ramLabel
+        appState.prefs.menuBarIcons[.battery] = .cells
+        hooks.syncNotchState()
+        try? await Task.sleep(for: .milliseconds(300))
+
+        guard let controller = hooks.notchController(),
+              let view = controller.panelContentViewForBench else {
+            appState.language = savedLang
+            appState.prefs = savedPrefs
+            hooks.syncNotchState()
+            log("GIF_SHOWCASE missing_controller")
+            return
+        }
+
+        func captureSequence(
+            subdir: String,
+            totalFrames: Int,
+            intervalMs: Int = 40,
+            events: [Int: () -> Void]
+        ) async {
+            let folder = dir.appendingPathComponent(subdir, isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+            let start = ContinuousClock.now
+            for frame in 0..<totalFrames {
+                if let trigger = events[frame] {
+                    trigger()
+                }
+                if frame > 0 {
+                    try? await Task.sleep(until: start.advanced(by: .milliseconds(frame * intervalMs)), clock: .continuous)
+                }
+                autoreleasepool {
+                    view.layoutSubtreeIfNeeded()
+                    let bounds = view.bounds
+                    guard bounds.width > 1, bounds.height > 1,
+                          let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+                    view.cacheDisplay(in: bounds, to: rep)
+                    if let pngData = rep.representation(using: .png, properties: [:]) {
+                        let dest = folder.appendingPathComponent(String(format: "frame_%04d.png", frame))
+                        try? pngData.write(to: dest)
+                    }
+                }
+            }
+            log("GIF_SHOWCASE_SEQ \(subdir) frames=\(totalFrames)")
+        }
+
+        // 1. Peripheral & Hardware Continuity (AirPods sequential case return -> USB mount -> External Display)
+        controller.injectBenchSampleData(focusActive: false, sampleEvents: [])
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(350))
+
+        let airPodsID = "gif-airpods"
+        let airPodsBat = NotchAudioNotice.Battery(leftPercent: 82, rightPercent: 85, casePercent: 41)
+        let leftOnly = NotchAudioNotice.Placement(left: true, right: false)
+        let bothEars = NotchAudioNotice.Placement(left: true, right: true)
+        let rightOnly = NotchAudioNotice.Placement(left: false, right: true)
+        let inCase = NotchAudioNotice.Placement(left: false, right: false)
+        let usbID: UInt64 = 900_001
+
+        await captureSequence(
+            subdir: "seq_peripherals",
+            totalFrames: 254,
+            events: [
+                10: {
+                    controller.receiveAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: leftOnly))
+                },
+                28: {
+                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: bothEars, previousPlacement: leftOnly))
+                },
+                50: {
+                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: rightOnly, previousPlacement: bothEars))
+                },
+                68: {
+                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: inCase, previousPlacement: rightOnly))
+                },
+                94: { controller.previewCollapse() },
+                110: {
+                    controller.receiveUSBEvent(USBConnectionNotice(id: usbID, name: "SanDisk Extreme Pro", kind: .storageConnected))
+                },
+                142: {
+                    controller.receiveUSBEvent(USBConnectionNotice(
+                        id: usbID,
+                        name: "WorkSSD",
+                        kind: .volumeReady,
+                        usage: .init(total: 128_000_000_000, available: 82_000_000_000)
+                    ))
+                },
+                186: { controller.previewCollapse() },
+                200: {
+                    controller.receiveUSBEvent(USBConnectionNotice(id: usbID + 1, name: "Studio Display", kind: .displayConnected))
+                },
+                238: { controller.previewCollapse() }
+            ]
+        )
+
+        // 2. Zero-Polling System Events (Liquid Volume + Mute -> Battery Limit -> Bluetooth Keyboard -> Morning Weather)
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(400))
+
+        let weatherSnapshot = WeatherSnapshot(
+            cityName: "上海",
+            temperatureC: 20,
+            apparentTemperatureC: 20,
+            dailyHighC: 22,
+            dailyLowC: 15,
+            precipitationProbability: 10,
+            condition: .clear,
+            dailyCondition: .clear,
+            isDay: true
+        )
+        let morningDate = Calendar.current.date(bySettingHour: 8, minute: 30, second: 0, of: Date()) ?? Date()
+        let weatherNotice = WeatherGreetingComposer.compose(
+            snapshot: weatherSnapshot,
+            slot: .morning,
+            at: morningDate,
+            language: .zhHans
+        )
+
+        await captureSequence(
+            subdir: "seq_system_events",
+            totalFrames: 242,
+            events: [
+                10: { controller.presentVolumeHUD(NotchVolumeState(level: 0.30, isMuted: false)) },
+                18: { controller.presentVolumeHUD(NotchVolumeState(level: 0.56, isMuted: false)) },
+                26: { controller.presentVolumeHUD(NotchVolumeState(level: 0.80, isMuted: false)) },
+                34: { controller.presentVolumeHUD(NotchVolumeState(level: 0.96, isMuted: false)) },
+                46: { controller.presentVolumeHUD(NotchVolumeState(level: 0.96, isMuted: true)) },
+                66: { controller.previewCollapse() },
+                78: {
+                    controller.receiveSystemEvent(
+                        .battery(BatteryMilestoneNotice(kind: .chargeLimitReached(limitPercent: 80), chargePercent: 80)),
+                        forceImmediate: true
+                    )
+                },
+                116: { controller.previewCollapse() },
+                128: {
+                    controller.receiveSystemEvent(
+                        .bluetooth(BluetoothPeripheralNotice(id: "gif-kb", name: "Magic Keyboard", kind: .keyboard, event: .connected, batteryPercent: 84)),
+                        forceImmediate: true
+                    )
+                },
+                166: { controller.previewCollapse() },
+                178: { controller.receiveWeatherGreeting(weatherNotice, forceImmediate: true) },
+                224: { controller.previewCollapse() }
+            ]
+        )
+
+        // 3. Expanded Workspace & 7-Day Agenda + Focus Timer + Synced Menu Bar Icons
+        let now = Date()
+        let cal = Calendar.current
+        let tomorrowNoon = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!.addingTimeInterval(10 * 3600)
+        let showcaseEvents: [CalendarEventSummary] = [
+            CalendarEventSummary(
+                id: "gif-evt-1",
+                title: "产品交互与动效评审",
+                startDate: now.addingTimeInterval(-18 * 60),
+                endDate: now.addingTimeInterval(42 * 60),
+                isAllDay: false,
+                calendarTitle: "Work",
+                colorRed: 0.24, colorGreen: 0.58, colorBlue: 0.98,
+                location: "Studio A"
+            ),
+            CalendarEventSummary(
+                id: "gif-evt-2",
+                title: "系统性能基线同步",
+                startDate: now.addingTimeInterval(95 * 60),
+                endDate: now.addingTimeInterval(140 * 60),
+                isAllDay: false,
+                calendarTitle: "Work",
+                colorRed: 0.24, colorGreen: 0.82, colorBlue: 0.48,
+                location: "线上会议"
+            ),
+            CalendarEventSummary(
+                id: "gif-evt-3",
+                title: "macOS 26 架构复盘",
+                startDate: tomorrowNoon,
+                endDate: tomorrowNoon.addingTimeInterval(3600),
+                isAllDay: false,
+                calendarTitle: "Work",
+                colorRed: 0.72, colorGreen: 0.48, colorBlue: 0.98,
+                location: "Room 302"
+            )
+        ]
+        controller.injectBenchSampleData(focusActive: true, sampleEvents: showcaseEvents)
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(450))
+
+        await captureSequence(
+            subdir: "seq_workspace",
+            totalFrames: 158,
+            events: [
+                12: { controller.previewHoverPeek() },
+                28: { controller.previewExpand() },
+                58: { controller.previewSelectDayOffset(1) },
+                84: { controller.previewSelectDayOffset(0) },
+                106: { controller.startTimer(duration: 25 * 60) },
+                134: { controller.previewCollapse() }
+            ]
+        )
+
+        appState.language = savedLang
+        appState.prefs = savedPrefs
+        hooks.syncNotchState()
+        log("GIF_SHOWCASE_DONE")
     }
 
     private func log(_ message: String) {

@@ -89,7 +89,6 @@ struct NotchWeatherGreetingCard: View {
                 .lineLimit(1)
                 .fixedSize()
         }
-        .minimumScaleFactor(0.86)
     }
 
     @ViewBuilder
@@ -207,28 +206,46 @@ private struct NotchWeatherConditionGlyph: View {
 
     var body: some View {
         let active = settled || reduceMotion
-        let initialRotation: Double = (condition == .clear && !active) ? (isDay ? -22 : -16) : 0
-        let initialOffsetX: CGFloat = ((condition == .cloudy || condition == .partlyCloudy || condition == .fog) && !active) ? -3.0 : 0
-        let initialOffsetY: CGFloat = ((condition.isWet || condition == .snow) && !active) ? -2.8 : 0
+        let symbolSize: CGFloat = compact ? 12.5 : 14.5
 
-        Image(systemName: condition.symbolName(isDay: isDay))
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(primaryTint, secondaryTint, tertiaryTint)
-            .font(.system(size: compact ? 12.5 : 14.5, weight: .medium))
-            .rotationEffect(.degrees(initialRotation))
-            .scaleEffect(active ? 1.0 : 0.84)
-            .offset(x: initialOffsetX, y: initialOffsetY)
-            .opacity(active ? 1.0 : 0.45)
-            .onAppear {
-                guard !reduceMotion else {
-                    settled = true
-                    return
-                }
-                withAnimation(.spring(duration: 0.44, bounce: 0.24).delay(0.08)) {
-                    settled = true
-                }
+        ZStack {
+            if condition == .clear {
+                Image(systemName: condition.symbolName(isDay: isDay))
+                    .font(.system(size: symbolSize, weight: .medium))
+                    .foregroundStyle(
+                        isDay
+                            ? LinearGradient(
+                                colors: [Color(red: 1.0, green: 0.86, blue: 0.34), Color(red: 1.0, green: 0.72, blue: 0.16)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            : LinearGradient(
+                                colors: [Color(red: 0.84, green: 0.90, blue: 1.0), Color(red: 0.66, green: 0.78, blue: 1.0)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                    )
+                    .opacity(active ? 1.0 : 0.72)
+            } else {
+                Image(systemName: condition.symbolName(isDay: isDay))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(primaryTint, secondaryTint, tertiaryTint)
+                    .font(.system(size: symbolSize, weight: .medium))
+                    .opacity(active ? 1.0 : 0.72)
             }
-            .accessibilityHidden(true)
+        }
+        .frame(width: compact ? 16 : 18, height: compact ? 16 : 18)
+        .scaleEffect(active ? 1.0 : 0.92)
+        .onAppear {
+            guard !reduceMotion else {
+                settled = true
+                return
+            }
+            withAnimation(.spring(duration: 0.38, bounce: 0.12).delay(0.08)) {
+                settled = true
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
