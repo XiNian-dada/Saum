@@ -633,3 +633,17 @@ rg '^PHASE_END audit_warm_|^UI_BENCH_RESULT' "$audit_dir"/[AB]-*.log
 - 新连接最多延迟约 600 毫秒补查一次，已经读到两耳时结束查询。单元测试覆盖同一地址的分批上报和同份报告内的分项冲突、仅主电量、断开重连，以及 0% 和越界值。真机输出可用 `system_profiler SPBluetoothDataType -json` 的 `device_connected` 中 `device_batteryLevelLeft`、`device_batteryLevelRight` 和 `device_batteryLevelCase` 三项核对。
 - 按附录 E 启动独立基准包并指定 `--ui-bench=audio_connection`。在另一轮进程参数末尾加 `-SysPulse.language en` 可复测英文。中英文各有 11 行 `AUDIO_READOUT … verified=true`。受控截图 `audio_resident_05_left_ear_only.png`、`audio_resident_06_updated.png`、`audio_resident_08_crowded_long_name.png` 和 `audio_resident_15_freeclip_readings_replay.png` 分别对应先到单耳、另一耳补齐、窄布局、实体读数重放。设置里的「灵动半岛 → 动画预览 → 耳机 → AirPods」也能演示布局，示例值为左耳 82%、右耳 85%、盒 41%。
 - 本轮 `swift test` 通过 149 项。打包 UI 基准全部 24 阶段通过，开始时有 985 个进程，6 个标签切换最多保留 2 页，搜索无超时，半岛收起的 2 秒样本进程 CPU 为 0.38%。自然回收验证通过，关闭 13 秒后进程树根节点从 808 降至 0，弹窗已释放，内存从 61.4 MiB 降至 51.7 MiB。日用包通过严格签名校验并重新启动，实拍可见菜单栏 CPU、RAM 和电池读数。
+
+### 左右耳分别取出和放回（`ce5fe91`、`e97f337`）
+
+设备显示名保留用户设置，传感器与充电状态按设备地址匹配。macOS 26.5.2 的音频驱动对这副耳机提供全局只读属性 `iesb`（主耳、副耳各一个 UInt32）和 `pris`（主耳在哪边）。在入耳检测启用时，`1` 表示入耳，`2` 表示盒外未佩戴，`3` 表示在盒，其他值保留为未知；主耳侧别 `1` 为左，`2` 为右。两种盒外状态共享同一图形位置。首次电量上报、读数缺失和手动断开均不会单独触发回盒。
+
+实体核对使用用户改名的 AirPods Pro 2「华为 FreeClip」。在两次音频端点出现时读到 `pris=1, iesb=[1,3]`（左耳在外、右耳在盒），随后读到 `[1,2]`、`[1,1]`（两耳在外），以及 `[2,1]`（左耳离开耳朵，右耳仍佩戴）。系统蓝牙记录还显示过 `InCase / InEar` 和随后主耳切换为右侧。这轮 HAL 端点在最终双耳入盒的样本到达前已消失。应用在断开后保留这次连接最多 12 秒，期间只接受与该设备地址、配对 UUID 和耳侧均匹配的新充电变化。达到 100%、单纯丢失连接或只有旧充电数据时保留未知。系统未提供这些可选字段时仍可显示连接和电量。
+
+**复测步骤**
+
+1. 打开设置的「灵动半岛 → 动画预览 → 耳机 → AirPods」。观察左耳先出、右耳再出、左耳先回、右耳回盒后合盖。开启「减少动态效果」时，同一组事件直接显示目标姿态。
+2. 在图形登录会话按附录 E 启动 `dist/SysPulseBench.app`，传入 `--ui-bench=audio_connection` 和 `--ui-bench-capture=<目录>`。检查 13 行 `AUDIO_PLACEMENT` 的 `verified=true`、`AUDIO_CASE_RETURN` 的十项结果及末行 `UI_BENCH_RESULT exitStatus=0`。截图 05、21、25、26 分别对应仅左耳在外、仅右耳在外、提示消失后左耳放回、右耳放回紧接断开。受控测试也覆盖两耳有电量但位置未知、同一提示中途补齐、先收到关闭再收到下一耳动作。
+3. 用已连接的实体耳机，逐个取出、分别放回，两步之间间隔约 3 秒。核对是否只有操作的耳机移动；一次主动从菜单断开的操作应直接收起提示。自动销毁窗口或电量补报不应重播上一动作。
+
+本轮 `swift test` 通过 151 项，全场景打包 UI 基准通过 24 个阶段。关闭弹窗 13 秒后，进程树根节点由 814 降为 0，内存由 62.0 MiB 降为 52.6 MiB，窗口已释放。日用包已通过严格签名校验并重启，复核菜单栏仍可见 CPU、RAM 和电池读数。
