@@ -14,6 +14,7 @@ struct NotchAudioConnectionCard: View {
     @State private var airPodsPose: AirPodsCasePose?
     @State private var earLiftAt: ContinuousClock.Instant?
     @State private var lidCloseAt: ContinuousClock.Instant?
+    @State private var batteryRingAppeared = false
 
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         // Leave space for the outer corner beyond each content slot.
@@ -66,8 +67,15 @@ struct NotchAudioConnectionCard: View {
             }
         }
         .onAppear {
+            if !reduceMotion {
+                withAnimation(.spring(duration: 0.46, bounce: 0.14).delay(0.10)) {
+                    batteryRingAppeared = true
+                }
+            } else {
+                batteryRingAppeared = true
+            }
             guard notice.kind == .headphones else { return }
-            let motion = Animation.timingCurve(0.24, 0, 0.25, 1, duration: 0.26).delay(0.08)
+            let motion = Animation.spring(duration: 0.34, bounce: 0.18).delay(0.08)
             withAnimation(reduceMotion ? nil : motion) { wiredLinked = true }
         }
         .task(id: AirPodsMotionTarget(placement: notice.placement, reduceMotion: reduceMotion)) {
@@ -120,32 +128,36 @@ struct NotchAudioConnectionCard: View {
         }
 
         if airPodsPose == nil { airPodsPose = pose }
-        let earMotion = Animation.timingCurve(0.25, 0.75, 0.25, 1, duration: 0.23)
-        let lidMotion = Animation.timingCurve(0.25, 0.72, 0.28, 1, duration: 0.19)
+        // Calibrated magnetic AirPods case springs: buoyant lift out of the cavity, crisp seated dock,
+        // and tactile magnetic lid flip / snap — settled well within real-time & benchmark windows.
+        let earLiftMotion = Animation.spring(duration: 0.28, bounce: 0.22)
+        let earSeatMotion = Animation.spring(duration: 0.22, bounce: 0.08)
+        let lidOpenMotion = Animation.spring(duration: 0.23, bounce: 0.24)
+        let lidCloseMotion = Animation.spring(duration: 0.19, bounce: 0.14)
         if (pose.leftLifted && !target.leftLifted) || (pose.rightLifted && !target.rightLifted) {
             pose.leftLifted = pose.leftLifted && target.leftLifted
             pose.rightLifted = pose.rightLifted && target.rightLifted
-            lidCloseAt = .now.advanced(by: .milliseconds(230))
-            withAnimation(earMotion) { airPodsPose = pose }
+            lidCloseAt = .now.advanced(by: .milliseconds(210))
+            withAnimation(earSeatMotion) { airPodsPose = pose }
         }
 
         if target.leftLifted || target.rightLifted {
             if !pose.lidOpen {
                 pose.lidOpen = true
-                earLiftAt = .now.advanced(by: .milliseconds(125))
-                withAnimation(lidMotion) { airPodsPose = pose }
+                earLiftAt = .now.advanced(by: .milliseconds(115))
+                withAnimation(lidOpenMotion) { airPodsPose = pose }
             }
             if let earLiftAt, earLiftAt > .now {
                 try? await Task.sleep(until: earLiftAt, clock: .continuous)
                 guard !Task.isCancelled else { return }
             }
-            withAnimation(earMotion) { airPodsPose = target }
+            withAnimation(earLiftMotion) { airPodsPose = target }
         } else if pose.lidOpen && !target.lidOpen {
             if let lidCloseAt, lidCloseAt > .now {
                 try? await Task.sleep(until: lidCloseAt, clock: .continuous)
                 guard !Task.isCancelled else { return }
             }
-            withAnimation(lidMotion) { airPodsPose = target }
+            withAnimation(lidCloseMotion) { airPodsPose = target }
         }
     }
 
@@ -160,6 +172,11 @@ struct NotchAudioConnectionCard: View {
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
             }
             .fixedSize()
+            .transition(
+                reduceMotion
+                    ? .opacity
+                    : .opacity.combined(with: .scale(scale: 0.88)).combined(with: .offset(y: 2))
+            )
         } else {
             Color.clear.frame(width: 0, height: 0)
         }
@@ -185,14 +202,16 @@ struct NotchAudioConnectionCard: View {
                 }
             }
         } else if let main {
+            let trimProgress = (reduceMotion || batteryRingAppeared) ? CGFloat(main) / 100 : 0
             ZStack {
                 Circle().strokeBorder(.white.opacity(0.22), lineWidth: 2)
                 Circle()
                     .inset(by: 1)
-                    .trim(from: 0, to: CGFloat(main) / 100)
+                    .trim(from: 0, to: trimProgress)
                     .stroke(main <= 10 ? Color.red : (main <= 20 ? .orange : .green),
                             style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: trimProgress)
                 percentage(main)
                     .font(.system(size: main == 100 ? 8 : 9, weight: .semibold, design: .rounded))
             }
@@ -201,10 +220,12 @@ struct NotchAudioConnectionCard: View {
             Image(systemName: "airpodspro.chargingcase.wireless")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
+                .scaleEffect((reduceMotion || batteryRingAppeared) ? 1.0 : 0.86)
         } else {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(.green)
+                .scaleEffect((reduceMotion || batteryRingAppeared) ? 1.0 : 0.80)
         }
     }
 
@@ -248,8 +269,12 @@ private struct AudioDetailsReveal: ViewModifier {
     let reduceMotion: Bool
 
     func body(content: Content) -> some View {
-        content.opacity(revealed ? 1 : 0)
-            .offset(y: revealed || reduceMotion ? 0 : -3)
+        let visible = revealed || reduceMotion
+        content
+            .blur(radius: visible ? 0 : 3)
+            .scaleEffect(visible ? 1 : 0.94, anchor: .top)
+            .offset(y: visible ? 0 : -4)
+            .opacity(revealed ? 1 : 0)
     }
 }
 
@@ -262,16 +287,29 @@ private struct WiredHeadphoneGlyph: View, Animatable {
     }
 
     var body: some View {
+        let clamped = min(max(progress, 0), 1.15)
         let tip = 34 + 11 * progress
+        let flex = sin(min(max(clamped, 0), 1) * .pi)
+        let seated = min(1, max(0, (progress - 0.78) / 0.22))
+        let pulse = sin(seated * .pi)
         ZStack {
+            // Subtle acoustic micro-ring emitted from the headphone cup as the plug seats.
+            if seated > 0.02 {
+                Circle()
+                    .stroke(.white.opacity(0.45 * (1 - seated)), lineWidth: 1.0)
+                    .frame(width: 14 + 10 * seated, height: 14 + 10 * seated)
+                    .position(x: 10, y: 11)
+            }
+
             Image(systemName: "headphones")
                 .font(.system(size: 17, weight: .medium))
+                .scaleEffect(1.0 + 0.08 * pulse)
                 .position(x: 10, y: 11)
 
             Path { cable in
                 cable.move(to: CGPoint(x: 15, y: 18))
-                cable.addQuadCurve(to: CGPoint(x: 22, y: 22), control: CGPoint(x: 16, y: 22))
-                cable.addQuadCurve(to: CGPoint(x: tip - 9, y: 14), control: CGPoint(x: tip - 11, y: 22))
+                cable.addQuadCurve(to: CGPoint(x: 22, y: 22 + 1.1 * flex), control: CGPoint(x: 16, y: 22 + 0.8 * flex))
+                cable.addQuadCurve(to: CGPoint(x: tip - 9, y: 14), control: CGPoint(x: tip - 11, y: 22 - 1.2 * flex))
             }
             .stroke(.white.opacity(0.70), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
 
@@ -285,12 +323,12 @@ private struct WiredHeadphoneGlyph: View, Animatable {
 
             RoundedRectangle(cornerRadius: 2)
                 .fill(.black)
-                .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(.white.opacity(0.64), lineWidth: 1) }
+                .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(.white.opacity(0.64 + 0.26 * pulse), lineWidth: 1) }
                 .frame(width: 7, height: 11)
-                .position(x: 48, y: 14)
-            Circle().fill(.white.opacity(0.45 + 0.4 * progress))
+                .position(x: 48 + 0.6 * pulse, y: 14)
+            Circle().fill(.white.opacity(0.45 + 0.45 * min(1, max(0, progress))))
                 .frame(width: 2, height: 2)
-                .position(x: 48, y: 14)
+                .position(x: 48 + 0.6 * pulse, y: 14)
         }
         .foregroundStyle(.white)
         .frame(width: 54, height: 25)
@@ -354,8 +392,8 @@ private struct AirPodsCaseGlyph: View {
                 .frame(width: 21, height: 0.65)
                 .position(x: 27, y: 15.3)
             Circle()
-                .fill(.black.opacity(0.53))
-                .frame(width: 1.3, height: 1.3)
+                .fill(pose.lidOpen ? Color(red: 0.20, green: 0.86, blue: 0.42) : .black.opacity(0.53))
+                .frame(width: 1.5, height: 1.5)
                 .position(x: 27, y: 20.15)
         }
         .frame(width: 54, height: 25)
@@ -380,8 +418,21 @@ private struct AirPodsEarLift: GeometryEffect {
     }
 
     nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
-        // Lead with vertical travel so the bud clears the mouth before spreading outward.
-        ProjectionTransform(CGAffineTransform(translationX: direction * 9 * lift * lift, y: -10.4 * lift))
+        // Lead with vertical lift to clear the rim, spread along a curved arc with gentle mid-flight
+        // outward tilt and scale bloom, settling cleanly at the exact target geometry when lift == 1.
+        let unit = min(max(lift, 0), 1)
+        let arc = max(0, lift)
+        let tx = direction * 9 * arc * arc
+        let ty = -10.4 * lift
+        let angle = direction * 0.21 * sin(unit * .pi)
+        let scale = 0.86 + 0.14 * unit
+        let cx = size.width * 0.5
+        let cy = size.height * 0.5
+        var transform = CGAffineTransform(translationX: tx + cx, y: ty + cy)
+        transform = transform.rotated(by: angle)
+        transform = transform.scaledBy(x: scale, y: scale)
+        transform = transform.translatedBy(x: -cx, y: -cy)
+        return ProjectionTransform(transform)
     }
 }
 

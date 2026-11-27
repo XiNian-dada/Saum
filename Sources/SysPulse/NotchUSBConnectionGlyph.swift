@@ -20,8 +20,8 @@ struct NotchUSBConnectionGlyph: View {
             .onChange(of: connected, initial: true) { _, connected in
                 // The expanding silhouette clips the outer half of the ear for its first few frames.
                 let motion = connected
-                    ? Animation.timingCurve(0.32, 0, 0.26, 1, duration: 0.27).delay(0.17)
-                    : .easeOut(duration: 0.24).delay(0.08)
+                    ? Animation.spring(duration: 0.36, bounce: 0.18).delay(0.14)
+                    : Animation.spring(duration: 0.30, bounce: 0.08).delay(0.06)
                 withAnimation(reduceMotion ? nil : motion) { inserted = connected }
             }
             .accessibilityHidden(true)
@@ -39,19 +39,24 @@ private struct USBInsertionScene: View, Animatable {
 
     var body: some View {
         // The plug first lines up, then travels the final few points straight into the port.
+        let unit = min(max(progress, 0), 1)
         let aligned = min(1, max(0, progress / 0.65))
         let shoulder = 10.0 + 10 * progress
         let socketY: CGFloat = 16
         let plugY = socketY - (storage ? 2.5 : -2.0) * (1 - aligned)
         let gripWidth: CGFloat = storage ? 10 : 5.5
         let contact = min(1, max(0, (progress - 0.78) / 0.22))
+        let seatImpulse = sin(contact * .pi)
+        let cableWhip = sin(unit * .pi) * 1.4
+        let chassisRecoil = seatImpulse * 0.85
+        let screenWake = 0.16 * contact + 0.30 * seatImpulse
         ZStack(alignment: .topLeading) {
             if !storage {
                 Path { lead in
                     lead.move(to: CGPoint(x: 1, y: 19))
                     lead.addCurve(to: CGPoint(x: shoulder - gripWidth + 1, y: plugY),
-                                  control1: CGPoint(x: 2 + 3 * progress, y: 13 - 3 * progress),
-                                  control2: CGPoint(x: shoulder - gripWidth - 3, y: plugY))
+                                  control1: CGPoint(x: 2 + 3 * progress, y: 13 - 3 * progress + cableWhip),
+                                  control2: CGPoint(x: shoulder - gripWidth - 3, y: plugY - cableWhip * 0.5))
                 }
                 .stroke(style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
             }
@@ -73,15 +78,15 @@ private struct USBInsertionScene: View, Animatable {
             .rotationEffect(.degrees((storage ? -10 : 8) * (1 - aligned)), anchor: .trailing)
             .position(x: shoulder - gripWidth / 2, y: plugY)
 
-            // Opaque chassis occludes the metal tip at contact; the grip remains outside.
+            // Opaque chassis occludes the metal tip at contact; subtle tactile recoil + screen-wake pulse on seat.
             RoundedRectangle(cornerRadius: 2.1, style: .continuous)
-                .fill(Color(white: 0.15 * contact))
+                .fill(Color(white: screenWake))
                 .overlay {
                     RoundedRectangle(cornerRadius: 2.1, style: .continuous)
                         .strokeBorder(.white, lineWidth: 1.5)
                 }
                 .frame(width: 17.5, height: 12.5)
-                .position(x: 29.25, y: 7.75)
+                .position(x: 29.25 + chassisRecoil, y: 7.75)
             Path { base in
                 base.move(to: CGPoint(x: 19.5, y: 14.75))
                 base.addLine(to: CGPoint(x: 39.5, y: 14.75))
@@ -91,6 +96,7 @@ private struct USBInsertionScene: View, Animatable {
                 base.closeSubpath()
             }
             .fill(.white)
+            .offset(x: chassisRecoil)
         }
         .foregroundStyle(.white)
     }
@@ -165,15 +171,16 @@ struct NotchUSBEventGlyph: View {
             }
             let anim: Animation = switch kind {
             case .unsafeRemoval:
-                .easeOut(duration: 0.44).delay(0.12)
+                // Linear driver lets ErrorShakeEffect's analytical exponential decay supply the exact physics.
+                .linear(duration: 0.44).delay(0.11)
             case .displayConnected:
-                .spring(duration: 0.40, bounce: 0.24).delay(0.10)
+                .spring(duration: 0.42, bounce: 0.28).delay(0.09)
             case .ejected:
-                .spring(duration: 0.38, bounce: 0.22).delay(0.10)
+                .spring(duration: 0.40, bounce: 0.26).delay(0.09)
             case .displayDisconnected:
-                .spring(duration: 0.38, bounce: 0.10).delay(0.11)
+                .spring(duration: 0.36, bounce: 0.10).delay(0.10)
             default:
-                .spring(duration: 0.34, bounce: 0.16).delay(0.10)
+                .spring(duration: 0.34, bounce: 0.18).delay(0.09)
             }
             withAnimation(anim) {
                 settled = true
