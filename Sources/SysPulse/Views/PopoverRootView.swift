@@ -17,12 +17,22 @@ struct PopoverRootView: View {
 
     var body: some View {
         let overlayTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(x: 26)).combined(with: .scale(scale: 0.98, anchor: .trailing)),
-            removal: .opacity.combined(with: .offset(x: 22)).combined(with: .scale(scale: 0.98, anchor: .trailing))
+            insertion: .opacity
+                .combined(with: .offset(x: 34))
+                .combined(with: .scale(scale: 0.985, anchor: .trailing)),
+            removal: .opacity
+                .combined(with: .offset(x: 28))
+                .combined(with: .scale(scale: 0.985, anchor: .trailing))
+                .animation(.easeOut(duration: 0.16))
         )
         let mainTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(x: -18)).combined(with: .scale(scale: 0.97, anchor: .leading)),
-            removal: .opacity.combined(with: .offset(x: -18)).combined(with: .scale(scale: 0.97, anchor: .leading))
+            insertion: .opacity
+                .combined(with: .offset(x: -16))
+                .combined(with: .scale(scale: 0.965, anchor: .leading)),
+            removal: .opacity
+                .combined(with: .offset(x: -16))
+                .combined(with: .scale(scale: 0.965, anchor: .leading))
+                .animation(.easeOut(duration: 0.16))
         )
 
         ZStack {
@@ -41,6 +51,7 @@ struct PopoverRootView: View {
                     .transition(mainTransition)
             }
         }
+        .clipped()
         .animation(reduceMotion ? nil : SysPulseMotion.panel, value: state.showSettings)
         .animation(reduceMotion ? nil : SysPulseMotion.panel, value: showingReport)
         .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
@@ -106,7 +117,7 @@ private struct PopoverHeaderBar: View {
                 HStack(spacing: 8) {
                     Button {
                         if !reduceMotion {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
+                            withAnimation(.spring(duration: 0.50, bounce: 0.16)) {
                                 refreshSpinCount += 1
                             }
                         }
@@ -451,6 +462,9 @@ private final class TabSlidingPillNSView: NSView {
 
         if animated {
             let fromPos = pillLayer.presentation()?.position ?? pillLayer.position
+            let travelSteps = abs(targetX - fromPos.x) / max(itemWidth, 1)
+            let stretchX = min(1.12, 1.0 + 0.035 * max(1.0, travelSteps))
+
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             pillLayer.bounds = CGRect(x: 0, y: 0, width: itemWidth, height: bounds.height)
@@ -462,13 +476,26 @@ private final class TabSlidingPillNSView: NSView {
             spring.fromValue = fromPos.x
             spring.toValue = targetX
             spring.mass = 1.0
-            spring.stiffness = 380.0
+            spring.stiffness = 420.0
             spring.damping = 27.0
             spring.initialVelocity = 0.0
             spring.duration = spring.settlingDuration
             pillLayer.add(spring, forKey: "slidePill")
+
+            // Subtle Liquid Glass gelatin stretch along travel axis (pure GPU layer transform).
+            let stretch = CAKeyframeAnimation(keyPath: "transform.scale.x")
+            stretch.values = [1.0, stretchX, 0.988, 1.0]
+            stretch.keyTimes = [0.0, 0.28, 0.72, 1.0]
+            stretch.timingFunctions = [
+                CAMediaTimingFunction(name: .easeOut),
+                CAMediaTimingFunction(name: .easeInEaseOut),
+                CAMediaTimingFunction(name: .easeOut)
+            ]
+            stretch.duration = 0.28
+            pillLayer.add(stretch, forKey: "slidePillStretch")
         } else {
             pillLayer.removeAnimation(forKey: "slidePill")
+            pillLayer.removeAnimation(forKey: "slidePillStretch")
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             pillLayer.bounds = CGRect(x: 0, y: 0, width: itemWidth, height: bounds.height)
@@ -505,11 +532,13 @@ final class AppKitTabDeckNSView: NSView {
     private var hosts: [AppState.Tab: NSHostingView<AnyView>] = [:]
     private var lruOrder: [AppState.Tab] = []
     private var mountedTab: AppState.Tab?
+    private var transitionGeneration: UInt64 = 0
 
     init(state: AppState) {
         self.state = state
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.masksToBounds = true
     }
 
     @available(*, unavailable)
@@ -525,7 +554,9 @@ final class AppKitTabDeckNSView: NSView {
     }
 
     func tearDownAll() {
+        transitionGeneration &+= 1
         for host in hosts.values {
+            host.layer?.removeAllAnimations()
             host.removeFromSuperview()
         }
         hosts.removeAll(keepingCapacity: false)
@@ -537,15 +568,33 @@ final class AppKitTabDeckNSView: NSView {
         guard mountedTab != selectedTab || hosts[selectedTab] == nil else {
             if let host = hosts[selectedTab], host.isHidden {
                 host.isHidden = false
+                host.layer?.opacity = 1
             }
             return
         }
 
+        transitionGeneration &+= 1
+        let gen = transitionGeneration
         let previousTab = mountedTab
         let hadPreviousMounted = (previousTab != nil) && isPopoverOpen
+        let shouldAnimate = hadPreviousMounted && !reduceMotion
 
-        if let prev = previousTab, prev != selectedTab, let prevHost = hosts[prev] {
-            prevHost.layer?.removeAnimation(forKey: "sysPulseTabGlide")
+        let tabs = state.visibleTabs
+        let oldIdx = previousTab.flatMap { tabs.firstIndex(of: $0) } ?? 0
+        let newIdx = tabs.firstIndex(of: selectedTab) ?? 0
+        let direction: CGFloat = newIdx >= oldIdx ? 1.0 : -1.0
+
+        // Hide any stale third host immediately; keep only the directly outgoing tab alive for a brief GPU cross-slide.
+        for (tab, host) in hosts where tab != selectedTab && tab != previousTab {
+            host.layer?.removeAllAnimations()
+            host.layer?.opacity = 1
+            host.isHidden = true
+        }
+
+        let outgoingHost: NSHostingView<AnyView>? = (previousTab != nil && previousTab != selectedTab) ? hosts[previousTab!] : nil
+        if let prevHost = outgoingHost, !shouldAnimate {
+            prevHost.layer?.removeAllAnimations()
+            prevHost.layer?.opacity = 1
             prevHost.isHidden = true
         }
 
@@ -558,6 +607,8 @@ final class AppKitTabDeckNSView: NSView {
             } else if cached.frame != bounds && bounds.width > 1 {
                 cached.frame = bounds
             }
+            cached.layer?.removeAllAnimations()
+            cached.layer?.opacity = 1
             cached.isHidden = false
             activeHost = cached
         } else {
@@ -575,35 +626,73 @@ final class AppKitTabDeckNSView: NSView {
         while lruOrder.count > Self.maxCachedTabs {
             let evicted = lruOrder.removeFirst()
             if evicted != selectedTab, let oldHost = hosts.removeValue(forKey: evicted) {
+                oldHost.layer?.removeAllAnimations()
                 oldHost.removeFromSuperview()
             }
         }
 
         mountedTab = selectedTab
 
-        if hadPreviousMounted && !reduceMotion {
+        if shouldAnimate {
+            // Coordinated directional exit on outgoing tab (zero SwiftUI frames, auto-hides on completion).
+            if let prevHost = outgoingHost, prevHost.superview === self, prevHost !== activeHost {
+                prevHost.wantsLayer = true
+                if let prevLayer = prevHost.layer {
+                    prevLayer.removeAllAnimations()
+                    let exitSlide = CABasicAnimation(keyPath: "transform.translation.x")
+                    exitSlide.fromValue = CGFloat(0)
+                    exitSlide.toValue = -direction * 14.0
+                    exitSlide.duration = 0.14
+                    exitSlide.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.0, 0.67, 1.0)
+
+                    let exitFade = CABasicAnimation(keyPath: "opacity")
+                    exitFade.fromValue = Float(1.0)
+                    exitFade.toValue = Float(0.0)
+                    exitFade.duration = 0.13
+                    exitFade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+                    let exitGroup = CAAnimationGroup()
+                    exitGroup.animations = [exitSlide, exitFade]
+                    exitGroup.duration = 0.14
+
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    CATransaction.setCompletionBlock { [weak self, weak prevHost] in
+                        Task { @MainActor in
+                            guard let self, let prevHost else { return }
+                            // Only hide if this tab is still not the active tab.
+                            if self.hosts[self.mountedTab ?? selectedTab] !== prevHost {
+                                prevHost.isHidden = true
+                                prevHost.layer?.opacity = 1
+                            } else if self.transitionGeneration == gen {
+                                prevHost.layer?.opacity = 1
+                            }
+                        }
+                    }
+                    prevLayer.opacity = 0
+                    prevLayer.add(exitGroup, forKey: "sysPulseTabExit")
+                    CATransaction.commit()
+                }
+            }
+
             activeHost.wantsLayer = true
             if let hostLayer = activeHost.layer {
-                let tabs = state.visibleTabs
-                let oldIdx = previousTab.flatMap { tabs.firstIndex(of: $0) } ?? 0
-                let newIdx = tabs.firstIndex(of: selectedTab) ?? 0
-                let direction: CGFloat = newIdx >= oldIdx ? 1.0 : -1.0
-
-                hostLayer.removeAnimation(forKey: "sysPulseTabGlide")
+                hostLayer.removeAllAnimations()
+                hostLayer.opacity = 1
 
                 let glide = CASpringAnimation(keyPath: "transform.translation.x")
-                glide.fromValue = direction * 24.0
+                glide.fromValue = direction * 20.0
                 glide.toValue = 0.0
                 glide.mass = 1.0
-                glide.stiffness = 360.0
-                glide.damping = 27.0
+                glide.stiffness = 390.0
+                glide.damping = 29.0
                 glide.initialVelocity = 0.0
                 glide.duration = glide.settlingDuration
 
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = Float(0.0)
                 fade.toValue = Float(1.0)
-                fade.duration = 0.16
+                fade.duration = 0.15
                 fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
                 let group = CAAnimationGroup()

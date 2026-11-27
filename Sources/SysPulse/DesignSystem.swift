@@ -5,35 +5,41 @@ import SysPulseCore
 
 enum SysPulseMotion {
     /// Tactile spring for interactive disclosures, pills, and presets.
-    static let snappy: Animation = .spring(duration: 0.30, bounce: 0.20)
+    static let snappy: Animation = .spring(duration: 0.28, bounce: 0.22)
     /// Fluid spring for layout expansion and card transitions.
-    static let smooth: Animation = .spring(duration: 0.32, bounce: 0.12)
+    static let smooth: Animation = .spring(duration: 0.34, bounce: 0.14)
     /// Crisp macOS navigation spring for switching primary surfaces (Main <-> Settings <-> Report).
-    static let panel: Animation = .spring(duration: 0.32, bounce: 0.12)
+    static let panel: Animation = .spring(duration: 0.34, bounce: 0.08)
     /// Continuous velocity-preserving spring for live CPU/RAM/Battery gauges.
     static let metric: Animation = .spring(duration: 0.36, bounce: 0.0)
     static let numericRoll: Animation = .snappy(duration: 0.28, extraBounce: 0.04)
-    static let gentle: Animation = .spring(duration: 0.22, bounce: 0.04)
+    static let gentle: Animation = .spring(duration: 0.24, bounce: 0.06)
 }
 
 extension AnyTransition {
-    /// Anchor-aware top disclosure reveal (replaces clipped `.move(edge: .top)` and flat `.opacity`).
+    /// Anchor-aware top disclosure reveal with fast exit so collapsing rows never feel sluggish.
     static var appleReveal: AnyTransition {
         .asymmetric(
             insertion: .opacity
-                .combined(with: .scale(scale: 0.95, anchor: .top))
-                .combined(with: .offset(y: -6)),
+                .combined(with: .scale(scale: 0.96, anchor: .top))
+                .combined(with: .offset(y: -5)),
             removal: .opacity
-                .combined(with: .scale(scale: 0.97, anchor: .top))
-                .combined(with: .offset(y: -4))
+                .combined(with: .scale(scale: 0.98, anchor: .top))
+                .combined(with: .offset(y: -3))
+                .animation(.easeOut(duration: 0.15))
         )
     }
 
     /// Subtle spatial card swap for section and editor transitions.
     static var appleCardSwap: AnyTransition {
         .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: 6)),
-            removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)).combined(with: .offset(y: -4))
+            insertion: .opacity
+                .combined(with: .scale(scale: 0.975, anchor: .top))
+                .combined(with: .offset(y: 6)),
+            removal: .opacity
+                .combined(with: .scale(scale: 0.985, anchor: .top))
+                .combined(with: .offset(y: -4))
+                .animation(.easeOut(duration: 0.14))
         )
     }
 }
@@ -64,8 +70,9 @@ struct ErrorShakeEffect: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let clamped = min(max(progress, 0), 1)
-        let decay = 1.0 - clamped
-        let dx = sin(clamped * .pi * 3.0) * decay * amplitude
+        // Exponentially damped harmonic shake (matches macOS rejection shake rather than a rigid sine wave).
+        let decay = exp(-clamped * 2.5) * (1.0 - clamped)
+        let dx = sin(clamped * .pi * 4.0) * decay * amplitude * 1.25
         return content.offset(x: dx)
     }
 }
@@ -357,8 +364,8 @@ private struct CompactPillButtonBody: View {
             }
             .contentShape(Capsule())
             .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
-            .animation(reduceMotion ? nil : .spring(duration: 0.20, bounce: 0.14), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1.0)
+            .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.28), value: configuration.isPressed)
     }
 
     private var foregroundColor: Color {
