@@ -684,6 +684,12 @@
 "settings.appearance.example" = "Sample readings";
 "settings.appearance.icons" = "Metric Icons";
 "settings.appearance.reset" = "Restore Default Icons";
+"settings.menubar.gpu" = "GPU Usage";
+"settings.icon.labelBar" = "Label and Bar";
+"settings.icon.inverseBadge" = "Inverse Badge";
+"settings.icon.notchedDIMM" = "Keyed DIMM";
+"settings.icon.sodimm" = "Side-Clip SO-DIMM";
+"settings.icon.layers" = "Memory Pages";
 "settings.icon.chip" = "Chip";
 "settings.icon.dial" = "Dial";
 "settings.icon.cores" = "Cores";

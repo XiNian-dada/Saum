@@ -8,7 +8,6 @@ struct MenuBarAppearanceView: View {
     var body: some View {
         let icons = state.prefs.menuBarIcons
         let samples = MenuBarMetric.allCases.map { MenuBarReading.example(for: $0).item(icon: icons[$0]) }
-        let preview = MenuBarRenderer.render(statusSymbol: nil, tone: .monochrome, items: samples, scale: displayScale)
 
         VStack(spacing: 14) {
             SurfaceCard(padding: 14) {
@@ -21,13 +20,17 @@ struct MenuBarAppearanceView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Image(nsImage: preview)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: preview.size.width, maxHeight: preview.size.height)
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
-                        .accessibilityLabel(samples.map {
+                    ViewThatFits(in: .horizontal) {
+                        previewStrip(samples)
+                        VStack(spacing: 3) {
+                            previewStrip(Array(samples.prefix(3)))
+                            previewStrip(Array(samples.dropFirst(3)))
+                        }
+                    }
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+                    .accessibilityLabel(samples.map {
                             state.t($0.metric.titleKey) + " " + state.t(icons[$0.metric].titleKey) + " " + $0.text
                         }.joined(separator: ", "))
                 }
@@ -63,15 +66,70 @@ struct MenuBarAppearanceView: View {
         }
     }
 
-    private func iconPicker(for metric: MenuBarMetric) -> some View {
-        IconPicker(
-            metric: metric,
-            language: state.language,
-            selection: Binding(get: { state.prefs.menuBarIcons[metric] }, set: { state.prefs.menuBarIcons[metric] = $0 }),
-            scale: displayScale
-        )
-        .frame(maxWidth: .infinity)
-        .frame(height: 28)
+    private func previewStrip(_ items: [MenuBarRenderer.MetricItem]) -> some View {
+        Image(nsImage: MenuBarRenderer.render(statusSymbol: nil, tone: .monochrome, items: items, scale: displayScale))
+            .fixedSize()
+    }
+
+    @ViewBuilder private func iconPicker(for metric: MenuBarMetric) -> some View {
+        let selection = Binding(get: { state.prefs.menuBarIcons[metric] }, set: { state.prefs.menuBarIcons[metric] = $0 })
+        if metric.icons.count > 3 {
+            IconMenu(metric: metric, language: state.language, selection: selection, scale: displayScale)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+        } else {
+            IconPicker(metric: metric, language: state.language, selection: selection, scale: displayScale)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+        }
+    }
+}
+
+/// A native pop-up keeps every specimen at menu bar size as the catalogue grows.
+private struct IconMenu: NSViewRepresentable {
+    let metric: MenuBarMetric
+    let language: AppLanguage
+    @Binding var selection: MenuBarIcon
+    let scale: CGFloat
+
+    @MainActor final class Coordinator: NSObject {
+        var picker: IconMenu
+        init(_ picker: IconMenu) { self.picker = picker }
+
+        @objc func choose(_ control: NSPopUpButton) {
+            guard let raw = control.selectedItem?.representedObject as? String, let icon = MenuBarIcon(rawValue: raw) else { return }
+            picker.selection = icon
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let control = NSPopUpButton()
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.choose(_:))
+        control.font = .systemFont(ofSize: 12)
+        control.imagePosition = .imageLeading
+        populate(control)
+        return control
+    }
+
+    func updateNSView(_ control: NSPopUpButton, context: Context) {
+        let old = context.coordinator.picker
+        if old.metric != metric || old.language != language || old.scale != scale { populate(control) }
+        context.coordinator.picker = self
+        control.selectItem(at: metric.icons.firstIndex(of: selection) ?? 0)
+    }
+
+    private func populate(_ control: NSPopUpButton) {
+        control.removeAllItems()
+        control.setAccessibilityIdentifier("appearance." + metric.rawValue)
+        control.setAccessibilityLabel(L10n.string(metric.titleKey, language: language))
+        let sample = MenuBarReading.example(for: metric)
+        for icon in metric.icons {
+            control.addItem(withTitle: L10n.string(icon.titleKey, language: language))
+            control.lastItem?.representedObject = icon.rawValue
+            control.lastItem?.image = MenuBarRenderer.specimen(sample.item(icon: icon), scale: scale)
+        }
     }
 }
 

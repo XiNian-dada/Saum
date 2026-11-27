@@ -23,6 +23,19 @@ final class MenuBarIconTests: XCTestCase {
         }
     }
 
+    func testLabelStylesPersistIndependentlyAndGPUIsOptIn() throws {
+        var prefs = UserPreferences()
+        XCTAssertFalse(prefs.showMenuBarGPU)
+        prefs.showMenuBarGPU = true
+        prefs.menuBarIcons[.cpu] = .cpuLabel
+        prefs.menuBarIcons[.memory] = .ramBadge
+        prefs.menuBarIcons[.gpu] = .gpuLabel
+        let restored = try JSONDecoder().decode(UserPreferences.self, from: JSONEncoder().encode(prefs))
+        XCTAssertEqual(restored, prefs)
+        XCTAssertEqual(restored.menuBarIcons[.memory], .ramBadge)
+        XCTAssertFalse(try JSONDecoder().decode(UserPreferences.self, from: Data("{}".utf8)).showMenuBarGPU)
+    }
+
     func testLegacyAndUnknownStylesKeepOtherSettings() throws {
         for json in [#"{"showMenuBarCPU":false}"#, #"{"showMenuBarCPU":false,"menuBarIcons":[]}"#] {
             let prefs = try JSONDecoder().decode(UserPreferences.self, from: Data(json.utf8))

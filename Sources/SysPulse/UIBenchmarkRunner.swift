@@ -1164,6 +1164,7 @@ final class UIBenchmarkRunner {
         prefs.menuBarDotOnly = false
         prefs.showMenuBarCPU = true
         prefs.showMenuBarMemory = true
+        prefs.showMenuBarGPU = false
         prefs.showMenuBarBattery = true
         prefs.showMenuBarPowerWatts = false
         prefs.showMenuBarTemp = false
@@ -1231,6 +1232,7 @@ final class UIBenchmarkRunner {
         var prefs = savedPrefs
         prefs.showMenuBarCPU = true
         prefs.showMenuBarMemory = true
+        prefs.showMenuBarGPU = true
         prefs.showMenuBarBattery = false
         prefs.showMenuBarPowerWatts = false
         prefs.showMenuBarTemp = false
@@ -1247,11 +1249,17 @@ final class UIBenchmarkRunner {
               let root = popover.contentViewController?.view, let window = root.window else {
             return (false, "missing appearance window")
         }
-        func segments(in view: NSView) -> [NSSegmentedControl] {
-            if let control = view as? NSSegmentedControl, control.accessibilityIdentifier().hasPrefix("appearance.") { return [control] }
-            return view.subviews.flatMap { segments(in: $0) }
+        func findPickers(in view: NSView) -> [NSControl] {
+            if let control = view as? NSControl, control.accessibilityIdentifier().hasPrefix("appearance.") { return [control] }
+            return view.subviews.flatMap { findPickers(in: $0) }
         }
-        let controls = segments(in: root)
+        // Enable the optional GPU reading through its normal sampling path before measuring geometry.
+        let gpuDeadline = ContinuousClock.now.advanced(by: .seconds(6))
+        while appState.vitals?.gpuUtilizationPercent == nil, ContinuousClock.now < gpuDeadline {
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        let gpuSample = appState.vitals?.gpuUtilizationPercent
+        let controls = findPickers(in: root)
         var selected = 0
         // Changing the visible readings on entry can reposition an AppKit popover.
         // Measure style changes after the new status item's anchor has settled.
@@ -1269,8 +1277,7 @@ final class UIBenchmarkRunner {
         guard stableFrames >= 8 else { return (false, "initial status item anchor did not settle") }
         let originalX = window.frame.minX
         for metric in MenuBarMetric.allCases {
-            guard let control = controls.first(where: { $0.accessibilityIdentifier() == "appearance." + metric.rawValue }),
-                  (0..<metric.icons.count).allSatisfy({ control.image(forSegment: $0) != nil && control.label(forSegment: $0) != nil }) else {
+            guard let control = controls.first(where: { $0.accessibilityIdentifier() == "appearance." + metric.rawValue }) else {
                 return (false, "missing title or icon in picker for \(metric)")
             }
             let sample = MenuBarReading.example(for: metric)
@@ -1282,14 +1289,20 @@ final class UIBenchmarkRunner {
             }
             for index in metric.icons.indices {
                 let prior = button.image
-                control.selectedSegment = index
+                if let menu = control as? NSPopUpButton, let item = menu.item(at: index), item.image != nil, !item.title.isEmpty {
+                    menu.selectItem(at: index)
+                } else if let segments = control as? NSSegmentedControl, segments.image(forSegment: index) != nil, segments.label(forSegment: index) != nil {
+                    segments.selectedSegment = index
+                } else {
+                    return (false, "missing artwork or label: \(metric) at \(index)")
+                }
                 _ = control.sendAction(control.action, to: control.target)
                 try? await Task.sleep(for: .milliseconds(50))
                 guard appState.prefs.menuBarIcons[metric] == metric.icons[index], popover.isShown,
                       abs(window.frame.minX - originalX) <= 1 / window.backingScaleFactor else {
                     return (false, "metric=\(metric) index=\(index) stored=\(appState.prefs.menuBarIcons[metric]) open=\(popover.isShown) xDelta=\(window.frame.minX - originalX)")
                 }
-                if index > 0, metric == .cpu || metric == .memory, button.image === prior {
+                if index > 0, metric == .cpu || metric == .memory || (metric == .gpu && gpuSample != nil), button.image === prior {
                     return (false, "status item did not update for \(metric)")
                 }
                 selected += 1
@@ -1302,17 +1315,22 @@ final class UIBenchmarkRunner {
                 popover.appearance = priorPopoverAppearance
                 window.appearance = priorWindowAppearance
             }
+            appState.prefs.menuBarIcons[.cpu] = .cpuLabel
+            appState.prefs.menuBarIcons[.memory] = .ramLabel
+            appState.prefs.menuBarIcons[.gpu] = .gpuLabel
             popover.appearance = NSAppearance(named: .aqua)
             window.appearance = popover.appearance
             try? await Task.sleep(for: .milliseconds(200))
             await capturePopoverSnapshot(filename: "appearance_zh.png")
+            appState.prefs.menuBarIcons[.cpu] = .cpuBadge
+            appState.prefs.menuBarIcons[.memory] = .ramBadge
             appState.language = .en
             popover.appearance = NSAppearance(named: .darkAqua)
             window.appearance = popover.appearance
             try? await Task.sleep(for: .milliseconds(250))
             await capturePopoverSnapshot(filename: "appearance_en.png")
         }
-        return (true, "pickers=6 selections=\(selected) distinctAt1xAnd2x=true fixedWindow=true")
+        return (true, "pickers=\(MenuBarMetric.allCases.count) gpu=\(gpuSample.map { String(format: "%.0f%%", $0) } ?? "unavailable") selections=\(selected) distinctAt1xAnd2x=true fixedWindow=true")
     }
 
     private func measure(_ name: String, work: () async -> String) async {

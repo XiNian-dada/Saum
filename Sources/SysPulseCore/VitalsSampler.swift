@@ -57,7 +57,8 @@ public actor VitalsSampler {
     public func sample(
         preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
         includeThermalPower: Bool = true,
-        lightweightClosedMode: Bool = false
+        lightweightClosedMode: Bool = false,
+        includeGPU: Bool = false
     ) -> SystemVitals {
         let now = Date()
 
@@ -130,8 +131,26 @@ public actor VitalsSampler {
             netTxBytesPerSec: net.txPerSec,
             uptimeSeconds: uptime,
             socPeakTempC: thermalPower.socPeakTempC,
-            systemPowerW: thermalPower.systemPowerW
+            systemPowerW: thermalPower.systemPowerW,
+            gpuUtilizationPercent: includeGPU ? Self.readGPUUtilization() : nil
         )
+    }
+
+    /// Use the busiest reporting accelerator on multi-GPU Macs. Drivers without a
+    /// utilization counter do not contribute a reading.
+    private static func readGPUUtilization() -> Double? {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+        var busiest: Double?
+        while case let entry = IOIteratorNext(iterator), entry != 0 {
+            defer { IOObjectRelease(entry) }
+            guard let stats = IORegistryEntryCreateCFProperty(entry, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
+                  let percent = (stats["Device Utilization %"] as? NSNumber)?.doubleValue,
+                  (0...100).contains(percent) else { continue }
+            busiest = max(busiest ?? percent, percent)
+        }
+        return busiest
     }
 
     private func sampleCPU() -> (total: Double, user: Double, system: Double) {

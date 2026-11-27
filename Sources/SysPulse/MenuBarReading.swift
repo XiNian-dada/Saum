@@ -5,6 +5,7 @@ import SysPulseCore
 enum MenuBarReading {
     enum BatteryState { case onBattery, charging, plugged, paused, discharging }
 
+    case gpu(Double)
     case cpu(Double)
     case memory(Double, MemoryPressureLevel)
     case battery(Int, BatteryState)
@@ -14,6 +15,7 @@ enum MenuBarReading {
 
     var metric: MenuBarMetric {
         switch self {
+        case .gpu: .gpu
         case .cpu: .cpu
         case .memory: .memory
         case .battery: .battery
@@ -25,6 +27,7 @@ enum MenuBarReading {
 
     static func example(for metric: MenuBarMetric) -> Self {
         switch metric {
+        case .gpu: .gpu(36)
         case .cpu: .cpu(42)
         case .memory: .memory(64, .normal)
         case .battery: .battery(78, .onBattery)
@@ -43,6 +46,10 @@ enum MenuBarReading {
         var tone: Tone = .monochrome
         var overlay: String?
         switch self {
+        case let .gpu(value):
+            mark = .artwork(icon, fraction: value / 100)
+            format = .percent
+            text = String(format: "%.0f%%", value)
         case let .cpu(value):
             mark = icon == .chip ? .meter(.processor, percent: value) : .artwork(icon, fraction: value / 100)
             format = .percent

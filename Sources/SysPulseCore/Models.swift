@@ -58,6 +58,7 @@ public enum MemoryPressureLevel: Int, Sendable, Equatable {
 public struct SystemVitals: Sendable, Equatable {
     public let timestamp: Date
     public let cpuTotalPercent: Double
+    public let gpuUtilizationPercent: Double?
     public let cpuUserPercent: Double
     public let cpuSystemPercent: Double
     public let load1: Double
@@ -116,10 +117,12 @@ public struct SystemVitals: Sendable, Equatable {
         netTxBytesPerSec: Double,
         uptimeSeconds: TimeInterval,
         socPeakTempC: Double? = nil,
-        systemPowerW: Double? = nil
+        systemPowerW: Double? = nil,
+        gpuUtilizationPercent: Double? = nil
     ) {
         self.timestamp = timestamp
         self.cpuTotalPercent = cpuTotalPercent
+        self.gpuUtilizationPercent = gpuUtilizationPercent
         self.cpuUserPercent = cpuUserPercent
         self.cpuSystemPercent = cpuSystemPercent
         self.load1 = load1

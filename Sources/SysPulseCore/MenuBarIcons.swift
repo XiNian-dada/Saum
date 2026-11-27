@@ -1,14 +1,15 @@
-/// The six readings that can occupy a slot in the macOS menu bar.
+/// The readings that can occupy a slot in the macOS menu bar.
 public enum MenuBarMetric: String, CaseIterable, Sendable {
-    case cpu, memory, battery, power, temp, fan
+    case cpu, memory, gpu, battery, power, temp, fan
 
     public var titleKey: String { "settings.menubar." + rawValue }
 
     /// The first icon is the original SysPulse appearance.
     public var icons: [MenuBarIcon] {
         switch self {
-        case .cpu: [.chip, .dial, .cores]
-        case .memory: [.module, .pie, .banks]
+        case .cpu: [.chip, .cpuLabel, .cpuBadge, .dial, .cores]
+        case .memory: [.module, .ramLabel, .ramBadge, .notchedDIMM, .sodimm, .layers, .pie, .banks]
+        case .gpu: [.gpuLabel, .gpuBadge]
         case .battery: [.battery, .cells, .upright]
         case .power: [.bolt, .horizontalBolt, .circledBolt]
         case .temp: [.thermometer, .graduated, .sun]
@@ -21,7 +22,15 @@ public enum MenuBarIcon: String, Sendable {
     case chip, dial, cores, module, pie, banks, battery, cells, upright
     case bolt, horizontalBolt, circledBolt, thermometer, graduated, sun, fan, blades, speedRing
 
-    public var titleKey: String { "settings.icon." + rawValue }
+    case cpuLabel, ramLabel, gpuLabel, cpuBadge, ramBadge, gpuBadge, notchedDIMM, sodimm, layers
+
+    public var titleKey: String {
+        switch self {
+        case .cpuLabel, .ramLabel, .gpuLabel: "settings.icon.labelBar"
+        case .cpuBadge, .ramBadge, .gpuBadge: "settings.icon.inverseBadge"
+        default: "settings.icon." + rawValue
+        }
+    }
 }
 
 /// Only explicit overrides are stored. Unknown readings and styles from other versions

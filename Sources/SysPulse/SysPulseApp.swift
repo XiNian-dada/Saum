@@ -945,6 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if let v = state.vitals {
                 if state.prefs.showMenuBarCPU { append(.cpu(v.cpuTotalPercent)) }
                 if state.prefs.showMenuBarMemory { append(.memory(v.memoryUsedPercent, v.memoryPressure)) }
+                if state.prefs.showMenuBarGPU, let gpu = v.gpuUtilizationPercent { append(.gpu(gpu)) }
                 if state.prefs.showMenuBarBattery, let bat = state.battery {
                     let batteryState: MenuBarReading.BatteryState
                     if bat.isAdapterInhibitedSMC || state.isDischargeActive {

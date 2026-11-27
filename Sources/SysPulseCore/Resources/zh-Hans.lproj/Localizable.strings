@@ -684,6 +684,12 @@
 "settings.appearance.example" = "示例读数";
 "settings.appearance.icons" = "指标图标";
 "settings.appearance.reset" = "恢复默认图标";
+"settings.menubar.gpu" = "GPU 占用率";
+"settings.icon.labelBar" = "标签进度条";
+"settings.icon.inverseBadge" = "反色徽章";
+"settings.icon.notchedDIMM" = "缺口内存条";
+"settings.icon.sodimm" = "侧扣内存条";
+"settings.icon.layers" = "层叠内存页";
 "settings.icon.chip" = "芯片";
 "settings.icon.dial" = "表盘";
 "settings.icon.cores" = "核心";

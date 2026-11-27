@@ -498,7 +498,9 @@ enum MenuBarRenderer {
             symbol.draw(in: NSRect(origin: .zero, size: ptSize))
             NSGraphicsContext.restoreGraphicsState()
         } else if case let .artwork(icon, level) = mark {
+            ctx.saveGState()
             MenuBarMeterArtwork.draw(icon, level: level, in: ctx)
+            ctx.restoreGState()
         }
 
         if let rect = fillRect {

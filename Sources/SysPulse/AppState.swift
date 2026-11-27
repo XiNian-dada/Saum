@@ -1403,7 +1403,8 @@ public final class AppState {
             sampled = await vitalsSampler.sample(
                 preloadedThermalPower: mergedThermal,
                 includeThermalPower: true,
-                lightweightClosedMode: closedLightweight
+                lightweightClosedMode: closedLightweight,
+                includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly
             )
             lastHardwareSMCSampleAt = now
 
@@ -1429,7 +1430,8 @@ public final class AppState {
             sampled = await vitalsSampler.sample(
                 preloadedThermalPower: preservedThermal,
                 includeThermalPower: false,
-                lightweightClosedMode: closedLightweight
+                lightweightClosedMode: closedLightweight,
+                includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly
             )
         }
 
@@ -2001,6 +2003,7 @@ public final class AppState {
         if prefs.showMenuBarCPU && Int(prev.cpuTotalPercent.rounded()) != Int(next.cpuTotalPercent.rounded()) {
             return true
         }
+        if prefs.showMenuBarGPU, prev.gpuUtilizationPercent?.rounded() != next.gpuUtilizationPercent?.rounded() { return true }
         if prefs.showMenuBarMemory {
             if Int(prev.memoryUsedPercent.rounded()) != Int(next.memoryUsedPercent.rounded()) {
                 return true

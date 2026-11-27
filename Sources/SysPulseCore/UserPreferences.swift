@@ -56,6 +56,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var menuBarIcons = MenuBarIconPreferences()
     public var menuBarDotOnly: Bool = false
     public var showMenuBarCPU: Bool = true
+    public var showMenuBarGPU = false
     public var showMenuBarMemory: Bool = true
     public var showMenuBarBattery: Bool = false
     public var showMenuBarPowerWatts: Bool = false
@@ -132,6 +133,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.menuBarIcons = (try? c.decode(MenuBarIconPreferences.self, forKey: .menuBarIcons)) ?? d.menuBarIcons
         self.menuBarDotOnly = try c.decodeIfPresent(Bool.self, forKey: .menuBarDotOnly) ?? d.menuBarDotOnly
         self.showMenuBarCPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarCPU) ?? d.showMenuBarCPU
+        self.showMenuBarGPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarGPU) ?? d.showMenuBarGPU
         self.showMenuBarMemory = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarMemory) ?? d.showMenuBarMemory
         self.showMenuBarBattery = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarBattery) ?? d.showMenuBarBattery
         self.showMenuBarPowerWatts = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarPowerWatts) ?? d.showMenuBarPowerWatts

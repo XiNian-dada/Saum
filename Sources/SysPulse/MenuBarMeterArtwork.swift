@@ -1,12 +1,17 @@
 import AppKit
+import CoreText
 import SysPulseCore
 
 /// Single-color artwork at menu bar point sizes. The renderer caches the quantized fills.
-enum MenuBarMeterArtwork {
-    static let steps = 16
+@MainActor enum MenuBarMeterArtwork {
+    nonisolated static let steps = 16
 
     static func size(for icon: MenuBarIcon) -> CGSize {
-        CGSize(width: icon == .cells ? 24 : 18, height: 18)
+        switch icon {
+        case .cells: CGSize(width: 24, height: 18)
+        case .notchedDIMM, .sodimm: CGSize(width: 22, height: 18)
+        default: CGSize(width: 18, height: 18)
+        }
     }
 
     static func draw(_ icon: MenuBarIcon, level: Int, in ctx: CGContext) {
@@ -38,6 +43,40 @@ enum MenuBarMeterArtwork {
             ctx.restoreGState()
         }
         switch icon {
+        case .cpuLabel, .ramLabel, .gpuLabel, .cpuBadge, .ramBadge, .gpuBadge:
+            drawLabel(icon, fraction: fraction, in: ctx)
+        case .notchedDIMM, .sodimm:
+            let sideClips = icon == .sodimm
+            ctx.addPath(sideClips ? sideClipOutline : notchedOutline)
+            ctx.strokePath()
+            let count = sideClips ? 2 : 3
+            let width: CGFloat = sideClips ? 5.6 : 3.8
+            let left: CGFloat = sideClips ? 4.5 : 3.8
+            func chips() {
+                for i in 0..<count { rounded(left + CGFloat(i) * (width + 1.5), 7, width, 5.6, radius: 1) }
+            }
+            track { chips() }
+            ctx.clip(to: CGRect(x: left, y: 6, width: (22 - 2 * left) * fraction, height: 8))
+            chips()
+        case .layers:
+            func pages() {
+                ctx.move(to: CGPoint(x: 9, y: 16.5))
+                for point in [CGPoint(x: 17, y: 12.5), CGPoint(x: 9, y: 8.5), CGPoint(x: 1, y: 12.5)] {
+                    ctx.addLine(to: point)
+                }
+                ctx.closePath()
+                ctx.fillPath()
+                ctx.setLineWidth(2.1)
+                for y: CGFloat in [9, 5.5] {
+                    ctx.move(to: CGPoint(x: 2, y: y))
+                    ctx.addLine(to: CGPoint(x: 9, y: y - 3.5))
+                    ctx.addLine(to: CGPoint(x: 16, y: y))
+                    ctx.strokePath()
+                }
+            }
+            track { pages() }
+            ctx.clip(to: CGRect(x: 0, y: 0.9, width: 18, height: 15.7 * fraction))
+            pages()
         case .dial:
             let pivot = CGPoint(x: 9, y: 7.75)
             let start = CGFloat.pi * 7 / 6
@@ -124,6 +163,74 @@ enum MenuBarMeterArtwork {
                 line(a, b)
             }
         default: break // SF Symbols and the two bundled hardware outlines use their native artwork.
+        }
+    }
+
+    // Cut the actual key and latch recesses out of the DIMM outline, including its stroke.
+    private static let chipShell = CGPath(roundedRect: CGRect(x: 1.1, y: 3, width: 19.8, height: 11.8), cornerWidth: 2.6, cornerHeight: 2.6, transform: nil)
+    private static let notchedOutline = chipShell.subtracting(CGPath(ellipseIn: CGRect(x: 9.25, y: 0.8, width: 3.5, height: 4.4), transform: nil))
+    private static let sideClipOutline = chipShell
+        .subtracting(CGPath(ellipseIn: CGRect(x: -1, y: 6.8, width: 4.2, height: 4.2), transform: nil))
+        .subtracting(CGPath(ellipseIn: CGRect(x: 18.8, y: 6.8, width: 4.2, height: 4.2), transform: nil))
+
+    // The same vector letters serve the top label and the knockout inside the badge.
+    private static let labels: [MenuBarIcon: CGPath] = {
+        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, 12, nil)!
+        var paths: [MenuBarIcon: CGPath] = [:]
+        for (word, bar, badge) in [("CPU", MenuBarIcon.cpuLabel, MenuBarIcon.cpuBadge), ("RAM", .ramLabel, .ramBadge), ("GPU", .gpuLabel, .gpuBadge)] {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: word, attributes: [.font: font]))
+            let path = CGMutablePath()
+            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+                for index in 0..<CTRunGetGlyphCount(run) {
+                    var glyph = CGGlyph()
+                    var point = CGPoint.zero
+                    let range = CFRange(location: index, length: 1)
+                    CTRunGetGlyphs(run, range, &glyph)
+                    CTRunGetPositions(run, range, &point)
+                    if let letter = CTFontCreatePathForGlyph(font, glyph, nil) {
+                        path.addPath(letter, transform: CGAffineTransform(translationX: point.x, y: point.y))
+                    }
+                }
+            }
+            let bounds = path.boundingBoxOfPath
+            guard !bounds.isEmpty else { continue }
+            for (id, width, y) in [(bar, CGFloat(16.4), CGFloat(11.9)), (badge, 13.6, 9)] {
+                let scale = width / bounds.width
+                var transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: 9 - bounds.midX * scale, ty: y - bounds.midY * scale)
+                paths[id] = path.copy(using: &transform)
+            }
+        }
+        return paths
+    }()
+
+    private static func drawLabel(_ icon: MenuBarIcon, fraction: CGFloat, in ctx: CGContext) {
+        guard let letters = labels[icon] else { return }
+        ctx.addPath(letters)
+        ctx.fillPath()
+        if [.cpuLabel, .ramLabel, .gpuLabel].contains(icon) {
+            let bar = CGRect(x: 0.8, y: 2.7, width: 16.4, height: 3.4)
+            let track = CGPath(roundedRect: bar, cornerWidth: 1.7, cornerHeight: 1.7, transform: nil)
+            ctx.addPath(track)
+            ctx.clip()
+            ctx.setAlpha(0.26)
+            ctx.fill(bar)
+            ctx.setAlpha(1)
+            ctx.fill(CGRect(x: bar.minX, y: bar.minY, width: bar.width * fraction, height: bar.height))
+        } else {
+            let shell = CGRect(x: 0.8, y: 2.5, width: 16.4, height: 13)
+            ctx.setAlpha(0.6)
+            ctx.addPath(CGPath(roundedRect: shell, cornerWidth: 3, cornerHeight: 3, transform: nil))
+            ctx.setLineWidth(1.25)
+            ctx.strokePath()
+            let inner = shell.insetBy(dx: 1.5, dy: 1.5)
+            ctx.setAlpha(1)
+            ctx.addPath(CGPath(roundedRect: inner, cornerWidth: 1.6, cornerHeight: 1.6, transform: nil))
+            ctx.clip()
+            ctx.clip(to: CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: inner.height * fraction))
+            ctx.fill(inner)
+            ctx.setBlendMode(.clear)
+            ctx.addPath(letters)
+            ctx.fillPath()
         }
     }
 }
