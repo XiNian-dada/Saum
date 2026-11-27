@@ -15,6 +15,39 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(missingInEn, [], "Keys missing in en.lproj: \(missingInEn)")
     }
 
+    func testAllSourceLiteralLocalizationKeysExist() throws {
+        let validKeys = L10n.allKeys(for: "zh-Hans").intersection(L10n.allKeys(for: "en"))
+        let sourcesDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+
+        let regex = try NSRegularExpression(
+            pattern: #"(?:\b(?:t|f)|L10n\.(?:string|format))\(\s*"([^"\\]+)""#
+        )
+        let enumerator = FileManager.default.enumerator(
+            at: sourcesDir,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )
+
+        var missing: [String] = []
+        while let fileURL = enumerator?.nextObject() as? URL {
+            guard fileURL.pathExtension == "swift",
+                  let content = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+            let ns = content as NSString
+            let matches = regex.matches(in: content, range: NSRange(location: 0, length: ns.length))
+            for match in matches {
+                let key = ns.substring(with: match.range(at: 1))
+                if !validKeys.contains(key) {
+                    missing.append("\(fileURL.lastPathComponent): \(key)")
+                }
+            }
+        }
+        XCTAssertEqual(missing.sorted(), [], "Missing localization keys referenced in Sources/: \(missing)")
+    }
+
     func testSystemLocaleResolution() {
         XCTAssertEqual(
             AppLanguage.resolveCode(for: .system, preferredLanguages: ["zh-Hans-US", "en-US"]),

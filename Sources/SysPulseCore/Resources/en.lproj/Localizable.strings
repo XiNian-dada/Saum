@@ -858,3 +858,4 @@
 "notch.timer.resume" = "Resume";
 "notch.timer.cancel" = "Cancel";
 "notch.timer.preset_fmt" = "%dm";
+"notch.timer.start_help" = "Start Focus Timer";

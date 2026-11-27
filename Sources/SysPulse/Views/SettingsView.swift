@@ -436,9 +436,9 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.displays"), isOn: $state.prefs.notchShowDisplayConnections)
                             alignedColumnToggle(state.t("settings.notch.audio"), isOn: $state.prefs.notchShowAudioConnections)
                             alignedColumnToggle(state.t("settings.notch.battery_milestones"), isOn: $state.prefs.notchShowBatteryMilestones)
-                            alignedColumnToggle(state.t("settings.notch.bluetooth"), isOn: $state.prefs.notchShowBluetoothPeripherals)
+                            alignedColumnToggle(state.t("settings.notch.bluetooth_hid"), isOn: $state.prefs.notchShowBluetoothPeripherals)
                             alignedColumnToggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
-                            alignedColumnToggle(state.t("settings.notch.network"), isOn: $state.prefs.notchShowNetworkStatus)
+                            alignedColumnToggle(state.t("settings.notch.network_status"), isOn: $state.prefs.notchShowNetworkStatus)
                             alignedColumnToggle(
                                 state.t("settings.notch.weather"),
                                 isOn: reduceMotion

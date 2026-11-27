@@ -858,7 +858,7 @@ final class NotchIslandController {
 
     var settingsPreviewPhase: NotchIslandPhase? { settingsPreview?.model.phase }
 
-    private func performSampleEffect(_ effect: NotchPreviewEffect) {
+    func performSampleEffect(_ effect: NotchPreviewEffect) {
         switch effect {
         case .hover: enterHoverPeek()
         case .expand: expand()
@@ -4456,13 +4456,15 @@ private struct NotchIslandSurfaceView: View {
             .fixedSize()
         } else if model.showTimerPresetBar {
             HStack(spacing: 4) {
-                ForEach([(5, "notch.timer.preset.5m"), (15, "notch.timer.preset.15m"), (25, "notch.timer.preset.25m")], id: \.0) { mins, key in
-                    Button(appState.t(key)) {
+                ForEach([5, 15, 25], id: \.self) { mins in
+                    Button(appState.f("notch.timer.preset_fmt", mins)) {
                         onStartTimer(TimeInterval(mins * 60))
                     }
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.90))
-                    .padding(.horizontal, 7.5)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
                     .background(
                         ZStack {

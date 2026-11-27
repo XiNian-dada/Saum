@@ -858,3 +858,4 @@
 "notch.timer.resume" = "继续";
 "notch.timer.cancel" = "取消";
 "notch.timer.preset_fmt" = "%d分";
+"notch.timer.start_help" = "开启专注倒计时";
