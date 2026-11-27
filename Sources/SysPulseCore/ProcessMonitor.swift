@@ -2681,7 +2681,7 @@ public actor ProcessMonitor {
         return trimmed
     }
 
-    private static func readProcessPath(pid: pid_t) -> String {
+    static func readProcessPath(pid: pid_t) -> String {
         withUnsafeTemporaryAllocation(of: CChar.self, capacity: 4096) { buf in
             guard let base = buf.baseAddress else { return "" }
             let len = proc_pidpath(pid, base, UInt32(buf.count))

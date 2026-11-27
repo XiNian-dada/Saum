@@ -231,15 +231,17 @@ public enum AnomalyEngine {
             }
         }
 
-        for port in listeningPorts where port.isExposedToNetwork && !port.isExpectedSystemService {
+        for port in listeningPorts where port.needsNetworkWarning {
             let displayName = port.displayName(language: language)
+            let endpoint = SysPulseFormat.endpoint(address: port.address, port: port.port)
+            let binding = port.bindingScope.localizedLabel(language: language)
             anomalies.append(
                 Anomaly(
                     id: "port-\(port.id)",
                     muteKey: portMuteKey(command: port.muteIdentifier, port: port.port),
                     severity: .warning,
                     title: L10n.format("anomaly.port.title_fmt", language: language, displayName, port.port),
-                    detail: L10n.format("anomaly.port.detail_fmt", language: language, port.address, port.port),
+                    detail: L10n.format("anomaly.port.detail_fmt", language: language, endpoint, binding),
                     advice: L10n.string("anomaly.advice.port", language: language),
                     category: .network,
                     target: .listeningPort(

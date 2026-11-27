@@ -283,6 +283,8 @@ public enum StartupScope: String, Sendable, Equatable {
     case globalAgent
     case globalDaemon
 
+    public var domain: StartupDomain { self == .globalDaemon ? .system : .gui }
+
     public var displayName: String {
         localizedDisplayName(language: .system)
     }
@@ -292,6 +294,47 @@ public enum StartupScope: String, Sendable, Equatable {
         case .userAgent: return L10n.string("startup.scope.user", language: language)
         case .globalAgent: return L10n.string("startup.scope.global_agent", language: language)
         case .globalDaemon: return L10n.string("startup.scope.daemon", language: language)
+        }
+    }
+}
+
+public enum StartupDomain: Hashable, Sendable {
+    case gui
+    case system
+
+    public func target(userID: UInt32) -> String {
+        self == .system ? "system" : "gui/\(userID)"
+    }
+}
+
+public enum StartupRuntimeState: Sendable, Equatable {
+    case unknown
+    case notLoaded
+    case loaded
+    case running
+
+    public func localizedLabel(language: AppLanguage = .system) -> String {
+        let key: String
+        switch self {
+        case .unknown: key = "startup.badge.runtime_unknown"
+        case .notLoaded: key = "startup.badge.idle"
+        case .loaded: key = "startup.badge.loaded"
+        case .running: key = "startup.badge.running"
+        }
+        return L10n.string(key, language: language)
+    }
+}
+
+public enum StartupEnablement: Sendable, Equatable {
+    case unknown
+    case enabled
+    case disabled
+
+    public func localizedLabel(language: AppLanguage = .system) -> String? {
+        switch self {
+        case .enabled: return nil
+        case .disabled: return L10n.string("startup.badge.disabled", language: language)
+        case .unknown: return L10n.string("startup.badge.enablement_unknown", language: language)
         }
     }
 }
@@ -329,16 +372,20 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
     public let scope: StartupScope
     public let plistPath: String
     public let executablePath: String?
-    public let isLoaded: Bool
-    public let isRunning: Bool
+    public let runtimeState: StartupRuntimeState
     public let pid: Int32?
-    public let isDisabled: Bool
+    public let enablement: StartupEnablement
     public let lastExitCode: Int?
     public let runs: Int?
     public let keepAlive: Bool
     public let runAtLoad: Bool
     public let issue: StartupIssue
     public let isThirdParty: Bool
+
+    public var domain: StartupDomain { scope.domain }
+    public var isLoaded: Bool { runtimeState == .loaded || runtimeState == .running }
+    public var isRunning: Bool { runtimeState == .running }
+    public var isDisabled: Bool { enablement == .disabled }
 
     public init(
         id: String,
@@ -357,15 +404,38 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
         issue: StartupIssue,
         isThirdParty: Bool
     ) {
+        self.init(
+            id: id, label: label, scope: scope, plistPath: plistPath, executablePath: executablePath,
+            runtimeState: isRunning ? .running : (isLoaded ? .loaded : .notLoaded), pid: pid,
+            enablement: isDisabled ? .disabled : .enabled, lastExitCode: lastExitCode, runs: runs,
+            keepAlive: keepAlive, runAtLoad: runAtLoad, issue: issue, isThirdParty: isThirdParty
+        )
+    }
+
+    public init(
+        id: String,
+        label: String,
+        scope: StartupScope,
+        plistPath: String,
+        executablePath: String?,
+        runtimeState: StartupRuntimeState,
+        pid: Int32?,
+        enablement: StartupEnablement,
+        lastExitCode: Int?,
+        runs: Int?,
+        keepAlive: Bool,
+        runAtLoad: Bool,
+        issue: StartupIssue,
+        isThirdParty: Bool
+    ) {
         self.id = id
         self.label = label
         self.scope = scope
         self.plistPath = plistPath
         self.executablePath = executablePath
-        self.isLoaded = isLoaded
-        self.isRunning = isRunning
+        self.runtimeState = runtimeState
         self.pid = pid
-        self.isDisabled = isDisabled
+        self.enablement = enablement
         self.lastExitCode = lastExitCode
         self.runs = runs
         self.keepAlive = keepAlive
@@ -375,7 +445,7 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
     }
 
     public var canToggleInUserDomain: Bool {
-        scope == .userAgent || scope == .globalAgent
+        domain == .gui && enablement != .unknown
     }
 
     public struct DisplayIdentity: Sendable, Equatable {
@@ -488,6 +558,27 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
     }
 }
 
+/// The scope of the local socket binding. Network reachability also depends on routing and firewall rules.
+public enum TCPListenerBindingScope: Sendable, Equatable {
+    case loopback
+    case wildcard
+    case interface
+    case unknown
+
+    public var includesNonLoopback: Bool { self == .wildcard || self == .interface }
+
+    public func localizedLabel(language: AppLanguage = .system) -> String {
+        let key: String
+        switch self {
+        case .loopback: key = "ports.badge.local"
+        case .wildcard: key = "ports.badge.wildcard"
+        case .interface: key = "ports.badge.interface"
+        case .unknown: key = "ports.badge.unknown"
+        }
+        return L10n.string(key, language: language)
+    }
+}
+
 /// Active TCP listening socket reported by `lsof`, enriched with Darwin process display name resolution.
 public struct ListeningPort: Sendable, Identifiable, Equatable {
     public let id: String
@@ -499,8 +590,11 @@ public struct ListeningPort: Sendable, Identifiable, Equatable {
     public let protocolVersion: String
     public let address: String
     public let port: Int
-    public let isExposedToNetwork: Bool
+    public let bindingScope: TCPListenerBindingScope
     public let isExpectedSystemService: Bool
+
+    public var isExposedToNetwork: Bool { bindingScope.includesNonLoopback }
+    public var needsNetworkWarning: Bool { isExposedToNetwork && !isExpectedSystemService }
 
     public init(
         id: String,
@@ -512,7 +606,6 @@ public struct ListeningPort: Sendable, Identifiable, Equatable {
         protocolVersion: String,
         address: String,
         port: Int,
-        isExposedToNetwork: Bool,
         isExpectedSystemService: Bool
     ) {
         self.id = id
@@ -524,8 +617,29 @@ public struct ListeningPort: Sendable, Identifiable, Equatable {
         self.protocolVersion = protocolVersion
         self.address = address
         self.port = port
-        self.isExposedToNetwork = isExposedToNetwork
+        self.bindingScope = NetworkLogAuditor.bindingScope(for: address)
         self.isExpectedSystemService = isExpectedSystemService
+    }
+
+    @available(*, deprecated, message: "TCP binding scope is derived from the listener address.")
+    public init(
+        id: String,
+        command: String,
+        rawCommand: String? = nil,
+        hasReliableName: Bool = true,
+        pid: Int32,
+        user: String,
+        protocolVersion: String,
+        address: String,
+        port: Int,
+        isExposedToNetwork _: Bool,
+        isExpectedSystemService: Bool
+    ) {
+        self.init(
+            id: id, command: command, rawCommand: rawCommand, hasReliableName: hasReliableName,
+            pid: pid, user: user, protocolVersion: protocolVersion, address: address, port: port,
+            isExpectedSystemService: isExpectedSystemService
+        )
     }
 
     /// Human-readable display name aligned with the Processes tab; falls back cleanly to `"进程 <PID>"` / `"Process <PID>"`

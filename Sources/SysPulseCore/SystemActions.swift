@@ -134,12 +134,15 @@ public enum SystemActions {
         enabled: Bool,
         language: AppLanguage = .system
     ) async -> Result<Void, ActionError> {
-        guard item.canToggleInUserDomain else {
+        guard item.domain == .gui else {
             return .failure(.permissionDenied(L10n.string("error.permission.daemon_readonly", language: language)))
         }
+        guard item.canToggleInUserDomain else {
+            return .failure(.executionFailed(L10n.string("startup.badge.enablement_unknown", language: language)))
+        }
 
-        let uid = getuid()
-        let serviceTarget = "gui/\(uid)/\(item.label)"
+        let domainTarget = item.domain.target(userID: getuid())
+        let serviceTarget = "\(domainTarget)/\(item.label)"
 
         if enabled {
             let enableRes = await CommandRunner.run(
@@ -156,7 +159,7 @@ public enum SystemActions {
             }
             let load = await CommandRunner.run(
                 executable: "/bin/launchctl",
-                arguments: ["bootstrap", "gui/\(uid)", item.plistPath],
+                arguments: ["bootstrap", domainTarget, item.plistPath],
                 timeout: 4.0,
                 qos: .userInitiated
             )
@@ -534,7 +537,14 @@ public enum SystemActions {
         if redacted {
             let issueCount = startupItems.filter { $0.issue.hasProblem }.count
             let exposedCount = listeningPorts.filter(\.isExposedToNetwork).count
-            lines.append(L10n.format("report.redacted_summary_fmt", language: language, issueCount, exposedCount, largeLogs.count))
+            let unknownBindings = listeningPorts.filter { $0.bindingScope == .unknown }.count
+            let unknownStartupStates = startupItems.filter { $0.runtimeState == .unknown || $0.enablement == .unknown }.count
+            lines.append(L10n.format(
+                "report.redacted_summary_fmt", language: language, issueCount, exposedCount, largeLogs.count
+            ))
+            if unknownBindings > 0 || unknownStartupStates > 0 {
+                lines.append(L10n.format("report.unknown_summary_fmt", language: language, unknownStartupStates, unknownBindings))
+            }
             return lines.joined(separator: "\n")
         }
 
@@ -560,19 +570,25 @@ public enum SystemActions {
             }
         }
 
-        let issueItems = startupItems.filter { $0.issue.hasProblem }
+        let issueItems = startupItems.filter { $0.issue.hasProblem || $0.runtimeState == .unknown || $0.enablement == .unknown }
         if !issueItems.isEmpty {
             lines.append("\n" + L10n.string("report.section.startup", language: language))
             for item in issueItems {
-                lines.append("- \(item.label) [\(item.scope.localizedDisplayName(language: language))]: \(item.plistPath)")
+                let runtime = item.runtimeState.localizedLabel(language: language)
+                let scope = item.scope.localizedDisplayName(language: language)
+                let policy = item.enablement.localizedLabel(language: language)
+                let status = [scope, runtime, policy].compactMap { $0 }.joined(separator: " · ")
+                lines.append("- \(item.label) [\(status)]: \(item.plistPath)")
             }
         }
 
-        let exposedPorts = listeningPorts.filter { $0.isExposedToNetwork }
+        let exposedPorts = listeningPorts.filter { $0.isExposedToNetwork || $0.bindingScope == .unknown }
         if !exposedPorts.isEmpty {
             lines.append("\n" + L10n.string("report.section.ports", language: language))
             for port in exposedPorts {
-                lines.append("- \(port.displayName(language: language)) (PID \(port.pid)) -> \(port.address):\(port.port) [\(port.protocolVersion)]")
+                let endpoint = SysPulseFormat.endpoint(address: port.address, port: port.port)
+                let binding = port.bindingScope.localizedLabel(language: language)
+                lines.append("- \(port.displayName(language: language)) (PID \(port.pid)) -> \(endpoint) [\(port.protocolVersion) · \(binding)]")
             }
         }
 

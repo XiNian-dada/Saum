@@ -93,7 +93,7 @@
 "startup.empty_issues" = "No startup issues detected";
 "startup.empty_all" = "No third-party LaunchAgents or LaunchDaemons found";
 "startup.scope.user" = "User Agent";
-"startup.scope.global_agent" = "System Agent";
+"startup.scope.global_agent" = "Global Agent";
 "startup.scope.daemon" = "System Daemon";
 "startup.badge.crash_loop_fmt" = "Crash Loop ×%d (%d)";
 "startup.badge.broken" = "Broken Plist";
@@ -102,7 +102,9 @@
 "startup.badge.disabled" = "Disabled";
 "startup.badge.running" = "Running";
 "startup.badge.loaded" = "Loaded";
-"startup.badge.idle" = "Idle";
+"startup.badge.idle" = "Unloaded";
+"startup.badge.runtime_unknown" = "Runtime unknown";
+"startup.badge.enablement_unknown" = "Enablement unknown";
 "startup.missing_binary_fmt" = "Missing binary: %@";
 "startup.pid_fmt" = "PID %d";
 "startup.runs_fmt" = "runs=%d";
@@ -122,7 +124,9 @@
 "ports.segment.caches" = "Dev Caches";
 "ports.hide_system" = "Hide Apple Daemons";
 "ports.empty" = "No active TCP listeners matched.";
-"ports.badge.exposed" = "Exposed";
+"ports.badge.wildcard" = "All interfaces";
+"ports.badge.interface" = "Specific address";
+"ports.badge.unknown" = "Binding unknown";
 "ports.badge.system" = "System";
 "ports.badge.local" = "Local";
 "ports.copy_tooltip" = "Copy address:port";
@@ -215,7 +219,7 @@
 "anomaly.disk.warn.title" = "Low disk space";
 "anomaly.disk.detail_fmt" = "%@ free (%.1f%%)";
 "anomaly.port.title_fmt" = "%@ is listening on port %d";
-"anomaly.port.detail_fmt" = "Other devices on your LAN may reach this port (%@:%d)";
+"anomaly.port.detail_fmt" = "Binding %@ (%@)";
 "anomaly.log.title_fmt" = "Bloated log: %@";
 "anomaly.log.detail_fmt" = "%@ at %@";
 
@@ -250,8 +254,8 @@
 "report.section.anomalies" = "## Anomalies";
 "report.section.processes" = "## Top Processes (CPU)";
 "report.proc_fmt" = "- %@ (PID %d): %.1f%% CPU, %@";
-"report.section.startup" = "## Startup Issues";
-"report.section.ports" = "## Exposed TCP Listeners";
+"report.section.startup" = "## Startup Issues and Unknown Status";
+"report.section.ports" = "## Non-Loopback and Unknown TCP Bindings";
 "report.section.logs" = "## Large Logs";
 
 "duration.day" = "%dd";
@@ -430,7 +434,7 @@
 "anomaly.advice.startup_broken" = "This plist could not be parsed. Reveal it in Finder to inspect or clean up leftovers.";
 "anomaly.advice.startup_missing" = "Target binary is missing, usually left behind by an uninstalled app. Disable or remove its plist.";
 "anomaly.advice.startup_exit" = "This launch item exited with a non-zero status. Reveal its plist, disable it, or ignore.";
-"anomaly.advice.port" = "Listening on all interfaces makes this port reachable on your LAN. Trust it if expected, or inspect/terminate the process.";
+"anomaly.advice.port" = "Network reachability depends on routing and firewall rules. Trust the listener if expected, or inspect its process.";
 "anomaly.advice.log" = "This log file is taking significant disk space. Reveal it in Finder to inspect or trim.";
 
 "alerts.muted_badge_fmt" = "%d Muted";
@@ -453,7 +457,7 @@
 "alerts.action.reveal_file" = "Reveal";
 
 "ports.badge.trusted" = "Trusted";
-"ports.trust_tooltip" = "Trust this port (mute exposed alert)";
+"ports.trust_tooltip" = "Trust this port (mute the network alert)";
 "ports.untrust_tooltip" = "Untrust port (restore alert)";
 
 "settings.section.suppressed_alerts" = "Muted & Snoozed Alerts";
@@ -711,7 +715,8 @@
 "settings.icon.blades" = "Blades";
 "settings.icon.speedRing" = "Speed Ring";
 "report.redacted_path" = "[Path hidden]";
-"report.redacted_summary_fmt" = "Startup issues: %d · Public listeners: %d · Large logs: %d";
+"report.redacted_summary_fmt" = "Startup issues: %d · Non-loopback listeners: %d · Large logs: %d";
+"report.unknown_summary_fmt" = "Unknown startup states: %d · Unknown TCP bindings: %d";
 "report.preview" = "Diagnostic Report";
 "report.hide_identifiers" = "Hide identifying details";
 "settings.notch.notif.privacy_mode" = "Hide notification details";

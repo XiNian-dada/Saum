@@ -96,7 +96,6 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
             protocolVersion: "IPv4",
             address: "*",
             port: 5001,
-            isExposedToNetwork: true,
             isExpectedSystemService: false
         )
         let warnProc = ProcessEntry(
@@ -306,7 +305,6 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
             protocolVersion: "IPv4",
             address: "*",
             port: 9020,
-            isExposedToNetwork: true,
             isExpectedSystemService: false
         )
         let portV6 = ListeningPort(
@@ -317,7 +315,6 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
             protocolVersion: "IPv6",
             address: "*",
             port: 9020,
-            isExposedToNetwork: true,
             isExpectedSystemService: false
         )
         let swapVitals = SystemVitals(

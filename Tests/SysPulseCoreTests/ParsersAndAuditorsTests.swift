@@ -6,7 +6,7 @@ final class ParsersAndAuditorsTests: XCTestCase {
         let listener = ListeningPort(
             id: "fixture", command: "private-listener", pid: 42, user: "private-user",
             protocolVersion: "IPv4", address: "192.0.2.41", port: 12345,
-            isExposedToNetwork: true, isExpectedSystemService: false
+            isExpectedSystemService: false
         )
         let log = LargeLogEntry(
             path: "/private-user/private-log.log", name: "private-log.log",
@@ -22,7 +22,7 @@ final class ParsersAndAuditorsTests: XCTestCase {
                 XCTAssertEqual(report.contains(field), !redacted)
             }
             if redacted {
-                XCTAssertTrue(report.contains("Public listeners: 1"))
+                XCTAssertTrue(report.contains("Non-loopback listeners: 1"))
                 XCTAssertTrue(report.contains("Large logs: 1"))
             }
         }
@@ -69,6 +69,108 @@ final class ParsersAndAuditorsTests: XCTestCase {
         XCTAssertEqual(disabledMap["com.adobe.ccxprocess"], true)
         XCTAssertEqual(disabledMap["netdisk_service"], true)
         XCTAssertEqual(disabledMap["com.scu.autoresolve"], false)
+    }
+
+    @MainActor
+    func testLaunchdAuditUsesDomainIdentityAndKeepsPolicySeparateFromRuntime() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directories: [(path: String, scope: StartupScope)] = [
+            (root.appendingPathComponent("gui").path, .userAgent),
+            (root.appendingPathComponent("system").path, .globalDaemon)
+        ]
+        for (path, scope) in directories {
+            let dir = URL(fileURLWithPath: path)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var labels = ["com.example.shared", "com.example.details", "com.example.unloaded"]
+            if scope == .globalDaemon { labels.append("com.example.system-only") }
+            for label in labels {
+                let data = try PropertyListSerialization.data(
+                    fromPropertyList: ["Label": label, "Program": "/usr/bin/true"],
+                    format: .xml, options: 0
+                )
+                try data.write(to: dir.appendingPathComponent(label + ".plist"))
+            }
+        }
+
+        let replies: [[String]: String] = [
+            ["print", "gui/501"]: """
+                gui/501 = {
+                    services = {
+                        0      0 \tcom.example.shared
+                        0      2 \tcom.example.details
+                    }
+                }
+                """,
+            ["print", "system"]: """
+                system = {
+                    services = {
+                        123   (pe) \tcom.example.shared
+                        0        1 \tcom.example.details
+                        456      - \tcom.example.system-only
+                    }
+                }
+                """,
+            ["print-disabled", "gui/501"]: """
+                disabled services = {
+                }
+                """,
+            ["print-disabled", "system"]: """
+                disabled services = {
+                    "com.example.shared" => disabled
+                }
+                """,
+            ["print", "gui/501/com.example.details"]: "state = waiting\nruns = 2",
+            ["print", "system/com.example.details"]: "state = spawn scheduled\nruns = 8"
+        ]
+        for unavailableSource in [nil, ["print", "system"], ["print-disabled", "system"]] as [[String]?] {
+            let audit = await LaunchdAuditor.auditSnapshot(userID: 501, directories: directories) { args, timeout, cap in
+                if let stdout = replies[args], args != unavailableSource {
+                    return CommandResult(exitCode: 0, stdout: stdout, stderr: "", timedOut: false)
+                }
+                return CommandResult(exitCode: 1, stdout: "", stderr: "", timedOut: true)
+            }
+            let runtimeUnavailable = unavailableSource == ["print", "system"]
+            let policyUnavailable = unavailableSource == ["print-disabled", "system"]
+            func item(_ domain: StartupDomain, _ suffix: String) throws -> StartupItem {
+                try XCTUnwrap(audit.entries.first {
+                    $0.domain == domain && $0.label == "com.example." + suffix
+                })
+            }
+            let sharedGUI = try item(.gui, "shared")
+            let sharedSystem = try item(.system, "shared")
+            XCTAssertEqual(sharedGUI.runtimeState, .loaded)
+            XCTAssertEqual(sharedGUI.enablement, .enabled)
+            XCTAssertEqual(sharedSystem.runtimeState, runtimeUnavailable ? .unknown : .running)
+            XCTAssertEqual(sharedSystem.enablement, policyUnavailable ? .unknown : .disabled)
+            XCTAssertEqual(sharedSystem.pid, runtimeUnavailable ? nil : 123)
+            XCTAssertEqual(try item(.system, "system-only").runtimeState, runtimeUnavailable ? .unknown : .running)
+            XCTAssertEqual(try item(.system, "unloaded").runtimeState, runtimeUnavailable ? .unknown : .notLoaded)
+            XCTAssertEqual(try item(.gui, "unloaded").runtimeState, .notLoaded)
+            XCTAssertEqual(try item(.gui, "details").issue, .nonZeroExit(code: 2))
+            XCTAssertEqual(try item(.system, "details").issue, runtimeUnavailable ? .none : .crashLoop(runs: 8, exitCode: 1))
+            XCTAssertEqual(audit.isComplete, unavailableSource == nil)
+            if unavailableSource != nil {
+                for redacted in [false, true] {
+                    let report = SystemActions.buildDiagnosticReport(
+                        vitals: nil, healthLevel: .warning, anomalies: [], topProcesses: [],
+                        startupItems: audit.entries, listeningPorts: [], largeLogs: [], fans: [],
+                        language: .en, redacted: redacted
+                    )
+                    let state = runtimeUnavailable ? "Runtime unknown · Disabled" : "Running · Enablement unknown"
+                    XCTAssertTrue(report.contains(redacted ? "Unknown startup states: 4" : "System Daemon · " + state))
+                    XCTAssertEqual(report.contains(sharedSystem.label), !redacted)
+                }
+            }
+        }
+    }
+
+    func testLaunchdRejectsUnrecognizedDomainInventory() {
+        XCTAssertNil(LaunchdAuditor.parseDomainServices("gui/501 = {\n services = {\n }\n}", target: "system"))
+        XCTAssertNil(LaunchdAuditor.parseDomainServices("system = {\n services = {\n 0 - example", target: "system"))
+        XCTAssertNil(LaunchdAuditor.parseDomainServices("system = {\n services = {\n bogus - example\n }\n}", target: "system"))
+        XCTAssertNil(LaunchdAuditor.parseDomainServices("system = {\n services = {\n 0 - example\n 1 - example\n }\n}", target: "system"))
+        XCTAssertEqual(LaunchdAuditor.parseDomainServices("system = {\n services = {\n }\n}", target: "system"), [:])
     }
 
     func testParsePlistVariants() throws {
@@ -176,7 +278,7 @@ final class ParsersAndAuditorsTests: XCTestCase {
 
         let p7000 = ports.first { $0.port == 7000 }
         XCTAssertEqual(p7000?.isExposedToNetwork, true)
-        XCTAssertEqual(p7000?.isExpectedSystemService, true)
+        XCTAssertEqual(p7000?.isExpectedSystemService, false)
 
         let p8000 = ports.first { $0.port == 8000 }
         XCTAssertEqual(p8000?.address, "127.0.0.1")
@@ -190,6 +292,69 @@ final class ParsersAndAuditorsTests: XCTestCase {
         let p9020 = ports.first { $0.port == 9020 }
         XCTAssertEqual(p9020?.protocolVersion, "IPv6")
         XCTAssertEqual(p9020?.isExposedToNetwork, true)
+    }
+
+    func testListenerBindingScopesAgreeAcrossWarningsAndReports() {
+        let cases: [(String, TCPListenerBindingScope)] = [
+            ("127.0.0.1", .loopback), ("127.23.10.8", .loopback), ("[::1]", .loopback),
+            ("*", .wildcard), ("0.0.0.0", .wildcard), ("[::]", .wildcard),
+            ("192.0.2.10", .interface), ("[2001:db8::10]", .interface), ("[fe80::21%en0]", .interface),
+            ("[::ffff:127.0.0.1]", .loopback), ("[::ffff:c000:20a]", .interface),
+            ("[::ffff:0.0.0.0]", .wildcard), ("unavailable", .unknown), ("[fe80::1%]", .unknown)
+        ]
+        let rows = cases.enumerated().map { index, entry in
+            let proto = entry.0.hasPrefix("[") ? "IPv6" : "IPv4"
+            return "Demo 4321 demo 8u \(proto) 0x1 0t0 TCP \(entry.0):\(8_000 + index) (LISTEN)"
+        }
+        let listeners = NetworkLogAuditor.parseLsofListening(rows.joined(separator: "\n"))
+        let alerts = AnomalyEngine.evaluateAuditAnomalies(startupItems: [], listeningPorts: listeners, largeLogs: [], language: .en)
+        let report = SystemActions.buildDiagnosticReport(
+            vitals: nil, healthLevel: .warning, anomalies: [], topProcesses: [],
+            startupItems: [], listeningPorts: listeners, largeLogs: [], fans: [],
+            language: .en, redacted: false
+        )
+        XCTAssertEqual(listeners.count, cases.count)
+        for (index, (address, scope)) in cases.enumerated() {
+            let port = 8_000 + index
+            let listener = listeners.first { $0.port == port }
+            let alert = alerts.first { $0.id == listener.map { "port-" + $0.id } }
+            let endpoint = "\(address):\(port)"
+            XCTAssertEqual(listener?.bindingScope, scope, endpoint)
+            XCTAssertEqual(listener?.needsNetworkWarning, scope.includesNonLoopback, endpoint)
+            XCTAssertEqual(alert != nil, scope.includesNonLoopback, endpoint)
+            XCTAssertEqual(report.contains(endpoint), scope != .loopback, endpoint)
+            if let alert {
+                XCTAssertTrue(alert.detail.contains(scope.localizedLabel(language: .en)))
+                XCTAssertTrue(alert.advice.contains("routing and firewall"))
+            }
+        }
+    }
+
+    func testExpectedSystemListenerRequiresVerifiedSourceEvenWithMatchingNames() {
+        let sample = """
+        ControlCe 100 demo 8u IPv4 0x1 0t0 TCP *:8000 (LISTEN)
+        ControlCe 200 demo 8u IPv4 0x1 0t0 TCP *:8001 (LISTEN)
+        ControlCe 300 demo 8u IPv4 0x1 0t0 TCP *:8002 (LISTEN)
+        ControlCe 400 demo 8u IPv4 0x1 0t0 TCP *:8003 (LISTEN)
+        demo 500 demo 8u IPv4 0x1 0t0 TCP *:8004 (LISTEN)
+        """
+        let applePath = "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter"
+        let copy = "/Users/demo/ControlCenter.app/Contents/MacOS/ControlCenter"
+        let observed: [Int32: (String, String?)] = [
+            100: (applePath, applePath),
+            200: (applePath, nil),
+            300: (copy, copy),
+            500: (applePath, applePath)
+        ]
+        let listeners = NetworkLogAuditor.parseLsofListening(sample, resolvePIDName: { _ in "ControlCenter" }) { pid in
+            guard let (path, verifiedApplePath) = observed[pid] else { return false }
+            return NetworkLogAuditor.isExpectedSystemExecutable(runningPath: path, verifiedApplePath: verifiedApplePath)
+        }
+        XCTAssertFalse(NetworkLogAuditor.isExpectedSystemExecutable(runningPath: applePath, verifiedApplePath: "/usr/libexec/rapportd"))
+        XCTAssertEqual(listeners.filter(\.isExpectedSystemService).map(\.pid), [100, 500])
+        XCTAssertEqual(listeners.filter(\.needsNetworkWarning).map(\.pid), [200, 300, 400])
+        let alerts = AnomalyEngine.evaluateAuditAnomalies(startupItems: [], listeningPorts: listeners, largeLogs: [])
+        XCTAssertEqual(alerts.count, 3)
     }
 
     func testParseLsofDecodesUTF8EscapesAndFallsBackCleanlyOnMojibake() {
@@ -238,7 +403,7 @@ final class ParsersAndAuditorsTests: XCTestCase {
             language: .zhHans
         )
         XCTAssertEqual(eval.anomalies.first?.title, "哔哩哔哩 正在监听端口 63339".replacingOccurrences(of: "63339", with: "63340"))
-        XCTAssertTrue(eval.anomalies.first?.detail.contains("局域网") == true)
+        XCTAssertTrue(eval.anomalies.first?.detail.contains("所有接口") == true)
     }
 
     func testParsePSOutput() {

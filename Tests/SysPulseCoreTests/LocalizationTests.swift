@@ -45,7 +45,6 @@ final class LocalizationTests: XCTestCase {
             protocolVersion: "IPv4",
             address: "*",
             port: 5001,
-            isExposedToNetwork: true,
             isExpectedSystemService: false
         )
         let evalZh = AnomalyEngine.evaluate(

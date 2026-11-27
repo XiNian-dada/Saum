@@ -739,7 +739,7 @@ public final class AppState {
     }
 
     public func disableStartupItemByID(_ id: String) {
-        guard let item = startupItems.first(where: { $0.id == id }), !item.isDisabled else { return }
+        guard let item = startupItems.first(where: { $0.id == id }), item.enablement == .enabled else { return }
         toggleStartupItem(item)
     }
 
@@ -2090,15 +2090,7 @@ public final class AppState {
         let startupTask = Task { [weak self] in
             let result = await LaunchdAuditor.auditSnapshot(printBudgetSeconds: 3.5)
             guard !Task.isCancelled, let self else { return }
-            self.startupAuditIncomplete = !result.isComplete
-            if (result.isComplete || self.startupItems.isEmpty) && self.startupItems != result.entries {
-                self.startupItems = result.entries
-                self.startupWarningCount = result.entries.filter { $0.issue.hasProblem }.count
-                self.recomputeAuditAnomalies()
-            }
-            let now = Date()
-            self.lastStartupAuditAt = now
-            self.lastAuditAt = now
+            self.applyStartupAudit(result)
         }
 
         let portsTask = Task { [weak self] in
@@ -2136,8 +2128,20 @@ public final class AppState {
         await logsTask.value
     }
 
+    func applyStartupAudit(_ result: AuditSnapshot<StartupItem>) {
+        startupAuditIncomplete = !result.isComplete
+        if startupItems != result.entries {
+            startupItems = result.entries
+            startupWarningCount = result.entries.filter { $0.issue.hasProblem }.count
+            recomputeAuditAnomalies()
+        }
+        let now = Date()
+        lastStartupAuditAt = now
+        lastAuditAt = now
+    }
+
     private func refreshPortsLogsWarningCount() {
-        let exposed = listeningPorts.filter { $0.isExposedToNetwork && !$0.isExpectedSystemService }.count
+        let exposed = listeningPorts.filter(\.needsNetworkWarning).count
         let bloated = largeLogs.filter { $0.sizeBytes >= 100 * 1024 * 1024 }.count
         let next = exposed + bloated
         if portsLogsWarningCount != next {

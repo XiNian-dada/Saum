@@ -1,15 +1,14 @@
+import Darwin
 import Foundation
+import Security
 
 /// Audits active TCP listening sockets and oversized log files.
 public enum NetworkLogAuditor {
-    private static let expectedSystemCommands: Set<String> = [
-        "ControlCe",
-        "ControlCenter",
-        "rapportd",
-        "AirPlayXPCHelper",
-        "AirPlayXP",
-        "mDNSResponder",
-        "mDNSRespo"
+    private static let expectedSystemExecutables: Set<String> = [
+        "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+        "/usr/libexec/rapportd",
+        "/usr/libexec/AirPlayXPCHelper",
+        "/usr/sbin/mDNSResponder"
     ]
 
     public static func auditListeningPorts() async -> [ListeningPort] {
@@ -17,6 +16,8 @@ public enum NetworkLogAuditor {
     }
 
     public static func auditListeningPortsSnapshot() async -> AuditSnapshot<ListeningPort> {
+        var auditStarted = timeval()
+        let haveAuditStart = gettimeofday(&auditStarted, nil) == 0
         let result = await CommandRunner.run(
             executable: "/usr/sbin/lsof",
             arguments: ["-nP", "-iTCP", "-sTCP:LISTEN"],
@@ -26,10 +27,57 @@ public enum NetworkLogAuditor {
         let noMatches = result.exitCode == 1 && result.stdout.isEmpty && result.stderr.isEmpty
         let complete = !result.timedOut && !result.cancelled && !result.truncated
             && (result.exitCode == 0 || noMatches)
-        let entries = parseLsofListening(result.stdout, resolvePIDName: { pid in
-            ProcessMonitor.resolveDisplayName(forPID: pid)
-        })
+        let entries = parseLsofListening(
+            result.stdout,
+            resolvePIDName: ProcessMonitor.resolveDisplayName(forPID:),
+            isExpectedSystemPID: { pid in
+                haveAuditStart && verifyExpectedSystemProcess(pid, auditStarted: auditStarted)
+            }
+        )
         return AuditSnapshot(entries: entries, isComplete: complete)
+    }
+
+    static func isExpectedSystemExecutable(runningPath: String, verifiedApplePath: String?) -> Bool {
+        expectedSystemExecutables.contains(runningPath) && runningPath == verifiedApplePath
+    }
+
+    private static func verifyExpectedSystemProcess(_ pid: Int32, auditStarted: timeval) -> Bool {
+        guard let started = processStartTime(pid),
+              started.tv_sec < auditStarted.tv_sec
+                || (started.tv_sec == auditStarted.tv_sec && started.tv_usec <= auditStarted.tv_usec) else {
+            return false
+        }
+        let path = ProcessMonitor.readProcessPath(pid: pid)
+        guard expectedSystemExecutables.contains(path) else { return false }
+
+        var runningCode: SecCode?
+        let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &runningCode) == errSecSuccess,
+              let runningCode else { return false }
+
+        var requirement: SecRequirement?
+        var staticCode: SecStaticCode?
+        var signingInfo: CFDictionary?
+        guard SecRequirementCreateWithString("anchor apple" as CFString, [], &requirement) == errSecSuccess,
+              let requirement,
+              SecCodeCheckValidity(runningCode, [], requirement) == errSecSuccess,
+              SecCodeCopyStaticCode(runningCode, [], &staticCode) == errSecSuccess,
+              let staticCode,
+              SecCodeCopySigningInformation(staticCode, [], &signingInfo) == errSecSuccess,
+              let executable = (signingInfo as? [String: Any])?[kSecCodeInfoMainExecutable as String] as? URL,
+              isExpectedSystemExecutable(runningPath: path, verifiedApplePath: executable.path),
+              let currentStart = processStartTime(pid) else { return false }
+        return currentStart.tv_sec == started.tv_sec
+            && currentStart.tv_usec == started.tv_usec
+            && ProcessMonitor.readProcessPath(pid: pid) == path
+    }
+
+    private static func processStartTime(_ pid: Int32) -> timeval? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_start_tvsec > 0 else { return nil }
+        return timeval(tv_sec: time_t(info.pbi_start_tvsec), tv_usec: suseconds_t(info.pbi_start_tvusec))
     }
 
     public static func scanUserLargeLogs(minSizeBytes: UInt64 = 50 * 1024 * 1024) -> [LargeLogEntry] {
@@ -265,9 +313,18 @@ public enum NetworkLogAuditor {
         _ output: String,
         resolvePIDName: ((Int32) -> String?)? = nil
     ) -> [ListeningPort] {
+        parseLsofListening(output, resolvePIDName: resolvePIDName, isExpectedSystemPID: { _ in false })
+    }
+
+    static func parseLsofListening(
+        _ output: String,
+        resolvePIDName: ((Int32) -> String?)? = nil,
+        isExpectedSystemPID: (Int32) -> Bool
+    ) -> [ListeningPort] {
         var ports: [ListeningPort] = []
         var seenIDs = Set<String>()
         var pidNameCache: [Int32: String?] = [:]
+        var systemPIDCache: [Int32: Bool] = [:]
 
         for rawLine in output.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -281,7 +338,7 @@ public enum NetworkLogAuditor {
             }
 
             let rawCommand = tokens[0]
-            guard let pid = Int32(tokens[1]) else { continue }
+            guard let pid = Int32(tokens[1]), pid > 0 else { continue }
             let user = tokens[2]
             let protoToken = tokens.first(where: { $0 == "IPv4" || $0 == "IPv6" }) ?? "IPv4"
             let addrPort = tokens[listenIdx - 1]
@@ -289,7 +346,7 @@ public enum NetworkLogAuditor {
             guard let colonIdx = addrPort.lastIndex(of: ":") else { continue }
             let address = String(addrPort[..<colonIdx])
             let portString = String(addrPort[addrPort.index(after: colonIdx)...])
-            guard let port = Int(portString) else { continue }
+            guard let port = Int(portString), (1...65535).contains(port) else { continue }
 
             let resolvedFromPID: String?
             if let resolver = resolvePIDName {
@@ -297,7 +354,7 @@ public enum NetworkLogAuditor {
                     resolvedFromPID = cached
                 } else {
                     let lookedUp = resolver(pid)
-                    pidNameCache[pid] = lookedUp
+                    pidNameCache.updateValue(lookedUp, forKey: pid)
                     resolvedFromPID = lookedUp
                 }
             } else {
@@ -318,14 +375,11 @@ public enum NetworkLogAuditor {
                 hasReliableName = false
             }
 
-            let isExposed = address == "*" || address == "0.0.0.0" || address == "[::]" || address == "::"
-            let isExpectedSystem = expectedSystemCommands.contains(resolvedCommand)
-                || expectedSystemCommands.contains(rawCommand)
-                || (decodedLsof.map { expectedSystemCommands.contains($0) } ?? false)
             let id = "\(pid)-\(protoToken)-\(address)-\(port)"
 
-            guard !seenIDs.contains(id) else { continue }
-            seenIDs.insert(id)
+            guard seenIDs.insert(id).inserted else { continue }
+            let isExpectedSystem = systemPIDCache[pid] ?? isExpectedSystemPID(pid)
+            systemPIDCache[pid] = isExpectedSystem
 
             ports.append(
                 ListeningPort(
@@ -338,7 +392,6 @@ public enum NetworkLogAuditor {
                     protocolVersion: protoToken,
                     address: address,
                     port: port,
-                    isExposedToNetwork: isExposed,
                     isExpectedSystemService: isExpectedSystem
                 )
             )
@@ -352,6 +405,45 @@ public enum NetworkLogAuditor {
                 return lhs.port < rhs.port
             }
             return lhs.pid < rhs.pid
+        }
+    }
+
+    static func bindingScope(for address: String) -> TCPListenerBindingScope {
+        if address == "*" { return .wildcard }
+
+        var host = address[...]
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            host = host.dropFirst().dropLast()
+        }
+        let hostAndZone = host.split(separator: "%", omittingEmptySubsequences: false)
+        guard hostAndZone.count == 1 || (hostAndZone.count == 2 && !hostAndZone[1].isEmpty) else {
+            return .unknown
+        }
+        let numericHost = String(hostAndZone[0])
+        guard !numericHost.utf8.contains(0) else { return .unknown }
+
+        var ipv4 = in_addr()
+        if hostAndZone.count == 1, inet_pton(AF_INET, numericHost, &ipv4) == 1 {
+            let value = UInt32(bigEndian: ipv4.s_addr)
+            if value == 0 { return .wildcard }
+            if value >> 24 == 127 { return .loopback }
+            return .interface
+        }
+
+        var ipv6 = in6_addr()
+        guard inet_pton(AF_INET6, numericHost, &ipv6) == 1 else { return .unknown }
+        return withUnsafeBytes(of: ipv6) { bytes in
+            if bytes.prefix(15).allSatisfy({ $0 == 0 }) {
+                if bytes[15] == 0 { return .wildcard }
+                if bytes[15] == 1 { return .loopback }
+            }
+            let isMappedIPv4 = bytes.prefix(10).allSatisfy { $0 == 0 }
+                && bytes[10] == 0xff && bytes[11] == 0xff
+            if isMappedIPv4 {
+                if bytes[12...15].allSatisfy({ $0 == 0 }) { return .wildcard }
+                if bytes[12] == 127 { return .loopback }
+            }
+            return .interface
         }
     }
 }

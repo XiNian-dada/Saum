@@ -104,8 +104,13 @@ struct StartupTabView: View {
             return StartupItem.DisplayIdentity(title: base.title, identifier: base.identifier, disambiguator: nil)
         }()
         let scopeText = item.scope.localizedDisplayName(language: state.language)
-        let normalStatus = normalStatusLabel(for: item)
-        let subtitleParts = [scopeText, normalStatus, titleInfo.disambiguator].compactMap { $0 }
+        let subtitleParts = [
+            scopeText,
+            item.runtimeState.localizedLabel(language: state.language),
+            item.enablement.localizedLabel(language: state.language),
+            titleInfo.disambiguator
+        ].compactMap { $0 }
+        let subtitle = subtitleParts.joined(separator: " · ")
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
@@ -131,7 +136,7 @@ struct StartupTabView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
 
-                            Text(subtitleParts.joined(separator: " · "))
+                            Text(subtitle)
                                 .font(.system(size: 11))
                                 .foregroundStyle(Color.readableSecondary)
                                 .lineLimit(1)
@@ -142,6 +147,7 @@ struct StartupTabView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(subtitle)
                 .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
                 if let issueBadge = problemBadge(for: item) {
@@ -277,19 +283,6 @@ struct StartupTabView: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 6)
         .interactiveRow(cornerRadius: 10)
-    }
-
-    private func normalStatusLabel(for item: StartupItem) -> String {
-        if item.isDisabled {
-            return state.t("startup.badge.disabled")
-        }
-        if item.isRunning {
-            return state.t("startup.badge.running")
-        }
-        if item.isLoaded {
-            return state.t("startup.badge.loaded")
-        }
-        return state.t("startup.badge.idle")
     }
 
     private func problemBadge(for item: StartupItem) -> (text: String, color: Color)? {

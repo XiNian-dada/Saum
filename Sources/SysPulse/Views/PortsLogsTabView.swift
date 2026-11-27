@@ -118,9 +118,8 @@ struct PortsLogsTabView: View {
                         ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
                             let displayName = port.displayName(language: state.language)
                             let portMuteKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
-                            let isTrustedExposed = port.isExposedToNetwork
-                                && !port.isExpectedSystemService
-                                && state.isMuteKeySuppressed(portMuteKey)
+                            let isTrustedExposed = port.needsNetworkWarning && state.isMuteKeySuppressed(portMuteKey)
+                            let binding = port.bindingScope.localizedLabel(language: state.language)
                             let isFocused = state.focusedPortID == port.id
 
                             HStack(spacing: 8) {
@@ -154,21 +153,13 @@ struct PortsLogsTabView: View {
 
                                         Spacer(minLength: 4)
 
-                                        if isTrustedExposed {
-                                            Text(state.t("ports.badge.trusted"))
-                                                .font(.system(size: 11, weight: .medium))
-                                                .foregroundStyle(Color.readableSecondary)
-                                                .fixedSize()
-                                        } else if port.isExposedToNetwork && !port.isExpectedSystemService {
-                                            StatusBadge(text: state.t("ports.badge.exposed"), color: .orange)
-                                                .fixedSize()
-                                        } else if port.isExposedToNetwork {
-                                            Text(state.t("ports.badge.system"))
-                                                .font(.system(size: 11, weight: .medium))
-                                                .foregroundStyle(Color.readableSecondary)
+                                        if port.needsNetworkWarning && !isTrustedExposed {
+                                            StatusBadge(text: binding, color: .orange)
                                                 .fixedSize()
                                         } else {
-                                            Text(state.t("ports.badge.local"))
+                                            let status = isTrustedExposed ? state.t("ports.badge.trusted")
+                                                : (port.isExpectedSystemService ? state.t("ports.badge.system") : nil)
+                                            Text([binding, status].compactMap { $0 }.joined(separator: " · "))
                                                 .font(.system(size: 11, weight: .medium))
                                                 .foregroundStyle(Color.readableSecondary)
                                                 .fixedSize()
@@ -188,7 +179,7 @@ struct PortsLogsTabView: View {
                                     Button(state.t("ports.inspect_process")) {
                                         state.inspectProcessTree(pid: port.pid)
                                     }
-                                    if port.isExposedToNetwork && !port.isExpectedSystemService {
+                                    if port.needsNetworkWarning {
                                         Divider()
                                         Button(state.t(isTrustedExposed ? "ports.untrust_tooltip" : "ports.trust_tooltip")) {
                                             if isTrustedExposed {

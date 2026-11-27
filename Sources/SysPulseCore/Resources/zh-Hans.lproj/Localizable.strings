@@ -93,7 +93,7 @@
 "startup.empty_issues" = "未发现异常自启项";
 "startup.empty_all" = "未发现第三方 LaunchAgent 或 LaunchDaemon";
 "startup.scope.user" = "用户代理";
-"startup.scope.global_agent" = "系统代理";
+"startup.scope.global_agent" = "全局代理";
 "startup.scope.daemon" = "系统守护进程";
 "startup.badge.crash_loop_fmt" = "崩溃循环 ×%d (%d)";
 "startup.badge.broken" = "plist 损坏";
@@ -102,7 +102,9 @@
 "startup.badge.disabled" = "已禁用";
 "startup.badge.running" = "运行中";
 "startup.badge.loaded" = "已加载";
-"startup.badge.idle" = "空闲";
+"startup.badge.idle" = "未加载";
+"startup.badge.runtime_unknown" = "运行状态未知";
+"startup.badge.enablement_unknown" = "启用状态未知";
 "startup.missing_binary_fmt" = "缺失目标文件：%@";
 "startup.pid_fmt" = "PID %d";
 "startup.runs_fmt" = "启动次数=%d";
@@ -122,7 +124,9 @@
 "ports.segment.caches" = "开发缓存";
 "ports.hide_system" = "隐藏系统服务";
 "ports.empty" = "没有匹配的 TCP 监听端口。";
-"ports.badge.exposed" = "对外暴露";
+"ports.badge.wildcard" = "所有接口";
+"ports.badge.interface" = "指定地址";
+"ports.badge.unknown" = "绑定范围未知";
 "ports.badge.system" = "系统";
 "ports.badge.local" = "仅本机";
 "ports.copy_tooltip" = "复制 地址:端口";
@@ -215,7 +219,7 @@
 "anomaly.disk.warn.title" = "磁盘空间偏低";
 "anomaly.disk.detail_fmt" = "剩余 %@ (%.1f%%)";
 "anomaly.port.title_fmt" = "%@ 正在监听端口 %d";
-"anomaly.port.detail_fmt" = "局域网中的其他设备可能连接此端口（%@:%d）";
+"anomaly.port.detail_fmt" = "绑定 %@（%@）";
 "anomaly.log.title_fmt" = "日志体积异常：%@";
 "anomaly.log.detail_fmt" = "占用 %@，位于 %@";
 
@@ -250,8 +254,8 @@
 "report.section.anomalies" = "## 异常告警";
 "report.section.processes" = "## 高占用进程 (CPU)";
 "report.proc_fmt" = "- %@ (PID %d)：%.1f%% CPU，%@";
-"report.section.startup" = "## 异常自启项";
-"report.section.ports" = "## 对外暴露 TCP 端口";
+"report.section.startup" = "## 异常或状态未知的启动项";
+"report.section.ports" = "## 非回环或范围未知的 TCP 绑定";
 "report.section.logs" = "## 大日志文件";
 
 "duration.day" = "%d天";
@@ -430,7 +434,7 @@
 "anomaly.advice.startup_broken" = "自启配置文件无法正常解析，建议在访达中定位检查或清理残留 plist。";
 "anomaly.advice.startup_missing" = "对应的可执行文件已不存在，通常是卸载残留，建议禁用并清理该 plist。";
 "anomaly.advice.startup_exit" = "该自启项上次退出返回了非零状态码，可定位配置排查、禁用或忽略。";
-"anomaly.advice.port" = "监听在所有网卡地址，局域网设备可能访问该端口。如为常用可信应用可直接信任端口，否则可查看或终止进程。";
+"anomaly.advice.port" = "网络可达性取决于路由和防火墙规则。可查看对应进程，或信任符合预期的监听项。";
 "anomaly.advice.log" = "该日志文件占用空间较大，建议在访达中定位确认是否可清理。";
 
 "alerts.muted_badge_fmt" = "已忽略 %d";
@@ -453,7 +457,7 @@
 "alerts.action.reveal_file" = "定位文件";
 
 "ports.badge.trusted" = "已信任";
-"ports.trust_tooltip" = "信任此端口（不再触发对外暴露告警）";
+"ports.trust_tooltip" = "信任此端口（静音网络告警）";
 "ports.untrust_tooltip" = "取消信任（恢复对外暴露告警）";
 
 "settings.section.suppressed_alerts" = "已忽略与暂缓的告警";
@@ -711,7 +715,8 @@
 "settings.icon.blades" = "扇叶";
 "settings.icon.speedRing" = "转速环";
 "report.redacted_path" = "[路径已隐藏]";
-"report.redacted_summary_fmt" = "启动项异常：%d · 对外监听：%d · 大日志：%d";
+"report.redacted_summary_fmt" = "启动项异常：%d · 非回环监听：%d · 大日志：%d";
+"report.unknown_summary_fmt" = "状态未知的启动项：%d · 范围未知的 TCP 绑定：%d";
 "report.preview" = "诊断报告";
 "report.hide_identifiers" = "隐藏可识别信息";
 "settings.notch.notif.privacy_mode" = "隐藏通知详情";

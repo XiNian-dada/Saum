@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Parsed row from `launchctl list`.
+/// Runtime fields for a service listed by launchctl.
 public struct LaunchctlListEntry: Sendable, Equatable {
     public let pid: Int32?
     public let exitCode: Int?
@@ -48,40 +48,64 @@ public enum LaunchdAuditor {
     }
 
     public static func auditSnapshot(printBudgetSeconds: TimeInterval = 3.5) async -> AuditSnapshot<StartupItem> {
-        let uid = getuid()
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-
         let directories: [(path: String, scope: StartupScope)] = [
             ("\(home)/Library/LaunchAgents", .userAgent),
             ("/Library/LaunchAgents", .globalAgent),
             ("/Library/LaunchDaemons", .globalDaemon)
         ]
+        return await auditSnapshot(
+            printBudgetSeconds: printBudgetSeconds, userID: getuid(), directories: directories
+        ) { arguments, timeout, maxOutputBytes in
+            await CommandRunner.run(
+                executable: "/bin/launchctl", arguments: arguments,
+                timeout: timeout, maxOutputBytes: maxOutputBytes
+            )
+        }
+    }
 
-        async let listResult = CommandRunner.run(executable: "/bin/launchctl", arguments: ["list"], timeout: 4.0)
-        async let guiDisabledResult = CommandRunner.run(
-            executable: "/bin/launchctl",
-            arguments: ["print-disabled", "gui/\(uid)"],
-            timeout: 4.0
-        )
-        async let sysDisabledResult = CommandRunner.run(
-            executable: "/bin/launchctl",
-            arguments: ["print-disabled", "system"],
-            timeout: 4.0
-        )
+    private struct ServiceID: Hashable {
+        let domain: StartupDomain
+        let label: String
+    }
 
-        let listRes = await listResult
-        let guiRes = await guiDisabledResult
-        let sysRes = await sysDisabledResult
-        func succeeded(_ result: CommandResult) -> Bool {
+    static func auditSnapshot(
+        printBudgetSeconds: TimeInterval = 3.5,
+        userID: UInt32,
+        directories: [(path: String, scope: StartupScope)],
+        runLaunchctl: @Sendable ([String], TimeInterval, Int) async -> CommandResult
+    ) async -> AuditSnapshot<StartupItem> {
+        let guiTarget = StartupDomain.gui.target(userID: userID)
+        let systemTarget = StartupDomain.system.target(userID: userID)
+        let domainOutputLimit = 2 * 1024 * 1024
+        async let guiPrint = runLaunchctl(["print", guiTarget], 4, domainOutputLimit)
+        async let systemPrint = runLaunchctl(["print", systemTarget], 4, domainOutputLimit)
+        async let guiDisabled = runLaunchctl(["print-disabled", guiTarget], 4, domainOutputLimit)
+        async let systemDisabled = runLaunchctl(["print-disabled", systemTarget], 4, domainOutputLimit)
+
+        @Sendable func succeeded(_ result: CommandResult) -> Bool {
             result.exitCode == 0 && !result.timedOut && !result.cancelled && !result.truncated
         }
-        let listOK = succeeded(listRes)
-        let guiOK = succeeded(guiRes)
-        let systemOK = succeeded(sysRes)
-        var complete = listOK && guiOK && systemOK
-        let listMap = listOK ? parseLaunchctlList(listRes.stdout) : [:]
-        let guiDisabled = guiOK ? parseDisabledServices(guiRes.stdout) : [:]
-        let sysDisabled = systemOK ? parseDisabledServices(sysRes.stdout) : [:]
+        @Sendable func runtime(_ result: CommandResult, target: String) -> [String: LaunchctlListEntry]? {
+            guard succeeded(result) else { return nil }
+            return parseDomainServices(result.stdout, target: target)
+        }
+        @Sendable func disabled(_ result: CommandResult) -> [String: Bool]? {
+            guard succeeded(result),
+                  let rows = sectionRows(named: "disabled services", in: result.stdout) else { return nil }
+            let entries = parseDisabledServices(rows.joined(separator: "\n"))
+            return entries.count == rows.count ? entries : nil
+        }
+
+        let runtimeByDomain: [StartupDomain: [String: LaunchctlListEntry]] = [
+            .gui: runtime(await guiPrint, target: guiTarget),
+            .system: runtime(await systemPrint, target: systemTarget)
+        ].compactMapValues { $0 }
+        let disabledByDomain: [StartupDomain: [String: Bool]] = [
+            .gui: disabled(await guiDisabled),
+            .system: disabled(await systemDisabled)
+        ].compactMapValues { $0 }
+        var complete = runtimeByDomain.count == 2 && disabledByDomain.count == 2
 
         let fm = FileManager.default
         let fileExists: (String) -> Bool = { path in
@@ -91,15 +115,15 @@ public enum LaunchdAuditor {
         struct Preliminary {
             let label: String
             let scope: StartupScope
+            var serviceID: ServiceID { ServiceID(domain: scope.domain, label: label) }
             let plistPath: String
             let executablePath: String?
             let executableExists: Bool
             let keepAlive: Bool
             let runAtLoad: Bool
-            let isLoaded: Bool
-            let isRunning: Bool
+            let runtimeState: StartupRuntimeState
             let pid: Int32?
-            let isDisabled: Bool
+            let enablement: StartupEnablement
             let lastExitCode: Int?
             let brokenReason: String?
             let isEmptyPlaceholder: Bool
@@ -117,6 +141,10 @@ public enum LaunchdAuditor {
                 }
                 continue
             }
+            let domain = dir.scope.domain
+            let services = runtimeByDomain[domain]
+            let disabledServices = disabledByDomain[domain]
+
             for file in files.sorted() where file.hasSuffix(".plist") {
                 let fullPath = "\(dir.path)/\(file)"
                 guard let data = try? Data(contentsOf: URL(fileURLWithPath: fullPath)) else {
@@ -125,98 +153,73 @@ public enum LaunchdAuditor {
                 }
                 let parsed = parsePlistData(data, path: fullPath, scope: dir.scope, fileExists: fileExists)
 
-                switch parsed {
-                case .emptyPlaceholder(let label):
-                    prelims.append(
-                        Preliminary(
-                            label: label,
-                            scope: dir.scope,
-                            plistPath: fullPath,
-                            executablePath: nil,
-                            executableExists: true,
-                            keepAlive: false,
-                            runAtLoad: false,
-                            isLoaded: false,
-                            isRunning: false,
-                            pid: nil,
-                            isDisabled: false,
-                            lastExitCode: nil,
-                            brokenReason: nil,
-                            isEmptyPlaceholder: true
-                        )
-                    )
-                case .broken(let label, let reason):
-                    prelims.append(
-                        Preliminary(
-                            label: label,
-                            scope: dir.scope,
-                            plistPath: fullPath,
-                            executablePath: nil,
-                            executableExists: false,
-                            keepAlive: false,
-                            runAtLoad: false,
-                            isLoaded: false,
-                            isRunning: false,
-                            pid: nil,
-                            isDisabled: false,
-                            lastExitCode: nil,
-                            brokenReason: reason,
-                            isEmptyPlaceholder: false
-                        )
-                    )
-                case .valid(let label, let execPath, let execExists, let keepAlive, let runAtLoad, let plistDisabled):
-                    let listEntry = listMap[label]
-                    let isLoaded = listEntry != nil
-                    let pid = listEntry?.pid
-                    let isRunning = pid != nil
-                    let overrideDisabled: Bool? = (dir.scope == .globalDaemon) ? sysDisabled[label] : guiDisabled[label]
-                    let isDisabled = overrideDisabled ?? plistDisabled
+                let label: String
+                let execPath: String?
+                let execExists: Bool
+                let keepAlive: Bool
+                let runAtLoad: Bool
+                let plistDisabled: Bool
+                let brokenReason: String?
+                let isEmptyPlaceholder: Bool
 
-                    prelims.append(
-                        Preliminary(
-                            label: label,
-                            scope: dir.scope,
-                            plistPath: fullPath,
-                            executablePath: execPath,
-                            executableExists: execExists,
-                            keepAlive: keepAlive,
-                            runAtLoad: runAtLoad,
-                            isLoaded: isLoaded,
-                            isRunning: isRunning,
-                            pid: pid,
-                            isDisabled: isDisabled,
-                            lastExitCode: listEntry?.exitCode,
-                            brokenReason: nil,
-                            isEmptyPlaceholder: false
-                        )
-                    )
+                switch parsed {
+                case .emptyPlaceholder(let fallback):
+                    (label, execPath, execExists, keepAlive, runAtLoad, plistDisabled) = (fallback, nil, true, false, false, false)
+                    (brokenReason, isEmptyPlaceholder) = (nil, true)
+                case .broken(let fallback, let reason):
+                    (label, execPath, execExists, keepAlive, runAtLoad, plistDisabled) = (fallback, nil, false, false, false, false)
+                    (brokenReason, isEmptyPlaceholder) = (reason, false)
+                case .valid(let parsedLabel, let program, let exists, let keep, let load, let disabledByPlist):
+                    (label, execPath, execExists, keepAlive, runAtLoad, plistDisabled) = (parsedLabel, program, exists, keep, load, disabledByPlist)
+                    (brokenReason, isEmptyPlaceholder) = (nil, false)
                 }
+                guard !label.hasPrefix("com.apple.") else { continue }
+
+                let service = services?[label]
+                let runtimeState: StartupRuntimeState
+                if services == nil {
+                    runtimeState = .unknown
+                } else if let service {
+                    runtimeState = service.pid == nil ? .loaded : .running
+                } else {
+                    runtimeState = .notLoaded
+                }
+
+                let enablement: StartupEnablement
+                if let disabledServices {
+                    enablement = (disabledServices[label] ?? plistDisabled) ? .disabled : .enabled
+                } else {
+                    enablement = .unknown
+                }
+
+                prelims.append(Preliminary(
+                    label: label, scope: dir.scope, plistPath: fullPath, executablePath: execPath,
+                    executableExists: execExists, keepAlive: keepAlive, runAtLoad: runAtLoad,
+                    runtimeState: runtimeState, pid: service?.pid, enablement: enablement,
+                    lastExitCode: service?.exitCode, brokenReason: brokenReason, isEmptyPlaceholder: isEmptyPlaceholder
+                ))
             }
         }
 
-        // Fetch `launchctl print` only for loaded, non-running user/global agents showing failures or unexpected KeepAlive gaps,
+        // Fetch details for loaded, non-running services showing failures or unexpected KeepAlive gaps,
         // bounded by a shared monotonic round budget so multiple broken services cannot stall the audit indefinitely.
-        var printSummaries: [String: LaunchctlPrintSummary] = [:]
+        var printSummaries: [ServiceID: LaunchctlPrintSummary] = [:]
+        var inspected = Set<ServiceID>()
         let printDeadline = MonotonicDeadline.after(seconds: max(0.25, printBudgetSeconds))
         for item in prelims {
-            if Task.isCancelled { break }
+            let shouldInspect = item.runtimeState == .loaded
+                && ((item.lastExitCode ?? 0) != 0 || (item.keepAlive && item.enablement == .enabled))
+            guard shouldInspect, inspected.insert(item.serviceID).inserted else { continue }
+
             let remaining = printDeadline.remainingSeconds()
-            if remaining <= 0.15 { break }
-
-            let shouldInspect = !item.label.hasPrefix("com.apple.")
-                && item.isLoaded
-                && !item.isRunning
-                && (item.scope == .userAgent || item.scope == .globalAgent)
-                && (((item.lastExitCode ?? 0) != 0) || (item.keepAlive && !item.isDisabled))
-            guard shouldInspect else { continue }
-
-            let res = await CommandRunner.run(
-                executable: "/bin/launchctl",
-                arguments: ["print", "gui/\(uid)/\(item.label)"],
-                timeout: min(2.0, remaining)
-            )
+            guard !Task.isCancelled, remaining > 0.15 else {
+                complete = false
+                break
+            }
+            let domainTarget = item.scope.domain.target(userID: userID)
+            let res = await runLaunchctl(["print", "\(domainTarget)/\(item.label)"], min(2, remaining), 256 * 1024)
             if succeeded(res) {
-                printSummaries[item.label] = parseLaunchctlPrintSummary(res.stdout)
+                printSummaries[item.serviceID] = parseLaunchctlPrintSummary(res.stdout)
             } else {
                 complete = false
             }
@@ -224,25 +227,22 @@ public enum LaunchdAuditor {
 
         var items: [StartupItem] = []
         for item in prelims {
-            let summary = printSummaries[item.label]
+            let summary = printSummaries[item.serviceID]
             let runs = summary?.runs
             let exitCode = item.lastExitCode ?? summary?.lastExitCode
 
             let issue = classifyIssue(
                 brokenReason: item.brokenReason,
                 isEmptyPlaceholder: item.isEmptyPlaceholder,
-                isDisabled: item.isDisabled,
+                isDisabled: item.enablement != .enabled,
                 executablePath: item.executablePath,
                 executableExists: item.executableExists,
                 keepAlive: item.keepAlive,
-                isRunning: item.isRunning,
+                isRunning: item.runtimeState == .running,
                 runs: runs,
                 exitCode: exitCode,
                 state: summary?.state
             )
-
-            let isThirdParty = !item.label.hasPrefix("com.apple.")
-            guard isThirdParty else { continue }
 
             items.append(
                 StartupItem(
@@ -251,16 +251,15 @@ public enum LaunchdAuditor {
                     scope: item.scope,
                     plistPath: item.plistPath,
                     executablePath: item.executablePath,
-                    isLoaded: item.isLoaded,
-                    isRunning: item.isRunning,
+                    runtimeState: item.runtimeState,
                     pid: item.pid,
-                    isDisabled: item.isDisabled,
+                    enablement: item.enablement,
                     lastExitCode: exitCode,
                     runs: runs,
                     keepAlive: item.keepAlive,
                     runAtLoad: item.runAtLoad,
                     issue: issue,
-                    isThirdParty: isThirdParty
+                    isThirdParty: true
                 )
             )
         }
@@ -327,6 +326,45 @@ public enum LaunchdAuditor {
             if item.isLoaded && !item.isDisabled { return 4 }
             return 5
         }
+    }
+
+    /// Reads the service inventory from an explicit `launchctl print <domain>` result.
+    static func parseDomainServices(_ output: String, target: String) -> [String: LaunchctlListEntry]? {
+        guard output.split(whereSeparator: \.isNewline).first == "\(target) = {",
+              let rows = sectionRows(named: "services", in: output) else { return nil }
+        var entries: [String: LaunchctlListEntry] = [:]
+        for row in rows {
+            let columns = row.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+            guard columns.count == 3 else { return nil }
+            let pid = columns[0] == "-" ? 0 : Int32(columns[0])
+            guard let pid, pid >= 0 else { return nil }
+            let rawStatus = columns[1]
+            let exitCode = Int(rawStatus)
+            guard exitCode != nil || rawStatus == "-" || (rawStatus.hasPrefix("(") && rawStatus.hasSuffix(")")) else {
+                return nil
+            }
+            let label = columns[2].trimmingCharacters(in: .whitespaces)
+            guard !label.isEmpty, entries[label] == nil else { return nil }
+            entries[label] = LaunchctlListEntry(pid: pid > 0 ? pid : nil, exitCode: exitCode, label: label)
+        }
+        return entries
+    }
+
+    private static func sectionRows(named section: String, in output: String) -> [Substring]? {
+        var rows: [Substring] = []
+        var indentation: Substring?
+        let opening = "\(section) = {"
+        for line in output.split(whereSeparator: \.isNewline) {
+            let body = line.drop(while: \.isWhitespace)
+            if let indentation {
+                if line == indentation + "}" { return rows }
+                guard line.prefix(while: \.isWhitespace).count > indentation.count else { return nil }
+                rows.append(body)
+            } else if body == opening {
+                indentation = line.prefix(while: \.isWhitespace)
+            }
+        }
+        return nil
     }
 
     /// Parses `launchctl list` tabular output.

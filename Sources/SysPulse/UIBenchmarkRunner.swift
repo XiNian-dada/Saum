@@ -1061,8 +1061,8 @@ final class UIBenchmarkRunner {
                 try? await Task.sleep(for: .milliseconds(120))
                 appState.hideExpectedSystemPorts = true
                 try? await Task.sleep(for: .milliseconds(120))
-                if let exposed = appState.listeningPorts.first(where: { $0.isExposedToNetwork && !$0.isExpectedSystemService }) {
-                    let key = AnomalyEngine.portMuteKey(command: exposed.command, port: exposed.port)
+                if let exposed = appState.listeningPorts.first(where: \.needsNetworkWarning) {
+                    let key = AnomalyEngine.portMuteKey(command: exposed.muteIdentifier, port: exposed.port)
                     appState.muteAnomalyKey(key, displayName: exposed.command)
                     try? await Task.sleep(for: .milliseconds(80))
                     appState.unmuteAnomalyKey(key)
@@ -1804,8 +1804,25 @@ final class UIBenchmarkRunner {
         }
         await capturePopover("va_04_processes_bottom.png", bg: darkBg)
 
-        // 5. Startup: EN with long reverse-DNS label, CrashLoop + Idle + Disabled, top + scrolled to bottom
+        // 5. Startup: long labels, independent runtime/enablement states, top + scrolled to bottom.
+        let savedStartupIncomplete = appState.startupAuditIncomplete
         var stressStartup: [StartupItem] = [
+            StartupItem(
+                id: "audit-startup-unknown",
+                label: "com.example.runtime-unavailable",
+                scope: .globalDaemon,
+                plistPath: "/Library/LaunchDaemons/com.example.runtime-unavailable.plist",
+                executablePath: nil,
+                runtimeState: .unknown,
+                pid: nil,
+                enablement: .enabled,
+                lastExitCode: nil,
+                runs: nil,
+                keepAlive: false,
+                runAtLoad: false,
+                issue: .none,
+                isThirdParty: true
+            ),
             StartupItem(
                 id: "audit-startup-1",
                 label: "com.microsoft.autoupdate.helper.background.updater",
@@ -1846,10 +1863,9 @@ final class UIBenchmarkRunner {
                 scope: .globalDaemon,
                 plistPath: "/Library/LaunchDaemons/com.oray.sunlogin.service.plist",
                 executablePath: "/Applications/AweSun.app/Contents/Helpers/SunloginService",
-                isLoaded: true,
-                isRunning: true,
+                runtimeState: .running,
                 pid: 912,
-                isDisabled: false,
+                enablement: .disabled,
                 lastExitCode: 0,
                 runs: 1,
                 keepAlive: true,
@@ -1876,7 +1892,7 @@ final class UIBenchmarkRunner {
             )
         ]
         stressStartup.append(contentsOf: savedStartup)
-        appState.startupItems = stressStartup
+        appState.applyStartupAudit(AuditSnapshot(entries: stressStartup, isComplete: false))
         appState.selectedTab = .startup
         appState.language = .en
         await capturePopover("va_05_startup_en.png", bg: darkBg)
@@ -1885,12 +1901,15 @@ final class UIBenchmarkRunner {
             log("AUDIT_SCROLL tab=startup scrolled=\(scrolled)")
         }
         await capturePopover("va_05_startup_bottom.png", bg: darkBg)
+        appState.applyStartupAudit(AuditSnapshot(entries: savedStartup, isComplete: !savedStartupIncomplete))
 
-        // 6. Ports: EN with 5-digit ports & 5-digit PIDs, top + scrolled to bottom
+        // 6. Ports: wildcard, specific interface, loopback and unknown bindings.
         var stressPorts: [ListeningPort] = [
-            ListeningPort(id: "audit-p1", command: "wpsclouds", pid: 33335, user: NSUserName(), protocolVersion: "IPv4", address: "*", port: 65118, isExposedToNetwork: true, isExpectedSystemService: false),
-            ListeningPort(id: "audit-p2", command: "com.apple.WebKit.WebContent.DevelopmentHelper", pid: 98765, user: NSUserName(), protocolVersion: "IPv4", address: "127.0.0.1", port: 54321, isExposedToNetwork: false, isExpectedSystemService: false),
-            ListeningPort(id: "audit-p3", command: "node", pid: 14001, user: NSUserName(), protocolVersion: "IPv6", address: "[::1]", port: 4001, isExposedToNetwork: false, isExpectedSystemService: false)
+            ListeningPort(id: "audit-p1", command: "wpsclouds", pid: 33335, user: NSUserName(), protocolVersion: "IPv4", address: "*", port: 65118, isExpectedSystemService: false),
+            ListeningPort(id: "audit-p2", command: "com.apple.WebKit.WebContent.DevelopmentHelper", pid: 98765, user: NSUserName(), protocolVersion: "IPv4", address: "127.0.0.1", port: 54321, isExpectedSystemService: false),
+            ListeningPort(id: "audit-p3", command: "node", pid: 14001, user: NSUserName(), protocolVersion: "IPv6", address: "[::1]", port: 4001, isExpectedSystemService: false),
+            ListeningPort(id: "audit-p4", command: "Developer Preview", pid: 14002, user: NSUserName(), protocolVersion: "IPv6", address: "[2001:db8::10]", port: 4002, isExpectedSystemService: false),
+            ListeningPort(id: "audit-p5", command: "Listener", pid: 14003, user: NSUserName(), protocolVersion: "IPv4", address: "unavailable", port: 4003, isExpectedSystemService: false)
         ]
         stressPorts.append(contentsOf: savedPorts)
         appState.listeningPorts = stressPorts
