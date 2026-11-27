@@ -3124,10 +3124,10 @@ final class UIBenchmarkRunner {
             log("GIF_SHOWCASE_SEQ \(subdir) frames=\(totalFrames)")
         }
 
-        // 1. Peripheral & Hardware Continuity (AirPods sequential case return -> USB mount -> External Display)
+        // 1. AirPods Sequential Wear / Case Return + Wired Headphones
         controller.injectBenchSampleData(focusActive: false, sampleEvents: [])
         controller.previewCollapse()
-        try? await Task.sleep(for: .milliseconds(350))
+        try? await Task.sleep(for: .milliseconds(320))
 
         let airPodsID = "gif-airpods"
         let airPodsBat = NotchAudioNotice.Battery(leftPercent: 82, rightPercent: 85, casePercent: 41)
@@ -3135,29 +3135,44 @@ final class UIBenchmarkRunner {
         let bothEars = NotchAudioNotice.Placement(left: true, right: true)
         let rightOnly = NotchAudioNotice.Placement(left: false, right: true)
         let inCase = NotchAudioNotice.Placement(left: false, right: false)
+
+        await captureSequence(
+            subdir: "seq_airpods",
+            totalFrames: 170,
+            events: [
+                8: {
+                    controller.receiveAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: leftOnly))
+                },
+                26: {
+                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: bothEars, previousPlacement: leftOnly))
+                },
+                48: {
+                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: rightOnly, previousPlacement: bothEars))
+                },
+                66: {
+                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: inCase, previousPlacement: rightOnly))
+                },
+                92: { controller.previewCollapse() },
+                108: {
+                    controller.receiveAudioEvent(NotchAudioNotice(id: "gif-wired", kind: .headphones))
+                },
+                152: { controller.previewCollapse() }
+            ]
+        )
+
+        // 2. USB Drive Mount Morph, Safe Eject & External Display
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
         let usbID: UInt64 = 900_001
 
         await captureSequence(
-            subdir: "seq_peripherals",
-            totalFrames: 254,
+            subdir: "seq_usb_display",
+            totalFrames: 214,
             events: [
-                10: {
-                    controller.receiveAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: leftOnly))
-                },
-                28: {
-                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: bothEars, previousPlacement: leftOnly))
-                },
-                50: {
-                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: rightOnly, previousPlacement: bothEars))
-                },
-                68: {
-                    controller.updateAudioEvent(.init(id: airPodsID, kind: .airPods, displayName: "AirPods Pro", battery: airPodsBat, placement: inCase, previousPlacement: rightOnly))
-                },
-                94: { controller.previewCollapse() },
-                110: {
+                8: {
                     controller.receiveUSBEvent(USBConnectionNotice(id: usbID, name: "SanDisk Extreme Pro", kind: .storageConnected))
                 },
-                142: {
+                38: {
                     controller.receiveUSBEvent(USBConnectionNotice(
                         id: usbID,
                         name: "WorkSSD",
@@ -3165,67 +3180,135 @@ final class UIBenchmarkRunner {
                         usage: .init(total: 128_000_000_000, available: 82_000_000_000)
                     ))
                 },
-                186: { controller.previewCollapse() },
-                200: {
+                82: {
+                    controller.receiveUSBEvent(USBConnectionNotice(id: usbID, name: "WorkSSD", kind: .ejected))
+                },
+                124: { controller.previewCollapse() },
+                140: {
                     controller.receiveUSBEvent(USBConnectionNotice(id: usbID + 1, name: "Studio Display", kind: .displayConnected))
                 },
-                238: { controller.previewCollapse() }
+                194: { controller.previewCollapse() }
             ]
         )
 
-        // 2. Zero-Polling System Events (Liquid Volume + Mute -> Battery Limit -> Bluetooth Keyboard -> Morning Weather)
+        // 3. Bluetooth HID Peripherals (Magic Keyboard Connected + Magic Mouse Low Battery)
         controller.previewCollapse()
-        try? await Task.sleep(for: .milliseconds(400))
+        try? await Task.sleep(for: .milliseconds(320))
 
-        let weatherSnapshot = WeatherSnapshot(
-            cityName: "上海",
-            temperatureC: 20,
-            apparentTemperatureC: 20,
-            dailyHighC: 22,
-            dailyLowC: 15,
-            precipitationProbability: 10,
-            condition: .clear,
-            dailyCondition: .clear,
-            isDay: true
+        await captureSequence(
+            subdir: "seq_bluetooth_hid",
+            totalFrames: 146,
+            events: [
+                8: { controller.performSampleEffect(.bluetoothKeyboard) },
+                56: { controller.previewCollapse() },
+                72: { controller.performSampleEffect(.bluetoothMouse) },
+                126: { controller.previewCollapse() }
+            ]
         )
-        let morningDate = Calendar.current.date(bySettingHour: 8, minute: 30, second: 0, of: Date()) ?? Date()
-        let weatherNotice = WeatherGreetingComposer.compose(
-            snapshot: weatherSnapshot,
-            slot: .morning,
-            at: morningDate,
-            language: .zhHans
+
+        // 4. Power Adapter & Battery Milestones (AC Connected -> 80% Charge Limit -> 20% Low Battery)
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+
+        await captureSequence(
+            subdir: "seq_power_battery",
+            totalFrames: 184,
+            events: [
+                8: { controller.performSampleEffect(.powerConnected) },
+                46: { controller.previewCollapse() },
+                58: { controller.performSampleEffect(.batteryLimitReached) },
+                104: { controller.previewCollapse() },
+                118: { controller.performSampleEffect(.batteryLow) },
+                164: { controller.previewCollapse() }
+            ]
+        )
+
+        // 5. CoreAudio Liquid Volume HUD (Smooth Rise -> 100% Elastic Stretch -> Mute Shake -> Recovery)
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+
+        await captureSequence(
+            subdir: "seq_volume_hud",
+            totalFrames: 120,
+            events: [
+                8: { controller.presentVolumeHUD(NotchVolumeState(level: 0.28, isMuted: false)) },
+                18: { controller.presentVolumeHUD(NotchVolumeState(level: 0.56, isMuted: false)) },
+                28: { controller.presentVolumeHUD(NotchVolumeState(level: 0.84, isMuted: false)) },
+                38: { controller.presentVolumeHUD(NotchVolumeState(level: 1.00, isMuted: false)) },
+                56: { controller.presentVolumeHUD(NotchVolumeState(level: 0.64, isMuted: true)) },
+                78: { controller.presentVolumeHUD(NotchVolumeState(level: 0.64, isMuted: false)) },
+                100: { controller.previewCollapse() }
+            ]
+        )
+
+        // 6. Focus Mode, Caps Lock, Personal Hotspot & Offline Alert
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+
+        await captureSequence(
+            subdir: "seq_focus_network",
+            totalFrames: 212,
+            events: [
+                8: { controller.performSampleEffect(.focusWork) },
+                44: { controller.previewCollapse() },
+                56: { controller.performSampleEffect(.capsOn) },
+                88: { controller.previewCollapse() },
+                100: { controller.performSampleEffect(.networkHotspot) },
+                142: { controller.previewCollapse() },
+                154: { controller.performSampleEffect(.networkOffline) },
+                194: { controller.previewCollapse() }
+            ]
+        )
+
+        // 7. Daily Weather Greetings (Sunny Morning 20° -> Cold Rainy Evening 6° + 85% Rain)
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+
+        await captureSequence(
+            subdir: "seq_weather",
+            totalFrames: 152,
+            events: [
+                8: { controller.performSampleEffect(.weatherSunny) },
+                60: { controller.previewCollapse() },
+                76: { controller.performSampleEffect(.weatherRainCold) },
+                132: { controller.previewCollapse() }
+            ]
+        )
+
+        // 8. Notification Stack, Imminent 3-Minute Schedule Countdown & Focus Timer Complete
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+
+        let notifNow = Date()
+        let imminentMeeting = CalendarEventSummary(
+            id: "gif-evt-imminent",
+            title: "产品交互与动效评审",
+            startDate: notifNow.addingTimeInterval(158),
+            endDate: notifNow.addingTimeInterval(45 * 60),
+            isAllDay: false,
+            calendarTitle: "Work",
+            colorRed: 0.24, colorGreen: 0.58, colorBlue: 0.98,
+            location: "Studio A",
+            meetingURL: "https://meet.example.com/syspulse"
         )
 
         await captureSequence(
-            subdir: "seq_system_events",
-            totalFrames: 242,
+            subdir: "seq_notifications_schedule",
+            totalFrames: 204,
             events: [
-                10: { controller.presentVolumeHUD(NotchVolumeState(level: 0.30, isMuted: false)) },
-                18: { controller.presentVolumeHUD(NotchVolumeState(level: 0.56, isMuted: false)) },
-                26: { controller.presentVolumeHUD(NotchVolumeState(level: 0.80, isMuted: false)) },
-                34: { controller.presentVolumeHUD(NotchVolumeState(level: 0.96, isMuted: false)) },
-                46: { controller.presentVolumeHUD(NotchVolumeState(level: 0.96, isMuted: true)) },
-                66: { controller.previewCollapse() },
-                78: {
-                    controller.receiveSystemEvent(
-                        .battery(BatteryMilestoneNotice(kind: .chargeLimitReached(limitPercent: 80), chargePercent: 80)),
-                        forceImmediate: true
-                    )
+                8: { controller.injectBenchNotificationStack(count: 2) },
+                60: { controller.previewCollapse() },
+                76: {
+                    controller.injectBenchSampleData(focusActive: false, sampleEvents: [imminentMeeting])
+                    controller.previewSchedulePeek(countdown: true)
                 },
-                116: { controller.previewCollapse() },
-                128: {
-                    controller.receiveSystemEvent(
-                        .bluetooth(BluetoothPeripheralNotice(id: "gif-kb", name: "Magic Keyboard", kind: .keyboard, event: .connected, batteryPercent: 84)),
-                        forceImmediate: true
-                    )
-                },
-                166: { controller.previewCollapse() },
-                178: { controller.receiveWeatherGreeting(weatherNotice, forceImmediate: true) },
-                224: { controller.previewCollapse() }
+                126: { controller.previewCollapse() },
+                140: { controller.performSampleEffect(.timerComplete) },
+                186: { controller.previewCollapse() }
             ]
         )
 
-        // 3. Expanded Workspace & 7-Day Agenda + Focus Timer + Synced Menu Bar Icons
+        // 9. Expanded Workspace & 7-Day Agenda + Focus Timer + Synced Menu Bar Icons
         let now = Date()
         let cal = Calendar.current
         let tomorrowNoon = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!.addingTimeInterval(10 * 3600)

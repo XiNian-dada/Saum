@@ -8,7 +8,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
 ![Version](https://img.shields.io/badge/version-0.5.6-0f766e?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-162_passing-15803d?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-163_passing-15803d?style=flat-square)
 
 [灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
 
@@ -30,10 +30,25 @@
 
 <div align="center">
 
-| 外设连续状态变化 | 零轮询系统事件与每日问候 |
+| 音频外设与 AirPods 连续回盒 | U 盘同卡挂载、推出与外接显示器 |
 |:---:|:---:|
-| <img src="docs/assets/notch-peripherals.gif" alt="AirPods sequential case return, USB drive mount morph, and external display connection" width="440"/> | <img src="docs/assets/notch-system-events.gif" alt="Liquid volume HUD with mute shake, 80% battery limit, Bluetooth keyboard battery ring, and morning weather greeting" width="440"/> |
-| AirPods 依次戴上与连续回盒、U 盘接入→挂载就绪同卡形变与容量条、外接显示器接入玻璃扫光 | 液态音量条与静音轻抖、电池 80% 限充保护、蓝牙键鼠连接与圆形电量环、早/中/晚每日天气问候 |
+| <img src="docs/assets/notch-airpods.gif" alt="AirPods sequential wear and case return plus wired headphones" width="440"/> | <img src="docs/assets/notch-usb-display.gif" alt="USB drive mount morph, safe eject, and external display connection" width="440"/> |
+| AirPods 依次戴上、连续放回左右耳有序动画与有线耳机接入 | U 盘接入→挂载就绪绿勾与容量条、安全推出与外接屏玻璃扫光 |
+
+| 蓝牙键鼠连接与低电量环 | 电源接入、限充保护与低电量节点 |
+|:---:|:---:|
+| <img src="docs/assets/notch-bluetooth-hid.gif" alt="Bluetooth Magic Keyboard battery ring and Magic Mouse low battery alert" width="440"/> | <img src="docs/assets/notch-power-battery.gif" alt="AC power connected, 80% charge limit shield, and 20% low battery milestone" width="440"/> |
+| IOHIDManager 监听蓝牙键鼠/触控板/手柄连接配对与低电量预警 | 接通电源闪电 HUD、80% 限充保护盾与 20% 低电量提醒 |
+
+| CoreAudio 液态音量与静音 HUD | 专注模式、Caps Lock 与网络 / 热点 |
+|:---:|:---:|
+| <img src="docs/assets/notch-volume-hud.gif" alt="CoreAudio liquid volume bar with elastic boundary stretch and mute shake" width="440"/> | <img src="docs/assets/notch-focus-network.gif" alt="Work Focus HUD, Caps Lock indicator, Personal Hotspot, and offline shake" width="440"/> |
+| 零辅助权限监听默认输出音量，满格弹性拉伸与一键静音轻抖 | 专注模式与大小写双翼 HUD、`NWPathMonitor` 个人热点与断网提示 |
+
+| 早 / 晚每日天气问候 | 通知堆叠、会议倒计时与计时结束 |
+|:---:|:---:|
+| <img src="docs/assets/notch-weather.gif" alt="Sunny morning greeting and cold rainy evening umbrella reminder" width="440"/> | <img src="docs/assets/notch-notifications-schedule.gif" alt="Vertical notification stack, 3-minute meeting countdown, and focus timer completion" width="440"/> |
+| 早/中/晚三时段天气与穿衣带伞建议，支持手动选城或单次城市定位 | 多条通知纵向堆叠、临近会议 3 分钟滚动倒计时与专注计时结束操作卡 |
 
 </div>
 
@@ -109,7 +124,7 @@ flowchart LR
 git clone ssh://git@akyuu.leeinx.com:15602/XiNian-dada/SysPulse.git
 cd SysPulse
 
-# 2. 校验中英双语资源并运行全部 162 项单元测试与硬件冒烟测试
+# 2. 校验中英双语资源并运行全部 163 项单元测试与硬件冒烟测试
 plutil -lint Sources/SysPulseCore/Resources/en.lproj/Localizable.strings \
              Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings
 swift test
@@ -216,7 +231,7 @@ SysPulse/
 │   ├── SysPulseCore/             # 零子进程采样器、SMC/电池/风扇控制器、状态机与双语资源
 │   └── syspulse-smc/             # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
 └── Tests/
-    └── SysPulseCoreTests/        # 162 项单元测试、双语 Key 对齐门禁与硬件冒烟测试
+    └── SysPulseCoreTests/        # 163 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
 ```
 
 ## 仓库与许可说明
