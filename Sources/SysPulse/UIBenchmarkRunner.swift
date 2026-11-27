@@ -987,6 +987,22 @@ final class UIBenchmarkRunner {
             hooks.syncNotchState()
         }
 
+        if shouldRun("notch_symmetry"), let hooks = featureHooks, appState.hasHardwareNotchScreen {
+            let savedPrefs = appState.prefs
+            appState.prefs.notchIslandEnabled = true
+            appState.prefs.notchShowCalendar = false
+            appState.prefs.notchShowFocusPrompts = false
+            hooks.syncNotchState()
+            await measure("10d_notch_symmetry") {
+                guard let controller = hooks.notchController() else { exitStatus = 2; return "missing_controller" }
+                let verified = await verifyRestingNotch(controller)
+                if !verified { exitStatus = 2 }
+                return "pixelSymmetry=\(verified)"
+            }
+            appState.prefs = savedPrefs
+            hooks.syncNotchState()
+        }
+
         // 11. Minimalist Notch Island: ring countdown, hover peek, Focus HUD, sub-notch schedule peek, expand/collapse & passthrough guard
         if shouldRun("notch_island"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
@@ -1323,6 +1339,50 @@ final class UIBenchmarkRunner {
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private func verifyRestingNotch(_ controller: NotchIslandController) async -> Bool {
+        guard let view = controller.panelContentViewForBench, let window = view.window, let screen = window.screen,
+              let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return false }
+        let savedCapsLock = controller.model.isCapsLockActive
+        defer { controller.model.isCapsLockActive = savedCapsLock }
+        let now = Date()
+        let event = CalendarEventSummary(id: "bench-symmetry", title: "Test", startDate: now.addingTimeInterval(-600),
+                                         endDate: now.addingTimeInterval(3600), isAllDay: false, calendarTitle: "Test",
+                                         colorRed: 0.24, colorGreen: 0.58, colorBlue: 0.98)
+        let cases = [("idle", false, false, false), ("countdown", true, false, false), ("focus", false, true, false),
+                     ("caps", false, false, true), ("both", true, true, false)]
+        var verified = true
+        for (name, schedule, focus, caps) in cases {
+            controller.injectBenchSampleData(focusActive: focus, sampleEvents: schedule ? [event] : [])
+            controller.model.isCapsLockActive = caps
+            for hover in [false, true] {
+                if hover { controller.previewHoverPeek() } else { controller.previewCollapse() }
+                try? await Task.sleep(for: .milliseconds(450))
+                let state = name + (hover ? "_hover" : "_collapsed")
+                view.layoutSubtreeIfNeeded()
+                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+                // Halfway down the hardware menu bar the peninsula has two straight walls.
+                let row = Int(left.height * scale / 2)
+                let xs = (0..<rep.pixelsWide).filter { (rep.colorAt(x: $0, y: row)?.alphaComponent ?? 0) >= 0.9 }
+                guard let first = xs.first, let last = xs.last else {
+                    log("NOTCH_WINGS \(state) missing rendered body")
+                    return false
+                }
+                let leftPixels = (left.maxX - window.frame.minX) * scale - CGFloat(first)
+                let rightPixels = CGFloat(last + 1) - (right.minX - window.frame.minX) * scale
+                let phase: NotchIslandPhase = hover ? .hoverPeek : .collapsed
+                let ok = controller.model.phase == phase && controller.model.hasLeftEarContent == schedule
+                    && controller.model.hasRightEarContent == (focus || caps)
+                    && min(leftPixels, rightPixels) >= -1 && abs(leftPixels - rightPixels) <= 1
+                verified = verified && ok
+                log("NOTCH_WINGS \(state) leftPx=\(leftPixels) rightPx=\(rightPixels) verified=\(ok)")
+                captureViewSnapshot(view, filename: "notch_symmetry_\(state).png")
+            }
+        }
+        return verified
     }
 
     private func verifyMenuBarReadouts(_ hooks: FeatureHooks) async -> (Bool, String) {

@@ -370,46 +370,74 @@ final class NotchIslandTests: XCTestCase {
         )
     }
 
-    func testLeftExtendedCollapsedNotchKeepsRightEdgeFlushWithHardwareBezel() {
-        // Real 16" MBP metrics: frame=1728x1117, auxL=[0..771], auxR=[956..1728] -> width=185, trueCenterX=863.5!
+    func testRestingNotchIsSymmetricAroundActualCameraCenterForAllBadgeCombinations() {
+        // 16-inch MacBook Pro with unequal safe areas. The 0.5 pt offset survives panel-origin rounding.
         let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-        let auxL = CGRect(x: 0, y: 1085, width: 771, height: 32)
-        let auxR = CGRect(x: 956, y: 1085, width: 772, height: 32)
+        let left = CGRect(x: 0, y: 1085, width: 771, height: 32)
+        let right = CGRect(x: 956, y: 1085, width: 772, height: 32)
+        let center = NotchSchedulePlanner.notchCenterX(screenFrame: screen, auxiliaryTopLeft: left, auxiliaryTopRight: right)
+        let notchWidth = right.minX - left.maxX
+        XCTAssertEqual(center, 863.5)
+        XCTAssertNotEqual(center, screen.midX)
 
-        let geo = NotchSchedulePlanner.notchGeometry(screenFrame: screen, auxiliaryTopLeft: auxL, auxiliaryTopRight: auxR)
-        let trueCenterX = NotchSchedulePlanner.notchCenterX(screenFrame: screen, auxiliaryTopLeft: auxL, auxiliaryTopRight: auxR)
-        XCTAssertTrue(geo.hasHardwareNotch)
-        XCTAssertEqual(geo.notchWidth, 185.0, accuracy: 0.001)
-        XCTAssertEqual(trueCenterX, 863.5, accuracy: 0.001)
+        let states = [(false, false, 0.0), (true, false, 40.0), (false, true, 20.0), (true, true, 40.0)]
+        for (schedule, systemHint, baseWing) in states {
+            for isHovering in [false, true] {
+                let layout = NotchRestingLayout(
+                    notchWidth: notchWidth, hasSchedule: schedule, hasSystemHint: systemHint,
+                    isHovering: isHovering, sideClearance: 210
+                )
+                let expected = baseWing + (isHovering ? 6 : 0)
+                XCTAssertFalse(layout.showsBadgesBelowNotch)
+                XCTAssertEqual(layout.wingWidth, expected)
+                XCTAssertEqual(layout.earRadius, isHovering ? 7 : 6)
+                let leftWall = center - layout.bodyWidth / 2
+                let rightWall = center + layout.bodyWidth / 2
+                XCTAssertEqual(left.maxX - leftWall, expected, accuracy: 0.001)
+                XCTAssertEqual(rightWall - right.minX, expected, accuracy: 0.001)
+                XCTAssertEqual(layout.shapeWidth, notchWidth + 2 * (expected + layout.earRadius))
+            }
+        }
+    }
 
-        // With NotchPeninsulaShape topEarRadius=6 inset on both sides, collapsed width = notchWidth + leftExt + 2*ear.
-        // Verify solid vertical body walls align to 0.0px with `[auxL.maxX - leftExt .. auxR.minX]`!
-        let ear: CGFloat = 6
-        let leftExt: CGFloat = 62
-        let totalW = geo.notchWidth + leftExt + ear * 2
-        let effectiveMidX = trueCenterX - leftExt * 0.5
-        let leftBodyWall = effectiveMidX - totalW * 0.5 + ear
-        let rightBodyWall = effectiveMidX + totalW * 0.5 - ear
-        XCTAssertEqual(leftBodyWall, auxL.maxX - leftExt, accuracy: 0.001)
-        XCTAssertEqual(rightBodyWall, auxR.minX, accuracy: 0.001)
-
-        // Pointer over the left ear badge (x=720, y=1117 top bezel) triggers hover cleanly
-        XCTAssertTrue(
-            NotchSchedulePlanner.isPointerInsideIsland(
-                point: CGPoint(x: 720, y: 1117),
-                panelMidX: effectiveMidX, panelTopY: 1117, islandWidth: totalW, islandHeight: 32,
-                currentlyInside: false, isCollapsed: true
-            )
+    func testRestingNotchRespectsTheNarrowerMenuBarSide() {
+        // Asymmetric display origin and placements, with a 43 pt right-side gap and more room on the left.
+        let bar = CGRect(x: 2048, y: 0, width: 1728, height: 32)
+        let cutout = CGRect(x: 2819, y: 0, width: 185, height: 32)
+        let leftItem = CGRect(x: 2640, y: 0, width: 67, height: 32)
+        let rightItem = CGRect(x: 3047, y: 0, width: 78, height: 32)
+        let hideBarrier = CGRect(x: cutout.minX, y: 0, width: 10000, height: 32)
+        let clearance = NotchRestingLayout.sideClearance(
+            cutout: cutout, menuBar: bar, statusFrames: [leftItem, rightItem, hideBarrier]
         )
-
-        // Pointer over right-side menu bar status items (x=980) stays outside (Force Touch safe!)
-        XCTAssertFalse(
-            NotchSchedulePlanner.isPointerInsideIsland(
-                point: CGPoint(x: 980, y: 1105),
-                panelMidX: effectiveMidX, panelTopY: 1117, islandWidth: totalW, islandHeight: 32,
-                currentlyInside: false, isCollapsed: true
+        XCTAssertEqual(clearance, 39)
+        for isHovering in [false, true] {
+            let layout = NotchRestingLayout(
+                notchWidth: cutout.width, hasSchedule: true, hasSystemHint: true,
+                isHovering: isHovering, sideClearance: clearance
             )
+            XCTAssertFalse(layout.showsBadgesBelowNotch)
+            XCTAssertEqual(layout.wingWidth, isHovering ? 32 : 33)
+            XCTAssertEqual(cutout.midX + layout.shapeWidth / 2, rightItem.minX - 4)
+        }
+    }
+
+    func testRestingNotchKeepsBadgesBelowTheCutoutWhenTheMenuBarIsCrowded() {
+        for clearance: CGFloat in [0, 21, 36] {
+            for isHovering in [false, true] {
+                let layout = NotchRestingLayout(
+                    notchWidth: 185, hasSchedule: true, hasSystemHint: true,
+                    isHovering: isHovering, sideClearance: clearance
+                )
+                XCTAssertTrue(layout.showsBadgesBelowNotch)
+                XCTAssertLessThanOrEqual((layout.shapeWidth - 185) / 2, clearance)
+            }
+        }
+        let noBadges = NotchRestingLayout(
+            notchWidth: 185, hasSchedule: false, hasSystemHint: false, isHovering: false, sideClearance: 0
         )
+        XCTAssertFalse(noBadges.showsBadgesBelowNotch)
+        XCTAssertEqual(noBadges.shapeWidth, 185)
     }
 
     func testSyncedICalendarAlarmsMultiTriggerAndLocationSanitization() {

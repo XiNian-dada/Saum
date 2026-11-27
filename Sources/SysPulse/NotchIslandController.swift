@@ -98,6 +98,7 @@ final class NotchIslandModel {
     /// Exact subpixel offset between the physical hardware notch center (`(auxLeft.maxX + auxRight.minX)/2`)
     /// and the integer-aligned panel center (`cachedPanelMidX`), eliminating even 0.5pt Retina misalignment.
     var hardwareNotchCenterOffset: CGFloat = 0
+    var restingSideClearance: CGFloat = .greatestFiniteMagnitude
     var phase: NotchIslandPhase = .collapsed
     var focusState: FocusModeState = .inactive
     var isCapsLockActive: Bool = false
@@ -143,10 +144,7 @@ final class NotchIslandModel {
         return NotchDayAgenda(dayOffset: selectedDayOffset, date: targetDate, primaryEvents: [], completedEvents: [])
     }
 
-    /// Strict semantic dual-ear split:
-    /// - Left ear (spacious, `40pt`): Schedule / Time events with a bold `23pt` circular countdown ring.
-    /// - Right ear (compact, capped at `22pt` to preserve menu bar clearance): System / Input modes
-    ///   (Caps Lock green LED takes priority when active; Focus mode glyph otherwise; never teleports across ears).
+    /// Schedule stays on the left. Caps Lock and Focus share the right wing.
     var hasScheduleBadge: Bool {
         scheduleDigest.urgentEvent != nil
     }
@@ -167,37 +165,23 @@ final class NotchIslandModel {
         showsCapsLockOnRightEar || showsFocusOnRightEar
     }
 
-    /// Spacious left ear extension beyond the physical hardware notch (`auxLeft.maxX`) for the `23pt` schedule ring.
-    var collapsedLeftEarExtension: CGFloat {
-        hasLeftEarContent ? 40 : 0
+    func restingLayout(isHovering: Bool) -> NotchRestingLayout {
+        NotchRestingLayout(
+            notchWidth: notchWidth, hasSchedule: hasLeftEarContent,
+            hasSystemHint: hasRightEarContent, isHovering: isHovering, sideClearance: restingSideClearance
+        )
     }
 
-    /// Slim right ear extension beyond the physical hardware notch (`auxRight.minX`), strictly capped at `20pt`
-    /// (`956 + 20 = 976 < 977`) to preserve clean separation from right-side menu bar icons even with wide clock digits.
-    var collapsedRightEarExtension: CGFloat {
-        hasRightEarContent ? 20 : 0
-    }
+    var isResting: Bool { phase == .collapsed || phase == .hoverPeek }
 
-    /// Symmetrical per-side horizontal breathing expansion applied during `hoverPeek` (`+6pt` left and `+6pt` right).
-    static let hoverHorizontalExpandPerSide: CGFloat = 6
-
-    /// Top concave ear flare radius for the current presentation phase.
-    /// `NotchPeninsulaShape` insets both vertical body walls inward by `earRadius`, so collapsed/hoverPeek
-    /// widths explicitly add `2 * earRadius` so vertical walls align exactly to `[auxLeft.maxX - leftExt .. auxRight.minX + rightExt]`.
     var currentEarRadius: CGFloat {
         switch phase {
         case .expanded: return 13
         case .notificationStack: return 11
         case .schedulePeek, .usbConnection, .audioConnection: return 10
-        case .hoverPeek: return 7
         case .focusHUD: return 8
-        case .collapsed: return 6
+        case .collapsed, .hoverPeek: return restingLayout(isHovering: phase == .hoverPeek).earRadius
         }
-    }
-
-    var collapsedLogicalWidth: CGFloat {
-        let collapsedEar: CGFloat = 6
-        return notchWidth + collapsedLeftEarExtension + collapsedRightEarExtension + (hasHardwareNotch ? collapsedEar * 2 : 0)
     }
 
     /// Logical island width in points for the current presentation phase.
@@ -217,26 +201,14 @@ final class NotchIslandModel {
             return max(336, notchWidth + 144)
         case .focusHUD:
             return min(NotchIslandController.canvasWidth, notchWidth + 2 * max(86, focusHUD?.preferredWingWidth ?? 0))
-        case .hoverPeek:
-            let hoverEar: CGFloat = 7
-            return notchWidth + collapsedLeftEarExtension + collapsedRightEarExtension + Self.hoverHorizontalExpandPerSide * 2 + (hasHardwareNotch ? hoverEar * 2 : 0)
-        case .collapsed:
-            return collapsedLogicalWidth
+        case .collapsed, .hoverPeek:
+            return restingLayout(isHovering: phase == .hoverPeek).shapeWidth
         }
     }
 
-    /// Horizontal offset relative to the panel center (`canvasWidth / 2`).
-    /// Aligns the physical hardware notch center accurately (`hardwareNotchCenterOffset`), positions collapsed
-    /// body walls at `[auxLeft.maxX - leftExt .. auxRight.minX + rightExt]`, and keeps `hoverPeek` locked to
-    /// the exact same horizontal center so left and right walls breathe outward symmetrically.
+    /// The panel origin is rounded to a whole point. Keep the artwork centered on the actual cutout.
     var currentHorizontalOffset: CGFloat {
-        guard hasHardwareNotch else { return 0 }
-        switch phase {
-        case .collapsed, .hoverPeek:
-            return hardwareNotchCenterOffset + (collapsedRightEarExtension - collapsedLeftEarExtension) * 0.5
-        case .expanded, .schedulePeek, .focusHUD, .notificationStack, .usbConnection, .audioConnection:
-            return hardwareNotchCenterOffset
-        }
+        hasHardwareNotch ? hardwareNotchCenterOffset : 0
     }
 
     /// Scrollable viewport height inside the expanded calendar card for the currently selected day.
@@ -303,10 +275,10 @@ final class NotchIslandModel {
             return topPad + 48
         case .focusHUD:
             return max(notchHeight + 2, 36)
-        case .hoverPeek:
-            return notchHeight + 7
-        case .collapsed:
-            return notchHeight
+        case .collapsed, .hoverPeek:
+            let isHovering = phase == .hoverPeek
+            let badgeRow: CGFloat = restingLayout(isHovering: isHovering).showsBadgesBelowNotch ? 30 : 0
+            return notchHeight + badgeRow + (isHovering ? 7 : 0)
         }
     }
 }
@@ -408,11 +380,8 @@ final class NotchIslandController {
     /// Horizontal extent of the collapsed island at menu-bar glyph height.
     var collapsedHorizontalBoundsOnScreen: (screen: NSScreen, minX: CGFloat, maxX: CGFloat)? {
         guard isSurfaceActive, panel != nil, let screen = targetNotchScreen() else { return nil }
-        let collapsedOffset = model.hasHardwareNotch
-            ? (model.hardwareNotchCenterOffset + (model.collapsedRightEarExtension - model.collapsedLeftEarExtension) * 0.5)
-            : 0
-        let bodyHalfWidth = (model.notchWidth + model.collapsedLeftEarExtension + model.collapsedRightEarExtension) * 0.5
-        let center = cachedPanelMidX + collapsedOffset
+        let bodyHalfWidth = model.restingLayout(isHovering: false).bodyWidth * 0.5
+        let center = cachedPanelMidX + model.currentHorizontalOffset
         return (screen, center - bodyHalfWidth, center + bodyHalfWidth)
     }
 
@@ -1249,17 +1218,28 @@ final class NotchIslandController {
         // Prefer exact safeAreaInsets.top when present (matches hardware bezel bottom to the pixel).
         let safeTop = screen.safeAreaInsets.top
         model.notchHeight = (geo.hasHardwareNotch && safeTop >= 22 && safeTop <= 50) ? safeTop : geo.notchHeight
+        if let coordinates = notchMenuBarCoordinates(on: screen) {
+            model.restingSideClearance = NotchRestingLayout.sideClearance(
+                cutout: coordinates.cutout, menuBar: coordinates.bar,
+                statusFrames: MenuBarOverflowController.visibleStatusFrames()
+            )
+        }
     }
 
     private func peripheralMenuBarGeometry() -> (cutout: CGRect, bar: CGRect, statusFrames: [CGRect])? {
         guard let screen = panel?.screen ?? targetNotchScreen(),
-              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let coordinates = notchMenuBarCoordinates(on: screen) else { return nil }
+        return (coordinates.cutout, coordinates.bar, MenuBarOverflowController.visibleStatusFrames())
+    }
+
+    private func notchMenuBarCoordinates(on screen: NSScreen) -> (cutout: CGRect, bar: CGRect)? {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return nil }
         let display = CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
         let bar = CGRect(x: display.minX, y: display.minY, width: display.width, height: model.notchHeight)
         let cutout = CGRect(x: display.minX + left.maxX - screen.frame.minX, y: bar.minY,
                             width: right.minX - left.maxX, height: bar.height)
-        return (cutout, bar, MenuBarOverflowController.visibleStatusFrames())
+        return (cutout, bar)
     }
 
     private func positionPanel(on screen: NSScreen) {
@@ -1430,9 +1410,14 @@ final class NotchIslandController {
     /// Evaluates hit geometry with +16pt top overhang (guarded by `cachedOtherScreenFrames` for stacked multi-display setups).
     private func isPointInsideIsland(_ point: CGPoint, currentlyInside: Bool) -> Bool {
         guard isSurfaceActive, settingsPreview == nil, panel?.isVisible == true else { return false }
+        let centerX = cachedPanelMidX + model.currentHorizontalOffset
+        if model.isResting, point.y >= cachedPanelTopY - model.notchHeight,
+           abs(point.x - centerX) > model.notchWidth / 2 + model.restingSideClearance {
+            return false
+        }
         return NotchSchedulePlanner.isPointerInsideIsland(
             point: point,
-            panelMidX: cachedPanelMidX + model.currentHorizontalOffset,
+            panelMidX: centerX,
             panelTopY: cachedPanelTopY,
             islandWidth: model.currentWidth,
             islandHeight: model.currentHeight,
@@ -2784,17 +2769,18 @@ private struct NotchIslandSurfaceView: View {
             .compactMap { $0 }.joined(separator: ", ")))
     }
 
-    // MARK: - Collapsed Semantic Dual-Ear Wings (Left: 24pt Unit-Labeled Schedule Ring | Right: Slim 22pt Focus / Caps Lock)
+    // MARK: - Collapsed Schedule and System Badges
 
     @ViewBuilder
     private var collapsedWingStrip: some View {
         let isHovering = (model.phase == .hoverPeek)
-        let hoverPad: CGFloat = isHovering ? NotchIslandModel.hoverHorizontalExpandPerSide : 0
+        let layout = model.restingLayout(isHovering: isHovering)
 
         if model.hasLeftEarContent || model.hasRightEarContent {
             HStack(spacing: 0) {
-                // Left Ear Zone (Schedule / Time): spans `[auxLeft.maxX - leftExt - hoverPad .. auxLeft.maxX]`
-                Group {
+                // Keep schedule and system badges on their original sides, including in the crowded layout.
+                ZStack {
+                    Color.clear
                     if let urgent = model.scheduleDigest.urgentEvent {
                         let now = model.clockTick
                         let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
@@ -2851,17 +2837,14 @@ private struct NotchIslandSurfaceView: View {
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
-                .frame(width: model.collapsedLeftEarExtension + hoverPad, alignment: .center)
-                .padding(.leading, earRadius)
+                .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
 
-                // Hardware Notch Cutout Spacer (keeps both left & right badges 100% clear of the physical camera housing)
-                if model.hasHardwareNotch {
-                    Spacer()
-                        .frame(width: model.notchWidth)
+                if !layout.showsBadgesBelowNotch {
+                    Color.clear.frame(width: model.notchWidth)
                 }
 
-                // Right Ear Zone (System / Input Modes): spans `[auxRight.minX .. auxRight.minX + rightExt + hoverPad]`
-                Group {
+                ZStack {
+                    Color.clear
                     if model.showsCapsLockOnRightEar {
                         Image(systemName: "capslock.fill")
                             .symbolRenderingMode(.monochrome)
@@ -2877,10 +2860,11 @@ private struct NotchIslandSurfaceView: View {
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
-                .frame(width: model.collapsedRightEarExtension + hoverPad, alignment: .center)
-                .padding(.trailing, earRadius)
+                .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
             }
-            .frame(height: model.currentHeight)
+            .frame(height: layout.showsBadgesBelowNotch ? 29 : model.notchHeight)
+            .padding(.top, layout.showsBadgesBelowNotch ? model.notchHeight : 0)
+            .frame(height: model.currentHeight, alignment: .top)
         } else {
             Color.clear
                 .frame(height: model.currentHeight)

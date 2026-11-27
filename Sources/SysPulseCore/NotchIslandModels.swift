@@ -19,6 +19,46 @@ public struct NotchUSBLayout: Sendable {
     }
 }
 
+/// Resting peninsula geometry, centered on the physical notch regardless of which badge is visible.
+package struct NotchRestingLayout {
+    package let wingWidth: CGFloat
+    package let earRadius: CGFloat
+    package let showsBadgesBelowNotch: Bool
+    private let notchWidth: CGFloat
+
+    package init(
+        notchWidth: CGFloat,
+        hasSchedule: Bool,
+        hasSystemHint: Bool,
+        isHovering: Bool,
+        sideClearance: CGFloat
+    ) {
+        self.notchWidth = notchWidth
+        let preferredRadius: CGFloat = isHovering ? 7 : 6
+        let preferredWing: CGFloat = hasSchedule ? 40 : (hasSystemHint ? 20 : 0)
+        let minimumWing: CGFloat = hasSchedule ? 30 : (hasSystemHint ? 18 : 0)
+        earRadius = min(preferredRadius, sideClearance)
+        let availableWing = max(0, sideClearance - earRadius)
+        // Keep badges in the same row when the hover transition adds one point to the flare.
+        showsBadgesBelowNotch = minimumWing > 0 && sideClearance < minimumWing + 7
+        let hoverExpansion: CGFloat = isHovering ? 6 : 0
+        wingWidth = min(availableWing, (showsBadgesBelowNotch ? 0 : preferredWing) + hoverExpansion)
+    }
+
+    package var bodyWidth: CGFloat { notchWidth + 2 * wingWidth }
+    package var shapeWidth: CGFloat { bodyWidth + 2 * earRadius }
+
+    package static func sideClearance(cutout: CGRect, menuBar: CGRect, statusFrames: [CGRect]) -> CGFloat {
+        var available = min(cutout.minX - menuBar.minX, menuBar.maxX - cutout.maxX)
+        for frame in statusFrames where menuBar.intersects(frame) && (14...48).contains(frame.height) {
+            guard frame.width > 1, frame.width <= menuBar.width else { continue }
+            let distance = max(frame.minX - cutout.maxX, cutout.minX - frame.maxX)
+            available = min(available, max(0, distance))
+        }
+        return max(0, floor(available) - 4)
+    }
+}
+
 /// Semantic tint token for Focus modes in the Notch Island.
 public enum FocusTintToken: String, Sendable, Equatable {
     case indigo
