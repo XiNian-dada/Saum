@@ -295,12 +295,12 @@ final class NotchIslandController {
     static let canvasHeight: CGFloat = 336
 
     // Apple Dynamic Island physics (WWDC23 Springs: dampingRatio = 1 - bounce):
-    // visibly liquid elastic expansion (~22–25% bounce), fluid in-place morph, crisp zero-wobble tuck collapse.
-    private static let hoverPeekSpring: Animation = .spring(duration: 0.36, bounce: 0.24)
-    private static let expandSpring: Animation = .spring(duration: 0.44, bounce: 0.22)
-    private static let collapseSpring: Animation = .spring(duration: 0.28, bounce: 0.04)
-    private static let hudSpring: Animation = .spring(duration: 0.42, bounce: 0.25)
-    private static let morphSpring: Animation = .spring(duration: 0.36, bounce: 0.16)
+    // inviting elastic hover breath, liquid unfurl, crisp non-clipping tuck, and smooth in-place morphs.
+    private static let hoverPeekSpring: Animation = .spring(duration: 0.38, bounce: 0.28)
+    private static let expandSpring: Animation = .spring(duration: 0.46, bounce: 0.24)
+    private static let collapseSpring: Animation = .spring(duration: 0.32, bounce: 0.08)
+    private static let hudSpring: Animation = .spring(duration: 0.44, bounce: 0.26)
+    private static let morphSpring: Animation = .spring(duration: 0.38, bounce: 0.18)
 
     private let appState: AppState
     let model = NotchIslandModel()
@@ -1411,11 +1411,11 @@ final class NotchIslandController {
             subtitle: appState.t(enabled ? "notch.hud.enabled" : "notch.hud.disabled"),
             motionKind: enabled ? .capsOn : .capsOff
         )
-        model.previewEvent = nil
-        model.isPersistentSchedulePeek = false
-        model.focusHUD = hud
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.focusHUD = hud
             model.phase = .focusHUD
         }
         syncPanelMousePassThrough()
@@ -1589,7 +1589,6 @@ final class NotchIslandController {
 
     private func expand() {
         guard isSurfaceActive else { return }
-        model.audioNotice = nil
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
@@ -1601,17 +1600,19 @@ final class NotchIslandController {
         delayedNotificationTask?.cancel()
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
-        model.visibleNotifications = []
-        model.notificationOverflowCount = 0
         notificationIcons.removeAll(keepingCapacity: false)
-        model.isNotificationStackHovered = false
-        model.focusHUD = nil
-        model.previewEvent = nil
-        model.isPersistentSchedulePeek = false
-        model.clockTick = Date()
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
+            model.audioNotice = nil
+            model.usbNotice = nil
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.clockTick = Date()
             model.phase = .expanded
         }
         syncPanelMousePassThrough()
@@ -1657,17 +1658,17 @@ final class NotchIslandController {
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             || (previousPhase == .audioConnection && model.reduceAudioPreviewMotion)
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
-            model.visibleNotifications = []
-            model.notificationOverflowCount = 0
-            model.isNotificationStackHovered = false
-        }
         notificationIcons.removeAll(keepingCapacity: false)
-        model.selectedDayOffset = 0
-        model.focusHUD = nil
-        model.previewEvent = nil
-        model.isPersistentSchedulePeek = false
         if settingsPreview == nil, showNextPendingPeripheral() {
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.visibleNotifications = []
+                model.notificationOverflowCount = 0
+                model.isNotificationStackHovered = false
+                model.selectedDayOffset = 0
+                model.focusHUD = nil
+                model.previewEvent = nil
+                model.isPersistentSchedulePeek = false
+            }
             return
         } else if !isPreviewSurface,
                   allowCountdownRestore,
@@ -1678,14 +1679,31 @@ final class NotchIslandController {
                   !dismissedCountdownEventIDs.contains(countdown.id),
                   countdown.startDate > Date() {
             // Morph directly back into the active final-3-minute countdown strip without snapping to collapsed first.
-            model.usbNotice = nil
-            model.audioNotice = nil
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.visibleNotifications = []
+                model.notificationOverflowCount = 0
+                model.isNotificationStackHovered = false
+                model.selectedDayOffset = 0
+                model.usbNotice = nil
+                model.audioNotice = nil
+            }
             presentSchedulePeek(for: countdown, now: Date(), persistent: true)
             return
         } else {
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) { model.phase = .collapsed }
-            model.usbNotice = nil
-            model.audioNotice = nil
+            // Keep all payload clears inside the single collapse transaction so SwiftUI drives smooth
+            // exit transitions instead of stripping the outgoing view to blank black on frame 0.
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
+                model.visibleNotifications = []
+                model.notificationOverflowCount = 0
+                model.isNotificationStackHovered = false
+                model.selectedDayOffset = 0
+                model.focusHUD = nil
+                model.previewEvent = nil
+                model.isPersistentSchedulePeek = false
+                model.usbNotice = nil
+                model.audioNotice = nil
+                model.phase = .collapsed
+            }
             onPeripheralPreviewCollapsed?()
             onPeripheralPreviewCollapsed = nil
         }
@@ -1780,7 +1798,7 @@ final class NotchIslandController {
                 audioReturning = notice.showsCaseReturn
             }
             let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.14)) {
                 model.audioNotice = notice
             }
         } else if let pending = pendingAudio, pending.notice.id == notice.id {
@@ -1816,8 +1834,10 @@ final class NotchIslandController {
         } else {
             wingWidth = nil
         }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.28, bounce: 0.08)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.38, bounce: 0.22)) {
             model.usbNotice = nil
+            model.focusHUD = nil
+            model.previewEvent = nil
             model.audioWingWidth = wingWidth
             model.audioDetailsRevealed = reduceMotion
             model.audioNotice = notice
@@ -1829,7 +1849,7 @@ final class NotchIslandController {
             if !reduceMotion {
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(130)), clock: .continuous)
                 guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
-                withAnimation(.timingCurve(0.22, 0.72, 0.24, 1, duration: 0.22)) {
+                withAnimation(.spring(duration: 0.36, bounce: 0.20)) {
                     model.audioDetailsRevealed = true
                 }
             }
@@ -1966,11 +1986,11 @@ final class NotchIslandController {
             subtitle: "\(percent)%",
             motionKind: connected ? .powerConnected : .powerDisconnected
         )
-        model.previewEvent = nil
-        model.isPersistentSchedulePeek = false
-        model.focusHUD = hud
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.focusHUD = hud
             model.phase = .focusHUD
         }
         syncPanelMousePassThrough()
@@ -1998,11 +2018,11 @@ final class NotchIslandController {
             subtitle: appState.t(focus.isActive ? "notch.hud.enabled" : "notch.hud.disabled"),
             motionKind: focus.isActive ? .focusOn : .focusOff
         )
-        model.previewEvent = nil
-        model.isPersistentSchedulePeek = false
-        model.focusHUD = hud
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.focusHUD = hud
             model.phase = .focusHUD
         }
         syncPanelMousePassThrough()
@@ -2033,14 +2053,14 @@ final class NotchIslandController {
         countdownTickTask?.cancel()
         countdownTickTask = nil
 
-        model.clockTick = now
-        model.audioNotice = nil
-        model.focusHUD = nil
-        model.previewEvent = event
-        model.isPersistentSchedulePeek = persistent
-
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
+            model.clockTick = now
+            model.audioNotice = nil
+            model.usbNotice = nil
+            model.focusHUD = nil
+            model.previewEvent = event
+            model.isPersistentSchedulePeek = persistent
             model.phase = .schedulePeek
         }
         syncPanelMousePassThrough()
@@ -2262,14 +2282,15 @@ final class NotchIslandController {
         delayedNotificationTask?.cancel()
         hudDismissTask?.cancel()
         hudDismissTask = nil
-        model.focusHUD = nil
-        model.audioNotice = nil
-        model.previewEvent = nil
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
         model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
 
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.focusHUD = nil
+            model.audioNotice = nil
+            model.usbNotice = nil
+            model.previewEvent = nil
             model.visibleNotifications = visibleNotificationRows()
             model.notificationOverflowCount = notificationQueue.overflowCount
             model.phase = .notificationStack
@@ -2646,6 +2667,7 @@ private struct NotchIslandSurfaceView: View {
                     }
                 case .audioConnection:
                     if let notice = model.audioNotice {
+                        let audioReduceMotion = reduceMotion || model.reduceAudioPreviewMotion
                         NotchAudioConnectionCard(
                             notice: notice,
                             title: notice.displayName ?? appState.t(notice.kind == .headphones ? "notch.audio.headphones" : "notch.audio.airpods"),
@@ -2654,11 +2676,11 @@ private struct NotchIslandSurfaceView: View {
                             notchHeight: model.notchHeight,
                             wingWidth: model.audioWingWidth,
                             detailsRevealed: model.audioDetailsRevealed,
-                            reduceMotion: reduceMotion || model.reduceAudioPreviewMotion
+                            reduceMotion: audioReduceMotion
                         )
                         .frame(height: height, alignment: .top)
                         .id(notice.id)
-                        .transition(.opacity)
+                        .transition(audioReduceMotion ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3))
                     }
                 case .schedulePeek:
                     if let event = model.previewEvent {
@@ -3067,10 +3089,15 @@ private struct NotchIslandSurfaceView: View {
                                 .font(.system(size: 8.5, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.62))
                                 .frame(width: 18, height: 18)
-                                .background(Color.white.opacity(0.11))
+                                .background(
+                                    ZStack {
+                                        Circle().fill(Color.white.opacity(0.11))
+                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    }
+                                )
                                 .clipShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
                         .help(appState.t("notch.action.collapse"))
                         .accessibilityLabel(appState.t("notch.action.collapse"))
                     }
@@ -3133,9 +3160,14 @@ private struct NotchIslandSurfaceView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.92))
+                        .background(
+                            ZStack {
+                                Capsule().fill(Color.accentColor.opacity(0.92))
+                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
+                            }
+                        )
                         .clipShape(Capsule())
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     } else if !isFinalCountdown {
                         Text(badgeText)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -3207,11 +3239,16 @@ private struct NotchIslandSurfaceView: View {
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.white.opacity(0.78))
                             .frame(width: 18, height: 18)
-                            .background(Color.white.opacity(0.12), in: Circle())
+                            .background(
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.12))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
                     .help(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
                     .accessibilityLabel(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
                 }
@@ -3236,10 +3273,7 @@ private struct NotchIslandSurfaceView: View {
                     .transition(
                         reduceMotion
                             ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).combined(with: .offset(y: -6)),
-                                removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).combined(with: .offset(y: -4))
-                            )
+                            : .notchMorph(offsetY: 6, scale: 0.95, blurRadius: 3)
                     )
 
                     if row.id != items.last?.id {
@@ -3331,10 +3365,15 @@ private struct NotchIslandSurfaceView: View {
                             .fixedSize()
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.08))
+                            .background(
+                                ZStack {
+                                    Capsule().fill(Color.white.opacity(0.08))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
+                                }
+                            )
                             .clipShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                         .help(appState.t("notch.action.open_syspulse"))
                     }
 
@@ -3343,10 +3382,15 @@ private struct NotchIslandSurfaceView: View {
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.66))
                             .frame(width: 22, height: 22)
-                            .background(Color.white.opacity(0.09))
+                            .background(
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.09))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
                             .clipShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
                     .help(appState.t("header.settings.help"))
                     .accessibilityLabel(appState.t("header.settings.help"))
 
@@ -3355,10 +3399,15 @@ private struct NotchIslandSurfaceView: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.60))
                             .frame(width: 22, height: 22)
-                            .background(Color.white.opacity(0.09))
+                            .background(
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.09))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
                             .clipShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
                     .help(appState.t("notch.action.collapse"))
                     .accessibilityLabel(appState.t("notch.action.collapse"))
                 }
@@ -3370,6 +3419,7 @@ private struct NotchIslandSurfaceView: View {
             // Tier 2: Airy Schedule Card (Hero current/next event + circular end countdown ring + quiet secondary line)
             if appState.prefs.notchShowCalendar {
                 calendarCard
+                    .modifier(NotchTierReveal(delay: 0.035, offsetY: 5))
             }
 
             // Tier 3: Clean Single Footer Strip (Quiet CPU/RAM readout + inline Alerts + Menu Bar Shelf trigger)
@@ -3449,12 +3499,18 @@ private struct NotchIslandSurfaceView: View {
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.10))
+                        .background(
+                            ZStack {
+                                Capsule().fill(Color.white.opacity(0.10))
+                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                            }
+                        )
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
             }
+            .modifier(NotchTierReveal(delay: 0.065, offsetY: 4))
         }
         .padding(.horizontal, earRadius + 14)
         .padding(.bottom, 12)
@@ -3499,10 +3555,17 @@ private struct NotchIslandSurfaceView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(model.selectedDayOffset > dayRange.lowerBound ? 0.78 : 0.24))
                                 .frame(width: 20, height: 20)
-                                .background(Color.white.opacity(model.selectedDayOffset > dayRange.lowerBound ? 0.08 : 0.03))
+                                .background(
+                                    ZStack {
+                                        Circle().fill(Color.white.opacity(model.selectedDayOffset > dayRange.lowerBound ? 0.08 : 0.03))
+                                        if model.selectedDayOffset > dayRange.lowerBound {
+                                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                        }
+                                    }
+                                )
                                 .clipShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
                         .disabled(model.selectedDayOffset <= dayRange.lowerBound)
                         .help(appState.t("notch.calendar.prev_day"))
                         .accessibilityLabel(appState.t("notch.calendar.prev_day"))
@@ -3517,8 +3580,9 @@ private struct NotchIslandSurfaceView: View {
                                 reduceMotion
                                     ? .opacity
                                     : .asymmetric(
-                                        insertion: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? 6 : -6)),
-                                        removal: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? -6 : 6))
+                                        insertion: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? 8 : -8)),
+                                        removal: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? -8 : 8))
+                                            .animation(.easeOut(duration: 0.12))
                                     )
                             )
 
@@ -3529,10 +3593,17 @@ private struct NotchIslandSurfaceView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(model.selectedDayOffset < dayRange.upperBound ? 0.78 : 0.24))
                                 .frame(width: 20, height: 20)
-                                .background(Color.white.opacity(model.selectedDayOffset < dayRange.upperBound ? 0.08 : 0.03))
+                                .background(
+                                    ZStack {
+                                        Circle().fill(Color.white.opacity(model.selectedDayOffset < dayRange.upperBound ? 0.08 : 0.03))
+                                        if model.selectedDayOffset < dayRange.upperBound {
+                                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                        }
+                                    }
+                                )
                                 .clipShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
                         .disabled(model.selectedDayOffset >= dayRange.upperBound)
                         .help(appState.t("notch.calendar.next_day"))
                         .accessibilityLabel(appState.t("notch.calendar.next_day"))
@@ -3572,6 +3643,9 @@ private struct NotchIslandSurfaceView: View {
                                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                                 .fill(Color.white.opacity(0.10))
                                         }
+                                        if !isSelected {
+                                            HoverHighlightBackdrop(cornerRadius: 7, hoverColor: .white, hoverAlpha: 0.12)
+                                        }
                                         if isSelected {
                                             if reduceMotion {
                                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -3585,7 +3659,7 @@ private struct NotchIslandSurfaceView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
                             .accessibilityLabel(dayHeaderTitle(for: item))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -3932,7 +4006,7 @@ private struct NotchNotificationRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
         .contextMenu { Button(dismissLabel, action: onDismiss) }
         .accessibilityAction(named: Text(dismissLabel), onDismiss)
         .padding(.horizontal, 8)
@@ -4010,7 +4084,7 @@ private struct NotchNotificationRowView: View {
             ))
             .onAppear {
                 guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
-                withAnimation(.easeOut(duration: 0.42).delay(0.12)) {
+                withAnimation(.linear(duration: 0.44).delay(0.11)) {
                     alertSettled = true
                 }
             }

@@ -27,17 +27,60 @@ struct NotchBlurMorphModifier: ViewModifier {
 }
 
 extension AnyTransition {
+    /// Asymmetric Apple Dynamic Island blur-crystallize transition:
+    /// - Insertion waits briefly for the black liquid silhouette to open space, then crystallizes smoothly.
+    /// - Removal evaporates rapidly BEFORE the shrinking notch mask can clip or squish text.
     static func notchMorph(offsetY: CGFloat = 6, scale: CGFloat = 0.94, blurRadius: CGFloat = 5) -> AnyTransition {
         .asymmetric(
             insertion: .modifier(
                 active: NotchBlurMorphModifier(blurRadius: blurRadius, scale: scale, offsetY: -offsetY, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
-            ),
+            )
+            .animation(.spring(duration: 0.34, bounce: 0.14).delay(0.035)),
             removal: .modifier(
-                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.75, scale: min(0.97, scale + 0.02), offsetY: -offsetY * 0.6, opacity: 0),
+                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.85, scale: min(0.96, scale + 0.015), offsetY: -offsetY * 0.5, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
             )
+            .animation(.easeOut(duration: 0.13))
         )
+    }
+}
+
+/// Tactile press-compression button style for interactive controls inside the Notch Island.
+struct NotchTactileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var pressScale: CGFloat = 0.93
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressScale : 1.0)
+            .opacity(configuration.isPressed ? 0.84 : 1.0)
+            .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.26), value: configuration.isPressed)
+    }
+}
+
+/// Lightweight zero-timer staggered tier reveal so expanded Notch Island sections emerge with organic depth.
+struct NotchTierReveal: ViewModifier {
+    let delay: Double
+    let offsetY: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealed = false
+
+    func body(content: Content) -> some View {
+        let visible = revealed || reduceMotion
+        content
+            .opacity(visible ? 1 : 0)
+            .scaleEffect(visible ? 1 : 0.975, anchor: .top)
+            .offset(y: visible ? 0 : -offsetY)
+            .onAppear {
+                guard !reduceMotion else {
+                    revealed = true
+                    return
+                }
+                withAnimation(.spring(duration: 0.36, bounce: 0.14).delay(delay)) {
+                    revealed = true
+                }
+            }
     }
 }
 
@@ -78,15 +121,15 @@ struct NotchHUDGlyph: View {
             }
             let anim: Animation = switch kind {
             case .focusOn:
-                .spring(duration: 0.42, bounce: 0.28).delay(0.10)
+                .spring(duration: 0.44, bounce: 0.32).delay(0.08)
             case .powerConnected:
-                .spring(duration: 0.42, bounce: 0.20).delay(0.10)
+                .spring(duration: 0.44, bounce: 0.24).delay(0.08)
             case .capsOn:
-                .spring(duration: 0.34, bounce: 0.26).delay(0.09)
+                .spring(duration: 0.36, bounce: 0.32).delay(0.07)
             case .focusOff, .powerDisconnected:
-                .spring(duration: 0.34, bounce: 0.06).delay(0.09)
+                .spring(duration: 0.34, bounce: 0.08).delay(0.07)
             case .capsOff:
-                .spring(duration: 0.30, bounce: 0.04).delay(0.08)
+                .spring(duration: 0.30, bounce: 0.06).delay(0.06)
             }
             withAnimation(anim) {
                 settled = true
@@ -198,7 +241,8 @@ struct NotchBellGlyph: View {
 
     private func triggerSwing(delay: Double) {
         guard shouldSwing && !reduceMotion else { return }
-        withAnimation(.easeOut(duration: 0.48).delay(delay)) {
+        // Linear driver so the analytical exponential pendulum decay provides the exact physical damping curve.
+        withAnimation(.linear(duration: 0.62).delay(delay)) {
             swingCount += 1
         }
     }
@@ -213,9 +257,12 @@ private struct BellSwingEffect: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let phase = count - floor(count)
-        let decay = 1.0 - phase
-        let angle = sin(phase * .pi * 3.0) * decay * 16.0
-        return content.rotationEffect(.degrees(angle), anchor: .top)
+        let decay = exp(-phase * 2.6) * (1.0 - phase)
+        let angle = sin(phase * .pi * 4.0) * decay * 22.0
+        let liftY = -sin(phase * .pi) * exp(-phase * 1.8) * 1.3
+        return content
+            .rotationEffect(.degrees(angle), anchor: .top)
+            .offset(y: liftY)
     }
 }
 
