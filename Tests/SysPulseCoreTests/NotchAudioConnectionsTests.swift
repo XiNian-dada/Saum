@@ -2,6 +2,46 @@ import XCTest
 @testable import SysPulseCore
 
 final class NotchAudioConnectionsTests: XCTestCase {
+    func testHALPlacementMapsTheCurrentPrimarySideAndKeepsUnknownValuesUnknown() {
+        typealias Placement = NotchAudioNotice.Placement
+        XCTAssertEqual(Placement(halStates: [1, 3], primarySide: 1), .init(left: true, right: false))
+        XCTAssertEqual(Placement(halStates: [1, 3], primarySide: 2), .init(left: false, right: true))
+        XCTAssertEqual(Placement(halStates: [2, 1], primarySide: 1), .init(left: true, right: true))
+        XCTAssertEqual(Placement(halStates: [0, 3], primarySide: 1), .init(right: false))
+        XCTAssertEqual(Placement(halStates: [9, 9], primarySide: 1), .init())
+        XCTAssertEqual(Placement(halStates: [1, 3], primarySide: 3), .init())
+        XCTAssertEqual(Placement(halStates: [1], primarySide: 1), .init())
+    }
+
+    func testPlacementChangesAfterStartupHaveStableIdentityAndReturnNeedsSensorEvidence() throws {
+        var state = NotchAudioConnections()
+        let key = "bluetooth:aa0000000001"
+        let outputs = [key: NotchAudioNotice.Kind.airPods]
+        XCTAssertTrue(state.update(outputs, placements: [key: .init(left: true, right: false)]).arrivals.isEmpty)
+        XCTAssertNil(state.updatePlacement(.init(left: true, right: nil), for: key))
+        let both = try XCTUnwrap(state.updatePlacement(.init(right: true), for: key))
+        XCTAssertEqual(both.previousPlacement, .init(left: true, right: false))
+        XCTAssertEqual(both.placement, .init(left: true, right: true))
+        let update = try XCTUnwrap(state.update(outputs, batteries: [key: .init(rightPercent: 90)]).updates.first)
+        XCTAssertEqual(update.id, both.id)
+        XCTAssertNil(update.previousPlacement)
+        let detached = try XCTUnwrap(state.update([:]).detachedAirPods[key])
+        XCTAssertEqual(detached.placement, both.placement)
+        XCTAssertNil(detached.confirmingInsertion(.init()))
+        XCTAssertNil(detached.confirmingInsertion(.init(left: true)))
+        let leftReturned = try XCTUnwrap(detached.confirmingInsertion(.init(left: false)))
+        XCTAssertEqual(leftReturned.placement, .init(left: false, right: true))
+        XCTAssertTrue(leftReturned.showsCaseReturn)
+        XCTAssertNil(leftReturned.confirmingInsertion(.init(left: false)))
+        let closed = try XCTUnwrap(leftReturned.confirmingInsertion(.init(right: false)))
+        XCTAssertEqual(closed.id, both.id)
+        XCTAssertTrue(closed.placement.bothInCase)
+        XCTAssertNil(state.updatePlacement(.init(left: false, right: false), for: key))
+        let reconnect = try XCTUnwrap(state.update(outputs).arrivals.first)
+        XCTAssertNotEqual(reconnect.id, closed.id)
+        XCTAssertEqual(reconnect.placement, .init())
+    }
+
     func testWiredHeadphoneClassification() {
         XCTAssertEqual(NotchAudioOutput.kind(transport: .builtIn, headphoneTerminal: false, builtInHeadphoneRoute: true), .headphones)
         XCTAssertEqual(NotchAudioOutput.kind(transport: .builtIn, headphoneTerminal: true, jackConnected: true), .headphones)

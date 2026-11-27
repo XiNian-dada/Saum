@@ -6,6 +6,58 @@ package struct NotchAudioNotice: Sendable, Equatable {
         case airPods
     }
 
+    /// Each side is true outside its case, false inside it, and nil without a sensor reading.
+    package struct Placement: Sendable, Equatable {
+        package let left: Bool?
+        package let right: Bool?
+
+        package init(left: Bool? = nil, right: Bool? = nil) {
+            self.left = left
+            self.right = right
+        }
+
+        /// BTAudioHAL's global 'iesb' supplies two UInt32s in primary/secondary order.
+        package init(halStates: [UInt32], primarySide: UInt32) {
+            func outside(_ state: UInt32) -> Bool? {
+                switch state {
+                case 1, 2: true // in ear / outside the ear and case
+                case 3: false   // in case
+                default: nil
+                }
+            }
+            guard halStates.count == 2, primarySide == 1 || primarySide == 2 else { self.init(); return }
+            let leftIndex = primarySide == 1 ? 0 : 1
+            self.init(left: outside(halStates[leftIndex]), right: outside(halStates[1 - leftIndex]))
+        }
+
+        package func supplementing(_ previous: Self) -> Self {
+            Self(left: left ?? previous.left, right: right ?? previous.right)
+        }
+
+        func moved(since previous: Self) -> Bool {
+            (previous.left != nil && left != nil && left != previous.left)
+                || (previous.right != nil && right != nil && right != previous.right)
+        }
+
+        package var bothInCase: Bool { left == false && right == false }
+
+        package var hasOutsideEar: Bool { left == true || right == true }
+    }
+
+    package func confirmingInsertion(_ reading: Placement) -> Self? {
+        guard kind == .airPods, reading.left != true, reading.right != true else { return nil }
+        let next = reading.supplementing(placement)
+        guard next.moved(since: placement) else { return nil }
+        return Self(id: id, kind: kind, displayName: displayName, battery: battery,
+                    placement: next, previousPlacement: placement)
+    }
+
+    package var showsCaseReturn: Bool {
+        guard let previousPlacement else { return false }
+        return (previousPlacement.left == true && placement.left == false)
+            || (previousPlacement.right == true && placement.right == false)
+    }
+
     package struct Battery: Sendable, Equatable {
         package let leftPercent: Int?
         package let rightPercent: Int?
@@ -37,12 +89,17 @@ package struct NotchAudioNotice: Sendable, Equatable {
     package let kind: Kind
     package let displayName: String?
     package let battery: Battery?
+    package let placement: Placement
+    package let previousPlacement: Placement?
 
-    package init(id: String, kind: Kind, displayName: String? = nil, battery: Battery? = nil) {
+    package init(id: String, kind: Kind, displayName: String? = nil, battery: Battery? = nil,
+                 placement: Placement = .init(), previousPlacement: Placement? = nil) {
         self.id = id
         self.kind = kind
         self.displayName = displayName
         self.battery = battery
+        self.placement = placement
+        self.previousPlacement = previousPlacement
     }
 }
 
@@ -235,11 +292,12 @@ package struct NotchAudioConnections {
         package fileprivate(set) var updates: [NotchAudioNotice] = []
         package fileprivate(set) var removals: [String] = []
         package fileprivate(set) var newEndpointKeys: [String] = []
+        package fileprivate(set) var detachedAirPods: [String: NotchAudioNotice] = [:]
     }
 
     private struct Endpoint {
         var notice: NotchAudioNotice
-        let announced: Bool
+        var announced: Bool
     }
 
     private var endpoints: [String: Endpoint] = [:]
@@ -247,31 +305,60 @@ package struct NotchAudioConnections {
 
     package init() {}
 
+    /// Handle a sensor callback before a simultaneous HAL device removal discards the snapshot.
+    package mutating func updatePlacement(_ reading: NotchAudioNotice.Placement, for key: String) -> NotchAudioNotice? {
+        guard var endpoint = endpoints[key], endpoint.notice.kind == .airPods else { return nil }
+        let prior = endpoint.notice
+        let placement = reading.supplementing(prior.placement)
+        guard placement != prior.placement else { return nil }
+        let newlyOutside = (prior.placement.left == nil && placement.left == true)
+            || (prior.placement.right == nil && placement.right == true)
+        let moved = placement.moved(since: prior.placement)
+            || (endpoint.announced && prior.placement != .init() && newlyOutside)
+        let next = NotchAudioNotice(id: prior.id, kind: prior.kind, displayName: prior.displayName, battery: prior.battery,
+                                    placement: placement, previousPlacement: moved ? prior.placement : nil)
+        endpoint.notice = next
+        endpoint.announced = endpoint.announced || moved
+        endpoints[key] = endpoint
+        return endpoint.announced ? next : nil
+    }
+
     package mutating func update(_ outputs: [String: NotchAudioNotice.Kind], pendingBluetooth: Set<String> = [],
-                                 displayNames: [String: String] = [:], batteries: [String: NotchAudioNotice.Battery] = [:]) -> Changes {
+                                 displayNames: [String: String] = [:], batteries: [String: NotchAudioNotice.Battery] = [:],
+                                 placements: [String: NotchAudioNotice.Placement] = [:]) -> Changes {
         let availableOutputs = Set(outputs.keys).union(pendingBluetooth)
         // An existing Bluetooth output may learn its AirPods identity just after monitoring starts.
         let baseline = baselineOutputs?.intersection(availableOutputs) ?? availableOutputs
         baselineOutputs = baseline
         var changes = Changes()
         for key in endpoints.keys.sorted() where !availableOutputs.contains(key) {
-            if let endpoint = endpoints.removeValue(forKey: key), endpoint.announced {
-                changes.removals.append(endpoint.notice.id)
+            if let endpoint = endpoints.removeValue(forKey: key) {
+                if endpoint.announced { changes.removals.append(endpoint.notice.id) }
+                if endpoint.notice.kind == .airPods { changes.detachedAirPods[key] = endpoint.notice }
             }
         }
         for key in outputs.keys.sorted() {
             guard let kind = outputs[key] else { continue }
             let displayName = displayNames[key]
             let battery = batteries[key]
-            if var existing = endpoints[key] {
-                let notice = NotchAudioNotice(id: existing.notice.id, kind: kind, displayName: displayName, battery: battery)
-                guard notice != existing.notice else { continue }
+            let reading = placements[key] ?? .init()
+            if endpoints[key] != nil {
+                let motion = updatePlacement(reading, for: key)
+                guard var existing = endpoints[key] else { continue }
+                let prior = existing.notice
+                guard kind != prior.kind || displayName != prior.displayName || battery != prior.battery else {
+                    if let motion { changes.updates.append(motion) }
+                    continue
+                }
+                let notice = NotchAudioNotice(id: prior.id, kind: kind, displayName: displayName, battery: battery,
+                                              placement: prior.placement, previousPlacement: motion?.previousPlacement)
                 existing.notice = notice
                 endpoints[key] = existing
                 if existing.announced { changes.updates.append(notice) }
                 continue
             }
-            let notice = NotchAudioNotice(id: UUID().uuidString, kind: kind, displayName: displayName, battery: battery)
+            let notice = NotchAudioNotice(id: UUID().uuidString, kind: kind, displayName: displayName,
+                                          battery: battery, placement: reading)
             let announce = !baseline.contains(key)
             endpoints[key] = Endpoint(notice: notice, announced: announce)
             if announce {

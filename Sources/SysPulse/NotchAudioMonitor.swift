@@ -30,6 +30,10 @@ final class NotchAudioMonitor {
     private static let output = kAudioDevicePropertyScopeOutput
     private static let builtInHeadphoneSources: Set<UInt32> = [0x6864706e, 0x68647068] // 'hdpn', 'hdph'
     private static let builtInSpeakerSource: UInt32 = 0x6973706b // 'ispk'
+    // Read-only optional BTAudioHAL properties, using global scope / main element.
+    private static let budStates: UInt32 = 0x69657362 // 'iesb', [primary, secondary]
+    private static let primaryBudSide: UInt32 = 0x70726973 // 'pris'
+    private static let earDetectionEnabled: UInt32 = 0x69656465 // 'iede'
 
     private struct BluetoothIdentity {
         enum Lookup {
@@ -54,6 +58,11 @@ final class NotchAudioMonitor {
     private var bluetoothRetryTask: Task<Void, Never>?
     private var bluetoothBaseline: Set<String>?
     private var bluetoothIdentities: [String: BluetoothIdentity] = [:]
+    private let casePower = AirPodsCasePowerMonitor()
+    private var budListeners: [AudioObjectID: (key: String, block: AudioObjectPropertyListenerBlock)] = [:]
+    private var pendingBudRefresh: [String: Task<Void, Never>] = [:]
+    private var lastBudEvent: [String: NotchAudioNotice.Placement] = [:]
+    private var recentDetachments: [String: (notice: NotchAudioNotice, expiry: Task<Void, Never>)] = [:]
     private var recentUSBHeadphones: [String: (name: String, connectedAt: ContinuousClock.Instant)] = [:]
 
     func recognizesUSBHeadphone(named name: String) -> Bool {
@@ -64,6 +73,9 @@ final class NotchAudioMonitor {
     func start() {
         guard listener == nil else { return }
         generation &+= 1
+        casePower.onInsertion = { [weak self] address, reading in
+            self?.handleCasePower(address: address, reading: reading)
+        }
         let generation = self.generation
         listener = { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -86,6 +98,13 @@ final class NotchAudioMonitor {
         bluetoothRetryTask = nil
         bluetoothIdentities.removeAll()
         bluetoothBaseline = nil
+        updateBudListeners([:])
+        for task in pendingBudRefresh.values { task.cancel() }
+        pendingBudRefresh.removeAll()
+        lastBudEvent.removeAll()
+        for entry in recentDetachments.values { entry.expiry.cancel() }
+        recentDetachments.removeAll()
+        casePower.stop()
         updateRegistrations(to: [])
         listener = nil
         connectionState = NotchAudioConnections()
@@ -113,6 +132,8 @@ final class NotchAudioMonitor {
         var knownAirPods: Set<String> = []
         var airPodsNames: [String: String] = [:]
         var batteries: [String: NotchAudioNotice.Battery] = [:]
+        var budDevices: [AudioObjectID: String] = [:]
+        var placements: [String: NotchAudioNotice.Placement] = [:]
         var usbNames: [String: String] = [:]
         for device in devices {
             let (alive, streams) = (
@@ -168,6 +189,10 @@ final class NotchAudioMonitor {
                 if kind == .airPods {
                     airPodsNames[key] = NotchAudioOutput.cleanedDisplayName(deviceName) ?? details?.displayName
                     batteries[key] = details?.battery
+                    if let position = Self.readPlacement(device) {
+                        budDevices[device] = key
+                        placements[key] = position.supplementing(placements[key] ?? .init())
+                    }
                 }
                 if kind == nil { pendingBluetooth.insert(key) }
             }
@@ -177,10 +202,27 @@ final class NotchAudioMonitor {
                 usbNames[key] = name
             }
         }
+        for key in lastBudEvent.keys.filter({ !bluetoothOutputs.contains($0) }) {
+            pendingBudRefresh.removeValue(forKey: key)?.cancel()
+            if let reading = lastBudEvent.removeValue(forKey: key),
+               let update = connectionState.updatePlacement(reading, for: key) { onUpdate?(update) }
+        }
         updateRegistrations(to: watched)
+        updateBudListeners(budDevices)
         updateBluetoothIdentities(available: bluetoothOutputs, candidates: bluetoothCandidates, recognizedByHAL: knownAirPods)
         let changes = connectionState.update(connected, pendingBluetooth: pendingBluetooth,
-                                             displayNames: airPodsNames, batteries: batteries)
+                                             displayNames: airPodsNames, batteries: batteries, placements: placements)
+        for key in bluetoothOutputs { recentDetachments.removeValue(forKey: key)?.expiry.cancel() }
+        for (key, notice) in changes.detachedAirPods where notice.placement.hasOutsideEar {
+            let expiry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(12))
+                guard !Task.isCancelled, let self, self.recentDetachments[key]?.notice.id == notice.id else { return }
+                recentDetachments.removeValue(forKey: key)
+                syncCasePower()
+            }
+            recentDetachments[key] = (notice, expiry)
+        }
+        syncCasePower()
         let now = ContinuousClock.now
         recentUSBHeadphones = recentUSBHeadphones.filter { key, endpoint in
             usbNames[key] == endpoint.name && endpoint.connectedAt.duration(to: now) < .seconds(1)
@@ -194,11 +236,82 @@ final class NotchAudioMonitor {
         for notice in changes.updates where self.generation == generation { onUpdate?(notice) }
     }
 
+    private func syncCasePower() {
+        let keys = Set(budListeners.values.map(\.key)).union(recentDetachments.keys)
+        casePower.watch(addresses: Set(keys.compactMap {
+            $0.hasPrefix("bluetooth:") ? String($0.dropFirst("bluetooth:".count)) : nil
+        }))
+    }
+
+    private func handleCasePower(address: String, reading: NotchAudioNotice.Placement) {
+        let key = "bluetooth:" + address
+        if let entry = recentDetachments[key], let returned = entry.notice.confirmingInsertion(reading) {
+            recentDetachments[key]?.notice = returned
+            onUpdate?(returned)
+        } else {
+            // Prefer a live position sensor to a lagging powerd update from an earlier docking.
+            let live = budListeners.first { $0.value.key == key }.flatMap { Self.readPlacement($0.key) }
+            let confirmed = NotchAudioNotice.Placement(left: live?.left == true ? nil : reading.left,
+                                                       right: live?.right == true ? nil : reading.right)
+            if let update = connectionState.updatePlacement(confirmed, for: key) { onUpdate?(update) }
+        }
+    }
+
+    private static func readPlacement(_ device: AudioObjectID) -> NotchAudioNotice.Placement? {
+        var address = Property(device, budStates).address
+        guard AudioObjectHasProperty(device, &address) else { return nil }
+        guard readValue(Property(device, earDetectionEnabled)) == 1,
+              let side = readValue(Property(device, primaryBudSide)),
+              let states = readValues(Property(device, budStates)),
+              readValue(Property(device, primaryBudSide)) == side else { return .init() }
+        return .init(halStates: states, primarySide: side)
+    }
+
+    private func updateBudListeners(_ devices: [AudioObjectID: String]) {
+        let selectors = [Self.budStates, Self.primaryBudSide, Self.earDetectionEnabled]
+        for (device, entry) in budListeners where devices[device] != entry.key {
+            for selector in selectors {
+                var address = Property(device, selector).address
+                AudioObjectRemovePropertyListenerBlock(device, &address, .main, entry.block)
+            }
+            budListeners.removeValue(forKey: device)
+        }
+        let generation = self.generation
+        for (device, key) in devices where budListeners[device] == nil {
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == generation, self.budListeners[device]?.key == key else { return }
+                    // Role and status may arrive in separate callbacks, and profiles can duplicate them.
+                    // Read immediately as well: the last placement can precede HAL teardown by milliseconds.
+                    if let current = Self.readPlacement(device), current != .init() { self.lastBudEvent[key] = current }
+                    guard self.pendingBudRefresh[key] == nil else { return }
+                    self.pendingBudRefresh[key] = Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(20))
+                        guard !Task.isCancelled, let self, self.generation == generation else { return }
+                        self.pendingBudRefresh.removeValue(forKey: key)
+                        let last = self.lastBudEvent.removeValue(forKey: key)
+                        let reading = self.budListeners[device]?.key == key ? Self.readPlacement(device) ?? last : last
+                        if let reading, let update = self.connectionState.updatePlacement(reading, for: key) {
+                            self.onUpdate?(update)
+                        }
+                    }
+                }
+            }
+            budListeners[device] = (key, block)
+            for selector in selectors {
+                var address = Property(device, selector).address
+                if AudioObjectHasProperty(device, &address) {
+                    AudioObjectAddPropertyListenerBlock(device, &address, .main, block)
+                }
+            }
+        }
+    }
+
     private func updateBluetoothIdentities(available: Set<String>, candidates: [String: String], recognizedByHAL: Set<String>) {
         let baseline = bluetoothBaseline?.intersection(available) ?? available
         bluetoothBaseline = baseline
         bluetoothIdentities = bluetoothIdentities.filter { available.contains($0.key) }
-        for (key, address) in candidates where !baseline.contains(key) && bluetoothIdentities[key] == nil {
+        for (key, address) in candidates where bluetoothIdentities[key] == nil {
             bluetoothIdentities[key] = BluetoothIdentity(address: address, recognizedByHAL: recognizedByHAL.contains(key))
         }
         for key in recognizedByHAL {
@@ -240,7 +353,7 @@ final class NotchAudioMonitor {
                 }
                 if case .initial = request.lookup,
                    (current.recognizedByHAL || current.details?.isAirPods == true),
-                   current.details?.battery?.hasBothEarReadings != true {
+                   !baseline.contains(key), current.details?.battery?.hasBothEarReadings != true {
                     current.lookup = .retry(at: .now.advanced(by: .milliseconds(600)))
                 } else {
                     current.lookup = .complete
