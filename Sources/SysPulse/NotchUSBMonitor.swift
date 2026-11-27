@@ -106,7 +106,8 @@ final class NotchUSBMonitor {
             // A dock often enumerates a USB 2 and a USB 3 hub before the accessory on its port.
             guard Self.isExternal(service), Self.property(service, "bDeviceClass") as? Int != 9 else { continue }
             let port = Self.property(service, "locationID") as? UInt32
-            guard connections.attach(id: id, existing: existing, existingName: existing ? Self.productName(service) : "", port: port) else { continue }
+            guard connections.attach(id: id, existing: existing, existingName: existing ? Self.productName(service) : "",
+                                     existingIsStorage: existing && Self.isStorage(service), port: port) else { continue }
             Self.log.notice("Attached id=\(id)")
             pending[id] = Task { [weak self] in
                 // Let composite devices publish their interfaces, but their product name is useful

@@ -47,11 +47,20 @@ final class USBConnectionTests: XCTestCase {
         XCTAssertFalse(devices.attach(id: 7, existing: true))
         XCTAssertNil(devices.mount(id: 7, disk: "disk7", name: "其它", existing: true))
         XCTAssertEqual(devices.unmount(disk: "disk7", confirmed: true)?.kind, .ejected)
-        XCTAssertEqual(devices.detach(id: 7), USBConnectionNotice(id: 7, name: "其它", kind: .disconnected))
+        XCTAssertEqual(devices.detach(id: 7), USBConnectionNotice(id: 7, name: "其它", kind: .disconnected, isStorageDevice: true))
         XCTAssertNil(devices.detach(id: 7))
         XCTAssertNil(devices.detach(id: 100))
         XCTAssertFalse(devices.attach(id: 8, existing: true, existingName: "Microphone"))
-        XCTAssertEqual(devices.detach(id: 8)?.name, "Microphone")
+        XCTAssertEqual(devices.detach(id: 8), USBConnectionNotice(id: 8, name: "Microphone", kind: .disconnected))
+    }
+
+    func testUnmountedDriveRetainsItsHardwareTypeUntilUnplug() {
+        var devices = USBConnections()
+        _ = devices.attach(id: 1, existing: true, existingName: "Reader", existingIsStorage: true)
+        _ = devices.attach(id: 2)
+        _ = devices.announceDevice(id: 2, name: "SSD", isStorage: true)
+        XCTAssertEqual(devices.detach(id: 1)?.isStorageDevice, true)
+        XCTAssertEqual(devices.detach(id: 2)?.isStorageDevice, true)
     }
 
     func testPendingReconnectOnSamePortRetainsModelAndReadyState() {

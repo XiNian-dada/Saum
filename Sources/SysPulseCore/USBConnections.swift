@@ -29,11 +29,18 @@ public struct USBConnectionNotice: Hashable, Sendable {
     public let port: UInt32?
     public let kind: Kind
     public var isVolume: Bool { kind == .volumeReady }
+    /// A clean disconnect alone does not tell us whether the device was a drive or a cable.
+    public let isStorageDevice: Bool
 
-    public init(id: UInt64, name: String = "", kind: Kind, port: UInt32? = nil, usage: Usage? = nil) {
+    public init(id: UInt64, name: String = "", kind: Kind, port: UInt32? = nil, usage: Usage? = nil, isStorageDevice: Bool = false) {
         self.usage = usage
         self.id = id
         self.name = name
+        self.isStorageDevice = switch kind {
+        case .storageConnected, .volumeReady, .ejected, .unsafeRemoval: true
+        case .disconnected: isStorageDevice
+        default: false
+        }
         self.kind = kind
         self.port = port
     }
@@ -41,7 +48,7 @@ public struct USBConnectionNotice: Hashable, Sendable {
 
 public struct USBConnections: Sendable {
     private enum State: Sendable {
-        case pending, known(String)
+        case pending, known(name: String, isStorage: Bool)
     }
     private var devices: [UInt64: State] = [:]
     private var ports: [UInt64: UInt32] = [:]
@@ -52,16 +59,16 @@ public struct USBConnections: Sendable {
     public func deviceID(forDisk disk: String) -> UInt64? { volumes[disk] }
     public init() {}
 
-    public mutating func attach(id: UInt64, existing: Bool = false, existingName: String = "", port: UInt32? = nil) -> Bool {
+    public mutating func attach(id: UInt64, existing: Bool = false, existingName: String = "", existingIsStorage: Bool = false, port: UInt32? = nil) -> Bool {
         guard devices[id] == nil else { return false }
         ports[id] = port
-        devices[id] = existing ? .known(existingName) : .pending
+        devices[id] = existing ? .known(name: existingName, isStorage: existingIsStorage) : .pending
         return !existing
     }
 
     public mutating func announceDevice(id: UInt64, name: String, isStorage: Bool) -> USBConnectionNotice? {
         guard case .pending = devices[id] else { return nil }
-        devices[id] = .known(name)
+        devices[id] = .known(name: name, isStorage: isStorage)
         return USBConnectionNotice(id: id, name: name, kind: isStorage ? .storageConnected : .accessory, port: ports[id])
     }
 
@@ -71,7 +78,7 @@ public struct USBConnections: Sendable {
         volumes[disk] = id
         if firstVolume { unconfirmedRemovals.remove(id) }
         guard firstVolume else { return nil }
-        devices[id] = .known(name)
+        devices[id] = .known(name: name, isStorage: true)
         guard !existing else { return nil }
         return USBConnectionNotice(id: id, name: name, kind: .volumeReady, port: ports[id], usage: usage)
     }
@@ -82,7 +89,7 @@ public struct USBConnections: Sendable {
         guard let id = volumes.removeValue(forKey: disk) else { return nil }
         if !confirmed { unconfirmedRemovals.insert(id) }
         guard !volumes.values.contains(id), !unconfirmedRemovals.contains(id),
-              case let .known(name) = devices[id] else { return nil }
+              case let .known(name, _) = devices[id] else { return nil }
         return USBConnectionNotice(id: id, name: name, kind: .ejected, port: ports[id])
     }
 
@@ -92,11 +99,14 @@ public struct USBConnections: Sendable {
         let unconfirmed = unconfirmedRemovals.remove(id) != nil
         let unsafeRemoval = volumes.values.contains(id) || unconfirmed
         volumes = volumes.filter { $0.value != id }
-        let name = if case let .known(title) = state { title } else { "" }
+        let (name, isStorage) = switch state {
+        case .pending: ("", false)
+        case let .known(name, storage): (name, storage)
+        }
         let port = ports.removeValue(forKey: id)
         // A re-enumerated device can already own this port when the old termination arrives.
         if let port, ports.values.contains(port) { return nil }
-        return USBConnectionNotice(id: id, name: name, kind: unsafeRemoval ? .unsafeRemoval : .disconnected, port: port)
+        return USBConnectionNotice(id: id, name: name, kind: unsafeRemoval ? .unsafeRemoval : .disconnected, port: port, isStorageDevice: isStorage)
     }
 }
 
