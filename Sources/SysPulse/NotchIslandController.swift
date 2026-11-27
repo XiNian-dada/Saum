@@ -52,6 +52,8 @@ enum NotchIslandPhase: Equatable {
     case schedulePeek
     case usbConnection
     case audioConnection
+    /// Gentle daily morning / midday / afternoon-evening weather greeting card.
+    case weatherGreeting
     /// Vertically expanding Apple-style notification stack anchored seamlessly beneath the hardware notch.
     case notificationStack
     /// Full breathing-room minimalist expanded peninsula.
@@ -66,6 +68,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case powerConnected, powerDisconnected, capsOn, capsOff
     case usbDrive, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
     case headphonesConnect, airPodsConnect
+    case weatherSunny, weatherRainCold
 
     var titleKey: String {
         switch self {
@@ -118,6 +121,9 @@ final class NotchIslandModel {
     var audioWingWidth: CGFloat?
     var audioDetailsRevealed = false
     var reduceAudioPreviewMotion = false
+    var weatherNotice: WeatherGreetingNotice?
+    var weatherWingWidth: CGFloat?
+    var weatherDetailsRevealed = false
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -181,7 +187,7 @@ final class NotchIslandModel {
         switch phase {
         case .expanded: return 13
         case .notificationStack: return 11
-        case .schedulePeek, .usbConnection, .audioConnection: return 10
+        case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting: return 10
         case .focusHUD: return 8
         case .collapsed, .hoverPeek: return restingLayout(isHovering: phase == .hoverPeek).earRadius
         }
@@ -200,6 +206,8 @@ final class NotchIslandModel {
         case .audioConnection:
             // Keep the menu-bar strip aligned with the camera even as the card extends below it.
             return notchWidth + 2 * ((audioWingWidth ?? 0) + currentEarRadius)
+        case .weatherGreeting:
+            return notchWidth + 2 * ((weatherWingWidth ?? 0) + currentEarRadius)
         case .schedulePeek:
             return max(336, notchWidth + 144)
         case .focusHUD:
@@ -275,6 +283,9 @@ final class NotchIslandModel {
             guard audioDetailsRevealed else { return notchHeight }
             if audioWingWidth != nil { return notchHeight + 20 }
             return notchHeight + (audioNotice?.battery?.hasEarReadings == true ? 48 : 36)
+        case .weatherGreeting:
+            if weatherWingWidth != nil { return notchHeight + 27 }
+            return notchHeight + 46
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 48
@@ -316,6 +327,8 @@ final class NotchIslandController {
     private let calendarMonitor = CalendarEventMonitor()
     private let usbMonitor = NotchUSBMonitor()
     private let audioMonitor = NotchAudioMonitor()
+    private let weatherMonitor: NotchWeatherMonitor
+    private var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?
     private var pendingUSB = PendingUSBNotices()
     private var usbShownAt: ContinuousClock.Instant?
     private(set) var audioShownAt: ContinuousClock.Instant?
@@ -409,9 +422,26 @@ final class NotchIslandController {
     init(appState: AppState, isPreviewSurface: Bool = false) {
         self.appState = appState
         self.focusMonitor = FocusModeMonitor(language: appState.language)
+        self.weatherMonitor = NotchWeatherMonitor(language: appState.language)
         self.isPreviewSurface = isPreviewSurface
         guard !isPreviewSurface else { return }
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
+
+        weatherMonitor.onGreetingReady = { [weak self] notice in
+            self?.receiveWeatherGreeting(notice)
+        }
+        weatherMonitor.onLocationAccessChanged = { [weak self] status in
+            guard let self else { return }
+            if self.appState.weatherLocationAccessStatus != status {
+                self.appState.weatherLocationAccessStatus = status
+            }
+        }
+        weatherMonitor.onDetectedCityChanged = { [weak self] city in
+            guard let self else { return }
+            if self.appState.weatherDetectedCityName != city {
+                self.appState.weatherDetectedCityName = city
+            }
+        }
 
         usbMonitor.onNotice = { [weak self] notice in self?.receiveUSBEvent(notice) }
         usbMonitor.shouldSuppressAccessory = { [weak self] name in
@@ -502,6 +532,7 @@ final class NotchIslandController {
                 if isSurfaceActive {
                     syncUSBMonitor()
                     syncAudioMonitor()
+                    syncWeatherMonitor()
                 }
                 if lastSyncedLanguage != lang {
                     lastSyncedLanguage = lang
@@ -582,7 +613,30 @@ final class NotchIslandController {
             if appState.prefs.notchShowCalendar {
                 calendarMonitor.refreshIfAuthorized(reload: true)
             }
+            if appState.prefs.notchShowWeatherGreeting && appState.prefs.weatherLocationMode == .automatic && !appState.suppressPreferencesPersistence {
+                weatherMonitor.refreshLocationStatus()
+            }
         }
+    }
+
+    func requestWeatherLocationAccess() {
+        guard !appState.suppressPreferencesPersistence else { return }
+        weatherMonitor.requestLocationAccess()
+    }
+
+    func refreshWeatherGreetingNow() {
+        guard isSurfaceActive, !appState.suppressPreferencesPersistence else { return }
+        weatherMonitor.updateConfiguration(
+            mode: appState.prefs.weatherLocationMode,
+            manualCity: appState.prefs.weatherManualCity,
+            language: appState.language
+        )
+        weatherMonitor.refreshNow()
+    }
+
+    func searchWeatherCities(query: String) async -> [SavedWeatherCity] {
+        guard !appState.suppressPreferencesPersistence else { return [] }
+        return await weatherMonitor.searchCities(query: query, language: appState.language)
     }
 
     private func syncNotificationMonitor() {
@@ -626,6 +680,9 @@ final class NotchIslandController {
         preview.model.audioInitialPose = nil
         preview.model.audioPlacementSteps = []
         preview.model.reduceAudioPreviewMotion = reduceAudioMotion
+        preview.model.weatherNotice = nil
+        preview.model.weatherWingWidth = nil
+        preview.model.weatherDetailsRevealed = false
         preview.model.visibleNotifications = []
         preview.model.notificationOverflowCount = 0
         preview.model.isNotificationStackHovered = false
@@ -650,6 +707,7 @@ final class NotchIslandController {
         case .capsOn, .capsOff, .hover: .milliseconds(1600)
         case .collapse: .zero
         case .expand, .schedule, .countdown, .alert: .seconds(5)
+        case .weatherSunny, .weatherRainCold: .milliseconds(4200)
         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
              .headphonesConnect, .airPodsConnect: nil
         }
@@ -787,6 +845,48 @@ final class NotchIslandController {
                     previous = placement
                 }
             }
+        case .weatherSunny:
+            let city = appState.prefs.weatherManualCity?.name ?? appState.t("notch.weather.sample_city")
+            let snapshot = WeatherSnapshot(
+                cityName: city,
+                temperatureC: 20,
+                apparentTemperatureC: 20,
+                dailyHighC: 22,
+                dailyLowC: 15,
+                precipitationProbability: 10,
+                condition: .clear,
+                dailyCondition: .clear,
+                isDay: true
+            )
+            let morningDate = Calendar.current.date(bySettingHour: 8, minute: 30, second: 0, of: Date()) ?? Date()
+            let notice = WeatherGreetingComposer.compose(
+                snapshot: snapshot,
+                slot: .morning,
+                at: morningDate,
+                language: appState.language
+            )
+            receiveWeatherGreeting(notice, forceImmediate: true)
+        case .weatherRainCold:
+            let city = appState.prefs.weatherManualCity?.name ?? appState.t("notch.weather.sample_city")
+            let snapshot = WeatherSnapshot(
+                cityName: city,
+                temperatureC: 6,
+                apparentTemperatureC: 3,
+                dailyHighC: 9,
+                dailyLowC: 4,
+                precipitationProbability: 85,
+                condition: .rain,
+                dailyCondition: .rain,
+                isDay: false
+            )
+            let eveningDate = Calendar.current.date(bySettingHour: 19, minute: 30, second: 0, of: Date()) ?? Date()
+            let notice = WeatherGreetingComposer.compose(
+                snapshot: snapshot,
+                slot: .evening,
+                at: eveningDate,
+                language: appState.language
+            )
+            receiveWeatherGreeting(notice, forceImmediate: true)
         }
     }
 
@@ -1073,6 +1173,7 @@ final class NotchIslandController {
         focusMonitor.start()
         syncUSBMonitor()
         syncAudioMonitor()
+        syncWeatherMonitor()
         model.showCalendarSection = appState.prefs.notchShowCalendar
         if appState.prefs.notchShowCalendar {
             calendarMonitor.start()
@@ -1103,6 +1204,8 @@ final class NotchIslandController {
         calendarMonitor.stop()
         usbMonitor.stop()
         audioMonitor.stop()
+        weatherMonitor.stop()
+        pendingWeather = nil
         pendingAudio = nil
         audioShownAt = nil
         clearDeferredEjections()
@@ -1118,6 +1221,9 @@ final class NotchIslandController {
         model.phase = .collapsed
         model.usbNotice = nil
         model.audioNotice = nil
+        model.weatherNotice = nil
+        model.weatherWingWidth = nil
+        model.weatherDetailsRevealed = false
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1162,6 +1268,8 @@ final class NotchIslandController {
             case .collapsed, .hoverPeek, .focusHUD:
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.expand()
+            case .weatherGreeting:
+                self.collapse(userInitiated: true)
             case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                 break
             }
@@ -1171,7 +1279,7 @@ final class NotchIslandController {
             if self.model.phase == .notificationStack {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.dismissAllNotifications(userInitiated: true)
-            } else if self.showingPeripheralNotice {
+            } else if self.showingPeripheralNotice || self.model.phase == .weatherGreeting {
                 self.collapse(userInitiated: true)
             }
         }
@@ -1194,6 +1302,8 @@ final class NotchIslandController {
                 case .collapsed, .hoverPeek, .focusHUD:
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                     self.expand()
+                case .weatherGreeting:
+                    self.collapse(userInitiated: true)
                 case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                     break
                 }
@@ -1355,7 +1465,7 @@ final class NotchIslandController {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         self.expand()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
+                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection, .weatherGreeting:
                     break
                 }
             }
@@ -1425,6 +1535,7 @@ final class NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
+            model.weatherNotice = nil
             model.focusHUD = hud
             model.phase = .focusHUD
         }
@@ -1547,6 +1658,9 @@ final class NotchIslandController {
                 hudDismissTask?.cancel()
                 hudDismissTask = nil
             }
+        case .weatherGreeting:
+            hudDismissTask?.cancel()
+            hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
         case .hoverPeek, .focusHUD, .expanded, .usbConnection, .audioConnection:
@@ -1574,6 +1688,8 @@ final class NotchIslandController {
             if !model.isPersistentSchedulePeek {
                 schedulePreviewAutoDismiss(afterSeconds: 1.6)
             }
+        case .weatherGreeting:
+            scheduleWeatherAutoDismiss(afterSeconds: 1.6)
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
         case .expanded:
@@ -1620,6 +1736,7 @@ final class NotchIslandController {
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.usbNotice = nil
+            model.weatherNotice = nil
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
@@ -1682,6 +1799,7 @@ final class NotchIslandController {
                 model.isNotificationStackHovered = false
                 model.selectedDayOffset = 0
                 model.focusHUD = nil
+                model.weatherNotice = nil
                 model.previewEvent = nil
                 model.isPersistentSchedulePeek = false
             }
@@ -1704,8 +1822,11 @@ final class NotchIslandController {
                 model.audioNotice = nil
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
+                model.weatherNotice = nil
             }
             presentSchedulePeek(for: countdown, now: Date(), persistent: true)
+            return
+        } else if settingsPreview == nil, !userInitiated, previousPhase != .weatherGreeting, showNextPendingWeather() {
             return
         } else {
             // Keep all payload clears inside the single collapse transaction so SwiftUI drives smooth
@@ -1722,6 +1843,7 @@ final class NotchIslandController {
                 model.audioNotice = nil
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
+                model.weatherNotice = nil
                 model.phase = .collapsed
             }
             onPeripheralPreviewCollapsed?()
@@ -1762,7 +1884,7 @@ final class NotchIslandController {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
-        } else if deltaY > 14 && showingPeripheralNotice {
+        } else if deltaY > 14 && (showingPeripheralNotice || model.phase == .weatherGreeting) {
             lastScrollGestureAt = now
             collapse(userInitiated: true)
         } else if deltaY > 14 && model.phase == .schedulePeek {
@@ -1800,10 +1922,120 @@ final class NotchIslandController {
         }
     }
 
+    private func syncWeatherMonitor() {
+        weatherMonitor.updateConfiguration(
+            mode: appState.prefs.weatherLocationMode,
+            manualCity: appState.prefs.weatherManualCity,
+            language: appState.language
+        )
+        if appState.prefs.notchShowWeatherGreeting {
+            if !appState.suppressPreferencesPersistence {
+                weatherMonitor.start()
+            }
+        } else {
+            weatherMonitor.stop()
+            pendingWeather = nil
+            if model.phase == .weatherGreeting { collapse() }
+        }
+    }
+
+    func receiveWeatherGreeting(_ notice: WeatherGreetingNotice, forceImmediate: Bool = false) {
+        guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchShowWeatherGreeting else { return }
+        if forceImmediate || (settingsPreview == nil && (model.phase == .collapsed || model.phase == .hoverPeek)) {
+            showWeatherGreeting(notice)
+        } else {
+            pendingWeather = (notice, .now)
+        }
+    }
+
+    @discardableResult
+    private func showNextPendingWeather() -> Bool {
+        guard let pendingWeather else { return false }
+        self.pendingWeather = nil
+        guard isPreviewSurface || appState.prefs.notchShowWeatherGreeting,
+              pendingWeather.receivedAt.duration(to: .now) <= .seconds(30) else { return false }
+        showWeatherGreeting(pendingWeather.notice)
+        return true
+    }
+
+    private func showWeatherGreeting(_ notice: WeatherGreetingNotice) {
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let start = ContinuousClock.now
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let wingWidth: CGFloat?
+        if let geometry = peripheralMenuBarGeometry() {
+            wingWidth = NotchWeatherGreetingCard.wingWidth(
+                cutout: geometry.cutout,
+                bar: geometry.bar,
+                statusFrames: geometry.statusFrames
+            )
+        } else {
+            wingWidth = nil
+        }
+
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
+            model.usbNotice = nil
+            model.audioNotice = nil
+            model.audioInitialPose = nil
+            model.audioPlacementSteps = []
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.weatherWingWidth = wingWidth
+            model.weatherDetailsRevealed = reduceMotion
+            model.weatherNotice = notice
+            model.phase = .weatherGreeting
+        }
+        syncPanelMousePassThrough()
+
+        let noticeID = notice.id
+        hudDismissTask = Task { [weak self] in
+            if !reduceMotion {
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(90)), clock: .continuous)
+                guard !Task.isCancelled, let self,
+                      self.model.phase == .weatherGreeting,
+                      self.model.weatherNotice?.id == noticeID else { return }
+                withAnimation(.spring(duration: 0.34, bounce: 0.16)) {
+                    self.model.weatherDetailsRevealed = true
+                }
+            }
+            guard let self, !self.isPreviewSurface else { return }
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(5400)), clock: .continuous)
+            guard !Task.isCancelled,
+                  self.model.phase == .weatherGreeting,
+                  self.model.weatherNotice?.id == noticeID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
+    private func scheduleWeatherAutoDismiss(afterSeconds seconds: Double) {
+        guard !isPreviewSurface else { return }
+        hudDismissTask?.cancel()
+        let noticeID = model.weatherNotice?.id
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self,
+                  self.model.phase == .weatherGreeting,
+                  self.model.weatherNotice?.id == noticeID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
     func receiveAudioEvent(_ notice: NotchAudioNotice) {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections,
               model.audioNotice?.id != notice.id else { return }
-        if settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek {
+        if settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .weatherGreeting {
             showAudio(notice, initialPose: notice.previousPlacement, steps: [notice.placement])
         } else {
             pendingAudio = (notice, notice.previousPlacement, [notice.placement], .now)
@@ -1899,6 +2131,7 @@ final class NotchIslandController {
         }
         withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.38, bounce: 0.22)) {
             model.usbNotice = nil
+            model.weatherNotice = nil
             model.focusHUD = nil
             model.previewEvent = nil
             model.audioWingWidth = wingWidth
@@ -1999,7 +2232,7 @@ final class NotchIslandController {
             } else {
                 showUSB(notice)
             }
-        } else if settingsPreview == nil, [.collapsed, .hoverPeek].contains(model.phase) {
+        } else if settingsPreview == nil, [.collapsed, .hoverPeek, .weatherGreeting].contains(model.phase) {
             showUSB(notice)
         } else {
             pendingUSB.enqueue(notice)
@@ -2026,6 +2259,7 @@ final class NotchIslandController {
             model.audioNotice = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
+            model.weatherNotice = nil
             model.usbLayout = layout
             model.usbNotice = notice
             model.phase = .usbConnection
@@ -2057,6 +2291,7 @@ final class NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
+            model.weatherNotice = nil
             model.focusHUD = hud
             model.phase = .focusHUD
         }
@@ -2089,6 +2324,7 @@ final class NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
+            model.weatherNotice = nil
             model.focusHUD = hud
             model.phase = .focusHUD
         }
@@ -2127,6 +2363,7 @@ final class NotchIslandController {
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.usbNotice = nil
+            model.weatherNotice = nil
             model.focusHUD = nil
             model.previewEvent = event
             model.isPersistentSchedulePeek = persistent
@@ -2361,6 +2598,7 @@ final class NotchIslandController {
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.usbNotice = nil
+            model.weatherNotice = nil
             model.previewEvent = nil
             model.visibleNotifications = visibleNotificationRows()
             model.notificationOverflowCount = notificationQueue.overflowCount
@@ -2680,7 +2918,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .expanded: return 24
         case .notificationStack: return 20
-        case .schedulePeek, .usbConnection, .audioConnection: return 17
+        case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting: return 17
         case .hoverPeek: return 13
         case .focusHUD: return 14
         case .collapsed: return 11
@@ -2691,7 +2929,7 @@ private struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .collapsed: return 0.0
         case .hoverPeek: return 0.14
-        case .focusHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection: return 0.14
+        case .focusHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting: return 0.14
         case .expanded: return 0.12
         }
     }
@@ -2757,6 +2995,21 @@ private struct NotchIslandSurfaceView: View {
                         .id(notice.id)
                         .transition(audioReduceMotion ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3))
                     }
+                case .weatherGreeting:
+                    if let notice = model.weatherNotice {
+                        NotchWeatherGreetingCard(
+                            notice: notice,
+                            language: appState.language,
+                            notchWidth: model.notchWidth,
+                            notchHeight: model.notchHeight,
+                            wingWidth: model.weatherWingWidth,
+                            detailsRevealed: model.weatherDetailsRevealed,
+                            reduceMotion: reduceMotion
+                        )
+                        .frame(height: height, alignment: .top)
+                        .id(notice.id)
+                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96, blurRadius: 4))
+                    }
                 case .schedulePeek:
                     if let event = model.previewEvent {
                         subNotchSchedulePeek(event)
@@ -2783,6 +3036,8 @@ private struct NotchIslandSurfaceView: View {
                 switch model.phase {
                 case .collapsed, .hoverPeek, .focusHUD:
                     onTapNotch()
+                case .weatherGreeting:
+                    onCollapse()
                 case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
                     break
                 }

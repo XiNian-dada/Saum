@@ -590,6 +590,7 @@ final class UIBenchmarkRunner {
                         case .schedule, .countdown: .schedulePeek
                         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
                         case .headphonesConnect, .airPodsConnect: .audioConnection
+                        case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -600,6 +601,12 @@ final class UIBenchmarkRunner {
                         if hooks.settingsPreviewPhase() != expected || !appState.showSettings || popoverProvider()?.isShown != true {
                             log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) shown=\(popoverProvider()?.isShown == true)")
                             exitStatus = 2
+                        }
+                        if [.weatherSunny, .weatherRainCold].contains(effect), let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(360))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_weather_\(effect.rawValue).png")
+                            }
                         }
                         if [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if effect == .usbDrive {
@@ -617,10 +624,13 @@ final class UIBenchmarkRunner {
                         }
                         try? await Task.sleep(for: .milliseconds(50))
                     }
+                    appState.prefs.notchShowWeatherGreeting = true
+                    appState.prefs.weatherManualCity = SavedWeatherCity(name: appState.t("notch.weather.sample_city"), admin1: appState.t("notch.weather.sample_city"), country: "China", latitude: 31.2304, longitude: 121.4737)
+                    try? await Task.sleep(for: .milliseconds(120))
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                     while let phase = hooks.settingsPreviewPhase(),
-                          phase == .usbConnection || phase == .audioConnection,
+                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting,
                           ContinuousClock.now < dismissDeadline {
                         try? await Task.sleep(for: .milliseconds(80))
                     }

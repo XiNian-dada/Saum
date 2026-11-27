@@ -5,6 +5,11 @@ struct SettingsView: View {
     @Bindable var state: AppState
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var weatherCityQuery = ""
+    @State private var weatherCityResults: [SavedWeatherCity] = []
+    @State private var isSearchingWeatherCity = false
+    @State private var weatherSearchNoResults = false
+    @State private var weatherSearchTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -321,6 +326,7 @@ struct SettingsView: View {
                 previewRow("settings.notch.usb", [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval])
                 previewRow("settings.notch.displays", [.displayConnect, .displayDisconnect])
                 previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect])
+                previewRow("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold])
                 previewRow("notch.capslock.title", [.capsOn, .capsOff])
             }
         }
@@ -424,6 +430,18 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.usb"), isOn: $state.prefs.notchShowUSBConnections)
                             alignedColumnToggle(state.t("settings.notch.displays"), isOn: $state.prefs.notchShowDisplayConnections)
                             alignedColumnToggle(state.t("settings.notch.audio"), isOn: $state.prefs.notchShowAudioConnections)
+                            alignedColumnToggle(
+                                state.t("settings.notch.weather"),
+                                isOn: reduceMotion
+                                    ? $state.prefs.notchShowWeatherGreeting
+                                    : $state.prefs.notchShowWeatherGreeting.animation(SysPulseMotion.smooth)
+                            )
+                        }
+
+                        if state.prefs.notchShowWeatherGreeting {
+                            rowDivider
+                            weatherGreetingSettingsBlock
+                                .transition(reduceMotion ? .opacity : .appleReveal)
                         }
 
                         rowDivider
@@ -560,6 +578,174 @@ struct SettingsView: View {
             }
         }
         .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.notchIslandEnabled)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.notchShowWeatherGreeting)
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.weatherLocationMode)
+    }
+
+    private var weatherGreetingSettingsBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(state.t("settings.notch.weather.subtitle"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.readableSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Text(state.t("settings.notch.weather.location_mode"))
+                    .font(.system(size: 12.5))
+                Spacer(minLength: 8)
+                Picker(
+                    state.t("settings.notch.weather.location_mode"),
+                    selection: reduceMotion
+                        ? $state.prefs.weatherLocationMode
+                        : $state.prefs.weatherLocationMode.animation(SysPulseMotion.smooth)
+                ) {
+                    Text(state.t("settings.notch.weather.mode.manual")).tag(WeatherLocationMode.manual)
+                    Text(state.t("settings.notch.weather.mode.automatic")).tag(WeatherLocationMode.automatic)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .fixedSize()
+            }
+
+            if state.prefs.weatherLocationMode == .manual {
+                HStack(spacing: 8) {
+                    Image(systemName: state.prefs.weatherManualCity == nil ? "mappin.slash" : "mappin.and.ellipse")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(state.prefs.weatherManualCity == nil ? Color.orange : Color.accentColor)
+                    Text(
+                        state.prefs.weatherManualCity.map { state.f("settings.notch.weather.current_city_fmt", $0.displayLabel) }
+                            ?? state.t("settings.notch.weather.city_unset")
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(state.prefs.weatherManualCity == nil ? Color.orange : Color.readableSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    if state.prefs.weatherManualCity != nil {
+                        Button(state.t("settings.notch.weather.test_now")) {
+                            state.onRefreshWeatherGreetingNow?()
+                        }
+                        .compactPillButton(.neutral)
+                        .disabled(!state.hasHardwareNotchScreen)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    TextField(state.t("settings.notch.weather.city_placeholder"), text: $weatherCityQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .font(.system(size: 12))
+                        .onSubmit { triggerWeatherCitySearch() }
+
+                    Button(state.t("settings.notch.weather.search")) {
+                        triggerWeatherCitySearch()
+                    }
+                    .compactPillButton(.neutral)
+                    .disabled(weatherCityQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearchingWeatherCity)
+                }
+
+                if isSearchingWeatherCity {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(state.t("settings.notch.weather.searching"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                } else if !weatherCityResults.isEmpty {
+                    VStack(spacing: 4) {
+                        ForEach(weatherCityResults) { city in
+                            let selected = state.prefs.weatherManualCity == city
+                            Button {
+                                state.prefs.weatherManualCity = city
+                                weatherCityResults = []
+                                weatherCityQuery = ""
+                                weatherSearchNoResults = false
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "mappin.circle")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(selected ? Color.green : Color.readableSecondary)
+                                    Text(city.displayLabel)
+                                        .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Spacer(minLength: 4)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Color.primary.opacity(selected ? 0.08 : 0.035))
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } else if weatherSearchNoResults {
+                    Text(state.t("settings.notch.weather.no_results"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.readableSecondary)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    let locSubtitleKey: String = switch state.weatherLocationAccessStatus {
+                    case .authorized: "settings.notch.weather.perm.granted"
+                    case .denied: "settings.notch.weather.perm.denied"
+                    case .notDetermined: "settings.notch.weather.perm.missing"
+                    }
+                    capabilityPermissionRow(
+                        title: state.t("settings.notch.weather.perm.title"),
+                        subtitle: state.t(locSubtitleKey),
+                        granted: state.weatherLocationAccessStatus == .authorized,
+                        action: { state.onRequestWeatherLocationAccess?() }
+                    )
+
+                    if state.weatherLocationAccessStatus == .authorized {
+                        HStack(spacing: 6) {
+                            if let city = state.weatherDetectedCityName, !city.isEmpty {
+                                Image(systemName: "location.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(state.f("settings.notch.weather.auto_city_fmt", city))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Button(state.t("settings.notch.weather.test_now")) {
+                                state.onRefreshWeatherGreetingNow?()
+                            }
+                            .compactPillButton(.neutral)
+                            .disabled(!state.hasHardwareNotchScreen)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .onDisappear {
+            weatherSearchTask?.cancel()
+            weatherSearchTask = nil
+        }
+    }
+
+    private func triggerWeatherCitySearch() {
+        let query = weatherCityQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        weatherSearchTask?.cancel()
+        isSearchingWeatherCity = true
+        weatherSearchNoResults = false
+        weatherSearchTask = Task {
+            let results = await state.onSearchWeatherCities?(query) ?? []
+            guard !Task.isCancelled else { return }
+            isSearchingWeatherCity = false
+            weatherCityResults = results
+            weatherSearchNoResults = results.isEmpty
+        }
     }
 
     // MARK: - Menu Bar Items

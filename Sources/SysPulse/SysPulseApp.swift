@@ -187,6 +187,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.onRequestCalendarAccess = { [weak self] in
             self?.notchIslandController?.requestCalendarAccess()
         }
+        state.onRequestWeatherLocationAccess = { [weak self] in
+            self?.notchIslandController?.requestWeatherLocationAccess()
+        }
+        state.onRefreshWeatherGreetingNow = { [weak self] in
+            self?.notchIslandController?.refreshWeatherGreetingNow()
+        }
+        state.onSearchWeatherCities = { [weak self] query in
+            await self?.notchIslandController?.searchWeatherCities(query: query) ?? []
+        }
         state.onRefreshNotchStatus = { [weak self] in
             self?.appState?.refreshConflictAppsStatus()
             self?.overflowController?.refreshPermissionAndScreenInfo()
@@ -935,6 +944,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchShowUSBConnections
         _ = state.prefs.notchShowDisplayConnections
         _ = state.prefs.notchShowAudioConnections
+        _ = state.prefs.notchShowWeatherGreeting
+        _ = state.prefs.weatherLocationMode
+        _ = (state.prefs.weatherManualCity?.id.isEmpty == false)
         _ = state.prefs.notchShowCalendar
         _ = state.prefs.notchShowSystemPulse
         _ = state.prefs.notchNotificationMode

@@ -241,6 +241,8 @@ public final class AppState {
     public var isAtollRunning = false
     public var hasHardwareNotchScreen = true
     public var calendarAccessStatus: CalendarAccessStatus = .notDetermined
+    public var weatherLocationAccessStatus: WeatherLocationAccessStatus = .notDetermined
+    public var weatherDetectedCityName: String?
     public var hasDetailedFocusAccess = false
     public var hasNotchNotificationDBAccess = false
     public var hasNotchNotificationAXSubscription = false
@@ -257,6 +259,9 @@ public final class AppState {
     @ObservationIgnored var onPreviewNotchEffect: ((NotchPreviewEffect) -> Void)?
     @ObservationIgnored public var onNotchAlertNotification: ((Anomaly) -> Void)?
     @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
+    @ObservationIgnored public var onRequestWeatherLocationAccess: (() -> Void)?
+    @ObservationIgnored public var onRefreshWeatherGreetingNow: (() -> Void)?
+    @ObservationIgnored public var onSearchWeatherCities: ((String) async -> [SavedWeatherCity])?
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
     @ObservationIgnored private var lastNotchAlertAt: [String: Date] = [:]
 
