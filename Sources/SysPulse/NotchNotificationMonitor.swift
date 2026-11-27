@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Darwin
 import Foundation
+import os
 @preconcurrency import ScreenCaptureKit
 import SQLite3
 import SysPulseCore
@@ -16,12 +17,12 @@ import SysPulseCore
 final class NotchNotificationMonitor {
     var onNotificationReceived: ((NotchNotificationItem, NSImage?, AXUIElement?) -> Void)?
     var onIconUpdated: ((_ notificationID: String, _ icon: NSImage) -> Void)?
-    var onAccessStatusChanged: ((_ axGranted: Bool, _ dbGranted: Bool) -> Void)?
+    var onAccessStatusChanged: ((_ axGranted: Bool?, _ dbGranted: Bool) -> Void)?
     var onAXSubscriptionChanged: ((Bool) -> Void)?
 
     private(set) var mode: NotchNotificationMode = .off
-    private(set) var hasAccessibilityAccess: Bool = AXIsProcessTrusted()
-    private(set) var hasNotificationDBAccess: Bool = false
+    private var hasAccessibilityAccess: Bool?
+    private var hasNotificationDBAccess = false
 
     // MARK: Scheme A (AXObserver) state
     private var axObserver: AXObserver?
@@ -32,9 +33,10 @@ final class NotchNotificationMonitor {
     private var axPendingRescan = false
     private var axPendingElement: AXUIElement?
     private var seenBannerUUIDs: [String: Date] = [:]
+    private var axGeneration = 0
 
     // MARK: Scheme B (usernoted WAL DispatchSource) state
-    private let dbQueue = DispatchQueue(label: "com.syspulse.notch.usernoted", qos: .userInitiated)
+    private let dbReader = DBReader()
     private var dbDirSource: DispatchSourceFileSystemObject?
     private var dbFileSource: DispatchSourceFileSystemObject?
     private var dbWalSource: DispatchSourceFileSystemObject?
@@ -43,6 +45,7 @@ final class NotchNotificationMonitor {
     private var dbPendingRescan = false
     private var dbHighWaterRecID: Int64?
     private var resolvedDBPath: String?
+    private var dbGeneration: UInt64 { dbReader.generation.withLock { $0 } }
 
     // Bounded icon cache (max 24 small 32x32pt icons; cleared on stop/idle).
     private var iconCache: [String: NSImage] = [:]
@@ -53,58 +56,51 @@ final class NotchNotificationMonitor {
     // MARK: - Lifecycle & Mode Switching
 
     func setMode(_ newMode: NotchNotificationMode) {
-        if mode == newMode {
-            refreshPermissionsAndRestartIfNeeded()
-            return
+        if mode != newMode {
+            stop()
+            mode = newMode
         }
-        stop()
-        mode = newMode
-        refreshPermissions()
-        startActiveBackend()
+        let access = mode.probeAccess(accessibility: AXIsProcessTrusted) {
+            Self.locateUserNotedDatabasePath().flatMap { Self.canOpenReadOnly($0) ? $0 : nil }
+        }
+        switch access {
+        case .accessibility(let granted):
+            updateAccessStatus(ax: granted, db: false)
+            if granted && axObserver == nil {
+                startAXBackend()
+            } else if !granted && (axObserver != nil || workspaceLaunchObserver != nil) {
+                stopAXBackend()
+            }
+        case .database(let path):
+            if path != resolvedDBPath {
+                stopDBBackend()
+                resolvedDBPath = path
+            }
+            updateAccessStatus(ax: nil, db: path != nil)
+            if let path, dbInitTask == nil, dbDirSource == nil, dbFileSource == nil, dbWalSource == nil {
+                startDBBackend(path: path)
+            }
+        case .none:
+            break
+        }
     }
 
     func stop() {
+        mode = .off
         stopAXBackend()
         stopDBBackend()
+        resolvedDBPath = nil
+        updateAccessStatus(ax: nil, db: false)
         iconCache.removeAll(keepingCapacity: false)
         iconCacheOrder.removeAll(keepingCapacity: false)
         localizedAppURLIndex = nil
     }
 
-    func refreshPermissions() {
-        let ax = AXIsProcessTrusted()
-        let dbPath = Self.locateUserNotedDatabasePath()
-        resolvedDBPath = dbPath
-        let dbOK = dbPath.map { Self.canOpenReadOnly($0) } ?? false
-
-        let changed = (hasAccessibilityAccess != ax) || (hasNotificationDBAccess != dbOK)
+    private func updateAccessStatus(ax: Bool?, db: Bool) {
+        guard hasAccessibilityAccess != ax || hasNotificationDBAccess != db else { return }
         hasAccessibilityAccess = ax
-        hasNotificationDBAccess = dbOK
-        if changed {
-            onAccessStatusChanged?(ax, dbOK)
-        }
-    }
-
-    func refreshPermissionsAndRestartIfNeeded() {
-        let prevAX = hasAccessibilityAccess
-        let prevDB = hasNotificationDBAccess
-        refreshPermissions()
-        switch mode {
-        case .accessibilityBanner:
-            if hasAccessibilityAccess && (axObserver == nil || !prevAX) {
-                startAXBackend()
-            } else if !hasAccessibilityAccess && axObserver != nil {
-                stopAXBackend()
-            }
-        case .notificationDatabase:
-            if hasNotificationDBAccess && (dbDirSource == nil || !prevDB) {
-                startDBBackend()
-            } else if !hasNotificationDBAccess && dbDirSource != nil {
-                stopDBBackend()
-            }
-        case .off, .sysPulseOnly:
-            break
-        }
+        hasNotificationDBAccess = db
+        onAccessStatusChanged?(ax, db)
     }
 
     /// Activates the source application or forwards a native press to the live macOS banner (including iPhone Mirroring).
@@ -132,25 +128,11 @@ final class NotchNotificationMonitor {
         }
     }
 
-    private func startActiveBackend() {
-        switch mode {
-        case .off, .sysPulseOnly:
-            break
-        case .accessibilityBanner:
-            startAXBackend()
-        case .notificationDatabase:
-            startDBBackend()
-        }
-    }
-
     // MARK: - Scheme A: Accessibility AXObserver on NotificationCenter
 
     private func startAXBackend() {
         stopAXBackend()
-        guard AXIsProcessTrusted() else {
-            hasAccessibilityAccess = false
-            return
-        }
+        let generation = axGeneration
 
         workspaceLaunchObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
@@ -162,7 +144,8 @@ final class NotchNotificationMonitor {
                 return
             }
             MainActor.assumeIsolated {
-                self?.attachAXObserver(toPID: app.processIdentifier)
+                guard let self, self.axGeneration == generation else { return }
+                self.attachAXObserver(toPID: app.processIdentifier)
             }
         }
 
@@ -184,12 +167,13 @@ final class NotchNotificationMonitor {
 
         guard pid > 0, AXIsProcessTrusted() else { return }
 
-        let callback: AXObserverCallback = { _, element, notification, refcon in
+        let callback: AXObserverCallback = { observer, element, notification, refcon in
             guard let refcon else { return }
             let monitor = Unmanaged<NotchNotificationMonitor>.fromOpaque(refcon).takeUnretainedValue()
             let notifName = notification as String
             let capturedElement = element
             MainActor.assumeIsolated {
+                guard monitor.axObserver === observer else { return }
                 monitor.handleAXEvent(element: capturedElement, notification: notifName)
             }
         }
@@ -213,6 +197,7 @@ final class NotchNotificationMonitor {
     }
 
     private func stopAXBackend() {
+        axGeneration &+= 1
         onAXSubscriptionChanged?(false)
         axDebounceTask?.cancel()
         axDebounceTask = nil
@@ -261,10 +246,7 @@ final class NotchNotificationMonitor {
     private func scheduleAXScan(element: AXUIElement, delayMs: Int) {
         axDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
-            guard !Task.isCancelled, let self, self.mode == .accessibilityBanner else {
-                self?.axDebounceTask = nil
-                return
-            }
+            guard !Task.isCancelled, let self, self.mode == .accessibilityBanner else { return }
             self.inspectAXBannerCandidate(element)
             self.axDebounceTask = nil
 
@@ -359,14 +341,15 @@ final class NotchNotificationMonitor {
         if localIcon == nil && CGPreflightScreenCaptureAccess() {
             let itemID = item.id
             let ncPID = watchedNCPID
+            let generation = axGeneration
             let fallbackFrame = Self.axWindowFrame(bannerEl)
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(220))
-                guard let self, self.mode == .accessibilityBanner else { return }
+                guard let self, self.axGeneration == generation else { return }
                 let settledFrame = Self.axWindowFrame(bannerEl) ?? fallbackFrame
                 guard let bannerFrame = settledFrame else { return }
                 guard let cropped = await Self.captureBannerIcon(ncPID: ncPID, expectedFrame: bannerFrame) else { return }
-                guard self.mode == .accessibilityBanner else { return }
+                guard self.axGeneration == generation else { return }
                 self.cacheIcon(cropped, forKey: item.appName.lowercased())
                 self.onIconUpdated?(itemID, cropped)
             }
@@ -610,25 +593,13 @@ final class NotchNotificationMonitor {
 
     // MARK: - Scheme B: usernoted SQLite WAL DispatchSource (Zero Polling, Read-Only)
 
-    private func startDBBackend() {
-        stopDBBackend()
-        guard let dbPath = Self.locateUserNotedDatabasePath() else {
-            hasNotificationDBAccess = false
-            return
-        }
-        resolvedDBPath = dbPath
-        guard Self.canOpenReadOnly(dbPath) else {
-            hasNotificationDBAccess = false
-            return
-        }
-        hasNotificationDBAccess = true
-
-        // Seed high-water mark asynchronously on `dbQueue` via a `nonisolated` helper so no
-        // `@MainActor`-isolated closure ever executes on a background queue under Swift 6.
-        let queue = self.dbQueue
+    private func startDBBackend(path dbPath: String) {
+        let reader = dbReader
+        let generation = dbGeneration
         dbInitTask = Task { [weak self] in
-            let baseline = await Self.readMaxRecordIDAsync(dbPath: dbPath, queue: queue)
+            let baseline = await reader.read(generation: generation) { Self.readMaxRecordID(dbPath: dbPath) }
             guard !Task.isCancelled, let self, self.mode == .notificationDatabase else { return }
+            self.dbInitTask = nil
             self.dbHighWaterRecID = baseline
             self.installDBFileWatchers(dbPath: dbPath)
             self.scheduleDBIncrementalRead()
@@ -638,9 +609,10 @@ final class NotchNotificationMonitor {
     private func installDBFileWatchers(dbPath: String) {
         let dirPath = (dbPath as NSString).deletingLastPathComponent
         let walPath = dbPath + "-wal"
+        let generation = dbGeneration
 
         // Deliver tiny kernel vnode notifications on `.main` (matches `@MainActor` cleanly; all
-        // actual SQLite reads are dispatched off-main via `nonisolated static func fetchNewRecordsAsync`).
+        // actual SQLite reads are dispatched off-main via `DBReader`).
         let dirFD = Darwin.open(dirPath, O_EVTONLY)
         if dirFD >= 0 {
             let src = DispatchSource.makeFileSystemObjectSource(
@@ -649,7 +621,7 @@ final class NotchNotificationMonitor {
                 queue: .main
             )
             src.setEventHandler { [weak self] in
-                guard let self else { return }
+                guard let self, self.dbGeneration == generation else { return }
                 if self.dbWalSource == nil {
                     self.attachWALWatcher(walPath: walPath)
                 }
@@ -670,7 +642,8 @@ final class NotchNotificationMonitor {
                 queue: .main
             )
             src.setEventHandler { [weak self] in
-                self?.scheduleDBIncrementalRead()
+                guard let self, self.dbGeneration == generation else { return }
+                self.scheduleDBIncrementalRead()
             }
             src.setCancelHandler {
                 Darwin.close(dbFD)
@@ -685,6 +658,7 @@ final class NotchNotificationMonitor {
     private func attachWALWatcher(walPath: String) {
         dbWalSource?.cancel()
         dbWalSource = nil
+        let generation = dbGeneration
         let walFD = Darwin.open(walPath, O_EVTONLY)
         if walFD >= 0 {
             let src = DispatchSource.makeFileSystemObjectSource(
@@ -693,7 +667,7 @@ final class NotchNotificationMonitor {
                 queue: .main
             )
             src.setEventHandler { [weak self, weak src] in
-                guard let self else { return }
+                guard let self, self.dbGeneration == generation else { return }
                 if let flags = src?.data, flags.contains(.delete) || flags.contains(.rename) {
                     self.dbWalSource?.cancel()
                     self.dbWalSource = nil
@@ -710,11 +684,13 @@ final class NotchNotificationMonitor {
     }
 
     private func stopDBBackend() {
+        dbReader.generation.withLock { $0 &+= 1 }
         dbInitTask?.cancel()
         dbInitTask = nil
         dbReadTask?.cancel()
         dbReadTask = nil
         dbPendingRescan = false
+        dbHighWaterRecID = nil
         dbDirSource?.cancel()
         dbDirSource = nil
         dbFileSource?.cancel()
@@ -729,11 +705,12 @@ final class NotchNotificationMonitor {
             dbPendingRescan = true
             return
         }
+        let generation = dbGeneration
         dbReadTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { self.dbReadTask = nil } }
             if self.dbHighWaterRecID == nil {
-                let baseline = await Self.readMaxRecordIDAsync(dbPath: dbPath, queue: self.dbQueue)
+                let baseline = await self.dbReader.read(generation: generation) { Self.readMaxRecordID(dbPath: dbPath) }
                 guard !Task.isCancelled, let baseline else { return }
                 self.dbHighWaterRecID = baseline
             }
@@ -743,8 +720,10 @@ final class NotchNotificationMonitor {
             while let sinceID = self.dbHighWaterRecID {
                 if self.dbPendingRescan { needsCommitCheck = true }
                 self.dbPendingRescan = false
-                let rows = await Self.fetchNewRecordsAsync(dbPath: dbPath, afterRecID: sinceID, queue: self.dbQueue)
-                guard !Task.isCancelled else { return }
+                let rows = await self.dbReader.read(generation: generation) {
+                    Self.readNewRecords(dbPath: dbPath, afterRecID: sinceID)
+                }
+                guard !Task.isCancelled, let rows else { return }
                 for row in rows {
                     self.dbHighWaterRecID = row.recID
                     if let data = row.data { self.deliverRecord(row, data: data) }
@@ -806,25 +785,20 @@ final class NotchNotificationMonitor {
         let deliveredDate: Double?
     }
 
-    nonisolated private static func readMaxRecordIDAsync(
-        dbPath: String,
-        queue: DispatchQueue
-    ) async -> Int64? {
-        await withCheckedContinuation { cont in
-            queue.async {
-                cont.resume(returning: readMaxRecordID(dbPath: dbPath))
-            }
-        }
-    }
+    private final class DBReader: Sendable {
+        let generation = OSAllocatedUnfairLock(initialState: UInt64(0))
+        private let queue = DispatchQueue(label: "com.syspulse.notch.usernoted", qos: .userInitiated)
 
-    nonisolated private static func fetchNewRecordsAsync(
-        dbPath: String,
-        afterRecID: Int64,
-        queue: DispatchQueue
-    ) async -> [RawDBRecord] {
-        await withCheckedContinuation { cont in
-            queue.async {
-                cont.resume(returning: readNewRecords(dbPath: dbPath, afterRecID: afterRecID))
+        func read<Result: Sendable>(generation: UInt64, _ read: @escaping @Sendable () -> Result?) async -> Result? {
+            await withCheckedContinuation { continuation in
+                queue.async { [self] in
+                    // A stopped source may have already queued a read behind another SQLite operation.
+                    guard self.generation.withLock({ $0 == generation }) else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: read())
+                }
             }
         }
     }

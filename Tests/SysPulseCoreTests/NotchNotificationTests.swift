@@ -3,6 +3,49 @@ import XCTest
 @testable import SysPulseCore
 
 final class NotchNotificationTests: XCTestCase {
+    func testOnlyActiveSelectedNotificationSourceIsProbed() {
+        var axProbes = 0
+        var dbProbes = 0
+        var axGranted = false
+        var dbPath: String?
+
+        func probe(_ selected: NotchNotificationMode, isEnabled: Bool = true, hasSurface: Bool = true) -> NotchNotificationMode.Access {
+            selected.activeMode(isIslandEnabled: isEnabled, isSurfaceActive: hasSurface).probeAccess(
+                accessibility: {
+                    axProbes += 1
+                    return axGranted
+                },
+                database: {
+                    dbProbes += 1
+                    return dbPath
+                }
+            )
+        }
+
+        // Opening settings while disabled or in clamshell leaves both sources untouched, even with a saved opt-in.
+        for mode in NotchNotificationMode.allCases {
+            guard case .none = probe(mode, isEnabled: false), case .none = probe(mode, hasSurface: false) else {
+                return XCTFail("Inactive surface probed \(mode)")
+            }
+        }
+        guard case .none = probe(.off), case .none = probe(.sysPulseOnly) else {
+            return XCTFail("A local-only mode probed an external source")
+        }
+        XCTAssertEqual(axProbes, 0)
+        XCTAssertEqual(dbProbes, 0)
+
+        guard case .accessibility(false) = probe(.accessibilityBanner) else { return XCTFail("Missing AX denial") }
+        axGranted = true
+        guard case .accessibility(true) = probe(.accessibilityBanner) else { return XCTFail("Missing AX permission recovery") }
+        XCTAssertEqual(axProbes, 2)
+        XCTAssertEqual(dbProbes, 0)
+
+        guard case .database(path: nil) = probe(.notificationDatabase) else { return XCTFail("Missing database denial") }
+        dbPath = "/test/db"
+        guard case .database(path: "/test/db") = probe(.notificationDatabase) else { return XCTFail("Missing database permission recovery") }
+        XCTAssertEqual(axProbes, 2)
+        XCTAssertEqual(dbProbes, 2)
+    }
 
     func testUserPreferencesNotchNotificationDefaultsAndRoundTrip() throws {
         // Legacy JSON without new keys must decode cleanly with safe defaults

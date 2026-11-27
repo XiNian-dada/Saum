@@ -323,7 +323,7 @@ final class NotchIslandController {
     var onOpenMainPopover: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onTriggerMenuBarShelf: (() -> Void)?
-    var onNotificationAccessChanged: ((_ axGranted: Bool, _ dbGranted: Bool) -> Void)?
+    var onNotificationAccessChanged: ((_ axGranted: Bool?, _ dbGranted: Bool) -> Void)?
 
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
@@ -488,7 +488,7 @@ final class NotchIslandController {
                 if lastSyncedNotificationMode != notifMode {
                     lastSyncedNotificationMode = notifMode
                     if isSurfaceActive {
-                        notificationMonitor.setMode(notifMode)
+                        syncNotificationMonitor()
                         if notifMode == .off && !notificationQueue.isEmpty {
                             dismissAllNotifications(userInitiated: false)
                         }
@@ -541,9 +541,10 @@ final class NotchIslandController {
         if appState.hasHardwareNotchScreen != hasNotch {
             appState.hasHardwareNotchScreen = hasNotch
         }
-        notificationMonitor.refreshPermissionsAndRestartIfNeeded()
-        onNotificationAccessChanged?(notificationMonitor.hasAccessibilityAccess, notificationMonitor.hasNotificationDBAccess)
-        guard appState.prefs.notchIslandEnabled else { return }
+        guard appState.prefs.notchIslandEnabled else {
+            syncNotificationMonitor()
+            return
+        }
         if appState.prefs.notchShowCalendar {
             let calStatus = CalendarEventMonitor.currentAccessStatus()
             if appState.calendarAccessStatus != calStatus {
@@ -551,18 +552,27 @@ final class NotchIslandController {
             }
             model.calendarAccess = calStatus
         }
-        if isStarted {
-            refreshDisplayBinding()
-            if isSurfaceActive {
-                focusMonitor.refreshNow()
-                if appState.prefs.notchShowCalendar {
-                    calendarMonitor.refreshIfAuthorized()
-                }
+        let wasSurfaceActive = isSurfaceActive
+        refreshDisplayBinding()
+        if wasSurfaceActive && isSurfaceActive {
+            syncNotificationMonitor()
+            focusMonitor.refreshNow()
+            if appState.prefs.notchShowCalendar {
+                calendarMonitor.refreshIfAuthorized(reload: true)
             }
         }
     }
 
+    private func syncNotificationMonitor() {
+        let mode = appState.prefs.notchNotificationMode.activeMode(
+            isIslandEnabled: appState.prefs.notchIslandEnabled,
+            isSurfaceActive: isSurfaceActive && appState.hasHardwareNotchScreen
+        )
+        notificationMonitor.setMode(mode)
+    }
+
     func requestCalendarAccess() {
+        guard appState.prefs.notchIslandEnabled, appState.prefs.notchShowCalendar else { return }
         calendarMonitor.requestAccess()
     }
 
@@ -1003,8 +1013,7 @@ final class NotchIslandController {
         model.isCapsLockActive = initialCaps
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
         model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
-        notificationMonitor.setMode(appState.prefs.notchNotificationMode)
-        onNotificationAccessChanged?(notificationMonitor.hasAccessibilityAccess, notificationMonitor.hasNotificationDBAccess)
+        syncNotificationMonitor()
         positionPanel(on: screen)
         installPointerMonitors()
         syncPanelMousePassThrough()

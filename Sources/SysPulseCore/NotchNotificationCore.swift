@@ -7,6 +7,26 @@ public enum NotchNotificationSource: String, Sendable, Equatable {
     case notificationDatabase
 }
 
+extension NotchNotificationMode {
+    package enum Access {
+        case none
+        case accessibility(Bool)
+        case database(path: String?)
+    }
+
+    package func activeMode(isIslandEnabled: Bool, isSurfaceActive: Bool) -> Self {
+        isIslandEnabled && isSurfaceActive ? self : .off
+    }
+
+    package func probeAccess(accessibility: () -> Bool, database: () -> String?) -> Access {
+        switch self {
+        case .off, .sysPulseOnly: .none
+        case .accessibilityBanner: .accessibility(accessibility())
+        case .notificationDatabase: .database(path: database())
+        }
+    }
+}
+
 /// Lightweight, normalized notification item rendered in the Notch Island vertical stack.
 public struct NotchNotificationItem: Sendable, Identifiable, Equatable {
     public let id: String

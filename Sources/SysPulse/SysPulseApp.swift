@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         notch.onNotificationAccessChanged = { [weak self] axGranted, dbGranted in
             guard let st = self?.appState else { return }
-            if st.hasAccessibilityPermission != axGranted {
+            if let axGranted, st.hasAccessibilityPermission != axGranted {
                 st.hasAccessibilityPermission = axGranted
             }
             if st.hasNotchNotificationDBAccess != dbGranted {
