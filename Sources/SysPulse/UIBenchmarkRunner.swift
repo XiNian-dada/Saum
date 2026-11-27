@@ -780,7 +780,9 @@ final class UIBenchmarkRunner {
                 let wing = controller.model.usbLayout?.wing ?? 0
                 let centered = abs(controller.model.currentHorizontalOffset - controller.model.hardwareNotchCenterOffset) < 0.01
                     && abs(controller.model.currentWidth - controller.model.notchWidth - 2 * wing) < 0.01
-                try? await Task.sleep(for: .milliseconds(320))
+                let introducedAt = ContinuousClock.now
+                await captureUSBInsertion(controller, prefix: "04_drive")
+                try? await Task.sleep(until: introducedAt.advanced(by: .milliseconds(480)), clock: .continuous)
                 if let view = controller.panelContentViewForBench { captureViewSnapshot(view, filename: "04_usb_connected.png") }
                 controller.receiveUSBEvent(ready)
                 let held = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
@@ -802,7 +804,7 @@ final class UIBenchmarkRunner {
                 controller.receiveUSBEvent(ejected)
                 try? await Task.sleep(for: .milliseconds(310))
                 let ejectionShown = controller.model.phase == .usbConnection && controller.model.usbNotice == ejected
-                let unplugged = USBConnectionNotice(id: id, name: ready.name, kind: .disconnected, port: port)
+                let unplugged = USBConnectionNotice(id: id, name: ready.name, kind: .disconnected, port: port, isStorageDevice: true)
                 controller.receiveUSBEvent(ejected)
                 controller.receiveUSBEvent(unplugged)
                 try? await Task.sleep(for: .milliseconds(420))
@@ -811,6 +813,7 @@ final class UIBenchmarkRunner {
                 let serial = USBConnectionNotice(id: id - 2, name: "CP2102 USB to UART Bridge", kind: .accessory, port: port)
                 controller.receiveUSBEvent(serial)
                 let serialShown = controller.model.phase == .usbConnection && controller.model.usbNotice == serial
+                await captureUSBInsertion(controller, prefix: "04_cable")
                 controller.previewCollapse()
                 controller.previewExpand()
                 controller.receiveUSBEvent(connected)
@@ -2294,6 +2297,15 @@ final class UIBenchmarkRunner {
                 try? grayData.write(to: dest)
                 log("CAPTURE_SAVED_GRAY \(dest.path)")
             }
+        }
+    }
+
+    private func captureUSBInsertion(_ controller: NotchIslandController, prefix: String) async {
+        guard captureDirectory != nil, let view = controller.panelContentViewForBench else { return }
+        let start = ContinuousClock.now
+        for ms in [100, 150, 190, 220, 250, 280, 320, 370, 420, 480] {
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(ms)), clock: .continuous)
+            captureViewSnapshot(view, filename: "\(prefix)_\(ms).png")
         }
     }
 

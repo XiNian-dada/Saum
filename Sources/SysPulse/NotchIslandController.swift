@@ -696,7 +696,7 @@ final class NotchIslandController {
         case .usbEject, .usbUnsafeRemoval:
             receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: effect == .usbEject ? .ejected : .unsafeRemoval))
         case .usbDisconnect:
-            receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .disconnected))
+            receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .disconnected, isStorageDevice: true))
         case .usbDevice:
             receiveUSBEvent(USBConnectionNotice(id: .random(in: 1...UInt64.max), name: appState.t("notch.usb.sample_device"), kind: .accessory))
         case .usbDrive:
@@ -2484,9 +2484,10 @@ private struct NotchIslandSurfaceView: View {
         case .unsafeRemoval: appState.t("notch.usb.state.unsafe")
         }
         let isUSBIntroduction = !device.kind.isDisplay && !device.kind.isDeparture
+        let showsUSBInsertion = isUSBIntroduction || device.kind == .disconnected
         let glyph = Group {
-            if isUSBIntroduction {
-                NotchUSBConnectionGlyph(storage: device.kind != .accessory, ready: device.isVolume)
+            if showsUSBInsertion {
+                NotchUSBConnectionGlyph(notice: device)
             } else {
                 NotchUSBEventGlyph(kind: device.kind)
             }
@@ -2570,7 +2571,10 @@ private struct NotchIslandSurfaceView: View {
         return VStack(spacing: 0) {
             if let layout = model.usbLayout, layout.usesWings {
                 HStack(spacing: 0) {
-                    glyph.frame(width: layout.wing)
+                    // On a crowded bar, fit the scene between the curved outer edge and the camera.
+                    glyph.scaleEffect(showsUSBInsertion ? min(1, (layout.wing - 12) / 40) : 1)
+                        .frame(width: layout.wing)
+                        .offset(x: showsUSBInsertion ? min(4, max(0, (52 - layout.wing) / 2)) : 0)
                     Color.clear.frame(width: model.notchWidth)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 4) { indicator; caption }.fixedSize()

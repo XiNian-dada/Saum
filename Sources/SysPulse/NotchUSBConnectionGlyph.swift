@@ -1,48 +1,102 @@
 import SwiftUI
 import SysPulseCore
 
-/// Left-wing USB hardware glyph. Keeps its exact 32×18 optical frame and glides the connector
-/// visibly into the drive/socket once the Notch Island unfurls (~0.10s post-open choreography).
+/// The Mac and its port stay anchored while the physical attachment moves.
 struct NotchUSBConnectionGlyph: View {
-    let storage: Bool
-    let ready: Bool
+    let notice: USBConnectionNotice
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var seated = false
+    @State private var inserted: Bool
+
+    init(notice: USBConnectionNotice) {
+        self.notice = notice
+        // Media can mount in an already seated reader. Only physical events move the plug.
+        _inserted = State(initialValue: notice.isVolume || notice.kind == .disconnected)
+    }
 
     var body: some View {
-        let isSeated = seated || ready || reduceMotion
-        ZStack(alignment: .leading) {
-            if storage {
-                Image(systemName: "externaldrive")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white)
-                    .offset(x: 10)
-            } else {
-                USBSocketOutline()
-                    .stroke(style: StrokeStyle(lineWidth: 1.55, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(isSeated ? Color.white.opacity(0.94) : Color.white.opacity(0.52))
+        let connected = notice.kind != .disconnected
+        USBInsertionScene(storage: notice.isStorageDevice, progress: (reduceMotion ? connected : inserted) ? 1 : 0)
+            .frame(width: 40, height: 20)
+            .onChange(of: connected, initial: true) { _, connected in
+                // The expanding silhouette clips the outer half of the ear for its first few frames.
+                let motion = connected
+                    ? Animation.timingCurve(0.32, 0, 0.26, 1, duration: 0.27).delay(0.17)
+                    : .easeOut(duration: 0.24).delay(0.08)
+                withAnimation(reduceMotion ? nil : motion) { inserted = connected }
             }
-
-            USBPlugGlyph()
-                .frame(width: storage ? 11 : 17, height: storage ? 7 : 9)
-                .foregroundStyle(.white)
-                .offset(x: (storage ? -1 : 4) - (isSeated ? 0 : 10), y: storage ? 3.5 : 0)
-        }
-        .frame(width: 32, height: 18, alignment: .leading)
-        .onAppear {
-            guard !reduceMotion && !ready else {
-                seated = true
-                return
-            }
-            withAnimation(.spring(duration: 0.38, bounce: 0.22).delay(0.10)) {
-                seated = true
-            }
-        }
-        .accessibilityHidden(true)
+            .accessibilityHidden(true)
     }
 }
 
-/// Left-wing glyph for USB departures (ejected, disconnected, unsafe removal) and external displays.
+private struct USBInsertionScene: View, Animatable {
+    let storage: Bool
+    var progress: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        // The plug first lines up, then travels the final few points straight into the port.
+        let aligned = min(1, max(0, progress / 0.65))
+        let shoulder = 10.0 + 10 * progress
+        let socketY: CGFloat = 16
+        let plugY = socketY - (storage ? 2.5 : -2.0) * (1 - aligned)
+        let gripWidth: CGFloat = storage ? 10 : 5.5
+        let contact = min(1, max(0, (progress - 0.78) / 0.22))
+        ZStack(alignment: .topLeading) {
+            if !storage {
+                Path { lead in
+                    lead.move(to: CGPoint(x: 1, y: 19))
+                    lead.addCurve(to: CGPoint(x: shoulder - gripWidth + 1, y: plugY),
+                                  control1: CGPoint(x: 2 + 3 * progress, y: 13 - 3 * progress),
+                                  control2: CGPoint(x: shoulder - gripWidth - 3, y: plugY))
+                }
+                .stroke(style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+            }
+
+            ZStack(alignment: .trailing) {
+                RoundedRectangle(cornerRadius: 0.65)
+                    .fill(.white.opacity(0.70))
+                    .frame(width: 3.5, height: 3)
+                    .offset(x: 3.0)
+                RoundedRectangle(cornerRadius: storage ? 1.9 : 1.3, style: .continuous)
+                    .fill(.white)
+                    .frame(width: gripWidth, height: storage ? 7 : 4.8)
+                    .overlay(alignment: .leading) {
+                        if storage {
+                            Capsule().fill(.black).frame(width: 1.3, height: 3).padding(.leading, 1.6)
+                        }
+                    }
+            }
+            .rotationEffect(.degrees((storage ? -10 : 8) * (1 - aligned)), anchor: .trailing)
+            .position(x: shoulder - gripWidth / 2, y: plugY)
+
+            // Opaque chassis occludes the metal tip at contact; the grip remains outside.
+            RoundedRectangle(cornerRadius: 2.1, style: .continuous)
+                .fill(Color(white: 0.15 * contact))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 2.1, style: .continuous)
+                        .strokeBorder(.white, lineWidth: 1.5)
+                }
+                .frame(width: 17.5, height: 12.5)
+                .position(x: 29.25, y: 7.75)
+            Path { base in
+                base.move(to: CGPoint(x: 19.5, y: 14.75))
+                base.addLine(to: CGPoint(x: 39.5, y: 14.75))
+                base.addQuadCurve(to: CGPoint(x: 37, y: 17.5), control: CGPoint(x: 39.5, y: 17.5))
+                base.addLine(to: CGPoint(x: 21.5, y: 17.5))
+                base.addQuadCurve(to: CGPoint(x: 19.5, y: 14.75), control: CGPoint(x: 19.5, y: 17.5))
+                base.closeSubpath()
+            }
+            .fill(.white)
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/// Left-wing glyph for logical eject, unsafe removal and external displays.
 /// Delayed ~0.10s so each physical gesture plays visibly after the Notch Island reveals the wings.
 struct NotchUSBEventGlyph: View {
     let kind: USBConnectionNotice.Kind
@@ -52,19 +106,6 @@ struct NotchUSBEventGlyph: View {
     var body: some View {
         Group {
             switch kind {
-            case .disconnected:
-                ZStack(alignment: .leading) {
-                    USBSocketOutline()
-                        .stroke(style: StrokeStyle(lineWidth: 1.55, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(Color.white.opacity(settled ? 0.38 : 0.76))
-                    USBPlugGlyph()
-                        .frame(width: 17, height: 9)
-                        .foregroundStyle(.white)
-                        .opacity(settled ? 0.55 : 0.96)
-                        .offset(x: settled ? -1 : 5)
-                }
-                .frame(width: 32, height: 18, alignment: .leading)
-
             case .ejected:
                 Image(systemName: "externaldrive")
                     .font(.system(size: 15.5, weight: .medium))
@@ -113,7 +154,7 @@ struct NotchUSBEventGlyph: View {
                 .scaleEffect((!reduceMotion && settled) ? 0.90 : 1.0)
                 .frame(width: 32, height: 18)
 
-            case .accessory, .storageConnected, .volumeReady:
+            case .accessory, .storageConnected, .volumeReady, .disconnected:
                 EmptyView()
             }
         }
@@ -129,7 +170,7 @@ struct NotchUSBEventGlyph: View {
                 .spring(duration: 0.40, bounce: 0.24).delay(0.10)
             case .ejected:
                 .spring(duration: 0.38, bounce: 0.22).delay(0.10)
-            case .disconnected, .displayDisconnected:
+            case .displayDisconnected:
                 .spring(duration: 0.38, bounce: 0.10).delay(0.11)
             default:
                 .spring(duration: 0.34, bounce: 0.16).delay(0.10)
@@ -306,49 +347,6 @@ struct NotchUSBUsageMeter: View {
                     }
                 }
             }
-    }
-}
-
-/// Pure vector horizontal USB connector plug (immune to macOS SwiftUI blur/small-point SF Symbol dropouts).
-private struct USBPlugGlyph: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let midY = h * 0.5
-            let bodyH = h * 0.78
-            let tipH = h * 0.44
-            ZStack(alignment: .leading) {
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: midY))
-                    p.addLine(to: CGPoint(x: w * 0.28, y: midY))
-                }
-                .stroke(style: StrokeStyle(lineWidth: max(1.4, h * 0.20), lineCap: .round))
-
-                RoundedRectangle(cornerRadius: max(1.2, h * 0.18), style: .continuous)
-                    .frame(width: w * 0.46, height: bodyH)
-                    .offset(x: w * 0.26)
-
-                RoundedRectangle(cornerRadius: 0.9, style: .continuous)
-                    .frame(width: w * 0.26, height: tipH)
-                    .opacity(0.88)
-                    .offset(x: w * 0.72)
-            }
-            .frame(width: w, height: h, alignment: .leading)
-        }
-    }
-}
-
-private struct USBSocketOutline: Shape {
-    func path(in rect: CGRect) -> Path {
-        var socket = Path()
-        socket.move(to: CGPoint(x: 21, y: 3))
-        socket.addLine(to: CGPoint(x: 24, y: 3))
-        socket.addQuadCurve(to: CGPoint(x: 26, y: 5), control: CGPoint(x: 26, y: 3))
-        socket.addLine(to: CGPoint(x: 26, y: 13))
-        socket.addQuadCurve(to: CGPoint(x: 24, y: 15), control: CGPoint(x: 26, y: 15))
-        socket.addLine(to: CGPoint(x: 21, y: 15))
-        return socket
     }
 }
 
