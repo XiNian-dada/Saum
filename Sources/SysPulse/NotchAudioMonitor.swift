@@ -240,7 +240,7 @@ final class NotchAudioMonitor {
                 }
                 if case .initial = request.lookup,
                    (current.recognizedByHAL || current.details?.isAirPods == true),
-                   current.details?.battery?.headphonesPercent == nil {
+                   current.details?.battery?.hasBothEarReadings != true {
                     current.lookup = .retry(at: .now.advanced(by: .milliseconds(600)))
                 } else {
                     current.lookup = .complete

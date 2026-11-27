@@ -270,7 +270,9 @@ final class NotchIslandModel {
             let detailsHeight: CGFloat = usbLayout?.usesWings == true ? 29 : 46
             return notchHeight + detailsHeight + (usbNotice?.usage == nil ? 0 : 5)
         case .audioConnection:
-            return notchHeight + (audioDetailsRevealed ? (audioWingWidth == nil ? 36 : 20) : 0)
+            guard audioDetailsRevealed else { return notchHeight }
+            if audioWingWidth != nil { return notchHeight + 20 }
+            return notchHeight + (audioNotice?.battery?.hasEarReadings == true ? 48 : 36)
         case .schedulePeek:
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 48
@@ -757,7 +759,7 @@ final class NotchIslandController {
         case .airPodsConnect:
             receiveAudioEvent(NotchAudioNotice(
                 id: UUID().uuidString, kind: .airPods, displayName: appState.t("notch.audio.preview_name"),
-                battery: .init(leftPercent: 82, rightPercent: 85)
+                battery: .init(leftPercent: 82, rightPercent: 85, casePercent: 41)
             ))
         }
     }
@@ -1757,7 +1759,10 @@ final class NotchIslandController {
     func updateAudioEvent(_ notice: NotchAudioNotice) {
         guard isSurfaceActive else { return }
         if model.phase == .audioConnection, model.audioNotice?.id == notice.id {
-            model.audioNotice = notice
+            let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                model.audioNotice = notice
+            }
         } else if let pending = pendingAudio, pending.notice.id == notice.id {
             pendingAudio = (notice, pending.receivedAt)
         }

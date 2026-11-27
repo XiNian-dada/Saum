@@ -81,15 +81,35 @@ final class NotchAudioConnectionsTests: XCTestCase {
         let complete = try XCTUnwrap(details["aa0000000001"])
         XCTAssertEqual(complete.displayName, "Custom AirPods")
         XCTAssertEqual(complete.battery, .init(leftPercent: 87, rightPercent: 72, casePercent: 63, mainPercent: 100))
-        XCTAssertEqual(complete.battery?.headphonesPercent, 72)
+        XCTAssertEqual(complete.battery?.hasEarReadings, true)
+        XCTAssertEqual(complete.battery?.hasBothEarReadings, true)
         XCTAssertFalse(complete.isAirPods, "An active HAL match can use metadata without using it as proof of product identity")
 
         XCTAssertEqual(details["aa0000000002"]?.battery, .init(casePercent: 32))
-        XCTAssertNil(details["aa0000000002"]?.battery?.headphonesPercent)
-        XCTAssertEqual(details["aa0000000003"]?.battery?.headphonesPercent, 0)
-        XCTAssertEqual(details["aa0000000004"]?.battery?.headphonesPercent, 54)
+        XCTAssertEqual(details["aa0000000002"]?.battery?.hasEarReadings, false)
+        XCTAssertEqual(details["aa0000000002"]?.battery?.hasBothEarReadings, false)
+        XCTAssertEqual(details["aa0000000003"]?.battery, .init(leftPercent: 0))
+        XCTAssertEqual(details["aa0000000003"]?.battery?.hasEarReadings, true)
+        XCTAssertEqual(details["aa0000000003"]?.battery?.hasBothEarReadings, false)
+        XCTAssertEqual(details["aa0000000004"]?.battery, .init(mainPercent: 54))
+        XCTAssertEqual(details["aa0000000004"]?.battery?.hasEarReadings, false)
+        XCTAssertEqual(details["aa0000000004"]?.battery?.hasBothEarReadings, false)
         XCTAssertEqual(details["aa0000000005"]?.isAirPods, true)
         XCTAssertNil(details["aa0000000005"]?.battery)
+    }
+
+    func testBluetoothReportCombinesComplementaryComponentsAndDropsConflicts() {
+        let report = """
+        {"SPBluetoothDataType":[{"device_connected":[
+          {"Split":{"device_address":"AA:00:00:00:00:01","device_batteryLevelLeft":"79%","device_batteryLevelCase":"85%"}},
+          {"Split":{"device_address":"AA:00:00:00:00:01","device_batteryLevelRight":"62%"}},
+          {"Conflict":{"device_address":"AA:00:00:00:00:02","device_batteryLevelLeft":"78%","device_batteryLevelRight":"47%"}},
+          {"Conflict":{"device_address":"AA:00:00:00:00:02","device_batteryLevelLeft":"68%","device_batteryLevelRight":"47%"}}
+        ]}]}
+        """
+        let details = NotchAudioOutput.airPodsDetails(in: report, addresses: ["aa0000000001", "aa0000000002"])
+        XCTAssertEqual(details["aa0000000001"]?.battery, .init(leftPercent: 79, rightPercent: 62, casePercent: 85))
+        XCTAssertEqual(details["aa0000000002"]?.battery, .init(rightPercent: 47))
     }
 
     func testMetadataCompletesSameNoticeWithoutReplayingOrChangingItsIdentity() throws {
@@ -115,18 +135,23 @@ final class NotchAudioConnectionsTests: XCTestCase {
         let address = "aa0000000001"
         let first = """
         {"SPBluetoothDataType":[{"device_connected":[{"Custom name":{"device_address":"AA:00:00:00:00:01",
-          "device_vendorID":"0x004C","device_productID":"0x2024","device_batteryLevelCase":"76%"}}]}]}
+          "device_vendorID":"0x004C","device_productID":"0x2024","device_batteryLevelLeft":"68%",
+          "device_batteryLevelCase":"76%","device_batteryLevelMain":"70%"}}]}]}
         """
         let second = """
         {"SPBluetoothDataType":[{"device_connected":[{"Custom name":{"device_address":"AA:00:00:00:00:01",
-          "device_batteryLevelLeft":"68%","device_batteryLevelRight":"65%"}}]}]}
+          "device_batteryLevelRight":"65%"}}]}]}
         """
         let prior = try XCTUnwrap(NotchAudioOutput.airPodsDetails(in: first, addresses: [address])[address])
         let new = try XCTUnwrap(NotchAudioOutput.airPodsDetails(in: second, addresses: [address])[address])
+        XCTAssertEqual(prior.battery, .init(leftPercent: 68, casePercent: 76, mainPercent: 70))
+        XCTAssertEqual(prior.battery?.hasBothEarReadings, false)
+        XCTAssertEqual(new.battery?.hasBothEarReadings, false)
         let combined = new.supplementing(prior)
         XCTAssertTrue(combined.isAirPods)
         XCTAssertEqual(combined.displayName, "Custom name")
-        XCTAssertEqual(combined.battery, .init(leftPercent: 68, rightPercent: 65, casePercent: 76))
+        XCTAssertEqual(combined.battery, .init(leftPercent: 68, rightPercent: 65, casePercent: 76, mainPercent: 70))
+        XCTAssertEqual(combined.battery?.hasBothEarReadings, true)
     }
 
     func testSeedRepeatedSnapshotsRemovalAndReconnect() throws {
@@ -139,8 +164,11 @@ final class NotchAudioConnectionsTests: XCTestCase {
         var connections = NotchAudioConnections()
         XCTAssertTrue(connections.update([existing: .headphones]).arrivals.isEmpty)
         XCTAssertTrue(connections.update([:]).removals.isEmpty)
-        let arrival = try XCTUnwrap(connections.update([firstBluetoothProfile: .airPods]).arrivals.first)
+        let battery = NotchAudioNotice.Battery(leftPercent: 72, rightPercent: 65)
+        let arrival = try XCTUnwrap(connections.update([firstBluetoothProfile: .airPods],
+                                                       batteries: [firstBluetoothProfile: battery]).arrivals.first)
         XCTAssertEqual(arrival.kind, .airPods)
+        XCTAssertEqual(arrival.battery, battery)
         XCTAssertNotEqual(arrival.id, firstBluetoothProfile)
 
         let repeated = connections.update([secondBluetoothProfile: .airPods])
@@ -149,6 +177,7 @@ final class NotchAudioConnectionsTests: XCTestCase {
         XCTAssertEqual(connections.update([:]).removals, [arrival.id])
         let reconnect = try XCTUnwrap(connections.update([secondBluetoothProfile: .airPods]).arrivals.first)
         XCTAssertNotEqual(reconnect.id, arrival.id)
+        XCTAssertNil(reconnect.battery)
         var restarted = NotchAudioConnections()
         XCTAssertTrue(restarted.update([secondBluetoothProfile: .airPods]).arrivals.isEmpty)
     }

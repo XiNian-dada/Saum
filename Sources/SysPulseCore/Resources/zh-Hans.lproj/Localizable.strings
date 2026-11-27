@@ -634,8 +634,13 @@
 "notch.audio.airpods" = "AirPods";
 "notch.audio.connected" = "已连接";
 "notch.audio.preview_name" = "AirPods Pro";
-"notch.audio.connected_battery" = "已连接，耳机电量 %d%%";
-"notch.audio.connected_case_battery" = "已连接，充电盒电量 %d%%";
+"notch.audio.left_short" = "左";
+"notch.audio.right_short" = "右";
+"notch.audio.battery.left" = "左耳 %d%%";
+"notch.audio.battery.right" = "右耳 %d%%";
+"notch.audio.battery.main" = "耳机电量 %d%%";
+"notch.audio.battery.case" = "充电盒 %d%%";
+"notch.audio.battery.separator" = "，";
 "notch.display.unnamed" = "外接显示器";
 "notch.usb.state.connected" = "已连接";
 "notch.usb.storage" = "外置存储";

@@ -28,19 +28,37 @@ struct NotchAudioConnectionCard: View {
                         indicator.frame(width: wingWidth)
                     }
                     .frame(height: notchHeight)
-                    nameLabel
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 20, alignment: .top)
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        earReading(notice.battery?.leftPercent, side: "notch.audio.left_short")
+                            .frame(width: wingWidth)
+                        nameLabel.frame(width: notchWidth)
+                        earReading(notice.battery?.rightPercent, side: "notch.audio.right_short")
+                            .frame(width: wingWidth)
+                    }
+                    .frame(height: 20, alignment: .top)
+                    .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
-                HStack(spacing: 4) {
-                    glyph.scaleEffect(0.79).frame(width: 32)
-                    nameLabel.frame(maxWidth: .infinity)
-                    indicator.scaleEffect(0.90).frame(width: 32)
+                VStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        glyph.scaleEffect(0.79).frame(width: 32)
+                        nameLabel.frame(maxWidth: .infinity)
+                        indicator.scaleEffect(0.90).frame(width: 32)
+                    }
+                    .frame(height: notice.battery?.hasEarReadings == true ? 29 : 36)
+                    if notice.battery?.hasEarReadings == true {
+                        HStack(spacing: 0) {
+                            earReading(notice.battery?.leftPercent, side: "notch.audio.left_short")
+                            Spacer(minLength: 0)
+                            earReading(notice.battery?.rightPercent, side: "notch.audio.right_short")
+                        }
+                        .padding(.horizontal, 4)
+                        .frame(height: 19, alignment: .top)
+                    }
                 }
-                .padding(.horizontal, 12)
-                .frame(width: notchWidth, height: 36)
+                .padding(.horizontal, 8)
+                .frame(width: notchWidth)
+                .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 .padding(.top, notchHeight)
             }
         }
@@ -52,8 +70,8 @@ struct NotchAudioConnectionCard: View {
             withAnimation(motion) { linked = true }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: title))
-        .accessibilityValue(Text(verbatim: accessibilityStatus))
+        .accessibilityIdentifier("notch.audio.connection")
+        .accessibilityLabel(Text(verbatim: accessibilityDescription))
     }
 
     private var nameLabel: some View {
@@ -63,8 +81,6 @@ struct NotchAudioConnectionCard: View {
             .lineLimit(1)
             .truncationMode(.tail)
             .minimumScaleFactor(0.87)
-            .opacity(detailsRevealed ? 1 : 0)
-            .offset(y: detailsRevealed || reduceMotion ? 0 : -3)
     }
 
     private var glyph: some View {
@@ -73,30 +89,53 @@ struct NotchAudioConnectionCard: View {
     }
 
     @ViewBuilder
+    private func earReading(_ level: Int?, side: String) -> some View {
+        if let level {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(verbatim: L10n.string(side, language: language))
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.69))
+                percentage(level)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+            }
+            .fixedSize()
+        } else {
+            Color.clear.frame(width: 0, height: 0)
+        }
+    }
+
+    @ViewBuilder
     private var indicator: some View {
-        if let level = notice.battery?.headphonesPercent {
+        let battery = notice.battery
+        let main = battery?.hasEarReadings == true ? nil : battery?.mainPercent
+        if let caseLevel = battery?.casePercent {
+            if let main {
+                VStack(alignment: .trailing, spacing: 1) {
+                    compactLevel(main, symbol: "headphones")
+                    compactLevel(caseLevel, symbol: "airpodspro.chargingcase.wireless")
+                }
+                .fixedSize()
+            } else {
+                VStack(spacing: 0) {
+                    Image(systemName: "airpodspro.chargingcase.wireless")
+                        .font(.system(size: 13, weight: .medium))
+                    percentage(caseLevel)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                }
+            }
+        } else if let main {
             ZStack {
                 Circle().strokeBorder(.white.opacity(0.22), lineWidth: 2)
                 Circle()
                     .inset(by: 1)
-                    .trim(from: 0, to: CGFloat(level) / 100)
-                    .stroke(level <= 10 ? Color.red : (level <= 20 ? .orange : .green),
+                    .trim(from: 0, to: CGFloat(main) / 100)
+                    .stroke(main <= 10 ? Color.red : (main <= 20 ? .orange : .green),
                             style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Text(Double(level) / 100, format: .percent.precision(.fractionLength(0)))
-                    .font(.system(size: level == 100 ? 8 : 9, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
+                percentage(main)
+                    .font(.system(size: main == 100 ? 8 : 9, weight: .semibold, design: .rounded))
             }
             .frame(width: 25, height: 25)
-        } else if let level = notice.battery?.casePercent {
-            VStack(spacing: 0) {
-                Image(systemName: "airpodspro.chargingcase.wireless")
-                    .font(.system(size: 11, weight: .medium))
-                Text(Double(level) / 100, format: .percent.precision(.fractionLength(0)))
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-            }
         } else {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: 19, weight: .medium))
@@ -104,15 +143,42 @@ struct NotchAudioConnectionCard: View {
         }
     }
 
-    private var accessibilityStatus: String {
-        let connected = L10n.string("notch.audio.connected", language: language)
-        if let level = notice.battery?.headphonesPercent {
-            return L10n.format("notch.audio.connected_battery", language: language, level)
+    private func compactLevel(_ level: Int, symbol: String) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: symbol).font(.system(size: 9))
+            percentage(level).font(.system(size: 9, weight: .semibold, design: .rounded))
         }
-        if let level = notice.battery?.casePercent {
-            return L10n.format("notch.audio.connected_case_battery", language: language, level)
+    }
+
+    private func percentage(_ level: Int) -> some View {
+        Text(Double(level) / 100, format: .percent.precision(.fractionLength(0)))
+            .monospacedDigit()
+            .lineLimit(1)
+            .foregroundStyle(level <= 10 ? Color.red : (level <= 20 ? .orange : .white))
+    }
+
+    private var accessibilityDescription: String {
+        var parts = [title, L10n.string("notch.audio.connected", language: language)]
+        if let battery = notice.battery {
+            let readings = [("notch.audio.battery.left", battery.leftPercent),
+                            ("notch.audio.battery.right", battery.rightPercent),
+                            ("notch.audio.battery.main", battery.hasEarReadings ? nil : battery.mainPercent),
+                            ("notch.audio.battery.case", battery.casePercent)]
+            for (key, level) in readings {
+                if let level { parts.append(L10n.format(key, language: language, level)) }
+            }
         }
-        return connected
+        return parts.joined(separator: L10n.string("notch.audio.battery.separator", language: language))
+    }
+}
+
+private struct AudioDetailsReveal: ViewModifier {
+    let revealed: Bool
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content.opacity(revealed ? 1 : 0)
+            .offset(y: revealed || reduceMotion ? 0 : -3)
     }
 }
 

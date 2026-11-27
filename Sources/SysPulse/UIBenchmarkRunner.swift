@@ -1397,27 +1397,61 @@ final class UIBenchmarkRunner {
             }
             captureViewSnapshot(view, filename: filename)
         }
+        let accessibleApp = AXUIElementCreateApplication(getpid())
+        func findReadout(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &value)
+            if value as? String == "notch.audio.connection" { return element }
+            guard depth < 18 else { return nil }
+            value = nil
+            AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
+            for child in (value as? [AXUIElement] ?? []) {
+                if let readout = findReadout(child, depth: depth + 1) { return readout }
+            }
+            return nil
+        }
+        func verifyReadout(_ frame: String, title: String, readings: [(String, Int)]) -> Bool {
+            view.layoutSubtreeIfNeeded()
+            var windows: CFTypeRef?
+            AXUIElementCopyAttributeValue(accessibleApp, kAXWindowsAttribute as CFString, &windows)
+            guard let readout = (windows as? [AXUIElement] ?? []).lazy.compactMap({ findReadout($0) }).first else {
+                log("AUDIO_READOUT \(frame) missing accessibility element")
+                return false
+            }
+            var description: CFTypeRef?
+            var label: CFTypeRef?
+            AXUIElementCopyAttributeValue(readout, kAXDescriptionAttribute as CFString, &description)
+            AXUIElementCopyAttributeValue(readout, kAXTitleAttribute as CFString, &label)
+            let expected = ([title, appState.t("notch.audio.connected")] + readings.map { field, percent in
+                L10n.format("notch.audio.battery.\(field)", language: appState.language, percent)
+            }).joined(separator: appState.t("notch.audio.battery.separator"))
+            let actualLabel = (description as? String ?? label as? String) ?? ""
+            let verified = description as? String == expected || label as? String == expected
+            log("AUDIO_READOUT \(frame) verified=\(verified) label=\(actualLabel)")
+            return verified
+        }
 
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(350))
         let beganCollapsed = model.phase == .collapsed && model.audioNotice == nil && controller.isPanelVisibleForBench
         await capture("01_collapsed")
         let notice = NotchAudioNotice(id: "bench-resident-audio", kind: .airPods, displayName: "AirPods Pro",
-                                      battery: .init(leftPercent: 82, rightPercent: 63, casePercent: 94))
+                                      battery: .init(leftPercent: 82, casePercent: 94))
         let start = ContinuousClock.now
         controller.receiveAudioEvent(notice)
         model.audioWingWidth = clearWing
         let beganWithExpectedReveal = model.phase == .audioConnection && model.audioNotice == notice
             && model.audioDetailsRevealed == systemReduceMotion
         let shownAt = controller.audioShownAt
-        for (ms, name) in [(75, "02_early"), (175, "03_opening"), (305, "04_reveal"), (650, "05_paired")] {
+        for (ms, name) in [(75, "02_early"), (175, "03_opening"), (305, "04_reveal"), (650, "05_left_ear_only")] {
             try? await Task.sleep(until: start.advanced(by: .milliseconds(ms)), clock: .continuous)
             log("AUDIO_FRAME \(name) elapsed=\(start.duration(to: .now)) revealed=\(model.audioDetailsRevealed)")
             await capture(name)
         }
-        let paired = model.audioDetailsRevealed && controller.audioShownAt == shownAt
+        let singleEarReadout = verifyReadout("05_left_ear_only", title: "AirPods Pro", readings: [("left", 82), ("case", 94)])
+        let wide = model.audioDetailsRevealed && controller.audioShownAt == shownAt
             && model.currentWidth == model.notchWidth + 2 * (clearWing + model.currentEarRadius)
-            && model.currentHeight > model.notchHeight && notice.battery?.headphonesPercent == 63
+            && model.currentHeight == model.notchHeight + 20 && model.audioNotice == notice && singleEarReadout
 
         view.layoutSubtreeIfNeeded()
         var centered = false
@@ -1433,16 +1467,17 @@ final class UIBenchmarkRunner {
                 log("AUDIO_WINGS leftPx=\(leftPixels) rightPx=\(rightPixels) verified=\(centered)")
             }
         }
-        let pairedWidth = model.currentWidth
-        let pairedHeight = model.currentHeight
+        let wideWidth = model.currentWidth
+        let wideHeight = model.currentHeight
 
-        let updated = NotchAudioNotice(id: notice.id, kind: .airPods, displayName: "Bernard’s AirPods Pro",
-                                       battery: .init(leftPercent: 80, rightPercent: 59, casePercent: 93))
+        let updatedTitle = "Bernard’s AirPods Pro"
+        let updated = NotchAudioNotice(id: notice.id, kind: .airPods, displayName: updatedTitle,
+                                       battery: .init(leftPercent: 82, rightPercent: 59, casePercent: 94))
         controller.updateAudioEvent(updated)
         let updatedInPlace = model.audioNotice == updated && model.audioDetailsRevealed && shownAt != nil
-            && controller.audioShownAt == shownAt && model.currentHeight == pairedHeight
-            && updated.battery?.headphonesPercent == 59
+            && controller.audioShownAt == shownAt && model.currentHeight == wideHeight
         try? await Task.sleep(for: .milliseconds(150))
+        let updatedReadout = verifyReadout("06_updated", title: updatedTitle, readings: [("left", 82), ("right", 59), ("case", 94)])
         await capture("06_updated")
         try? await Task.sleep(until: start.advanced(by: .milliseconds(2450)), clock: .continuous)
         let retained = model.phase == .audioConnection && model.audioNotice == updated
@@ -1450,43 +1485,54 @@ final class UIBenchmarkRunner {
         let keptDeadline = retained && model.phase == .collapsed && model.audioNotice == nil
         await capture("07_closed")
 
-        let crowded = NotchAudioNotice(id: "bench-crowded-audio", kind: .airPods,
-                                      displayName: "AirPods Pro — a deliberately long Bluetooth device name",
+        let crowdedTitle = "AirPods Pro — a deliberately long Bluetooth device name"
+        let crowded = NotchAudioNotice(id: "bench-crowded-audio", kind: .airPods, displayName: crowdedTitle,
                                       battery: .init(leftPercent: 56, rightPercent: 82, casePercent: 90))
         controller.receiveAudioEvent(crowded)
         model.audioWingWidth = rightCrowded
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.sleep(for: .milliseconds(600))
+        let crowdedReadout = verifyReadout("08_crowded_long_name", title: crowdedTitle,
+                                          readings: [("left", 56), ("right", 82), ("case", 90)])
         let belowNotch = model.phase == .audioConnection && model.audioNotice == crowded
-            && model.audioDetailsRevealed && model.currentWidth < pairedWidth
-            && model.currentHeight > pairedHeight
+            && model.audioDetailsRevealed && model.currentWidth < wideWidth
+            && model.currentHeight == model.notchHeight + 48 && crowdedReadout
         await capture("08_crowded_long_name")
         controller.removeAudioEvent(id: crowded.id)
         controller.updateAudioEvent(crowded)
         let lateUpdateIgnored = model.phase == .collapsed && model.audioNotice == nil
 
-        let variants: [(String, NotchAudioNotice.Battery?, Bool)] = [
-            ("09_no_battery", nil, false),
-            ("10_case_only", .init(casePercent: 87), false),
-            ("11_reduce_motion", notice.battery, true)
+        let variants: [(file: String, title: String, battery: NotchAudioNotice.Battery?, reducedMotion: Bool, readings: [(String, Int)])] = [
+            ("09_no_battery", "AirPods Pro", nil, false, []),
+            ("10_case_only", "AirPods Pro", .init(casePercent: 87), false, [("case", 87)]),
+            ("11_reduce_motion", "AirPods Pro", updated.battery, true, [("left", 82), ("right", 59), ("case", 94)]),
+            ("12_right_ear_only", "AirPods Pro", .init(rightPercent: 67, mainPercent: 24), true, [("right", 67)]),
+            ("13_ear_battery_endpoints", "AirPods Pro", .init(leftPercent: 0, rightPercent: 100), true, [("left", 0), ("right", 100)]),
+            ("14_main_only", "AirPods", .init(mainPercent: 71), true, [("main", 71)]),
+            ("15_freeclip_readings_replay", "华为 FreeClip", .init(leftPercent: 100, rightPercent: 100, casePercent: 41),
+             false, [("left", 100), ("right", 100), ("case", 41)]),
+            ("16_main_and_case", "AirPods", .init(casePercent: 92, mainPercent: 16), true, [("main", 16), ("case", 92)])
         ]
         var variantsVerified = true
-        for (name, battery, reducedMotion) in variants {
+        for (file, title, battery, reducedMotion, readings) in variants {
             try? await Task.sleep(for: .milliseconds(350))
             model.reduceAudioPreviewMotion = reducedMotion
-            let variant = NotchAudioNotice(id: name, kind: .airPods, displayName: "AirPods Pro", battery: battery)
+            let variant = NotchAudioNotice(id: file, kind: .airPods, displayName: title, battery: battery)
             controller.receiveAudioEvent(variant)
             model.audioWingWidth = clearWing
-            variantsVerified = variantsVerified && model.audioDetailsRevealed == (reducedMotion || systemReduceMotion)
-            try? await Task.sleep(for: .milliseconds(500))
-            variantsVerified = variantsVerified && model.phase == .audioConnection && model.audioNotice == variant
-                && model.audioDetailsRevealed && model.currentHeight == pairedHeight
-            await capture(name)
+            let began = model.audioDetailsRevealed == (reducedMotion || systemReduceMotion)
+            try? await Task.sleep(for: .milliseconds(reducedMotion || systemReduceMotion ? 200 : 600))
+            let shown = model.phase == .audioConnection && model.audioNotice == variant && model.audioDetailsRevealed
+                && model.currentWidth == wideWidth && model.currentHeight == wideHeight
+            let readout = verifyReadout(file, title: title, readings: readings)
+            variantsVerified = variantsVerified && began && shown && readout
+            log("AUDIO_VARIANT \(file) started=\(began) shown=\(shown)")
+            await capture(file)
             controller.removeAudioEvent(id: variant.id)
         }
 
-        let checks = [beganCollapsed, beganWithExpectedReveal, paired, centered, updatedInPlace, keptDeadline,
+        let checks = [beganCollapsed, beganWithExpectedReveal, wide, centered, updatedInPlace, updatedReadout, keptDeadline,
                       belowNotch, lateUpdateIgnored, variantsVerified]
-        log("AUDIO_RESIDENT collapsed=\(beganCollapsed) reveal=\(beganWithExpectedReveal) paired=\(paired) centered=\(centered) metadata=\(updatedInPlace) originalDeadline=\(keptDeadline) crowded=\(belowNotch) lateUpdateIgnored=\(lateUpdateIgnored) variants=\(variantsVerified) systemReducedMotion=\(systemReduceMotion)")
+        log("AUDIO_RESIDENT collapsed=\(beganCollapsed) reveal=\(beganWithExpectedReveal) wide=\(wide) centered=\(centered) metadata=\(updatedInPlace && updatedReadout) originalDeadline=\(keptDeadline) crowded=\(belowNotch) lateUpdateIgnored=\(lateUpdateIgnored) variants=\(variantsVerified) systemReducedMotion=\(systemReduceMotion)")
         return !checks.contains(false)
     }
 

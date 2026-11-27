@@ -12,8 +12,12 @@ package struct NotchAudioNotice: Sendable, Equatable {
         package let casePercent: Int?
         package let mainPercent: Int?
 
-        package var headphonesPercent: Int? {
-            [leftPercent, rightPercent].compactMap { $0 }.min() ?? mainPercent
+        package var hasEarReadings: Bool {
+            leftPercent != nil || rightPercent != nil
+        }
+
+        package var hasBothEarReadings: Bool {
+            leftPercent != nil && rightPercent != nil
         }
 
         package init(leftPercent: Int? = nil, rightPercent: Int? = nil, casePercent: Int? = nil, mainPercent: Int? = nil) {
@@ -57,9 +61,9 @@ package enum NotchAudioOutput {
             let battery: NotchAudioNotice.Battery?
             if let latest = self.battery, let previous = prior?.battery {
                 battery = NotchAudioNotice.Battery(leftPercent: latest.leftPercent ?? previous.leftPercent,
-                                                rightPercent: latest.rightPercent ?? previous.rightPercent,
-                                                casePercent: latest.casePercent ?? previous.casePercent,
-                                                mainPercent: latest.mainPercent ?? previous.mainPercent)
+                                                   rightPercent: latest.rightPercent ?? previous.rightPercent,
+                                                   casePercent: latest.casePercent ?? previous.casePercent,
+                                                   mainPercent: latest.mainPercent ?? previous.mainPercent)
             } else {
                 battery = self.battery ?? prior?.battery
             }
@@ -128,8 +132,7 @@ package enum NotchAudioOutput {
         var matches: Set<String> = []
         var otherProducts: Set<String> = []
         var connectedNames: [String: String] = [:]
-        var batteries: [String: NotchAudioNotice.Battery] = [:]
-        var ambiguousBattery: Set<String> = []
+        var batteries: [String: [NotchAudioNotice.Battery]] = [:]
         for report in reports {
             for section in ["device_connected", "device_not_connected"] {
                 guard let devices = report[section] as? [[String: Any]] else { continue }
@@ -140,10 +143,7 @@ package enum NotchAudioOutput {
                               let address = bluetoothAddress(rawAddress), addresses.contains(address) else { continue }
                         if section == "device_connected" {
                             connectedNames[address] = cleanedDisplayName(name)
-                            if let reading = battery(in: device) {
-                                if let previous = batteries[address], reading != previous { ambiguousBattery.insert(address) }
-                                batteries[address] = reading
-                            }
+                            batteries[address, default: []].append(battery(in: device))
                         }
                         guard let vendor = device["device_vendorID"] as? String,
                               let product = device["device_productID"] as? String, product.lowercased().hasPrefix("0x"),
@@ -160,7 +160,7 @@ package enum NotchAudioOutput {
         return addresses.reduce(into: [:]) { details, address in
             let confirmed = matches.contains(address) && !otherProducts.contains(address)
             let name = connectedNames[address]
-            let battery = ambiguousBattery.contains(address) ? nil : batteries[address]
+            let battery = batteries[address].flatMap(unambiguousBattery)
             if confirmed || name != nil || battery != nil {
                 details[address] = AirPodsDetails(isAirPods: confirmed, displayName: name, battery: battery)
             }
@@ -176,14 +176,26 @@ package enum NotchAudioOutput {
         return display.isEmpty ? nil : display
     }
 
-    private static func battery(in device: [String: Any]) -> NotchAudioNotice.Battery? {
-        let level = NotchAudioNotice.Battery(
+    private static func battery(in device: [String: Any]) -> NotchAudioNotice.Battery {
+        NotchAudioNotice.Battery(
             leftPercent: batteryPercent(device["device_batteryLevelLeft"]),
             rightPercent: batteryPercent(device["device_batteryLevelRight"]),
             casePercent: batteryPercent(device["device_batteryLevelCase"]),
             mainPercent: batteryPercent(device["device_batteryLevelMain"])
         )
-        return level.headphonesPercent != nil || level.casePercent != nil ? level : nil
+    }
+
+    private static func unambiguousBattery(_ readings: [NotchAudioNotice.Battery]) -> NotchAudioNotice.Battery? {
+        func percent(_ component: KeyPath<NotchAudioNotice.Battery, Int?>) -> Int? {
+            let values = Set(readings.compactMap { $0[keyPath: component] })
+            return values.count == 1 ? values.first : nil
+        }
+
+        let level = NotchAudioNotice.Battery(leftPercent: percent(\.leftPercent),
+                                           rightPercent: percent(\.rightPercent),
+                                           casePercent: percent(\.casePercent),
+                                           mainPercent: percent(\.mainPercent))
+        return level.hasEarReadings || level.mainPercent != nil || level.casePercent != nil ? level : nil
     }
 
     private static func batteryPercent(_ raw: Any?) -> Int? {
