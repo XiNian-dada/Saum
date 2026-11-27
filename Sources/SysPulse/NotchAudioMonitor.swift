@@ -1,0 +1,212 @@
+import CoreAudio
+import Foundation
+import SysPulseCore
+
+/// Observes read-only HAL metadata. A new available output is a connection, even if it is not selected.
+@MainActor
+final class NotchAudioMonitor {
+    var onNotice: ((NotchAudioNotice) -> Void)?
+    var onRemoval: ((String) -> Void)?
+
+    private struct Property: Hashable {
+        let object: AudioObjectID
+        let selector: AudioObjectPropertySelector
+        let scope: AudioObjectPropertyScope
+
+        init(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) {
+            self.object = object
+            self.selector = selector
+            self.scope = scope
+        }
+
+        var address: AudioObjectPropertyAddress {
+            AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        }
+    }
+
+    private static let system = AudioObjectID(kAudioObjectSystemObject)
+    private static let devices = Property(system, kAudioHardwarePropertyDevices)
+    private static let output = kAudioDevicePropertyScopeOutput
+    private static let builtInHeadphoneSources: Set<UInt32> = [0x6864706e, 0x68647068] // 'hdpn', 'hdph'
+    private static let builtInSpeakerSource: UInt32 = 0x6973706b // 'ispk'
+
+    private var connectionState = NotchAudioConnections()
+    private var listener: AudioObjectPropertyListenerBlock?
+    private var registrations: Set<Property> = []
+    private var generation = 0
+    private var refreshTask: Task<Void, Never>?
+    private var recentUSBHeadphones: [String: (name: String, connectedAt: ContinuousClock.Instant)] = [:]
+
+    func recognizesUSBHeadphone(named name: String) -> Bool {
+        let now = ContinuousClock.now
+        return recentUSBHeadphones.values.contains { $0.name == name && $0.connectedAt.duration(to: now) < .seconds(1) }
+    }
+
+    func start() {
+        guard listener == nil else { return }
+        generation &+= 1
+        let generation = self.generation
+        listener = { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == generation else { return }
+                self.scheduleRefresh()
+            }
+        }
+        updateRegistrations(to: [Self.devices, Property(Self.system, kAudioHardwarePropertyDefaultOutputDevice)])
+        refresh()
+    }
+
+    func stop() {
+        guard listener != nil else { return }
+        generation &+= 1
+        refreshTask?.cancel()
+        refreshTask = nil
+        updateRegistrations(to: [])
+        listener = nil
+        connectionState = NotchAudioConnections()
+        recentUSBHeadphones.removeAll()
+    }
+
+    private func scheduleRefresh() {
+        // CoreAudio often publishes list, stream and route changes in one burst.
+        guard refreshTask == nil else { return }
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled, let self else { return }
+            self.refreshTask = nil
+            self.refresh()
+        }
+    }
+
+    private func refresh() {
+        guard let devices = Self.readValues(Self.devices) else { return }
+        var watched: Set<Property> = [Self.devices, Property(Self.system, kAudioHardwarePropertyDefaultOutputDevice)]
+        var connected: [String: NotchAudioNotice.Kind] = [:]
+        var usbNames: [String: String] = [:]
+        for device in devices {
+            let (alive, streams) = (
+                Property(device, kAudioDevicePropertyDeviceIsAlive),
+                Property(device, kAudioDevicePropertyStreams, Self.output)
+            )
+            let transport = Self.transport(of: device)
+            guard transport != .other else { continue }
+            watched.formUnion([alive, streams])
+
+            let jack = Property(device, kAudioDevicePropertyJackIsConnected, Self.output)
+            let source = Property(device, kAudioDevicePropertyDataSource, Self.output)
+            let sources = Property(device, kAudioDevicePropertyDataSources, Self.output)
+            if transport == .builtIn { watched.formUnion([jack, source, sources]) }
+
+            guard Self.readValue(alive) != 0,
+                  let outputStreams = Self.readValues(streams), !outputStreams.isEmpty else { continue }
+            let terminals = outputStreams.map { Property($0, kAudioStreamPropertyTerminalType) }
+            watched.formUnion(terminals)
+
+            let uid = Self.readString(device, kAudioDevicePropertyDeviceUID) ?? "object:\(device)"
+            let headphoneTerminal = terminals.contains { property in
+                let terminal = Self.readValue(property)
+                // Apple drivers may expose the USB Audio terminal code directly instead of the HAL FourCC.
+                return terminal == kAudioStreamTerminalTypeHeadphones || terminal == 0x0302 || terminal == 0x0402
+            }
+            let kind: NotchAudioNotice.Kind?
+            if transport == .builtIn {
+                let connectedJack = Self.readValue(jack).map { $0 != 0 }
+                let dedicatedOutput = uid.hasPrefix("BuiltInHeadphoneOutput")
+                let selectedSources = Self.readValues(source) ?? []
+                let selectedHeadphones = selectedSources.contains(where: Self.builtInHeadphoneSources.contains)
+                let terminalIsActive = headphoneTerminal && (connectedJack == true || !selectedSources.contains(Self.builtInSpeakerSource))
+                kind = NotchAudioOutput.kind(transport: transport, headphoneTerminal: terminalIsActive,
+                                             jackConnected: connectedJack, builtInHeadphoneRoute: dedicatedOutput || selectedHeadphones)
+            } else {
+                kind = Self.externalKind(of: device, transport: transport, headphoneTerminal: headphoneTerminal)
+            }
+            guard let kind else { continue }
+            let key = switch transport {
+            case .builtIn: "built-in-headphone-jack"
+            case .bluetooth: NotchAudioOutput.bluetoothConnectionKey(uid)
+            default: uid
+            }
+            connected[key] = kind
+            if transport == .usb, let name = Self.readString(device, kAudioObjectPropertyName), !name.isEmpty {
+                usbNames[key] = name
+            }
+        }
+        updateRegistrations(to: watched)
+        let changes = connectionState.update(connected)
+        let now = ContinuousClock.now
+        recentUSBHeadphones = recentUSBHeadphones.filter { key, endpoint in
+            usbNames[key] == endpoint.name && endpoint.connectedAt.duration(to: now) < .seconds(1)
+        }
+        for key in changes.newEndpointKeys {
+            if let name = usbNames[key] { recentUSBHeadphones[key] = (name, now) }
+        }
+        let generation = self.generation
+        for id in changes.removals where self.generation == generation { onRemoval?(id) }
+        for notice in changes.arrivals where self.generation == generation { onNotice?(notice) }
+    }
+
+    private func updateRegistrations(to watched: Set<Property>) {
+        guard let listener else { return }
+        for property in registrations.subtracting(watched) {
+            var address = property.address
+            AudioObjectRemovePropertyListenerBlock(property.object, &address, .main, listener)
+            registrations.remove(property)
+        }
+        for property in watched.subtracting(registrations) {
+            var address = property.address
+            guard AudioObjectHasProperty(property.object, &address),
+                  AudioObjectAddPropertyListenerBlock(property.object, &address, .main, listener) == noErr else { continue }
+            registrations.insert(property)
+        }
+    }
+
+    private static func transport(of device: AudioObjectID) -> NotchAudioOutput.Transport {
+        switch readValue(Property(device, kAudioDevicePropertyTransportType)) {
+        case kAudioDeviceTransportTypeBuiltIn: .builtIn
+        case kAudioDeviceTransportTypeUSB: .usb
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: .bluetooth
+        default: .other
+        }
+    }
+
+    private static func externalKind(of device: AudioObjectID, transport: NotchAudioOutput.Transport, headphoneTerminal: Bool) -> NotchAudioNotice.Kind? {
+        NotchAudioOutput.kind(
+            transport: transport,
+            headphoneTerminal: headphoneTerminal,
+            manufacturer: transport == .bluetooth ? readString(device, kAudioObjectPropertyManufacturer) : nil,
+            modelName: readString(device, kAudioObjectPropertyModelName),
+            modelUID: readString(device, kAudioDevicePropertyModelUID),
+            deviceName: transport == .bluetooth ? readString(device, kAudioObjectPropertyName) : nil
+        )
+    }
+
+    private static func readValues(_ property: Property) -> [UInt32]? {
+        var address = property.address
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(property.object, &address, 0, nil, &size) == noErr else { return nil }
+        let count = Int(size) / MemoryLayout<UInt32>.stride
+        guard count > 0 else { return [] }
+        var values = [UInt32](repeating: 0, count: count)
+        let result = values.withUnsafeMutableBytes { buffer in
+            AudioObjectGetPropertyData(property.object, &address, 0, nil, &size, buffer.baseAddress!)
+        }
+        guard result == noErr else { return nil }
+        return Array(values.prefix(Int(size) / MemoryLayout<UInt32>.stride))
+    }
+
+    private static func readValue(_ property: Property) -> UInt32? {
+        var address = property.address
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.stride)
+        guard AudioObjectGetPropertyData(property.object, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    private static func readString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        var address = Property(object, selector).address
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value?.takeRetainedValue() as String?
+    }
+}
