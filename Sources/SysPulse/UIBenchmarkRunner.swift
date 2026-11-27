@@ -56,6 +56,8 @@ final class UIBenchmarkRunner {
         let setYieldSpace: (Bool) -> Void
         let toggleOverflowBar: () -> Void
         let overflowPanelViewProvider: () -> NSView?
+        let shelfScanFinished: () -> Bool
+        let shelfCloseButtonPoint: () -> CGPoint?
         let verifyUnavailableOverflowTarget: () async -> Bool
         let syncNotchState: () -> Void
         let isNotchPanelAlive: () -> Bool
@@ -667,6 +669,14 @@ final class UIBenchmarkRunner {
             }
         }
 
+        if shouldRun("shelf_motion"), let hooks = featureHooks {
+            await measure("9e_shelf_dismissal_motion") {
+                let (passed, note) = await verifyShelfMotion(hooks)
+                if !passed { exitStatus = 2 }
+                return note
+            }
+        }
+
         // 10. Menu Bar Shelf: Force-Touch yield width reduction, hide barrier lifecycle, and Bartender-style bar
         if shouldRun("menubar_shelf"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
@@ -720,8 +730,8 @@ final class UIBenchmarkRunner {
                     }
                     toggleVerified = toggleVerified && hooks.overflowPanelViewProvider() != nil
                     hooks.toggleOverflowBar()
-                    try? await Task.sleep(for: .milliseconds(120))
-                    toggleVerified = toggleVerified && hooks.overflowPanelViewProvider() == nil
+                    let released = await waitForShelfRelease(hooks)
+                    toggleVerified = toggleVerified && released
                 }
                 let barReleased = hooks.overflowPanelViewProvider() == nil
 
@@ -1226,6 +1236,92 @@ final class UIBenchmarkRunner {
         return (passed, "samples=9,10,99,100,9 frames=\(widths.count) imageWidth=\(widths[0]) widthDelta=\(widthDelta) settingsXDelta=\(xDelta) verified=\(passed)")
     }
 
+    private func waitForShelfScan(_ hooks: FeatureHooks) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+        while !hooks.shelfScanFinished(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return hooks.shelfScanFinished()
+    }
+
+    private func waitForShelfRelease(_ hooks: FeatureHooks) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while hooks.overflowPanelViewProvider() != nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(12))
+        }
+        return hooks.overflowPanelViewProvider() == nil
+    }
+
+    private func sampleShelfDismissal(_ view: NSView, timeout: Duration = .milliseconds(350)) async -> (Float, CGFloat)? {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline, view.window != nil {
+            if let live = view.layer?.presentation(), live.opacity > 0.2, live.opacity < 0.9,
+               reduced || live.transform.m11 < 0.998 {
+                return (live.opacity, live.transform.m11)
+            }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        return nil
+    }
+
+    private func verifyShelfMotion(_ hooks: FeatureHooks) async -> (Bool, String) {
+        let saved = appState.prefs
+        defer { appState.prefs = saved }
+        appState.prefs.menuBarShelfMode = .bartenderBar
+        // The previous scenario may have initiated a close during cleanup.
+        if hooks.overflowPanelViewProvider() != nil, !(await waitForShelfRelease(hooks)) {
+            hooks.toggleOverflowBar()
+            guard await waitForShelfRelease(hooks) else { return (false, "previous shelf still visible") }
+        }
+        appState.prefs.menuBarOverflowIdleSeconds = 0
+        hooks.toggleOverflowBar()
+        try? await Task.sleep(for: .milliseconds(500))
+        guard await waitForShelfScan(hooks), let view = hooks.overflowPanelViewProvider(), let window = view.window else { return (false, "missing shelf or unfinished scan") }
+
+        var filter: SCContentFilter?
+        if captureDirectory != nil, CGPreflightScreenCaptureAccess(),
+           let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+           let target = content.windows.first(where: { $0.windowID == UInt32(window.windowNumber) }) {
+            filter = SCContentFilter(desktopIndependentWindow: target)
+        }
+        func captureFrame(_ name: String) async {
+            guard let filter, let dir = captureDirectory else { return }
+            let config = SCStreamConfiguration()
+            config.width = Int((window.frame.width * window.backingScaleFactor).rounded())
+            config.height = Int((window.frame.height * window.backingScaleFactor).rounded())
+            config.ignoreShadowsSingleWindow = true
+            config.showsCursor = false
+            guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? png.write(to: dir.appendingPathComponent(name + ".png"))
+        }
+        hooks.toggleOverflowBar()
+        guard let (alpha, scale) = await sampleShelfDismissal(view) else { return (false, "toggle skipped visible exit") }
+        hooks.toggleOverflowBar()
+        try? await Task.sleep(for: .milliseconds(350))
+        guard hooks.overflowPanelViewProvider() === view, view.window === window, !window.ignoresMouseEvents,
+              (view.layer?.presentation()?.opacity ?? 0) >= 0.99 else { return (false, "reopening lost the live shelf") }
+
+        guard await waitForShelfScan(hooks) else { return (false, "reopened shelf did not finish scanning") }
+        await captureFrame("shelf_open")
+        window.cancelOperation(nil)
+        guard await sampleShelfDismissal(view) != nil else { return (false, "Escape skipped visible exit") }
+        await captureFrame("shelf_closing")
+        guard await waitForShelfRelease(hooks) else { return (false, "Escape did not release") }
+        hooks.toggleOverflowBar()
+        try? await Task.sleep(for: .milliseconds(400))
+        guard let next = hooks.overflowPanelViewProvider(), let nextWindow = next.window else { return (false, "missing reopened shelf") }
+        guard let point = hooks.shelfCloseButtonPoint(),
+              let down = makeMouseEvent(window: nextWindow, type: .leftMouseDown, point: point),
+              let up = makeMouseEvent(window: nextWindow, type: .leftMouseUp, point: point) else { return (false, "missing close button") }
+        NSApp.postEvent(up, atStart: true)
+        nextWindow.sendEvent(down)
+        guard await sampleShelfDismissal(next) != nil, await waitForShelfRelease(hooks) else { return (false, "edge button skipped visible exit") }
+        return (true, "toggleAlpha=\(alpha) toggleScale=\(scale) reversalSameWindow=true escape=true edgeButton=true")
+    }
+
     private func verifyShelfIdle(_ hooks: FeatureHooks) async -> (Bool, String) {
         let saved = appState.prefs
         if hooks.overflowPanelViewProvider() != nil { hooks.toggleOverflowBar() }
@@ -1237,8 +1333,8 @@ final class UIBenchmarkRunner {
         appState.prefs.menuBarOverflowIdleSeconds = 0
         hooks.toggleOverflowBar()
         try? await Task.sleep(for: .milliseconds(500))
-        guard let window = hooks.overflowPanelViewProvider()?.window,
-              let screen = window.screen else { return (false, "missing shelf window") }
+        guard await waitForShelfScan(hooks), let window = hooks.overflowPanelViewProvider()?.window,
+              let screen = window.screen else { return (false, "missing shelf or unfinished scan") }
         let originalOrigin = window.frame.origin
         let mouse = NSEvent.mouseLocation
         // Move the test panel around the stationary cursor; never warp the user's pointer.
@@ -1255,8 +1351,8 @@ final class UIBenchmarkRunner {
         window.setFrameOrigin(outside)
         try? await Task.sleep(for: .milliseconds(150))
         guard hooks.overflowPanelViewProvider()?.window === window else { return (false, "closed before grace period") }
-        try? await Task.sleep(for: .milliseconds(950))
-        guard hooks.overflowPanelViewProvider() == nil else { return (false, "did not close after exit") }
+        guard let idleView = hooks.overflowPanelViewProvider(), await sampleShelfDismissal(idleView, timeout: .seconds(1)) != nil,
+              await waitForShelfRelease(hooks) else { return (false, "idle exit skipped animation or release") }
         appState.prefs.menuBarOverflowIdleSeconds = 0
         hooks.toggleOverflowBar()
         try? await Task.sleep(for: .milliseconds(900))

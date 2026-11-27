@@ -194,6 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     overflowPanelViewProvider: { [weak self] in
                         self?.overflowController?.panelContentViewForBench
                     },
+                    shelfScanFinished: { [weak self] in self?.overflowController?.shelfScanFinishedForBench == true },
+                    shelfCloseButtonPoint: { [weak self] in self?.overflowController?.closeButtonPointForBench },
                     verifyUnavailableOverflowTarget: { [weak self] in
                         await self?.overflowController?.verifyUnavailableTargetForBench() ?? false
                     },
@@ -518,7 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         preparePopoverForMenuBarLayout(reopen: reopenPopoverIfWasOpen)
-        overflowController?.close()
+        overflowController?.close(animated: false)
 
         isAligningCleanMinimal = true
         // Tear down BOTH old items (with `autosaveName = nil`) BEFORE writing Preferred Positions,
@@ -564,7 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         preparePopoverForMenuBarLayout(reopen: reopenPopoverIfWasOpen)
-        overflowController?.close()
+        overflowController?.close(animated: false)
 
         removeHideBarrier()
         removePrimaryStatusItem()

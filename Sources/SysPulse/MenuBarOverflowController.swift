@@ -104,7 +104,7 @@ final class MenuBarOverflowController {
     private var forwardingReveal: ForwardingReveal?
     private var forwardingFeedback: String?
     private var activeLoadTask: Task<Void, Never>?
-    private var closeAnimTask: Task<Void, Never>?
+    private var dismissalID: UUID?
     private var lastScan: ContinuousClock.Instant?
     private var lastScanScale: CGFloat?
     private var lastScanAppearance: NSAppearance.Name?
@@ -114,7 +114,7 @@ final class MenuBarOverflowController {
     private var capturedItems: [CapturedOverflowItem] = []
 
     var isShown: Bool {
-        closeAnimTask == nil && panel?.isVisible == true
+        dismissalID == nil && panel?.isVisible == true
     }
 
     init(state: AppState) {
@@ -201,6 +201,13 @@ final class MenuBarOverflowController {
         panel?.contentView
     }
 
+    var shelfScanFinishedForBench: Bool { activeLoadTask == nil }
+    var closeButtonPointForBench: CGPoint? {
+        guard let view = panel?.contentView, !closeButtonFrame.isEmpty else { return nil }
+        let y = view.isFlipped ? closeButtonFrame.midY : view.bounds.height - closeButtonFrame.midY
+        return view.convert(NSPoint(x: closeButtonFrame.midX, y: y), to: nil)
+    }
+
     func verifyUnavailableTargetForBench() async -> Bool {
         guard isShown else { return false }
         let item = CapturedOverflowItem(
@@ -223,14 +230,17 @@ final class MenuBarOverflowController {
     }
 
     func show(takingKeyboardFocus: Bool = false, asSettingsPreview: Bool = false) {
+        let wasClosing = dismissalID != nil
+        dismissalID = nil
         cancelForwarding()
         nativeInterfaceIsOpen = nil
         inlineMenu?.cancelTracking()
-        shelfAnchorX = nil
-        closeButtonFrame = .zero
+        if panel == nil {
+            shelfAnchorX = nil
+            closeButtonFrame = .zero
+        }
         isSettingsPreview = asSettingsPreview
         forwardingFeedback = nil
-        if closeAnimTask != nil { close() }
         refreshPermissionAndScreenInfo()
         if !state.hasScreenRecordingPermission && capturedItems.contains(where: { $0.image != nil })
             || !state.hasAccessibilityPermission && capturedItems.contains(where: { $0.axMenuBarItem != nil }) {
@@ -238,7 +248,7 @@ final class MenuBarOverflowController {
             lastScan = nil
         }
         isLoading = capturedItems.isEmpty
-        presentOrUpdatePanel()
+        presentOrUpdatePanel(reversingDismissal: wasClosing)
         if takingKeyboardFocus { panel?.makeKey() }
         reloadItems()
         resetIdleCountdown()
@@ -264,7 +274,7 @@ final class MenuBarOverflowController {
                 self.resetIdleCountdown()
                 return
             }
-            self.close(animated: true)
+            self.close()
         }
     }
 
@@ -275,7 +285,10 @@ final class MenuBarOverflowController {
         }
     }
 
-    func close(animated: Bool = false) {
+    func close(animated: Bool = true) {
+        guard let panel, !animated || dismissalID == nil else { return }
+        let id = UUID()
+        dismissalID = id
         cancelForwarding()
         inlineMenu?.cancelTracking()
         idleTask?.cancel()
@@ -283,42 +296,34 @@ final class MenuBarOverflowController {
         nativeInterfaceIsOpen = nil
         activeLoadTask?.cancel()
         activeLoadTask = nil
-        closeAnimTask?.cancel()
-        closeAnimTask = nil
 
-        guard let existingPanel = panel else { return }
-        if animated && existingPanel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.11
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
-                existingPanel.animator().alphaValue = 0.0
-            }
-            closeAnimTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(120))
-                guard !Task.isCancelled, let self, self.panel === existingPanel else { return }
-                existingPanel.orderOut(nil)
-                existingPanel.contentViewController = nil
-                self.panel = nil
-                self.closeAnimTask = nil
-            }
-        } else {
-            existingPanel.orderOut(nil)
-            existingPanel.contentViewController = nil
-            panel = nil
+        guard animated, panel.isVisible, let layer = panel.contentView?.layer else {
+            removePanel(panel)
+            return
+        }
+        panel.ignoresMouseEvents = true
+        animatePanel(panel, layer: layer, showing: false) { [weak self, weak panel] in
+            guard let self, let panel, self.panel === panel, self.dismissalID == id else { return }
+            self.removePanel(panel)
         }
     }
 
+    private func removePanel(_ panel: NSPanel) {
+        panel.orderOut(nil)
+        panel.contentViewController = nil
+        self.panel = nil
+        dismissalID = nil
+    }
+
     func releaseIdleResources() {
-        guard !isShown else { return }
-        panel?.contentViewController = nil
-        panel = nil
+        guard panel == nil else { return }
         requiresVisibleIcon.removeAll()
         capturedItems.removeAll(keepingCapacity: false)
         lastScan = nil
     }
 
     func tearDown() {
-        close()
+        close(animated: false)
         releaseIdleResources()
     }
 
@@ -1063,7 +1068,7 @@ final class MenuBarOverflowController {
             let point = content.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
             let topDownPoint = CGPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)
             if closeButtonFrame.contains(topDownPoint) {
-                close(animated: true)
+                close()
                 return true
             }
         }
@@ -1594,39 +1599,61 @@ final class MenuBarOverflowController {
 
     // MARK: - Panel Layout & Presentation
 
-    private func presentOrUpdatePanel() {
-        let wasVisible = panel?.isVisible ?? false
-        let p = ensurePanel()
+    private func presentOrUpdatePanel(reversingDismissal: Bool) {
+        let panel = ensurePanel()
+        let firstShow = !panel.isVisible
         updatePanelContent()
-        positionPanel(p)
-        if !wasVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            p.alphaValue = 0.0
-            p.orderFrontRegardless()
-            if let layer = p.contentView?.layer {
-                layer.removeAnimation(forKey: "bartenderEntrance")
-                let cx = layer.bounds.width * 0.5
-                let topY = layer.bounds.height
-                var from = CATransform3DIdentity
-                from = CATransform3DTranslate(from, cx, topY, 0)
-                from = CATransform3DScale(from, 0.965, 0.965, 1.0)
-                from = CATransform3DTranslate(from, -cx, -topY + 8.0, 0)
-
-                let anim = CABasicAnimation(keyPath: "transform")
-                anim.fromValue = NSValue(caTransform3D: from)
-                anim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-                anim.duration = 0.24
-                anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
-                layer.add(anim, forKey: "bartenderEntrance")
-            }
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
-                p.animator().alphaValue = 1.0
-            }
-        } else {
-            p.alphaValue = 1.0
-            p.orderFrontRegardless()
+        panel.ignoresMouseEvents = false
+        if firstShow || reversingDismissal, let layer = panel.contentView?.layer {
+            animatePanel(panel, layer: layer, showing: true, firstShow: firstShow)
         }
+        panel.orderFrontRegardless()
+    }
+
+    /// Transform the same live surface in both directions. Keep the NSPanel frame still
+    /// so that native menu anchors, pointer tracking and the status item never jump.
+    private func animatePanel(_ panel: NSPanel, layer: CALayer, showing: Bool, firstShow: Bool = false,
+                              completion: (@MainActor () -> Void)? = nil) {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let scale: CGFloat = reduced ? 1 : 0.94
+        let anchorX = min(layer.bounds.width, max(0, (shelfAnchorX ?? panel.frame.midX) - panel.frame.minX))
+        let pivotX = layer.bounds.width * layer.anchorPoint.x
+        // A layer's own geometryFlipped describes its children. Its transform is
+        // applied in its parent's coordinate system (window-base coordinates at the root).
+        let up: CGFloat = layer.superlayer?.isGeometryFlipped == true ? -1 : 1
+        let topOffset = (up < 0 ? -layer.anchorPoint.y : 1 - layer.anchorPoint.y) * layer.bounds.height
+        var folded = CATransform3DMakeScale(scale, scale, 1)
+        folded.m41 = (1 - scale) * (anchorX - pivotX)
+        folded.m42 = (1 - scale) * topOffset + (reduced ? 0 : up * 12)
+
+        let current = layer.presentation() ?? layer
+        let startTransform = firstShow ? folded : current.transform
+        let startOpacity = firstShow ? Float(0) : current.opacity
+        let endTransform = showing ? CATransform3DIdentity : folded
+        let endOpacity: Float = showing ? 1 : 0
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = startOpacity
+        fade.toValue = endOpacity
+        let move = CABasicAnimation(keyPath: "transform")
+        move.fromValue = NSValue(caTransform3D: startTransform)
+        move.toValue = NSValue(caTransform3D: endTransform)
+        let transition = CAAnimationGroup()
+        transition.animations = reduced ? [fade] : [move, fade]
+        transition.duration = reduced ? 0.16 : (showing ? 0.24 : 0.22)
+        transition.timingFunction = showing
+            ? CAMediaTimingFunction(controlPoints: 0.16, 1, 0.30, 1)
+            : CAMediaTimingFunction(controlPoints: 0.38, 0.02, 0.72, 1)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let completion {
+            CATransaction.setCompletionBlock { Task { @MainActor in completion() } }
+        }
+        layer.transform = endTransform
+        layer.opacity = endOpacity
+        layer.add(transition, forKey: "shelfVisibility")
+        CATransaction.commit()
     }
 
     private func ensurePanel() -> NSPanel {
@@ -1677,7 +1704,7 @@ final class MenuBarOverflowController {
                 guard let self else { return }
                 self.activateItem(item, isRightClick: isRightClick, destination: self.panelAnchor(for: view, localX: localX))
             },
-            onClose: { [weak self] in self?.close(animated: true) },
+            onClose: { [weak self] in self?.close() },
             onCloseButtonFrameChange: { [weak self] frame in self?.closeButtonFrame = frame },
             onYieldNativeBar: { [weak self] in
                 self?.cancelForwarding()
@@ -1707,6 +1734,7 @@ final class MenuBarOverflowController {
             hosting = existing
         } else {
             hosting = NSHostingController(rootView: rootView)
+            hosting.view.wantsLayer = true
             p.contentViewController = hosting
             hosting.view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: p, userInfo: nil))
         }
