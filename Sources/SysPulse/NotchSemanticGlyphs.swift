@@ -10,8 +10,39 @@ enum NotchHUDMotionKind: Equatable {
     case capsOff
 }
 
-/// Restrained, single-gesture semantic glyph for Focus, Power, and Caps Lock HUD banners.
-/// Communicates state physically on appear and immediately settles still (zero repeating timers).
+/// GPU-composited Apple Dynamic Island blur-crystallize transition (zero blur under Reduce Motion).
+struct NotchBlurMorphModifier: ViewModifier {
+    let blurRadius: CGFloat
+    let scale: CGFloat
+    let offsetY: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: blurRadius)
+            .scaleEffect(scale, anchor: .top)
+            .offset(y: offsetY)
+            .opacity(opacity)
+    }
+}
+
+extension AnyTransition {
+    static func notchMorph(offsetY: CGFloat = 6, scale: CGFloat = 0.94, blurRadius: CGFloat = 5) -> AnyTransition {
+        .asymmetric(
+            insertion: .modifier(
+                active: NotchBlurMorphModifier(blurRadius: blurRadius, scale: scale, offsetY: -offsetY, opacity: 0),
+                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+            ),
+            removal: .modifier(
+                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.75, scale: min(0.97, scale + 0.02), offsetY: -offsetY * 0.6, opacity: 0),
+                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+            )
+        )
+    }
+}
+
+/// Restrained, post-open choreographed semantic glyph for Focus, Power, and Caps Lock HUD banners.
+/// Delays ~0.10s so the motion plays clearly AFTER the Notch Island unfurls out of the camera housing.
 struct NotchHUDGlyph: View {
     let symbolName: String
     let tint: Color
@@ -25,58 +56,64 @@ struct NotchHUDGlyph: View {
 
     var body: some View {
         let active = settled || reduceMotion
-        Image(systemName: symbolName)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(tint)
-            .rotationEffect(.degrees(kind == .focusOn && isMoon && !active ? -14 : 0))
-            .scaleEffect(initialScale(active: active))
-            .offset(x: initialOffsetX(active: active), y: initialOffsetY(active: active))
-            .opacity(initialOpacity(active: active))
-            .frame(width: NotchFocusHUD.iconWidth)
-            .onAppear {
-                guard !reduceMotion else {
-                    settled = true
-                    return
-                }
-                let anim: Animation = switch kind {
-                case .focusOn, .powerConnected, .capsOn:
-                    .spring(duration: 0.32, bounce: 0.18)
-                case .focusOff, .powerDisconnected, .capsOff:
-                    .spring(duration: 0.26, bounce: 0.0)
-                }
-                withAnimation(anim) {
-                    settled = true
-                }
+        Group {
+            if kind == .powerConnected || kind == .powerDisconnected {
+                NotchPowerBatteryGlyph(connected: kind == .powerConnected, active: active)
+            } else {
+                Image(systemName: symbolName)
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .rotationEffect(.degrees(kind == .focusOn && isMoon && !active ? -26 : 0))
+                    .scaleEffect(initialScale(active: active))
+                    .offset(y: initialOffsetY(active: active))
+                    .opacity(initialOpacity(active: active))
             }
-            .accessibilityHidden(true)
+        }
+        .frame(width: NotchFocusHUD.iconWidth)
+        .onAppear {
+            guard !reduceMotion else {
+                settled = true
+                return
+            }
+            let anim: Animation = switch kind {
+            case .focusOn:
+                .spring(duration: 0.42, bounce: 0.28).delay(0.10)
+            case .powerConnected:
+                .spring(duration: 0.42, bounce: 0.20).delay(0.10)
+            case .capsOn:
+                .spring(duration: 0.34, bounce: 0.26).delay(0.09)
+            case .focusOff, .powerDisconnected:
+                .spring(duration: 0.34, bounce: 0.06).delay(0.09)
+            case .capsOff:
+                .spring(duration: 0.30, bounce: 0.04).delay(0.08)
+            }
+            withAnimation(anim) {
+                settled = true
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     private func initialScale(active: Bool) -> CGFloat {
         switch kind {
-        case .focusOn, .powerConnected:
-            return active ? 1.0 : 0.86
+        case .focusOn:
+            return active ? 1.0 : 0.78
         case .capsOn:
-            return active ? 1.0 : 0.90
+            return active ? 1.0 : 0.84
         case .focusOff:
-            return active ? 0.96 : 1.04
-        case .powerDisconnected:
-            return active ? 1.0 : 1.04
-        case .capsOff:
+            return active ? 0.94 : 1.08
+        case .capsOff, .powerConnected, .powerDisconnected:
             return 1.0
         }
     }
 
-    private func initialOffsetX(active: Bool) -> CGFloat {
-        (kind == .powerDisconnected && !active) ? -3.0 : 0
-    }
-
     private func initialOffsetY(active: Bool) -> CGFloat {
         switch kind {
-        case .powerConnected, .capsOn:
-            return active ? 0 : 3.5
+        case .capsOn:
+            return active ? 0 : 5.5
         case .capsOff:
-            return active ? 0 : -3.0
+            return active ? 0 : -4.5
         default:
             return 0
         }
@@ -85,14 +122,58 @@ struct NotchHUDGlyph: View {
     private func initialOpacity(active: Bool) -> Double {
         switch kind {
         case .focusOff:
-            return active ? 0.72 : 0.96
+            return active ? 0.68 : 1.0
         default:
-            return active ? 1.0 : 0.45
+            return active ? 1.0 : 0.35
         }
     }
 }
 
-/// Restrained single-shot damped bell tilt for schedule reminders and newly arriving notifications.
+/// Simple, intuitive geometric battery morph: smooth green charge fill + lightning bolt on AC connect,
+/// calm amber fill settle on switching to battery power.
+private struct NotchPowerBatteryGlyph: View {
+    let connected: Bool
+    let active: Bool
+
+    private static let chargeGreen = Color(red: 0.22, green: 0.86, blue: 0.42)
+    private static let batteryAmber = Color(red: 1.0, green: 0.68, blue: 0.24)
+
+    var body: some View {
+        let fillFraction: CGFloat = connected ? (active ? 0.96 : 0.32) : (active ? 0.62 : 0.88)
+        let fillColor = connected ? Self.chargeGreen : Self.batteryAmber
+
+        HStack(spacing: 1.2) {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2.6, style: .continuous)
+                    .stroke(Color.white.opacity(0.68), lineWidth: 1.25)
+
+                Rectangle()
+                    .fill(fillColor)
+                    .scaleEffect(x: fillFraction, y: 1.0, anchor: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 1.4, style: .continuous))
+                    .padding(2.0)
+
+                if connected {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 7.2, weight: .black))
+                        .foregroundStyle(Color.black.opacity(0.90))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .scaleEffect(active ? 1.0 : 0.55)
+                        .offset(y: active ? 0 : 2.5)
+                        .opacity(active ? 1.0 : 0.0)
+                }
+            }
+            .frame(width: 17.5, height: 10.5)
+
+            RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                .fill(Color.white.opacity(0.58))
+                .frame(width: 1.4, height: 4.0)
+        }
+        .scaleEffect(connected ? (active ? 1.0 : 0.90) : (active ? 0.97 : 1.03))
+    }
+}
+
+/// Single-shot damped bell swing for schedule reminders and newly arriving notifications.
 struct NotchBellGlyph: View {
     let symbolName: String
     let color: Color
@@ -108,16 +189,16 @@ struct NotchBellGlyph: View {
             .foregroundStyle(color)
             .modifier(BellSwingEffect(count: reduceMotion ? 0 : swingCount))
             .onAppear {
-                triggerSwing()
+                triggerSwing(delay: 0.11)
             }
             .onChange(of: triggerID) { _, _ in
-                triggerSwing()
+                triggerSwing(delay: 0.02)
             }
     }
 
-    private func triggerSwing() {
+    private func triggerSwing(delay: Double) {
         guard shouldSwing && !reduceMotion else { return }
-        withAnimation(.easeOut(duration: 0.42)) {
+        withAnimation(.easeOut(duration: 0.48).delay(delay)) {
             swingCount += 1
         }
     }
@@ -133,12 +214,12 @@ private struct BellSwingEffect: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         let phase = count - floor(count)
         let decay = 1.0 - phase
-        let angle = sin(phase * .pi * 3.0) * decay * 11.0
+        let angle = sin(phase * .pi * 3.0) * decay * 16.0
         return content.rotationEffect(.degrees(angle), anchor: .top)
     }
 }
 
-/// Vertical calendar color bar that unfurls downward from the notch on appear.
+/// Vertical calendar color bar that unfurls smoothly downward after the schedule strip opens.
 struct NotchScheduleAccentBar: View {
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -148,13 +229,13 @@ struct NotchScheduleAccentBar: View {
         RoundedRectangle(cornerRadius: 1.5)
             .fill(color)
             .frame(width: 3, height: 28)
-            .scaleEffect(y: (unfurled || reduceMotion) ? 1.0 : 0.35, anchor: .top)
+            .scaleEffect(y: (unfurled || reduceMotion) ? 1.0 : 0.22, anchor: .top)
             .onAppear {
                 guard !reduceMotion else {
                     unfurled = true
                     return
                 }
-                withAnimation(.spring(duration: 0.30, bounce: 0.10)) {
+                withAnimation(.spring(duration: 0.38, bounce: 0.18).delay(0.08)) {
                     unfurled = true
                 }
             }

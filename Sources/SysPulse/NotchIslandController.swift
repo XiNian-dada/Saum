@@ -309,12 +309,13 @@ final class NotchIslandController {
     static let canvasWidth: CGFloat = 544
     static let canvasHeight: CGFloat = 336
 
-    // Apple Dynamic Island physics (WWDC23 Springs): calm buoyant opening, fluid in-place morph, crisp zero-bounce collapse.
-    private static let hoverPeekSpring: Animation = .spring(duration: 0.30, bounce: 0.16)
-    private static let expandSpring: Animation = .spring(duration: 0.36, bounce: 0.14)
-    private static let collapseSpring: Animation = .spring(duration: 0.26, bounce: 0.0)
-    private static let hudSpring: Animation = .spring(duration: 0.34, bounce: 0.16)
-    private static let morphSpring: Animation = .spring(duration: 0.30, bounce: 0.06)
+    // Apple Dynamic Island physics (WWDC23 Springs: dampingRatio = 1 - bounce):
+    // visibly liquid elastic expansion (~22–25% bounce), fluid in-place morph, crisp zero-wobble tuck collapse.
+    private static let hoverPeekSpring: Animation = .spring(duration: 0.36, bounce: 0.24)
+    private static let expandSpring: Animation = .spring(duration: 0.44, bounce: 0.22)
+    private static let collapseSpring: Animation = .spring(duration: 0.28, bounce: 0.04)
+    private static let hudSpring: Animation = .spring(duration: 0.42, bounce: 0.25)
+    private static let morphSpring: Animation = .spring(duration: 0.36, bounce: 0.16)
 
     private let appState: AppState
     let model = NotchIslandModel()
@@ -574,18 +575,34 @@ final class NotchIslandController {
         preview.isSurfaceActive = true
         preview.onUSBPreviewCollapsed = nil
         preview.clearDeferredEjections()
+        preview.cancelPendingTimers()
         preview.notificationQueue = NotchNotificationQueue()
-        preview.collapse()
+        // Mirror the live resting ear state (in-progress schedule countdown ring, Focus, Caps Lock)
+        // so the preview starts from and collapses seamlessly back into the user's real notch silhouette.
+        preview.model.scheduleDigest = model.scheduleDigest
+        preview.model.dayAgendas = model.dayAgendas
+        preview.model.focusState = model.focusState
+        preview.model.isCapsLockActive = model.isCapsLockActive
+        preview.model.clockTick = Date()
+        preview.model.selectedDayOffset = 0
+        preview.model.focusHUD = nil
+        preview.model.previewEvent = nil
+        preview.model.isPersistentSchedulePeek = false
+        preview.model.usbNotice = nil
+        preview.model.visibleNotifications = []
+        preview.model.notificationOverflowCount = 0
+        preview.model.isNotificationStackHovered = false
+        preview.model.phase = .collapsed
         preview.updateScreenGeometry(for: screen)
         preview.model.showCalendarSection = appState.prefs.notchShowCalendar
         preview.model.calendarAccess = .authorized
         preview.ensurePanel()
         preview.positionPanel(on: screen)
-        panel?.orderOut(nil)
-        preview.panel?.orderFrontRegardless()
-        // Commit the starting silhouette even when the same button is pressed twice on one run-loop turn.
+        // Commit the mirrored starting silhouette before swapping panels so there is zero frame jump.
         preview.panel?.displayIfNeeded()
         CATransaction.flush()
+        preview.panel?.orderFrontRegardless()
+        panel?.orderOut(nil)
         let duration: Duration? = switch effect {
         case .focusWork, .focusOff, .focusDND, .notification: .milliseconds(3400)
         case .notificationPair, .notificationBurst, .powerConnected, .powerDisconnected: .milliseconds(2800)
@@ -621,7 +638,7 @@ final class NotchIslandController {
 
     private func finishSettingsPreviewAfterCollapse() {
         settingsPreviewTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(360))
             guard !Task.isCancelled else { return }
             self?.endSettingsPreview()
         }
@@ -635,11 +652,15 @@ final class NotchIslandController {
         preview.clearDeferredEjections()
         preview.onUSBPreviewCollapsed = nil
         preview.isSurfaceActive = false
+        if isSurfaceActive {
+            // Bring the live panel back BEFORE ordering out the preview panel so the resting ear ring never flickers.
+            panel?.displayIfNeeded()
+            panel?.orderFrontRegardless()
+        }
         preview.panel?.orderOut(nil)
         preview.panel?.contentView = nil
         settingsPreview = nil
         if isSurfaceActive {
-            panel?.orderFrontRegardless()
             syncPanelMousePassThrough()
             showPendingUSBIfPossible()
         }
@@ -693,7 +714,7 @@ final class NotchIslandController {
 
     func previewCollapse() {
         guard isSurfaceActive else { return }
-        collapse()
+        collapse(allowCountdownRestore: false)
     }
 
     func previewHoverPeek() {
@@ -1514,7 +1535,8 @@ final class NotchIslandController {
         collapse(userInitiated: true)
     }
 
-    private func collapse(userInitiated: Bool = false) {
+    private func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
+        let previousPhase = model.phase
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
         // Deliver notifications accepted during the USB card's minimum reading time.
@@ -1552,6 +1574,18 @@ final class NotchIslandController {
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
         if settingsPreview == nil, showNextPendingUSB() {
+            return
+        } else if !isPreviewSurface,
+                  allowCountdownRestore,
+                  !userInitiated,
+                  previousPhase != .schedulePeek,
+                  appState.prefs.notchShowCalendar,
+                  let countdown = model.scheduleDigest.continuousCountdownEvent,
+                  !dismissedCountdownEventIDs.contains(countdown.id),
+                  countdown.startDate > Date() {
+            // Morph directly back into the active final-3-minute countdown strip without snapping to collapsed first.
+            model.usbNotice = nil
+            presentSchedulePeek(for: countdown, now: Date(), persistent: true)
             return
         } else {
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) { model.phase = .collapsed }
@@ -2360,16 +2394,9 @@ private struct NotchIslandSurfaceView: View {
         }
     }
 
-    private func topAnchorTransition(offsetY: CGFloat, scale: CGFloat = 0.95) -> AnyTransition {
+    private func topAnchorTransition(offsetY: CGFloat, scale: CGFloat = 0.94) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
-        return .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: scale, anchor: .top))
-                .combined(with: .offset(y: -offsetY)),
-            removal: .opacity
-                .combined(with: .scale(scale: min(0.98, scale + 0.02), anchor: .top))
-                .combined(with: .offset(y: -offsetY * 0.5))
-        )
+        return .notchMorph(offsetY: offsetY, scale: scale, blurRadius: 5)
     }
 
     var body: some View {
@@ -2396,6 +2423,7 @@ private struct NotchIslandSurfaceView: View {
                 switch model.phase {
                 case .collapsed, .hoverPeek:
                     collapsedAndHoverContent
+                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 0, scale: 0.94, blurRadius: 3))
                 case .focusHUD:
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
@@ -3751,11 +3779,11 @@ private struct NotchNotificationRowView: View {
             .frame(width: 34, height: 34)
             .modifier(ErrorShakeEffect(
                 progress: (!reduceMotion && alertSettled && (item.severity == .warning || item.severity == .critical)) ? 1 : 0,
-                amplitude: 2.2
+                amplitude: 3.8
             ))
             .onAppear {
                 guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
-                withAnimation(.easeOut(duration: 0.36)) {
+                withAnimation(.easeOut(duration: 0.42).delay(0.12)) {
                     alertSettled = true
                 }
             }
