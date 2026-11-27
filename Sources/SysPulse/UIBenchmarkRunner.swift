@@ -947,6 +947,7 @@ final class UIBenchmarkRunner {
 
                 appState.prefs.notchShowAudioConnections = true
                 hooks.syncNotchState()
+                if !(await verifyResidentAudioConnection(controller)) { exitStatus = 2 }
                 controller.receiveAudioEvent(wired)
                 controller.receiveAudioEvent(wireless)
                 let holdsFirst = controller.model.audioNotice == wired
@@ -1339,6 +1340,154 @@ final class UIBenchmarkRunner {
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private func verifyResidentAudioConnection(_ controller: NotchIslandController) async -> Bool {
+        guard let view = controller.panelContentViewForBench, let window = view.window,
+              let screen = window.screen, let left = screen.auxiliaryTopLeftArea,
+              let right = screen.auxiliaryTopRightArea else { return false }
+        let model = controller.model
+        let savedReduceMotion = model.reduceAudioPreviewMotion
+        defer {
+            controller.previewCollapse()
+            model.reduceAudioPreviewMotion = savedReduceMotion
+        }
+        model.reduceAudioPreviewMotion = false
+        let systemReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        let bar = CGRect(x: 0, y: 0, width: 1200, height: 32)
+        let cutout = CGRect(x: 510, y: 0, width: 180, height: 32)
+        let clearWing = NotchAudioConnectionCard.wingWidth(cutout: cutout, bar: bar, statusFrames: [])
+        let leftBlocked = CGRect(x: cutout.minX - 28, y: 0, width: 24, height: bar.height)
+        let rightBlocked = CGRect(x: cutout.maxX + 4, y: 0, width: 24, height: bar.height)
+        let leftCrowded = NotchAudioConnectionCard.wingWidth(cutout: cutout, bar: bar, statusFrames: [leftBlocked])
+        let rightCrowded = NotchAudioConnectionCard.wingWidth(cutout: cutout, bar: bar, statusFrames: [rightBlocked])
+        guard let clearWing, leftCrowded == nil, rightCrowded == nil else {
+            log("AUDIO_WING_GEOMETRY clear=\(String(describing: clearWing)) left=\(String(describing: leftCrowded)) right=\(String(describing: rightCrowded))")
+            return false
+        }
+
+        var filter: SCContentFilter?
+        if captureDirectory != nil, CGPreflightScreenCaptureAccess(),
+           let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+           let target = content.windows.first(where: { $0.windowID == UInt32(window.windowNumber) }) {
+            filter = SCContentFilter(desktopIndependentWindow: target)
+        }
+        func capture(_ name: String) async {
+            guard let dir = captureDirectory else { return }
+            let filename = "audio_resident_\(name).png"
+            if let filter {
+                let configuration = SCStreamConfiguration()
+                configuration.width = Int((window.frame.width * window.backingScaleFactor).rounded())
+                configuration.height = Int((window.frame.height * window.backingScaleFactor).rounded())
+                configuration.ignoreShadowsSingleWindow = true
+                configuration.showsCursor = false
+                if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration),
+                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                    do {
+                        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        let path = dir.appendingPathComponent(filename)
+                        try png.write(to: path)
+                        log("CAPTURE_SAVED_WINDOW_SERVER \(path.path) size=\(image.width)x\(image.height)")
+                        return
+                    } catch {
+                        log("CAPTURE_WRITE_FAILED \(filename)")
+                    }
+                }
+            }
+            captureViewSnapshot(view, filename: filename)
+        }
+
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(350))
+        let beganCollapsed = model.phase == .collapsed && model.audioNotice == nil && controller.isPanelVisibleForBench
+        await capture("01_collapsed")
+        let notice = NotchAudioNotice(id: "bench-resident-audio", kind: .airPods, displayName: "AirPods Pro",
+                                      battery: .init(leftPercent: 82, rightPercent: 63, casePercent: 94))
+        let start = ContinuousClock.now
+        controller.receiveAudioEvent(notice)
+        model.audioWingWidth = clearWing
+        let beganWithExpectedReveal = model.phase == .audioConnection && model.audioNotice == notice
+            && model.audioDetailsRevealed == systemReduceMotion
+        let shownAt = controller.audioShownAt
+        for (ms, name) in [(75, "02_early"), (175, "03_opening"), (305, "04_reveal"), (650, "05_paired")] {
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(ms)), clock: .continuous)
+            log("AUDIO_FRAME \(name) elapsed=\(start.duration(to: .now)) revealed=\(model.audioDetailsRevealed)")
+            await capture(name)
+        }
+        let paired = model.audioDetailsRevealed && controller.audioShownAt == shownAt
+            && model.currentWidth == model.notchWidth + 2 * (clearWing + model.currentEarRadius)
+            && model.currentHeight > model.notchHeight && notice.battery?.headphonesPercent == 63
+
+        view.layoutSubtreeIfNeeded()
+        var centered = false
+        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+            let row = Int(left.height * scale / 2)
+            let opaquePixels = (0..<rep.pixelsWide).filter { (rep.colorAt(x: $0, y: row)?.alphaComponent ?? 0) >= 0.9 }
+            if let first = opaquePixels.first, let last = opaquePixels.last {
+                let leftPixels = (left.maxX - window.frame.minX) * scale - CGFloat(first)
+                let rightPixels = CGFloat(last + 1) - (right.minX - window.frame.minX) * scale
+                centered = min(leftPixels, rightPixels) > 0 && abs(leftPixels - rightPixels) <= 2
+                log("AUDIO_WINGS leftPx=\(leftPixels) rightPx=\(rightPixels) verified=\(centered)")
+            }
+        }
+        let pairedWidth = model.currentWidth
+        let pairedHeight = model.currentHeight
+
+        let updated = NotchAudioNotice(id: notice.id, kind: .airPods, displayName: "Bernard’s AirPods Pro",
+                                       battery: .init(leftPercent: 80, rightPercent: 59, casePercent: 93))
+        controller.updateAudioEvent(updated)
+        let updatedInPlace = model.audioNotice == updated && model.audioDetailsRevealed && shownAt != nil
+            && controller.audioShownAt == shownAt && model.currentHeight == pairedHeight
+            && updated.battery?.headphonesPercent == 59
+        try? await Task.sleep(for: .milliseconds(150))
+        await capture("06_updated")
+        try? await Task.sleep(until: start.advanced(by: .milliseconds(2450)), clock: .continuous)
+        let retained = model.phase == .audioConnection && model.audioNotice == updated
+        try? await Task.sleep(until: start.advanced(by: .milliseconds(3150)), clock: .continuous)
+        let keptDeadline = retained && model.phase == .collapsed && model.audioNotice == nil
+        await capture("07_closed")
+
+        let crowded = NotchAudioNotice(id: "bench-crowded-audio", kind: .airPods,
+                                      displayName: "AirPods Pro — a deliberately long Bluetooth device name",
+                                      battery: .init(leftPercent: 56, rightPercent: 82, casePercent: 90))
+        controller.receiveAudioEvent(crowded)
+        model.audioWingWidth = rightCrowded
+        try? await Task.sleep(for: .milliseconds(500))
+        let belowNotch = model.phase == .audioConnection && model.audioNotice == crowded
+            && model.audioDetailsRevealed && model.currentWidth < pairedWidth
+            && model.currentHeight > pairedHeight
+        await capture("08_crowded_long_name")
+        controller.removeAudioEvent(id: crowded.id)
+        controller.updateAudioEvent(crowded)
+        let lateUpdateIgnored = model.phase == .collapsed && model.audioNotice == nil
+
+        let variants: [(String, NotchAudioNotice.Battery?, Bool)] = [
+            ("09_no_battery", nil, false),
+            ("10_case_only", .init(casePercent: 87), false),
+            ("11_reduce_motion", notice.battery, true)
+        ]
+        var variantsVerified = true
+        for (name, battery, reducedMotion) in variants {
+            try? await Task.sleep(for: .milliseconds(350))
+            model.reduceAudioPreviewMotion = reducedMotion
+            let variant = NotchAudioNotice(id: name, kind: .airPods, displayName: "AirPods Pro", battery: battery)
+            controller.receiveAudioEvent(variant)
+            model.audioWingWidth = clearWing
+            variantsVerified = variantsVerified && model.audioDetailsRevealed == (reducedMotion || systemReduceMotion)
+            try? await Task.sleep(for: .milliseconds(500))
+            variantsVerified = variantsVerified && model.phase == .audioConnection && model.audioNotice == variant
+                && model.audioDetailsRevealed && model.currentHeight == pairedHeight
+            await capture(name)
+            controller.removeAudioEvent(id: variant.id)
+        }
+
+        let checks = [beganCollapsed, beganWithExpectedReveal, paired, centered, updatedInPlace, keptDeadline,
+                      belowNotch, lateUpdateIgnored, variantsVerified]
+        log("AUDIO_RESIDENT collapsed=\(beganCollapsed) reveal=\(beganWithExpectedReveal) paired=\(paired) centered=\(centered) metadata=\(updatedInPlace) originalDeadline=\(keptDeadline) crowded=\(belowNotch) lateUpdateIgnored=\(lateUpdateIgnored) variants=\(variantsVerified) systemReducedMotion=\(systemReduceMotion)")
+        return !checks.contains(false)
     }
 
     private func verifyRestingNotch(_ controller: NotchIslandController) async -> Bool {

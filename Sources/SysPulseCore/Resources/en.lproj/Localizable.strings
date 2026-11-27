@@ -633,6 +633,9 @@
 "notch.audio.headphones" = "Wired Headphones";
 "notch.audio.airpods" = "AirPods";
 "notch.audio.connected" = "Connected";
+"notch.audio.preview_name" = "AirPods Pro";
+"notch.audio.connected_battery" = "Connected, headphone battery %d%%";
+"notch.audio.connected_case_battery" = "Connected, charging case battery %d%%";
 "notch.display.unnamed" = "External display";
 "notch.usb.state.connected" = "Connected";
 "notch.usb.storage" = "External storage";
