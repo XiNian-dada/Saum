@@ -56,10 +56,44 @@ package enum NotchAudioOutput {
 
     /// Bluetooth Classic audio profiles can publish separate endpoints for one address.
     package static func bluetoothConnectionKey(_ uid: String) -> String {
-        if let range = uid.range(of: #"^(?:[0-9a-f]{2}[-:]){5}[0-9a-f]{2}(?=$|:)"#, options: [.caseInsensitive, .regularExpression]) {
-            return "bluetooth:" + uid[range].lowercased().filter(\.isHexDigit)
+        bluetoothAddress(uid).map { "bluetooth:" + $0 } ?? uid
+    }
+
+    package static func bluetoothAddress(_ endpoint: String) -> String? {
+        guard let range = endpoint.range(of: #"^(?:[0-9a-f]{2}[-:]){5}[0-9a-f]{2}(?=$|:)"#,
+                                         options: [.caseInsensitive, .regularExpression]) else { return nil }
+        return endpoint[range].lowercased().filter(\.isHexDigit)
+    }
+
+    /// Reads paired product identity only for active HAL candidates. Bluetooth's connection status can lag HAL.
+    package static func confirmedAirPods(in profilerOutput: String, addresses: Set<String>) -> Set<String> {
+        guard !addresses.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: Data(profilerOutput.utf8)) as? [String: Any],
+              let reports = json["SPBluetoothDataType"] as? [[String: Any]] else { return [] }
+        // This fallback covers the AirPods Pro 2 product identifier reported by macOS for the USB-C model.
+        let airPodsPro2Product: UInt16 = 0x2024
+        var matches: Set<String> = []
+        var otherProducts: Set<String> = []
+        for report in reports {
+            for section in ["device_connected", "device_not_connected"] {
+                guard let devices = report[section] as? [[String: Any]] else { continue }
+                for entry in devices {
+                    for case let device as [String: Any] in entry.values {
+                        guard let rawAddress = device["device_address"] as? String, rawAddress.utf8.count == 17,
+                              let address = bluetoothAddress(rawAddress), addresses.contains(address),
+                              let vendor = device["device_vendorID"] as? String,
+                              let product = device["device_productID"] as? String, product.lowercased().hasPrefix("0x"),
+                              let productID = UInt16(product.dropFirst(2), radix: 16) else { continue }
+                        if vendor.lowercased() == "0x004c", productID == airPodsPro2Product {
+                            matches.insert(address)
+                        } else {
+                            otherProducts.insert(address)
+                        }
+                    }
+                }
+            }
         }
-        return uid
+        return matches.subtracting(otherProducts)
     }
 
     private static func isAirPodsModel(_ name: String?) -> Bool {
@@ -83,13 +117,17 @@ package struct NotchAudioConnections {
     }
 
     private var endpoints: [String: Endpoint] = [:]
-    private var seeded = false
+    private var baselineOutputs: Set<String>?
 
     package init() {}
 
-    package mutating func update(_ outputs: [String: NotchAudioNotice.Kind]) -> Changes {
+    package mutating func update(_ outputs: [String: NotchAudioNotice.Kind], pendingBluetooth: Set<String> = []) -> Changes {
+        let availableOutputs = Set(outputs.keys).union(pendingBluetooth)
+        // An existing Bluetooth output may learn its AirPods identity just after monitoring starts.
+        let baseline = baselineOutputs?.intersection(availableOutputs) ?? availableOutputs
+        baselineOutputs = baseline
         var changes = Changes()
-        for key in endpoints.keys.sorted() where outputs[key] == nil {
+        for key in endpoints.keys.sorted() where !availableOutputs.contains(key) {
             if let endpoint = endpoints.removeValue(forKey: key), endpoint.announced {
                 changes.removals.append(endpoint.notice.id)
             }
@@ -97,13 +135,13 @@ package struct NotchAudioConnections {
         for key in outputs.keys.sorted() where endpoints[key] == nil {
             guard let kind = outputs[key] else { continue }
             let notice = NotchAudioNotice(id: UUID().uuidString, kind: kind)
-            endpoints[key] = Endpoint(notice: notice, announced: seeded)
-            if seeded {
+            let announce = !baseline.contains(key)
+            endpoints[key] = Endpoint(notice: notice, announced: announce)
+            if announce {
                 changes.arrivals.append(notice)
                 changes.newEndpointKeys.append(key)
             }
         }
-        seeded = true
         return changes
     }
 }

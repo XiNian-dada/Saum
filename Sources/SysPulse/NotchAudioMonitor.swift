@@ -30,11 +30,20 @@ final class NotchAudioMonitor {
     private static let builtInHeadphoneSources: Set<UInt32> = [0x6864706e, 0x68647068] // 'hdpn', 'hdph'
     private static let builtInSpeakerSource: UInt32 = 0x6973706b // 'ispk'
 
+    private struct BluetoothIdentity {
+        let address: String
+        let requestID = UUID()
+        var isAirPods: Bool?
+    }
+
     private var connectionState = NotchAudioConnections()
     private var listener: AudioObjectPropertyListenerBlock?
     private var registrations: Set<Property> = []
     private var generation = 0
     private var refreshTask: Task<Void, Never>?
+    private var bluetoothIdentityTask: Task<Void, Never>?
+    private var bluetoothBaseline: Set<String>?
+    private var bluetoothIdentities: [String: BluetoothIdentity] = [:]
     private var recentUSBHeadphones: [String: (name: String, connectedAt: ContinuousClock.Instant)] = [:]
 
     func recognizesUSBHeadphone(named name: String) -> Bool {
@@ -61,6 +70,10 @@ final class NotchAudioMonitor {
         generation &+= 1
         refreshTask?.cancel()
         refreshTask = nil
+        bluetoothIdentityTask?.cancel()
+        bluetoothIdentityTask = nil
+        bluetoothIdentities.removeAll()
+        bluetoothBaseline = nil
         updateRegistrations(to: [])
         listener = nil
         connectionState = NotchAudioConnections()
@@ -82,6 +95,9 @@ final class NotchAudioMonitor {
         guard let devices = Self.readValues(Self.devices) else { return }
         var watched: Set<Property> = [Self.devices, Property(Self.system, kAudioHardwarePropertyDefaultOutputDevice)]
         var connected: [String: NotchAudioNotice.Kind] = [:]
+        var bluetoothOutputs: Set<String> = []
+        var pendingBluetooth: Set<String> = []
+        var bluetoothCandidates: [String: String] = [:]
         var usbNames: [String: String] = [:]
         for device in devices {
             let (alive, streams) = (
@@ -103,12 +119,17 @@ final class NotchAudioMonitor {
             watched.formUnion(terminals)
 
             let uid = Self.readString(device, kAudioDevicePropertyDeviceUID) ?? "object:\(device)"
+            let key = switch transport {
+            case .builtIn: "built-in-headphone-jack"
+            case .bluetooth: NotchAudioOutput.bluetoothConnectionKey(uid)
+            default: uid
+            }
             let headphoneTerminal = terminals.contains { property in
                 let terminal = Self.readValue(property)
                 // Apple drivers may expose the USB Audio terminal code directly instead of the HAL FourCC.
                 return terminal == kAudioStreamTerminalTypeHeadphones || terminal == 0x0302 || terminal == 0x0402
             }
-            let kind: NotchAudioNotice.Kind?
+            var kind: NotchAudioNotice.Kind?
             if transport == .builtIn {
                 let connectedJack = Self.readValue(jack).map { $0 != 0 }
                 let dedicatedOutput = uid.hasPrefix("BuiltInHeadphoneOutput")
@@ -120,19 +141,26 @@ final class NotchAudioMonitor {
             } else {
                 kind = Self.externalKind(of: device, transport: transport, headphoneTerminal: headphoneTerminal)
             }
-            guard let kind else { continue }
-            let key = switch transport {
-            case .builtIn: "built-in-headphone-jack"
-            case .bluetooth: NotchAudioOutput.bluetoothConnectionKey(uid)
-            default: uid
+            if transport == .bluetooth {
+                bluetoothOutputs.insert(key)
+                if kind == nil, headphoneTerminal, let address = NotchAudioOutput.bluetoothAddress(uid) {
+                    if bluetoothIdentities[key]?.isAirPods == true {
+                        kind = .airPods
+                    } else {
+                        bluetoothCandidates[key] = address
+                    }
+                }
+                if kind == nil { pendingBluetooth.insert(key) }
             }
+            guard let kind else { continue }
             connected[key] = kind
             if transport == .usb, let name = Self.readString(device, kAudioObjectPropertyName), !name.isEmpty {
                 usbNames[key] = name
             }
         }
         updateRegistrations(to: watched)
-        let changes = connectionState.update(connected)
+        updateBluetoothIdentities(available: bluetoothOutputs, candidates: bluetoothCandidates)
+        let changes = connectionState.update(connected, pendingBluetooth: pendingBluetooth)
         let now = ContinuousClock.now
         recentUSBHeadphones = recentUSBHeadphones.filter { key, endpoint in
             usbNames[key] == endpoint.name && endpoint.connectedAt.duration(to: now) < .seconds(1)
@@ -143,6 +171,34 @@ final class NotchAudioMonitor {
         let generation = self.generation
         for id in changes.removals where self.generation == generation { onRemoval?(id) }
         for notice in changes.arrivals where self.generation == generation { onNotice?(notice) }
+    }
+
+    private func updateBluetoothIdentities(available: Set<String>, candidates: [String: String]) {
+        let baseline = bluetoothBaseline?.intersection(available) ?? available
+        bluetoothBaseline = baseline
+        bluetoothIdentities = bluetoothIdentities.filter { available.contains($0.key) }
+        for (key, address) in candidates where !baseline.contains(key) && bluetoothIdentities[key] == nil {
+            bluetoothIdentities[key] = BluetoothIdentity(address: address)
+        }
+        let pending = bluetoothIdentities.compactMapValues { $0.isAirPods == nil ? $0 : nil }
+        guard bluetoothIdentityTask == nil, !pending.isEmpty else { return }
+        let addresses = Set(pending.values.map(\.address))
+        bluetoothIdentityTask = Task { [weak self] in
+            let matches = await Self.resolveBluetoothIdentity(for: addresses)
+            guard !Task.isCancelled, let self else { return }
+            for (key, request) in pending where self.bluetoothIdentities[key]?.requestID == request.requestID {
+                self.bluetoothIdentities[key]?.isAirPods = matches.contains(request.address)
+            }
+            self.bluetoothIdentityTask = nil
+            self.refresh()
+        }
+    }
+
+    nonisolated private static func resolveBluetoothIdentity(for addresses: Set<String>) async -> Set<String> {
+        let result = await CommandRunner.run(executable: "/usr/sbin/system_profiler", arguments: ["SPBluetoothDataType", "-json"],
+                                             timeout: 1, captureStderr: false, maxOutputBytes: 128 * 1024)
+        guard result.exitCode == 0, !result.timedOut, !result.cancelled, !result.truncated else { return [] }
+        return NotchAudioOutput.confirmedAirPods(in: result.stdout, addresses: addresses)
     }
 
     private func updateRegistrations(to watched: Set<Property>) {
@@ -199,7 +255,8 @@ final class NotchAudioMonitor {
         var address = property.address
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.stride)
-        guard AudioObjectGetPropertyData(property.object, &address, 0, nil, &size, &value) == noErr else { return nil }
+        guard AudioObjectGetPropertyData(property.object, &address, 0, nil, &size, &value) == noErr,
+              size == MemoryLayout<UInt32>.stride else { return nil }
         return value
     }
 
