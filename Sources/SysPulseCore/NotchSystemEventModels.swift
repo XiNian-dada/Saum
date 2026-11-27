@@ -1,0 +1,481 @@
+import Foundation
+
+// MARK: - Battery Milestones (Low / Critical / Charge Limit / Fully Charged)
+
+/// Semantic battery milestone surfaced gently in the Notch Island without extra polling or permissions.
+public enum BatteryMilestoneKind: Equatable, Sendable {
+    case low20
+    case critical10
+    case chargeLimitReached(limitPercent: Int)
+    case fullyCharged
+}
+
+public struct BatteryMilestoneNotice: Equatable, Sendable {
+    public let id: UUID
+    public let kind: BatteryMilestoneKind
+    public let chargePercent: Int
+
+    public init(id: UUID = UUID(), kind: BatteryMilestoneKind, chargePercent: Int) {
+        self.id = id
+        self.kind = kind
+        self.chargePercent = min(max(chargePercent, 0), 100)
+    }
+}
+
+/// Pure hysteresis tracker for battery milestones.
+/// Absorbs the startup baseline reading silently and guarantees each threshold fires at most once per cycle.
+public struct BatteryMilestoneTracker: Sendable {
+    private var hasBaseline = false
+    private var notifiedLow20 = false
+    private var notifiedCritical10 = false
+    private var notifiedLimitReached = false
+    private var notifiedFull = false
+    private var sawBelowLimitOrCharging = false
+    private var sawBelowFullOrCharging = false
+
+    public init() {}
+
+    public mutating func reset() {
+        self = BatteryMilestoneTracker()
+    }
+
+    public mutating func update(
+        telemetry: BatteryTelemetry,
+        chargeLimitEnabled: Bool,
+        chargeLimitPercent: Int
+    ) -> BatteryMilestoneNotice? {
+        let pct = telemetry.chargePercent
+        let onBattery = !telemetry.isExternalConnected || telemetry.isAdapterInhibitedSMC
+
+        if !hasBaseline {
+            hasBaseline = true
+            notifiedLow20 = onBattery && pct <= 20
+            notifiedCritical10 = onBattery && pct <= 10
+            notifiedFull = !onBattery && !telemetry.isCharging && pct >= 100
+            let atLimit = chargeLimitEnabled && !onBattery && !telemetry.isCharging
+                && (telemetry.isChargingInhibitedSMC || pct >= chargeLimitPercent)
+                && pct >= chargeLimitPercent - 1
+            notifiedLimitReached = atLimit
+            sawBelowLimitOrCharging = telemetry.isCharging || pct < chargeLimitPercent - 2
+            sawBelowFullOrCharging = telemetry.isCharging || pct < 99
+            return nil
+        }
+
+        // Hysteresis resets so milestones can fire cleanly again on the next discharge / charge cycle.
+        if !onBattery || pct >= 24 {
+            notifiedLow20 = false
+        }
+        if !onBattery || pct >= 14 {
+            notifiedCritical10 = false
+        }
+        if !chargeLimitEnabled || onBattery || pct <= chargeLimitPercent - 4 || telemetry.isCharging {
+            notifiedLimitReached = false
+            if telemetry.isCharging || pct <= chargeLimitPercent - 2 {
+                sawBelowLimitOrCharging = true
+            }
+        }
+        if onBattery || pct <= 96 || telemetry.isCharging {
+            notifiedFull = false
+            if telemetry.isCharging || pct <= 98 {
+                sawBelowFullOrCharging = true
+            }
+        }
+
+        // 1. Discharging alerts (critical 10% takes precedence over 20%).
+        if onBattery {
+            if pct <= 10 && !notifiedCritical10 {
+                notifiedCritical10 = true
+                notifiedLow20 = true
+                return BatteryMilestoneNotice(kind: .critical10, chargePercent: pct)
+            }
+            if pct <= 20 && !notifiedLow20 {
+                notifiedLow20 = true
+                return BatteryMilestoneNotice(kind: .low20, chargePercent: pct)
+            }
+            return nil
+        }
+
+        // 2. Charge limit reached (SysPulse AlDente-style SMC limit protection).
+        if chargeLimitEnabled,
+           sawBelowLimitOrCharging,
+           !notifiedLimitReached,
+           !telemetry.isCharging,
+           pct >= chargeLimitPercent - 1,
+           (telemetry.isChargingInhibitedSMC || pct >= chargeLimitPercent),
+           pct < 100 {
+            notifiedLimitReached = true
+            sawBelowLimitOrCharging = false
+            return BatteryMilestoneNotice(
+                kind: .chargeLimitReached(limitPercent: chargeLimitPercent),
+                chargePercent: pct
+            )
+        }
+
+        // 3. Fully charged to 100% on adapter.
+        if sawBelowFullOrCharging, !notifiedFull, !telemetry.isCharging, pct >= 100 {
+            notifiedFull = true
+            sawBelowFullOrCharging = false
+            return BatteryMilestoneNotice(kind: .fullyCharged, chargePercent: 100)
+        }
+
+        return nil
+    }
+}
+
+// MARK: - CoreAudio Volume / Mute Liquid HUD
+
+/// Read-only snapshot of the default macOS output volume & mute state.
+public struct NotchVolumeState: Equatable, Sendable {
+    public let level: Double // 0.0 ... 1.0
+    public let isMuted: Bool
+    public let deviceName: String?
+
+    public init(level: Double, isMuted: Bool, deviceName: String? = nil) {
+        self.level = min(max(level.isFinite ? level : 0, 0), 1)
+        self.isMuted = isMuted
+        self.deviceName = deviceName
+    }
+
+    public var percent: Int {
+        isMuted ? 0 : Int((level * 100.0).rounded())
+    }
+
+    public var effectiveLevel: Double {
+        isMuted ? 0 : level
+    }
+
+    public var symbolName: String {
+        if isMuted || level <= 0.005 {
+            return "speaker.slash.fill"
+        }
+        if level < 0.34 {
+            return "speaker.wave.1.fill"
+        }
+        if level < 0.68 {
+            return "speaker.wave.2.fill"
+        }
+        return "speaker.wave.3.fill"
+    }
+
+    public func hasMeaningfulChange(from previous: NotchVolumeState) -> Bool {
+        isMuted != previous.isMuted || abs(level - previous.level) >= 0.008
+    }
+}
+
+// MARK: - Network / Personal Hotspot Transitions
+
+public enum NetworkInterfaceKind: String, Equatable, Sendable {
+    case wifi
+    case wiredEthernet
+    case cellularHotspot
+    case other
+}
+
+public struct NetworkPathSnapshot: Equatable, Sendable {
+    public let isSatisfied: Bool
+    public let isExpensive: Bool
+    public let interface: NetworkInterfaceKind
+
+    public init(isSatisfied: Bool, isExpensive: Bool, interface: NetworkInterfaceKind) {
+        self.isSatisfied = isSatisfied
+        self.isExpensive = isExpensive
+        self.interface = interface
+    }
+
+    public var isPersonalHotspot: Bool {
+        isSatisfied && (interface == .cellularHotspot || (isExpensive && interface == .wifi))
+    }
+}
+
+public enum NetworkTransitionKind: Equatable, Sendable {
+    case connectedHotspot
+    case wentOffline
+    case restoredOnline(interface: NetworkInterfaceKind)
+}
+
+public struct NetworkTransitionNotice: Equatable, Sendable {
+    public let id: UUID
+    public let kind: NetworkTransitionKind
+
+    public init(id: UUID = UUID(), kind: NetworkTransitionKind) {
+        self.id = id
+        self.kind = kind
+    }
+}
+
+/// Pure network path transition filter. Absorbs the initial baseline silently and ignores no-op path churn.
+public struct NetworkTransitionTracker: Sendable {
+    private enum EffectiveState: Equatable {
+        case offline
+        case hotspot
+        case online(NetworkInterfaceKind)
+    }
+
+    private var lastState: EffectiveState?
+
+    public init() {}
+
+    public mutating func update(_ snapshot: NetworkPathSnapshot) -> NetworkTransitionNotice? {
+        let next: EffectiveState
+        if !snapshot.isSatisfied {
+            next = .offline
+        } else if snapshot.isPersonalHotspot {
+            next = .hotspot
+        } else {
+            next = .online(snapshot.interface)
+        }
+
+        guard let previous = lastState else {
+            lastState = next
+            return nil
+        }
+        guard previous != next else {
+            return nil
+        }
+        lastState = next
+
+        switch next {
+        case .hotspot:
+            return NetworkTransitionNotice(kind: .connectedHotspot)
+        case .offline:
+            return NetworkTransitionNotice(kind: .wentOffline)
+        case .online(let iface):
+            if previous == .offline {
+                return NetworkTransitionNotice(kind: .restoredOnline(interface: iface))
+            }
+            return nil
+        }
+    }
+}
+
+// MARK: - Bluetooth HID Peripherals (Keyboard / Mouse / Trackpad / Gamepad)
+
+public enum BluetoothPeripheralKind: String, Equatable, Sendable {
+    case keyboard
+    case mouse
+    case trackpad
+    case gamepad
+
+    public static func classify(usagePage: Int, usage: Int, productName: String) -> BluetoothPeripheralKind? {
+        let lower = productName.lowercased()
+        if lower.contains("trackpad") || (usagePage == 0x0D && (usage == 0x05 || usage == 0x04)) {
+            return .trackpad
+        }
+        if usagePage == 0x01 {
+            switch usage {
+            case 0x06, 0x07:
+                return .keyboard
+            case 0x02:
+                return lower.contains("trackpad") ? .trackpad : .mouse
+            case 0x04, 0x05:
+                return .gamepad
+            default:
+                break
+            }
+        }
+        if lower.contains("keyboard") { return .keyboard }
+        if lower.contains("mouse") { return .mouse }
+        if lower.contains("controller") || lower.contains("dualsense") || lower.contains("xbox") || lower.contains("gamepad") {
+            return .gamepad
+        }
+        return nil
+    }
+}
+
+public struct BluetoothPeripheralDevice: Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let kind: BluetoothPeripheralKind
+    public let batteryPercent: Int?
+
+    public init(id: String, name: String, kind: BluetoothPeripheralKind, batteryPercent: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.batteryPercent = batteryPercent.map { min(max($0, 0), 100) }
+    }
+}
+
+public enum BluetoothPeripheralEventKind: Equatable, Sendable {
+    case connected
+    case disconnected
+    case lowBattery
+}
+
+public struct BluetoothPeripheralNotice: Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let kind: BluetoothPeripheralKind
+    public let event: BluetoothPeripheralEventKind
+    public let batteryPercent: Int?
+
+    public init(
+        id: String,
+        name: String,
+        kind: BluetoothPeripheralKind,
+        event: BluetoothPeripheralEventKind,
+        batteryPercent: Int? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.event = event
+        self.batteryPercent = batteryPercent.map { min(max($0, 0), 100) }
+    }
+}
+
+/// Pure connection & low-battery tracker for Bluetooth HID input peripherals.
+/// Absorbs startup-connected peripherals silently and deduplicates low-battery alerts with hysteresis.
+public struct BluetoothPeripheralTracker: Sendable {
+    private var knownDevices: [String: BluetoothPeripheralDevice] = [:]
+    private var lowBatteryNotifiedIDs: Set<String> = []
+    private var hasSeededBaseline = false
+
+    public init() {}
+
+    public mutating func seedBaseline(_ devices: [BluetoothPeripheralDevice]) {
+        hasSeededBaseline = true
+        knownDevices = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0) })
+        lowBatteryNotifiedIDs = Set(devices.compactMap { dev in
+            guard let pct = dev.batteryPercent, pct <= 15 else { return nil }
+            return dev.id
+        })
+    }
+
+    public mutating func deviceConnected(_ device: BluetoothPeripheralDevice) -> BluetoothPeripheralNotice? {
+        if !hasSeededBaseline {
+            knownDevices[device.id] = device
+            if let pct = device.batteryPercent, pct <= 15 {
+                lowBatteryNotifiedIDs.insert(device.id)
+            }
+            return nil
+        }
+        let alreadyKnown = knownDevices[device.id] != nil
+        knownDevices[device.id] = device
+        if let pct = device.batteryPercent, pct >= 22 {
+            lowBatteryNotifiedIDs.remove(device.id)
+        }
+        guard !alreadyKnown else { return nil }
+        return BluetoothPeripheralNotice(
+            id: device.id,
+            name: device.name,
+            kind: device.kind,
+            event: .connected,
+            batteryPercent: device.batteryPercent
+        )
+    }
+
+    public mutating func deviceBatteryUpdated(id: String, batteryPercent: Int) -> BluetoothPeripheralNotice? {
+        let clamped = min(max(batteryPercent, 0), 100)
+        guard let existing = knownDevices[id] else { return nil }
+        let updated = BluetoothPeripheralDevice(id: existing.id, name: existing.name, kind: existing.kind, batteryPercent: clamped)
+        knownDevices[id] = updated
+
+        if clamped >= 22 {
+            lowBatteryNotifiedIDs.remove(id)
+            return nil
+        }
+        if hasSeededBaseline && clamped <= 15 && !lowBatteryNotifiedIDs.contains(id) {
+            lowBatteryNotifiedIDs.insert(id)
+            return BluetoothPeripheralNotice(
+                id: updated.id,
+                name: updated.name,
+                kind: updated.kind,
+                event: .lowBattery,
+                batteryPercent: clamped
+            )
+        }
+        return nil
+    }
+
+    public mutating func deviceDisconnected(id: String) -> BluetoothPeripheralNotice? {
+        guard let removed = knownDevices.removeValue(forKey: id) else { return nil }
+        lowBatteryNotifiedIDs.remove(id)
+        guard hasSeededBaseline else { return nil }
+        return BluetoothPeripheralNotice(
+            id: removed.id,
+            name: removed.name,
+            kind: removed.kind,
+            event: .disconnected,
+            batteryPercent: removed.batteryPercent
+        )
+    }
+}
+
+// MARK: - Minimalist Notch Focus Timer
+
+/// Lightweight local countdown timer designed to share the Notch Island left-wing progress ring.
+public struct NotchTimerState: Equatable, Sendable {
+    public let id: UUID
+    public let totalDuration: TimeInterval
+    public let startedAt: Date
+    public let endDate: Date
+    public let pausedRemaining: TimeInterval?
+
+    public init(
+        id: UUID = UUID(),
+        totalDuration: TimeInterval,
+        startedAt: Date = Date(),
+        pausedRemaining: TimeInterval? = nil
+    ) {
+        self.id = id
+        self.totalDuration = max(1, totalDuration)
+        self.startedAt = startedAt
+        self.endDate = startedAt.addingTimeInterval(max(1, totalDuration))
+        self.pausedRemaining = pausedRemaining.map { min(max($0, 0), max(1, totalDuration)) }
+    }
+
+    public var isPaused: Bool { pausedRemaining != nil }
+
+    public func remainingSeconds(at now: Date) -> TimeInterval {
+        if let pausedRemaining { return pausedRemaining }
+        return max(0, endDate.timeIntervalSince(now))
+    }
+
+    public func isFinished(at now: Date) -> Bool {
+        !isPaused && remainingSeconds(at: now) <= 0.2
+    }
+
+    public func remainingFraction(at now: Date) -> Double {
+        min(max(remainingSeconds(at: now) / totalDuration, 0), 1)
+    }
+
+    public func paused(at now: Date) -> NotchTimerState {
+        guard !isPaused else { return self }
+        return NotchTimerState(
+            id: id,
+            totalDuration: totalDuration,
+            startedAt: startedAt,
+            pausedRemaining: remainingSeconds(at: now)
+        )
+    }
+
+    public func resumed(at now: Date) -> NotchTimerState {
+        guard let rem = pausedRemaining else { return self }
+        let effectiveRem = max(1, rem)
+        return NotchTimerState(
+            id: id,
+            totalDuration: totalDuration,
+            startedAt: now.addingTimeInterval(-(totalDuration - effectiveRem)),
+            pausedRemaining: nil
+        )
+    }
+
+    public func formattedClock(at now: Date) -> String {
+        let secs = max(0, Int(ceil(remainingSeconds(at: now))))
+        let m = secs / 60
+        let s = secs % 60
+        return String(format: "%d:%02d", m, s)
+    }
+
+    /// Compact ring readout matching `CalendarEventSummary.ringInsideRemainingComponents`.
+    public func compactRingComponents(at now: Date, language: AppLanguage) -> (value: String, unit: String) {
+        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
+        let secs = max(0, Int(ceil(remainingSeconds(at: now))))
+        if secs < 60 {
+            return ("\(secs)", isZh ? "秒" : "s")
+        }
+        let mins = Int(ceil(Double(secs) / 60.0))
+        return ("\(mins)", isZh ? "分" : "m")
+    }
+}

@@ -42,6 +42,7 @@ let package = Package(
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("EventKit"),
                 .linkedFramework("CoreLocation"),
+                .linkedFramework("Network"),
                 .linkedLibrary("sqlite3")
             ]
         ),

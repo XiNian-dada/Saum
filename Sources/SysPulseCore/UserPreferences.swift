@@ -79,6 +79,10 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowUSBConnections = true
     public var notchShowDisplayConnections = true
     public var notchShowAudioConnections = false
+    public var notchShowBatteryMilestones: Bool = true
+    public var notchShowBluetoothPeripherals: Bool = true
+    public var notchShowVolumeHUD: Bool = false
+    public var notchShowNetworkStatus: Bool = false
     public var notchShowWeatherGreeting: Bool = false
     public var weatherLocationMode: WeatherLocationMode = .manual
     public var weatherManualCity: SavedWeatherCity? = nil
@@ -159,6 +163,10 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowUSBConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowUSBConnections) ?? d.notchShowUSBConnections
         self.notchShowDisplayConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowDisplayConnections) ?? d.notchShowDisplayConnections
         self.notchShowAudioConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowAudioConnections) ?? d.notchShowAudioConnections
+        self.notchShowBatteryMilestones = try c.decodeIfPresent(Bool.self, forKey: .notchShowBatteryMilestones) ?? d.notchShowBatteryMilestones
+        self.notchShowBluetoothPeripherals = try c.decodeIfPresent(Bool.self, forKey: .notchShowBluetoothPeripherals) ?? d.notchShowBluetoothPeripherals
+        self.notchShowVolumeHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowVolumeHUD) ?? d.notchShowVolumeHUD
+        self.notchShowNetworkStatus = try c.decodeIfPresent(Bool.self, forKey: .notchShowNetworkStatus) ?? d.notchShowNetworkStatus
         self.notchShowWeatherGreeting = try c.decodeIfPresent(Bool.self, forKey: .notchShowWeatherGreeting) ?? d.notchShowWeatherGreeting
         self.weatherLocationMode = try c.decodeIfPresent(WeatherLocationMode.self, forKey: .weatherLocationMode) ?? d.weatherLocationMode
         self.weatherManualCity = try c.decodeIfPresent(SavedWeatherCity.self, forKey: .weatherManualCity) ?? d.weatherManualCity
