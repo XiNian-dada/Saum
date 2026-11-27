@@ -3,6 +3,7 @@ import SysPulseCore
 
 struct SettingsView: View {
     @Bindable var state: AppState
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -33,6 +34,7 @@ struct SettingsView: View {
                 Text(state.t("settings.group.general")).tag(AppState.SettingsSection.general)
                 Text(state.t("settings.group.monitoring")).tag(AppState.SettingsSection.monitoring)
                 Text(state.t("settings.group.menubar")).tag(AppState.SettingsSection.menuBar)
+                Text(state.t("settings.group.appearance")).tag(AppState.SettingsSection.appearance)
                 Text(state.t("settings.group.notch")).tag(AppState.SettingsSection.notch)
             }
             .pickerStyle(.segmented)
@@ -56,6 +58,8 @@ struct SettingsView: View {
                     case .menuBar:
                         menuBarCard
                         menuBarShelfCard
+                    case .appearance:
+                        MenuBarAppearanceView(state: state)
                     case .notch:
                         notchPreviewCard
                         notchIslandCard
@@ -556,12 +560,12 @@ struct SettingsView: View {
 
                         let cols = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
                         LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                            alignedColumnToggle(state.t("settings.menubar.cpu"), icon: metricIcon(.processor), isOn: $state.prefs.showMenuBarCPU)
+                            alignedColumnToggle(state.t("settings.menubar.cpu"), icon: metricIcon(.cpu), isOn: $state.prefs.showMenuBarCPU)
                             alignedColumnToggle(state.t("settings.menubar.memory"), icon: metricIcon(.memory), isOn: $state.prefs.showMenuBarMemory)
-                            alignedColumnToggle(state.t("settings.menubar.battery"), icon: Image(systemName: "battery.75percent"), isOn: $state.prefs.showMenuBarBattery)
-                            alignedColumnToggle(state.t("settings.menubar.power"), icon: Image(systemName: "bolt"), isOn: $state.prefs.showMenuBarPowerWatts)
-                            alignedColumnToggle(state.t("settings.menubar.temp"), icon: Image(systemName: "thermometer.medium"), isOn: $state.prefs.showMenuBarTemp)
-                            alignedColumnToggle(state.t("settings.menubar.fan"), icon: Image(systemName: "fan"), isOn: $state.prefs.showMenuBarFanRPM)
+                            alignedColumnToggle(state.t("settings.menubar.battery"), icon: metricIcon(.battery), isOn: $state.prefs.showMenuBarBattery)
+                            alignedColumnToggle(state.t("settings.menubar.power"), icon: metricIcon(.power), isOn: $state.prefs.showMenuBarPowerWatts)
+                            alignedColumnToggle(state.t("settings.menubar.temp"), icon: metricIcon(.temp), isOn: $state.prefs.showMenuBarTemp)
+                            alignedColumnToggle(state.t("settings.menubar.fan"), icon: metricIcon(.fan), isOn: $state.prefs.showMenuBarFanRPM)
                         }
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
@@ -877,9 +881,9 @@ struct SettingsView: View {
         .accessibilityHint(subtitle ?? "")
     }
 
-    private func metricIcon(_ glyph: MeterGlyph) -> Image {
-        guard let outline = glyph.outline else { return Image(systemName: glyph.fallbackSymbol) }
-        return Image(nsImage: outline).renderingMode(.template).resizable()
+    private func metricIcon(_ metric: MenuBarMetric) -> Image {
+        let item = MenuBarReading.example(for: metric).item(icon: state.prefs.menuBarIcons[metric])
+        return Image(nsImage: MenuBarRenderer.specimen(item, scale: displayScale)).renderingMode(.template).resizable()
     }
 
     private func alignedColumnToggle(_ title: String, icon: Image? = nil, isOn: Binding<Bool>) -> some View {

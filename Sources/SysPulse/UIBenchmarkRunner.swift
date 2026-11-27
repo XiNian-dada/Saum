@@ -651,6 +651,14 @@ final class UIBenchmarkRunner {
             }
         }
 
+        if shouldRun("menubar_appearance"), let hooks = featureHooks {
+            await measure("9c_menubar_appearance") {
+                let (passed, note) = await verifyMenuBarAppearance(hooks)
+                if !passed { exitStatus = 2 }
+                return note
+            }
+        }
+
         // 10. Menu Bar Shelf: Force-Touch yield width reduction, hide barrier lifecycle, and Bartender-style bar
         if shouldRun("menubar_shelf"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
@@ -1207,6 +1215,104 @@ final class UIBenchmarkRunner {
         let xDelta = positions.max()! - positions.min()!
         let passed = widthDelta == 0 && xDelta <= 1 / window.backingScaleFactor
         return (passed, "samples=9,10,99,100,9 frames=\(widths.count) imageWidth=\(widths[0]) widthDelta=\(widthDelta) settingsXDelta=\(xDelta) verified=\(passed)")
+    }
+
+    private func verifyMenuBarAppearance(_ hooks: FeatureHooks) async -> (Bool, String) {
+        let savedPrefs = appState.prefs
+        let savedSection = appState.selectedSettingsSection
+        let savedSettings = appState.showSettings
+        let savedLang = appState.language
+        defer {
+            appState.prefs = savedPrefs
+            appState.selectedSettingsSection = savedSection
+            appState.showSettings = savedSettings
+            appState.language = savedLang
+        }
+        var prefs = savedPrefs
+        prefs.showMenuBarCPU = true
+        prefs.showMenuBarMemory = true
+        prefs.showMenuBarBattery = false
+        prefs.showMenuBarPowerWatts = false
+        prefs.showMenuBarTemp = false
+        prefs.showMenuBarFanRPM = false
+        prefs.menuBarDotOnly = false
+        prefs.menuBarIcons = .init()
+        appState.prefs = prefs
+        appState.language = .zhHans
+        openAction()
+        appState.showSettings = true
+        appState.selectedSettingsSection = .appearance
+        try? await Task.sleep(for: .milliseconds(350))
+        guard let button = hooks.statusBarButton(), let popover = popoverProvider(),
+              let root = popover.contentViewController?.view, let window = root.window else {
+            return (false, "missing appearance window")
+        }
+        func segments(in view: NSView) -> [NSSegmentedControl] {
+            if let control = view as? NSSegmentedControl, control.accessibilityIdentifier().hasPrefix("appearance.") { return [control] }
+            return view.subviews.flatMap { segments(in: $0) }
+        }
+        let controls = segments(in: root)
+        var selected = 0
+        // Changing the visible readings on entry can reposition an AppKit popover.
+        // Measure style changes after the new status item's anchor has settled.
+        var previousFrame = window.frame
+        var previousWidth = button.image?.size.width
+        var stableFrames = 0
+        for _ in 0..<35 {
+            try? await Task.sleep(for: .milliseconds(50))
+            let width = button.image?.size.width
+            if window.frame == previousFrame, width == previousWidth { stableFrames += 1 } else { stableFrames = 0 }
+            previousFrame = window.frame
+            previousWidth = width
+            if stableFrames >= 8 { break }
+        }
+        guard stableFrames >= 8 else { return (false, "initial status item anchor did not settle") }
+        let originalX = window.frame.minX
+        for metric in MenuBarMetric.allCases {
+            guard let control = controls.first(where: { $0.accessibilityIdentifier() == "appearance." + metric.rawValue }),
+                  (0..<metric.icons.count).allSatisfy({ control.image(forSegment: $0) != nil && control.label(forSegment: $0) != nil }) else {
+                return (false, "missing title or icon in picker for \(metric)")
+            }
+            let sample = MenuBarReading.example(for: metric)
+            for scale: CGFloat in [1, 2] {
+                let images = metric.icons.compactMap {
+                    MenuBarRenderer.specimen(sample.item(icon: $0), scale: scale).tiffRepresentation
+                }
+                guard Set(images).count == metric.icons.count else { return (false, "indistinct \(metric) at \(scale)x") }
+            }
+            for index in metric.icons.indices {
+                let prior = button.image
+                control.selectedSegment = index
+                _ = control.sendAction(control.action, to: control.target)
+                try? await Task.sleep(for: .milliseconds(50))
+                guard appState.prefs.menuBarIcons[metric] == metric.icons[index], popover.isShown,
+                      abs(window.frame.minX - originalX) <= 1 / window.backingScaleFactor else {
+                    return (false, "metric=\(metric) index=\(index) stored=\(appState.prefs.menuBarIcons[metric]) open=\(popover.isShown) xDelta=\(window.frame.minX - originalX)")
+                }
+                if index > 0, metric == .cpu || metric == .memory, button.image === prior {
+                    return (false, "status item did not update for \(metric)")
+                }
+                selected += 1
+            }
+        }
+        if captureDirectory != nil {
+            let priorWindowAppearance = window.appearance
+            let priorPopoverAppearance = popover.appearance
+            defer {
+                popover.appearance = priorPopoverAppearance
+                window.appearance = priorWindowAppearance
+            }
+            popover.appearance = NSAppearance(named: .aqua)
+            window.appearance = popover.appearance
+            try? await Task.sleep(for: .milliseconds(200))
+            await capturePopoverSnapshot(filename: "appearance_zh.png")
+            appState.language = .en
+            popover.appearance = NSAppearance(named: .darkAqua)
+            window.appearance = popover.appearance
+            try? await Task.sleep(for: .milliseconds(250))
+            await capturePopoverSnapshot(filename: "appearance_en.png")
+        }
+        return (true, "pickers=6 selections=\(selected) distinctAt1xAnd2x=true fixedWindow=true")
     }
 
     private func measure(_ name: String, work: () async -> String) async {
