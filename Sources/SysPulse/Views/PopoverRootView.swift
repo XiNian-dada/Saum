@@ -17,10 +17,13 @@ struct PopoverRootView: View {
 
     var body: some View {
         let overlayTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).combined(with: .offset(y: 8)),
-            removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: 5))
+            insertion: .opacity.combined(with: .offset(x: 26)).combined(with: .scale(scale: 0.98, anchor: .trailing)),
+            removal: .opacity.combined(with: .offset(x: 22)).combined(with: .scale(scale: 0.98, anchor: .trailing))
         )
-        let mainTransition: AnyTransition = reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.975, anchor: .center))
+        let mainTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: -18)).combined(with: .scale(scale: 0.97, anchor: .leading)),
+            removal: .opacity.combined(with: .offset(x: -18)).combined(with: .scale(scale: 0.97, anchor: .leading))
+        )
 
         ZStack {
             if showingReport {
@@ -459,8 +462,8 @@ private final class TabSlidingPillNSView: NSView {
             spring.fromValue = fromPos.x
             spring.toValue = targetX
             spring.mass = 1.0
-            spring.stiffness = 430.0
-            spring.damping = 31.0
+            spring.stiffness = 380.0
+            spring.damping = 27.0
             spring.initialVelocity = 0.0
             spring.duration = spring.settlingDuration
             pillLayer.add(spring, forKey: "slidePill")
@@ -589,18 +592,18 @@ final class AppKitTabDeckNSView: NSView {
                 hostLayer.removeAnimation(forKey: "sysPulseTabGlide")
 
                 let glide = CASpringAnimation(keyPath: "transform.translation.x")
-                glide.fromValue = direction * 12.0
+                glide.fromValue = direction * 24.0
                 glide.toValue = 0.0
                 glide.mass = 1.0
-                glide.stiffness = 440.0
-                glide.damping = 34.0
+                glide.stiffness = 360.0
+                glide.damping = 27.0
                 glide.initialVelocity = 0.0
                 glide.duration = glide.settlingDuration
 
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = Float(0.0)
                 fade.toValue = Float(1.0)
-                fade.duration = 0.13
+                fade.duration = 0.16
                 fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
                 let group = CAAnimationGroup()

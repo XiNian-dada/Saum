@@ -5,15 +5,15 @@ import SysPulseCore
 
 enum SysPulseMotion {
     /// Tactile spring for interactive disclosures, pills, and presets.
-    static let snappy: Animation = .spring(duration: 0.26, bounce: 0.14)
-    /// Fluid, nearly critically-damped spring for layout expansion and card transitions.
-    static let smooth: Animation = .spring(duration: 0.28, bounce: 0.04)
-    /// Crisp Apple depth-layer spring for switching primary surfaces (Main <-> Settings <-> Report).
-    static let panel: Animation = .spring(duration: 0.26, bounce: 0.06)
+    static let snappy: Animation = .spring(duration: 0.30, bounce: 0.20)
+    /// Fluid spring for layout expansion and card transitions.
+    static let smooth: Animation = .spring(duration: 0.32, bounce: 0.12)
+    /// Crisp macOS navigation spring for switching primary surfaces (Main <-> Settings <-> Report).
+    static let panel: Animation = .spring(duration: 0.32, bounce: 0.12)
     /// Continuous velocity-preserving spring for live CPU/RAM/Battery gauges.
-    static let metric: Animation = .spring(duration: 0.34, bounce: 0.0)
-    static let numericRoll: Animation = .snappy(duration: 0.26, extraBounce: 0.0)
-    static let gentle: Animation = .spring(duration: 0.20, bounce: 0.0)
+    static let metric: Animation = .spring(duration: 0.36, bounce: 0.0)
+    static let numericRoll: Animation = .snappy(duration: 0.28, extraBounce: 0.04)
+    static let gentle: Animation = .spring(duration: 0.22, bounce: 0.04)
 }
 
 extension AnyTransition {
@@ -21,19 +21,19 @@ extension AnyTransition {
     static var appleReveal: AnyTransition {
         .asymmetric(
             insertion: .opacity
-                .combined(with: .scale(scale: 0.96, anchor: .top))
-                .combined(with: .offset(y: -4)),
+                .combined(with: .scale(scale: 0.95, anchor: .top))
+                .combined(with: .offset(y: -6)),
             removal: .opacity
                 .combined(with: .scale(scale: 0.97, anchor: .top))
-                .combined(with: .offset(y: -3))
+                .combined(with: .offset(y: -4))
         )
     }
 
-    /// Subtle spatial card swap for section and editor transitions without full-height slides.
+    /// Subtle spatial card swap for section and editor transitions.
     static var appleCardSwap: AnyTransition {
         .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
-            removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
+            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: 6)),
+            removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)).combined(with: .offset(y: -4))
         )
     }
 }

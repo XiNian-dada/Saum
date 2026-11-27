@@ -1118,15 +1118,15 @@ private final class PopoverContentViewController: NSViewController {
         let topY = layer.bounds.height
         var from = CATransform3DIdentity
         from = CATransform3DTranslate(from, cx, topY, 0)
-        from = CATransform3DScale(from, 0.965, 0.965, 1.0)
-        from = CATransform3DTranslate(from, -cx, -topY + 7.0, 0)
+        from = CATransform3DScale(from, 0.945, 0.945, 1.0)
+        from = CATransform3DTranslate(from, -cx, -topY + 11.0, 0)
 
         let spring = CASpringAnimation(keyPath: "transform")
         spring.fromValue = NSValue(caTransform3D: from)
         spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         spring.mass = 1.0
-        spring.stiffness = 400.0
-        spring.damping = 30.0
+        spring.stiffness = 340.0
+        spring.damping = 25.0
         spring.initialVelocity = 0.0
         spring.duration = spring.settlingDuration
 

@@ -1650,8 +1650,8 @@ final class MenuBarOverflowController {
             spring.fromValue = NSValue(caTransform3D: startTransform)
             spring.toValue = NSValue(caTransform3D: endTransform)
             spring.mass = 1.0
-            spring.stiffness = 380.0
-            spring.damping = 29.0
+            spring.stiffness = 340.0
+            spring.damping = 24.0
             spring.initialVelocity = 0.0
             spring.duration = spring.settlingDuration
 
