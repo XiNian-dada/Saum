@@ -18,9 +18,27 @@ final class NotchNowPlayingMonitor {
     private let urlSession: URLSession
     private var desktopSessions: [NowPlayingSource: pid_t] = [:]
     private var desktopSnapshots: [NowPlayingSource: NowPlayingTrack] = [:]
+    private var missingDesktopSince: [NowPlayingSource: Date] = [:]
     private var desktopRead: Task<Void, Never>?
     private var launchObserver: NSObjectProtocol?
     private let desktopReader = DesktopPlayerReader()
+    private let coverCache = LRUCache<URL, NSImage>(capacity: 16)
+    var desktopArtworkEnabled = false {
+        didSet {
+            guard oldValue != desktopArtworkEnabled, let track = currentTrack, track.source.usesAccessibility else { return }
+            if desktopArtworkEnabled {
+                enrichMetadata(for: track)
+            } else {
+                enrichTask?.cancel()
+                currentArtwork = nil
+                currentTint = Self.defaultTint(for: track.source)
+                onTrackChanged?(track, nil, currentTint)
+            }
+        }
+    }
+    private var commandConfirmation: Task<Void, Never>?
+    private var eventRefresh: Task<Void, Never>?
+    private var desktopObservers: [pid_t: AXObserver] = [:]
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -64,7 +82,10 @@ final class NotchNowPlayingMonitor {
         launchObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let source = [NowPlayingSource.qqMusic, .netEase].first(where: { $0.bundleIdentifier == app.bundleIdentifier }) else { return }
-            MainActor.assumeIsolated { self?.desktopSessions[source] = app.processIdentifier }
+            MainActor.assumeIsolated {
+                self?.desktopSessions[source] = app.processIdentifier
+                self?.sampleDesktopPlayers()
+            }
         }
         sampleDesktopPlayers()
         terminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -76,8 +97,10 @@ final class NotchNowPlayingMonitor {
             MainActor.assumeIsolated {
                 guard let self, let bid else { return }
                 if let source = self.desktopSessions.keys.first(where: { $0.bundleIdentifier == bid }) {
+                    if let pid = self.desktopSessions[source] { self.removeDesktopObserver(pid) }
                     self.desktopSessions[source] = nil
                     self.desktopSnapshots[source] = nil
+                    self.missingDesktopSince[source] = nil
                 }
                 guard self.currentTrack?.source.bundleIdentifier == bid else { return }
                 self.clearTrack()
@@ -97,6 +120,12 @@ final class NotchNowPlayingMonitor {
         }
         if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
         launchObserver = nil
+        commandConfirmation?.cancel()
+        commandConfirmation = nil
+        missingDesktopSince.removeAll()
+        eventRefresh?.cancel()
+        eventRefresh = nil
+        for pid in Array(desktopObservers.keys) { removeDesktopObserver(pid) }
         desktopRead?.cancel()
         desktopRead = nil
         desktopSessions.removeAll()
@@ -104,9 +133,43 @@ final class NotchNowPlayingMonitor {
         clearTrack(notify: false)
     }
 
+    private func observeDesktopPlayer(_ pid: pid_t) {
+        guard desktopObservers[pid] == nil, AXIsProcessTrusted() else { return }
+        let callback: AXObserverCallback = { _, _, _, context in
+            guard let context else { return }
+            MainActor.assumeIsolated {
+                let monitor = Unmanaged<NotchNowPlayingMonitor>.fromOpaque(context).takeUnretainedValue()
+                guard monitor.eventRefresh == nil else { return }
+                monitor.eventRefresh = Task { [weak monitor] in
+                    try? await Task.sleep(for: .milliseconds(45))
+                    guard !Task.isCancelled, let monitor else { return }
+                    monitor.eventRefresh = nil
+                    monitor.sampleDesktopPlayers()
+                }
+            }
+        }
+        var observer: AXObserver?
+        guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
+        let root = AXUIElementCreateApplication(pid)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let registered = [kAXValueChangedNotification, kAXTitleChangedNotification, kAXWindowCreatedNotification].map {
+            AXObserverAddNotification(observer, root, $0 as CFString, context)
+        }
+        guard registered.contains(.success) else { return }
+        desktopObservers[pid] = observer
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    }
+
+    private func removeDesktopObserver(_ pid: pid_t) {
+        if let observer = desktopObservers.removeValue(forKey: pid) {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+    }
+
     func sampleDesktopPlayers() {
         guard isRunning, desktopRead == nil, !desktopSessions.isEmpty else { return }
         let sessions = desktopSessions
+        for pid in sessions.values { observeDesktopPlayer(pid) }
         desktopRead = Task { [weak self, desktopReader] in
             let readings = await desktopReader.read(sessions)
             guard !Task.isCancelled, let self, isRunning else { return }
@@ -114,15 +177,31 @@ final class NotchNowPlayingMonitor {
             for source in [NowPlayingSource.qqMusic, .netEase] where sessions[source] != nil && sessions[source] == desktopSessions[source] {
                 let previous = desktopSnapshots[source]
                 let reading = readings[source]
-                desktopSnapshots[source] = reading
                 guard let reading else {
-                    if currentTrack?.source == source { clearTrack() }
+                    // QQ can temporarily remove its entire bar while buffering the next song.
+                    let firstMiss = missingDesktopSince[source] ?? Date()
+                    missingDesktopSince[source] = firstMiss
+                    if Date().timeIntervalSince(firstMiss) >= 5 {
+                        desktopSnapshots[source] = nil
+                        if currentTrack?.source == source { clearTrack() }
+                    }
                     continue
                 }
+                missingDesktopSince[source] = nil
+                desktopSnapshots[source] = reading
                 let changed = previous?.trackID != reading.trackID || previous?.isPlaying != reading.isPlaying
-                guard changed || (currentTrack == nil && reading.isPlaying) else { continue }
+                let active = currentTrack
+                let correctedClock = active?.trackID == reading.trackID && reading.duration > 0
+                    && (active?.duration != reading.duration || abs((active?.estimatedElapsed(at: reading.snapshotDate) ?? 0) - reading.elapsedAtSnapshot) > 1.25)
+                guard changed || correctedClock || (active == nil && reading.isPlaying) else { continue }
                 guard reading.isPlaying || currentTrack?.source == source else { continue }
-                accept(reading)
+                if reading.duration == 0, let active, active.trackID == reading.trackID, active.duration > 0 {
+                    accept(active.updating(isPlaying: reading.isPlaying))
+                } else {
+                    if let active, active.trackID == reading.trackID, !active.album.isEmpty {
+                        accept(reading.updating(elapsed: reading.elapsedAtSnapshot, snapshotDate: reading.snapshotDate, album: active.album))
+                    } else { accept(reading) }
+                }
             }
         }
     }
@@ -130,8 +209,18 @@ final class NotchNowPlayingMonitor {
     private func desktopControl(_ command: DesktopPlayerCommand, track: NowPlayingTrack) {
         guard let pid = desktopSessions[track.source] else { return }
         Task { [weak self, desktopReader] in
-            await desktopReader.press(command, for: track, pid: pid)
-            self?.sampleDesktopPlayers()
+            await desktopReader.press(command, source: track.source, pid: pid)
+            guard let self, isRunning, desktopSessions[track.source] == pid else { return }
+            commandConfirmation?.cancel()
+            commandConfirmation = Task { [weak self] in
+                // The player dispatches AXPress before its labels settle. Stop as soon as it confirms.
+                for delay in [0, 60, 100, 160, 260, 400, 700, 1_000, 1_500, 1_500] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled, let self, isRunning, desktopSessions[track.source] == pid else { return }
+                    if currentTrack?.trackID != track.trackID || (command == .toggle && currentTrack?.isPlaying != track.isPlaying) { return }
+                    sampleDesktopPlayers()
+                }
+            }
         }
     }
 
@@ -250,6 +339,7 @@ final class NotchNowPlayingMonitor {
 
     private func accept(_ track: NowPlayingTrack) {
         let changed = currentTrack?.trackID != track.trackID || currentTrack?.source != track.source
+        let receivedDuration = (currentTrack?.duration ?? 0) == 0 && track.duration > 0
         if changed {
             enrichTask?.cancel()
             currentArtwork = nil
@@ -258,7 +348,11 @@ final class NotchNowPlayingMonitor {
         currentTrack = track
         schedulePauseTuckIfNeeded(for: track)
         onTrackChanged?(track, currentArtwork, currentTint)
-        if !track.source.usesAccessibility && (changed || currentArtwork == nil) { enrichMetadata(for: track) }
+        if track.source.usesAccessibility {
+            if desktopArtworkEnabled && (changed || receivedDuration) { enrichMetadata(for: track) }
+        } else if changed || currentArtwork == nil {
+            enrichMetadata(for: track)
+        }
     }
 
     private func schedulePauseTuckIfNeeded(for track: NowPlayingTrack) {
@@ -299,6 +393,7 @@ final class NotchNowPlayingMonitor {
             // Fetch real playback position & cover art once per track change without blocking UI.
             var fetchedPos: TimeInterval?
             var fetchedArt: NSImage?
+            var fetchedAlbum: String?
 
             if source == .appleMusic {
                 let result = await Self.queryAppleMusicPositionAndArtwork()
@@ -312,10 +407,27 @@ final class NotchNowPlayingMonitor {
                 }
             }
 
+            if source.usesAccessibility, let record = try? await DesktopMusicCatalog.shared.recording(for: track) {
+                guard !Task.isCancelled else { return }
+                fetchedAlbum = record.album
+                if let url = record.artwork {
+                    if let cached = self?.coverCache.get(url) { fetchedArt = cached }
+                    else if let image = await Self.downloadArtwork(url: url, session: session) {
+                        self?.coverCache.set(url, value: image)
+                        fetchedArt = image
+                    }
+                }
+            }
+
             guard !Task.isCancelled, let self, self.isRunning,
                   var cur = self.currentTrack, cur.trackID == expectedID else { return }
 
             var changed = false
+            if let album = fetchedAlbum, !album.isEmpty, cur.album != album {
+                cur = cur.updating(album: album)
+                self.currentTrack = cur
+                changed = true
+            }
             if let pos = fetchedPos, pos.isFinite, pos >= 0 {
                 cur = cur.updating(elapsed: pos, snapshotDate: Date())
                 self.currentTrack = cur
@@ -392,10 +504,8 @@ final class NotchNowPlayingMonitor {
     }
 
     private nonisolated static func downloadArtwork(url: URL, session: URLSession) async -> NSImage? {
-        guard let (data, response) = try? await session.data(from: url),
-              let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              data.count > 64 && data.count <= 1024 * 1024,
+        guard let data = try? await DesktopMusicCatalog.data(for: URLRequest(url: url), in: session, limit: 1024 * 1024),
+              !Task.isCancelled, data.count > 64,
               let raw = NSImage(data: data) else {
             return nil
         }

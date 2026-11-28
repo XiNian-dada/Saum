@@ -19,11 +19,10 @@ actor DesktopPlayerReader {
         return results
     }
 
-    func press(_ command: DesktopPlayerCommand, for track: NowPlayingTrack, pid: pid_t) {
-        guard AXIsProcessTrusted(), let root = application(track.source, pid),
-              let live = snapshot(root, track.source), live.trackID == track.trackID else { return }
-        if command == .toggle, live.isPlaying != track.isPlaying { return }
-        // QQ changes the bar label before updating the menu title. Both labels refer to its same toggle.
+    func press(_ command: DesktopPlayerCommand, source: NowPlayingSource, pid: pid_t) {
+        guard AXIsProcessTrusted(), let root = application(source, pid) else { return }
+        // Consecutive commands target the same player's queue, even while its song label is changing.
+        // QQ's play and pause menu titles both refer to the same toggle.
         let titles: [String] = switch command {
         case .toggle: play + pause
         case .previous: ["上一个", "上一首", "上一曲", "Previous", "Previous Track"]
@@ -45,18 +44,25 @@ actor DesktopPlayerReader {
         let windows = attribute(root, "AXWindows") as? [AXUIElement] ?? []
         var song: (title: String, artist: String)?
         var controls: [String] = []
+        var timing: (elapsed: TimeInterval, duration: TimeInterval)?
         switch source {
         case .qqMusic:
             for window in windows {
                 guard let bar = children(window).first(where: { ["播放控制栏", "Playback controls"].contains(string($0, "AXDescription")) }) else { continue }
                 controls = children(bar).map { string($0, "AXDescription") }
                 song = controls.lazy.compactMap { DesktopPlayerMetadata.song($0, source: .qqMusic) }.first
-                if song != nil { break }
+                if song != nil {
+                    timing = qqClock(in: bar, root: root)
+                    break
+                }
             }
         case .netEase:
             for window in windows {
                 song = DesktopPlayerMetadata.song(string(window, "AXTitle"), source: .netEase) ?? netEaseHeading(window)
-                if song != nil { break }
+                if song != nil {
+                    timing = netEaseClock(in: window)
+                    break
+                }
             }
         default: return nil
         }
@@ -67,7 +73,55 @@ actor DesktopPlayerReader {
         let hasPause = controls.contains(where: pause.contains)
         guard hasPause != controls.contains(where: play.contains) else { return nil }
         return NowPlayingTrack(source: source, trackID: "\(source.rawValue):\(song.title.utf8.count):\(song.title)\(song.artist)",
-                               title: song.title, artist: song.artist, duration: 0, elapsedAtSnapshot: 0, isPlaying: hasPause)
+                               title: song.title, artist: song.artist, duration: timing?.duration ?? 0, elapsedAtSnapshot: timing?.elapsed ?? 0, isPlaying: hasPause)
+    }
+
+    /// QQ exposes its two time labels to AX hit testing, but omits them from AXChildren.
+    /// Probe relative to the actual player bar and verify role, parent, and timestamp on both sides.
+    private func qqClock(in bar: AXUIElement, root: AXUIElement) -> (TimeInterval, TimeInterval)? {
+        guard let value = attribute(bar, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var frame = CGRect.zero
+        guard AXValueGetValue(value as! AXValue, .cgRect, &frame), frame.width > 0 else { return nil }
+        func label(at x: CGFloat) -> TimeInterval? {
+            var element: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(root, Float(x), Float(frame.maxY - frame.height * 0.26), &element) == .success,
+                  let element, string(element, "AXRole") == "AXStaticText",
+                  let parent = attribute(element, "AXParent"), CFEqual(parent, bar) else { return nil }
+            return DesktopPlayerMetadata.clock(string(element, "AXValue"))
+        }
+        for inset in [frame.width * 0.17, 138, frame.width * 0.23] {
+            if let elapsed = label(at: frame.midX - inset), let total = label(at: frame.midX + inset),
+               total > 0, elapsed <= total { return (elapsed, total) }
+        }
+        return nil
+    }
+
+    private func netEaseClock(in window: AXUIElement) -> (TimeInterval, TimeInterval)? {
+        // WebKit can expose the time pair as one text value or as siblings of the progress slider.
+        // Skip playlists and never interpret a volume percentage as a position.
+        var pending = [window]
+        let deadline = ContinuousClock.now + .milliseconds(80)
+        var visited = 0
+        while let node = pending.popLast(), visited < 80, ContinuousClock.now < deadline {
+            visited += 1
+            let role = string(node, "AXRole")
+            if ["AXTable", "AXOutline", "AXList", "AXRow"].contains(role) { continue }
+            if role == "AXSlider" {
+                for key in ["AXValueDescription", "AXValue"] {
+                    if let times = DesktopPlayerMetadata.playbackTimes(string(node, key)) { return times }
+                }
+                if let parent = attribute(node, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID() {
+                    let labels = children(parent as! AXUIElement).filter { string($0, "AXRole") == "AXStaticText" }
+                    let clocks = labels.map { string($0, "AXValue") }.filter { DesktopPlayerMetadata.clock($0) != nil }
+                    if clocks.count == 2, let times = DesktopPlayerMetadata.playbackTimes(clocks.joined(separator: "/")) { return times }
+                }
+            } else if role == "AXStaticText" {
+                if let times = DesktopPlayerMetadata.playbackTimes(string(node, "AXValue")) { return times }
+            } else {
+                pending.append(contentsOf: children(node).suffix(24))
+            }
+        }
+        return nil
     }
 
     private func netEaseHeading(_ window: AXUIElement) -> (String, String)? {

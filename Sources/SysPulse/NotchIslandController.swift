@@ -2718,6 +2718,7 @@ final class NotchIslandController {
         syncDropSensorPanel()
 
         if appState.prefs.notchShowNowPlaying && allowLiveMonitors {
+            nowPlayingMonitor.desktopArtworkEnabled = appState.prefs.notchOnlineArtwork
             nowPlayingMonitor.start()
             appState.onMusicSamplingTick = { [weak self] in self?.nowPlayingMonitor.sampleDesktopPlayers() }
         } else {
@@ -2834,25 +2835,29 @@ final class NotchIslandController {
     }
 
     private func syncNowPlayingTick() {
-        nowPlayingTickTask?.cancel()
-        nowPlayingTickTask = nil
-        guard isSurfaceActive,
-              model.phase == .nowPlaying,
-              let track = model.nowPlayingTrack,
-              track.isPlaying,
-              track.duration > 1.0 else { return }
-        let expectedID = track.trackID
+        guard isSurfaceActive, model.phase == .nowPlaying, let track = model.nowPlayingTrack,
+              track.source.usesAccessibility || (track.isPlaying && track.duration > 0) else {
+            nowPlayingTickTask?.cancel()
+            nowPlayingTickTask = nil
+            return
+        }
+        guard nowPlayingTickTask == nil else { return }
         nowPlayingTickTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled,
-                      let self,
-                      self.isSurfaceActive,
-                      self.model.phase == .nowPlaying,
-                      let cur = self.model.nowPlayingTrack,
-                      cur.trackID == expectedID,
-                      cur.isPlaying else { return }
-                self.model.clockTick = Date()
+                let desktop = self?.model.nowPlayingTrack?.source.usesAccessibility == true
+                try? await Task.sleep(for: desktop ? .milliseconds(320) : .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                guard isSurfaceActive, model.phase == .nowPlaying, let current = model.nowPlayingTrack else {
+                    nowPlayingTickTask = nil
+                    return
+                }
+                if desktop && !isPreviewSurface && !appState.suppressPreferencesPersistence {
+                    nowPlayingMonitor.sampleDesktopPlayers()
+                }
+                let now = Date()
+                if current.isPlaying && Int(current.estimatedElapsed(at: now)) != Int(current.estimatedElapsed(at: model.clockTick)) {
+                    model.clockTick = now
+                }
             }
         }
     }
