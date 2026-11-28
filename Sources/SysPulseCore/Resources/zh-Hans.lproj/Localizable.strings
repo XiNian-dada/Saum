@@ -823,6 +823,12 @@
 "notch.music.netease" = "网易云音乐";
 "settings.notch.desktop_music" = "QQ 音乐与网易云音乐";
 "settings.notch.desktop_music.help" = "允许辅助功能后，可识别桌面播放器并控制播放。请保留播放器窗口。";
+"settings.notch.lyrics" = "显示歌词";
+"settings.notch.lyrics.help" = "打开音乐卡片时，向 LRCLIB 发送歌名和歌手以查询歌词。";
+"notch.lyrics.loading" = "正在查找歌词…";
+"notch.lyrics.empty" = "未找到匹配的歌词";
+"notch.lyrics.failed" = "暂时无法连接歌词服务";
+"notch.lyrics.preview" = "末班车沿着海岸驶过";
 "settings.notch.network_status" = "网络与热点提示";
 "settings.notch.preview.battery" = "电池节点";
 "settings.notch.preview.batteryLimitReached" = "达到限充";

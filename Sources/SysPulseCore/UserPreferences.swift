@@ -92,6 +92,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowBrightnessHUD: Bool = true
     public var notchShowPrivacyIndicators: Bool = true
     public var notchDropShelfEnabled: Bool = true
+    public var notchShowLyrics: Bool = false
     public var notchShowNowPlaying: Bool = true
     public var notchShowNetworkStatus: Bool = true
     public var notchShowWeatherGreeting: Bool = false
@@ -186,6 +187,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowBrightnessHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowBrightnessHUD) ?? d.notchShowBrightnessHUD
         self.notchShowPrivacyIndicators = try c.decodeIfPresent(Bool.self, forKey: .notchShowPrivacyIndicators) ?? d.notchShowPrivacyIndicators
         self.notchDropShelfEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchDropShelfEnabled) ?? d.notchDropShelfEnabled
+        self.notchShowLyrics = try c.decodeIfPresent(Bool.self, forKey: .notchShowLyrics) ?? d.notchShowLyrics
         self.notchShowNowPlaying = try c.decodeIfPresent(Bool.self, forKey: .notchShowNowPlaying) ?? d.notchShowNowPlaying
         self.notchShowNetworkStatus = try c.decodeIfPresent(Bool.self, forKey: .notchShowNetworkStatus) ?? d.notchShowNetworkStatus
         self.notchShowWeatherGreeting = try c.decodeIfPresent(Bool.self, forKey: .notchShowWeatherGreeting) ?? d.notchShowWeatherGreeting

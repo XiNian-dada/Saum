@@ -823,6 +823,12 @@
 "notch.music.netease" = "NetEase Cloud Music";
 "settings.notch.desktop_music" = "QQ Music and NetEase Cloud Music";
 "settings.notch.desktop_music.help" = "Allow Accessibility to read the desktop player and use its playback menu. Keep the player window open.";
+"settings.notch.lyrics" = "Show lyrics";
+"settings.notch.lyrics.help" = "Opening the music card sends the song title and artist to LRCLIB.";
+"notch.lyrics.loading" = "Finding lyrics…";
+"notch.lyrics.empty" = "No matching lyrics";
+"notch.lyrics.failed" = "Lyrics service unavailable";
+"notch.lyrics.preview" = "The last train rolls along the shore";
 "settings.notch.network_status" = "Network & Hotspot";
 "settings.notch.preview.battery" = "Battery";
 "settings.notch.preview.batteryLimitReached" = "Charge Limit";

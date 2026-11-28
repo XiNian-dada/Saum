@@ -188,6 +188,8 @@ struct NotchNowPlayingCardView: View {
     let accentNSColor: NSColor
     let clockTick: Date
     let language: AppLanguage
+    let showLyrics: Bool
+    let previewLyrics: Bool
     let notchWidth: CGFloat
     let notchHeight: CGFloat
     let hasHardwareNotch: Bool
@@ -203,6 +205,8 @@ struct NotchNowPlayingCardView: View {
     let onCollapse: () -> Void
 
     @State private var dragScrubFraction: Double?
+    @State private var loadedLyrics: (id: String, lyrics: SongLyrics?)?
+    @State private var lyricsFailed = false
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
 
@@ -403,6 +407,33 @@ struct NotchNowPlayingCardView: View {
                 }
             }
 
+            if showLyrics {
+                Group {
+                    if let loadedLyrics, loadedLyrics.id == track.trackID {
+                        if let lyrics = loadedLyrics.lyrics {
+                            if track.duration > 1, !lyrics.lines.isEmpty {
+                                Text(verbatim: lyrics.line(at: displayedElapsed) ?? "♪")
+                                    .lineLimit(2)
+                            } else {
+                                ScrollView(.vertical) {
+                                    Text(verbatim: lyrics.plain).frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .id(track.trackID)
+                            }
+                        } else {
+                            Text(verbatim: L10n.string(lyricsFailed ? "notch.lyrics.failed" : "notch.lyrics.empty", language: language))
+                        }
+                    } else {
+                        Text(verbatim: L10n.string("notch.lyrics.loading", language: language))
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 39)
+                .accessibilityIdentifier("notch.music.lyrics")
+            }
+
             // Centered Tactile Apple Transport Controls
             HStack(spacing: 22) {
                 Spacer(minLength: 0)
@@ -445,6 +476,25 @@ struct NotchNowPlayingCardView: View {
         .padding(.horizontal, earRadius + 15)
         .padding(.bottom, 12)
         .accessibilityIdentifier("notch.now_playing.card")
+        .task(id: showLyrics ? track.trackID : nil) {
+            loadedLyrics = nil
+            lyricsFailed = false
+            guard showLyrics else { return }
+            let id = track.trackID
+            if previewLyrics {
+                loadedLyrics = (id, SongLyrics(synced: nil, plain: L10n.string("notch.lyrics.preview", language: language)))
+                return
+            }
+            do {
+                let lyrics = try await NotchLyrics.shared.lookup(track)
+                if !Task.isCancelled { loadedLyrics = (id, lyrics) }
+            } catch {
+                if !Task.isCancelled {
+                    lyricsFailed = true
+                    loadedLyrics = (id, nil)
+                }
+            }
+        }
     }
 
     private func transportButton(symbol: String, size: CGFloat, boxSize: CGFloat, help: String, action: @escaping () -> Void) -> some View {

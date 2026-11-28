@@ -35,7 +35,7 @@
 | <img src="docs/assets/notch-airpods.gif" alt="AirPods sequential wear and case return plus wired headphones" width="440"/> | <img src="docs/assets/notch-usb-display.gif" alt="USB drive mount morph, safe eject, and external display connection" width="440"/> |
 | AirPods 依次戴上、连续放回左右耳有序动画与有线耳机接入 | U 盘接入→挂载就绪绿勾与容量条、安全推出与外接屏玻璃扫光 |
 
-| 正在播放音乐卡片（Apple Music / Spotify） | 隐私占用脉冲与刘海文件暂存托盘 |
+| 正在播放音乐卡片（含可选歌词） | 隐私占用脉冲与刘海文件暂存托盘 |
 |:---:|:---:|
 | <img src="docs/assets/notch-now-playing.gif" alt="Now Playing music card with album art, GPU audio spectrum, pause compression, and track transition" width="440"/> | <img src="docs/assets/notch-privacy-drop.gif" alt="Camera sonar, microphone vocal bars, and Notch Drop Shelf with file tiles" width="440"/> |
 | 收起态左耳封面与右耳 GPU 4 柱频谱，展开暂停缩放、拖拽进度条与切歌过渡 | 摄像头绿灯声呐、麦克风 4 柱声波与磁吸刘海文件暂存托盘（支持 AirDrop 与一键拖出） |
@@ -70,7 +70,7 @@
   - 提供「关闭 / 顶栏让位 / 扩展顶栏」三种模式与「追加 / 极简留白」布局风格，配合隐形推杆（Hide Barrier）收纳溢出菜单栏图标；支持 Force Touch、中键、右键或全局快捷键唤出独立二级扩展栏并按设定时长自动收回。
 - **极简灵动半岛 (`Notch Island`)**
   - 仅在活跃硬件刘海屏上启用（外接单屏或合盖自动销毁释放面板），指针离开刘海轮廓时强制 `ignoresMouseEvents = true` 零拦截顶部菜单操作。
-  - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、Apple Music / Spotify 正在播放卡片（左耳封面 + 右耳 GPU 4 柱频谱 + 拖拽进度条）、原生刘海切口磁吸文件暂存托盘（Drop Shelf）、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机与 AirPods、蓝牙键鼠/触控板/手柄、液态音量/静音与旋转太阳亮度 HUD、摄像头/麦克风隐私指示、个人热点与断网提示、每日三时段天气问候及多源通知堆叠。
+  - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、Apple Music、Spotify、QQ 音乐与网易云音乐卡片（按播放器能力显示封面、进度和可选歌词）、原生刘海切口磁吸文件暂存托盘（Drop Shelf）、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机与 AirPods、蓝牙键鼠/触控板/手柄、液态音量/静音与旋转太阳亮度 HUD、摄像头/麦克风隐私指示、个人热点与断网提示、每日三时段天气问候及多源通知堆叠。
 - **全局快捷键与一键能效场景 (`Hotkeys` & `Power Profiles`)**
   - 基于 Carbon `RegisterEventHotKey` 提供零辅助功能权限的全局热键（可自定义快捷键呼出主面板、开关扩展顶栏或启停专注计时器）。
   - 内置「静音节能 / 均衡日常 / 高性能编译」一键场景，联动协调电池限充保护与双风扇温控曲线。
@@ -134,7 +134,7 @@ flowchart LR
 git clone ssh://git@akyuu.leeinx.com:15602/XiNian-dada/SysPulse.git
 cd SysPulse
 
-# 2. 校验中英双语资源并运行全部 177 项单元测试与硬件冒烟测试
+# 2. 校验中英双语资源并运行全部单元测试与硬件冒烟测试
 plutil -lint Sources/SysPulseCore/Resources/en.lproj/Localizable.strings \
              Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings
 swift test
@@ -214,7 +214,9 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 | 能力 | 默认状态 | 所需权限 | 隐私与资源约束 |
 |:---|:---|:---|:---|
 | 系统监控、USB/显示器、蓝牙键鼠、电量节点、音量与亮度 HUD、隐私提示、文件暂存托盘、网络/热点、计时器、全局快捷键 | 免权限直接可用 | 无 | 纯本地事件回调，零轮询、零联网 |
-| 正在播放音乐卡片（Apple Music / Spotify） | 默认开启 | 仅点击控制/读取封面时按需触发系统自动化（AppleEvents） | 严格监听官方 `DistributedNotification`，零后台轮询、不绕过系统签名边界 |
+| Apple Music / Spotify 播放卡片 | 默认开启 | 获取封面、进度与播放控制可触发自动化授权 | 监听播放器通知 |
+| QQ 音乐 / 网易云音乐播放卡片 | 随音乐卡片启用 | 辅助功能 | 从运行中的客户端窗口读取歌曲和歌手，通过该客户端菜单控制播放；请保留可读取的播放器窗口 |
+| 音乐卡片歌词 | 默认关闭 | 无需额外系统权限 | 展开卡片时向 LRCLIB 查询歌名和歌手，成功结果仅在内存中缓存 |
 | 每日天气问候 | 可选关闭 | 手动选城无需定位；自动模式按需单次城市级定位 | 仅使用 Open-Meteo HTTPS 公共接口，早/中/晚时段缓存不轮询 |
 | 灵动半岛 7 日日程与倒计时 | 可选开启 | 日历（EventKit） | 仅在系统事件变更或临界唤醒点读取 |
 | 仿 Bartender 扩展顶栏 | 可选关闭 | 屏幕录制 + 辅助功能 | 仅在用户主动唤出扩展栏时按需截取被收纳顶栏图标 |
@@ -225,7 +227,7 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 
 1. **第三方充电工具冲突保护**：检测到 `AlDente` 运行时电池页会主动提示，避免双端同时争抢 `CH0B` / `CHTE` / `CH0I` 键。
 2. **灵动半岛硬件屏幕约束**：灵动半岛仅在存在物理刘海的内置显示屏上激活；合盖或仅外接普通显示器时自动休眠并彻底销毁面板，避免悬浮黑块干扰画面。
-3. **macOS 15.4+ 全局媒体信息 (`MediaRemote`) 边界**：macOS 15.4 及 macOS 26 将私有 `MediaRemote` 框架限制为仅限系统签名进程读取。SysPulse 坚持不绕过系统签名与安全边界，因此正在播放卡片通过官方 `DistributedNotification` 与 AppleEvents 原生支持 Apple Music 与 Spotify；QQ 音乐、网易云音乐及浏览器网页播放暂不纳入受控接入范围。
+3. **音乐卡片**：Apple Music、Spotify 使用播放器通知与 AppleEvents。QQ 音乐与网易云音乐使用 macOS 辅助功能读取客户端公开的播放栏或曲目标题，支持的标签随客户端版本变化。关闭主窗口或缺少权限时可能无法显示；仅有歌名和歌手的播放器显示可滚动歌词。Apple Music、Spotify 带时长的曲目匹配到带时间戳的歌词时可逐行显示。
 4. **非 Root 跨用户进程统计**：受 macOS 沙箱与内核权限限制，当前用户进程采用精确 `ri_phys_footprint` 与 Mach 周期增量，系统 `root` / `_windowserver` 进程自动回退至增量 `/bin/ps`。
 5. **图形框架常驻内存下限**：首次打开弹窗加载 macOS 26 SwiftUI、Liquid Glass 与 `AGXMetal` 管线后，系统图形栈自身会保留一定进程级着色器与字体缓存。
 

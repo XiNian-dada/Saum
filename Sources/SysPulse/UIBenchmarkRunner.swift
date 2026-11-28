@@ -581,6 +581,7 @@ final class UIBenchmarkRunner {
                 let savedSection = appState.selectedSettingsSection
                 appState.selectedSettingsSection = .notch
                 if appState.hasHardwareNotchScreen, let hooks = featureHooks {
+                    appState.prefs.notchShowLyrics = true
                     for effect in NotchPreviewEffect.allCases {
                         appState.onPreviewNotchEffect?(effect)
                         let expected: NotchIslandPhase = switch effect {
@@ -631,6 +632,10 @@ final class UIBenchmarkRunner {
                             }
                         }
                         if effect == .nowPlaying, let preview = hooks.settingsPreviewController() {
+                            if !preview.model.showLyrics {
+                                log("UI_BENCH_ASSERT_FAIL now playing preview did not enable lyrics")
+                                exitStatus = 2
+                            }
                             try? await Task.sleep(for: .milliseconds(360))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_music_\(effect.rawValue).png")

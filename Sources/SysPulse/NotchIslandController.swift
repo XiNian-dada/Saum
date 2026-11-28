@@ -154,6 +154,7 @@ final class NotchIslandModel {
     var dropShelfIcons: [UUID: NSImage] = [:]
     var dropShelfThumbnailIDs: Set<UUID> = []
     var isDropTargeted: Bool = false
+    var showLyrics = false
     var nowPlayingTrack: NowPlayingTrack?
     var nowPlayingArtwork: NSImage?
     var nowPlayingAccentColor: NSColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
@@ -332,7 +333,7 @@ final class NotchIslandModel {
         case .nowPlaying:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 142 : 118
-            return topBarHeight + bodyHeight
+            return topBarHeight + bodyHeight + (showLyrics ? 49 : 0)
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
@@ -827,6 +828,7 @@ final class NotchIslandController {
         preview.model.isNotificationStackHovered = false
         preview.model.phase = .collapsed
         preview.updateScreenGeometry(for: screen)
+        preview.model.showLyrics = appState.prefs.notchShowLyrics
         preview.model.showCalendarSection = appState.prefs.notchShowCalendar
         preview.model.calendarAccess = .authorized
         preview.ensurePanel()
@@ -1598,6 +1600,7 @@ final class NotchIslandController {
         p.ignoresMouseEvents = true
 
         let rootSwiftUI = NotchIslandSurfaceView(
+            previewMusic: isPreviewSurface || appState.suppressPreferencesPersistence,
             appState: appState,
             model: model,
             onTapNotch: { [weak self] in
@@ -2470,7 +2473,7 @@ final class NotchIslandController {
     private func handleScrollGesture(deltaY: CGFloat) {
         guard isSurfaceActive, isPointerInsideIsland else { return }
         // In `.expanded`, let vertical scroll flow directly into the full-day event ScrollView without collapsing.
-        guard model.phase != .expanded else { return }
+        guard model.phase != .expanded, !(model.phase == .nowPlaying && model.showLyrics) else { return }
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastScrollGestureAt > 0.35 else { return }
 
@@ -2634,6 +2637,7 @@ final class NotchIslandController {
     // MARK: - Zero-Polling System Monitors (Volume HUD, Bluetooth HID, Network, Battery Milestones, Focus Timer)
 
     private func syncSystemEventMonitors() {
+        model.showLyrics = appState.prefs.notchShowLyrics
         let allowLiveMonitors = !appState.suppressPreferencesPersistence && !isPreviewSurface
 
         if appState.prefs.notchShowVolumeHUD && allowLiveMonitors {
@@ -4306,6 +4310,7 @@ private struct NotchIslandSurfaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Namespace private var dayPillNamespace
+    let previewMusic: Bool
     let appState: AppState
     let model: NotchIslandModel
     let onTapNotch: () -> Void
@@ -4502,6 +4507,8 @@ private struct NotchIslandSurfaceView: View {
                             accentNSColor: model.nowPlayingAccentColor,
                             clockTick: model.clockTick,
                             language: appState.language,
+                            showLyrics: model.showLyrics,
+                            previewLyrics: previewMusic,
                             notchWidth: model.notchWidth,
                             notchHeight: model.notchHeight,
                             hasHardwareNotch: model.hasHardwareNotch,

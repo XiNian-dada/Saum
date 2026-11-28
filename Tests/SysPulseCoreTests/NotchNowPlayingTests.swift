@@ -74,6 +74,7 @@ final class NotchNowPlayingTests: XCTestCase {
     func testNowPlayingPreferenceDefaultsOnAndDecodesExplicitOff() throws {
         let legacy = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchIslandEnabled":true}"#.utf8))
         XCTAssertTrue(legacy.notchShowNowPlaying)
+        XCTAssertFalse(legacy.notchShowLyrics)
 
         let explicitOff = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchShowNowPlaying":false}"#.utf8))
         XCTAssertFalse(explicitOff.notchShowNowPlaying)
@@ -94,5 +95,27 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertNil(DesktopPlayerMetadata.song("网易云音乐", source: .netEase))
         XCTAssertEqual(NowPlayingSource.netEase.bundleIdentifier, "com.netease.163music")
         XCTAssertEqual(NowPlayingSource.qqMusic.bundleIdentifier, "com.tencent.QQMusicMac")
+    }
+
+    func testTimedLyricsHandleOffsetsRepeatedTimesAndInstrumentalGaps() throws {
+        let lyrics = try XCTUnwrap(SongLyrics(synced: "[offset:500]\n[00:01.50][00:05]First\n[00:03]\n[00:04]Second", plain: nil))
+        XCTAssertNil(lyrics.line(at: 0))
+        XCTAssertEqual(lyrics.line(at: 1), "First")
+        XCTAssertEqual(lyrics.line(at: 3), "")
+        XCTAssertEqual(lyrics.line(at: 4), "Second")
+        XCTAssertEqual(lyrics.line(at: 5), "First")
+        XCTAssertEqual(lyrics.plain, "First\nSecond\nFirst")
+        XCTAssertNil(SongLyrics(synced: "[ar:Artist]", plain: ""))
+    }
+
+    func testLyricsRequireExactRecordingAndPreferTheMatchingAlbum() throws {
+        let json = #"[{"trackName":"Track (Live)","artistName":"Artist","plainLyrics":"wrong"},{"trackName":"Track","artistName":"Other","plainLyrics":"wrong"},{"trackName":"Track","artistName":"Artist","albumName":"Old","duration":110,"plainLyrics":"old"},{"trackName":"Track","artistName":"Artist","albumName":"Album","duration":100,"plainLyrics":"wanted"}]"#
+        let records = try JSONDecoder().decode([LyricsRecording].self, from: Data(json.utf8))
+        func track(_ duration: Double) -> NowPlayingTrack {
+            NowPlayingTrack(source: .qqMusic, trackID: "fixture", title: "Track", artist: "Artist", album: "Album", duration: duration, elapsedAtSnapshot: 0, isPlaying: true)
+        }
+        XCTAssertEqual(LyricsRecording.match(records, track: track(100))?.plain, "wanted")
+        XCTAssertEqual(LyricsRecording.match(records, track: track(0))?.plain, "wanted")
+        XCTAssertNil(LyricsRecording.match(records, track: track(200)))
     }
 }
