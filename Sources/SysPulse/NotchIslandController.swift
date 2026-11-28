@@ -468,7 +468,7 @@ final class NotchIslandController {
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
         weatherMonitor.onGreetingReady = { [weak self] notice in
-            self?.receiveWeatherGreeting(notice)
+            self?.receiveWeatherGreeting(notice) ?? false
         }
         weatherMonitor.onLocationAccessChanged = { [weak self] status in
             guard let self else { return }
@@ -2140,13 +2140,15 @@ final class NotchIslandController {
         }
     }
 
-    func receiveWeatherGreeting(_ notice: WeatherGreetingNotice, forceImmediate: Bool = false) {
-        guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchShowWeatherGreeting else { return }
+    @discardableResult
+    func receiveWeatherGreeting(_ notice: WeatherGreetingNotice, forceImmediate: Bool = false) -> Bool {
+        guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchShowWeatherGreeting else { return false }
         if forceImmediate || (settingsPreview == nil && (model.phase == .collapsed || model.phase == .hoverPeek)) {
             showWeatherGreeting(notice)
         } else {
             pendingWeather = (notice, .now)
         }
+        return true
     }
 
     @discardableResult
@@ -2154,7 +2156,7 @@ final class NotchIslandController {
         guard let pendingWeather else { return false }
         self.pendingWeather = nil
         guard isPreviewSurface || appState.prefs.notchShowWeatherGreeting,
-              pendingWeather.receivedAt.duration(to: .now) <= .seconds(30) else { return false }
+              pendingWeather.receivedAt.duration(to: .now) <= .seconds(90) else { return false }
         showWeatherGreeting(pendingWeather.notice)
         return true
     }

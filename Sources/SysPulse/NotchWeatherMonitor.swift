@@ -24,8 +24,10 @@ final class NotchWeatherMonitor {
     private static let manualRefreshCacheTTL: TimeInterval = 5 * 60
     private static let autoLocationCacheTTL: TimeInterval = 6 * 3600
     private static let maxResponseBytes = 64 * 1024
+    private static let wakeRetryDelaysSeconds: [TimeInterval] = [5, 12, 25]
 
-    var onGreetingReady: ((WeatherGreetingNotice) -> Void)?
+    /// Returns `true` when the Notch Island accepted (shown or queued) the greeting.
+    var onGreetingReady: ((WeatherGreetingNotice) -> Bool)?
     var onLocationAccessChanged: ((WeatherLocationAccessStatus) -> Void)?
     var onDetectedCityChanged: ((String?) -> Void)?
 
@@ -34,6 +36,8 @@ final class NotchWeatherMonitor {
     private var locationMode: WeatherLocationMode = .manual
     private var manualCity: SavedWeatherCity?
     private var isRunning = false
+    private var isDisplayAsleep = false
+    private var isScreenLocked = false
 
     private var tracker: WeatherGreetingTracker
     private var cachedForecast: (coordKey: String, snapshot: WeatherSnapshot)?
@@ -41,9 +45,13 @@ final class NotchWeatherMonitor {
 
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
+    private var returnGlobalActivityMonitor: Any?
+    private var returnLocalActivityMonitor: Any?
     private var startupTask: Task<Void, Never>?
     private var wakeEvalTask: Task<Void, Never>?
     private var nextSlotTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var retryAttempt = 0
     private var activeFetchTask: Task<Void, Never>?
 
     private var locationManager: CLLocationManager?
@@ -119,8 +127,12 @@ final class NotchWeatherMonitor {
         wakeEvalTask = nil
         nextSlotTask?.cancel()
         nextSlotTask = nil
+        retryTask?.cancel()
+        retryTask = nil
+        retryAttempt = 0
         activeFetchTask?.cancel()
         activeFetchTask = nil
+        removeReturnActivityMonitor()
         cancelInFlightLocationRequest()
         removeObservers()
     }
@@ -166,11 +178,25 @@ final class NotchWeatherMonitor {
         return OpenMeteoParser.parseGeocodingResults(data)
     }
 
-    // MARK: - Event-Driven Scheduling (Zero Polling)
+    // MARK: - Event-Driven Scheduling & User-Presence Gate (Zero Polling)
 
     private func installWakeAndUnlockObservers() {
         removeObservers()
         let wsNC = NSWorkspace.shared.notificationCenter
+
+        let sleepNames: [Notification.Name] = [
+            NSWorkspace.willSleepNotification,
+            NSWorkspace.screensDidSleepNotification
+        ]
+        for name in sleepNames {
+            let obs = wsNC.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleDisplaySleepOrLock(displayAsleep: true, screenLocked: nil)
+                }
+            }
+            workspaceObservers.append(obs)
+        }
+
         let wakeNames: [Notification.Name] = [
             NSWorkspace.didWakeNotification,
             NSWorkspace.screensDidWakeNotification
@@ -178,20 +204,47 @@ final class NotchWeatherMonitor {
         for name in wakeNames {
             let obs = wsNC.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.handleSystemWakeOrUnlock(delayMs: 2200)
+                    self?.isDisplayAsleep = false
+                    self?.handleSystemWakeOrUnlock(delayMs: 2600)
                 }
             }
             workspaceObservers.append(obs)
         }
 
+        let sessionActiveObs = wsNC.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isDisplayAsleep = false
+                self?.isScreenLocked = false
+                self?.handleSystemWakeOrUnlock(delayMs: 1400)
+            }
+        }
+        workspaceObservers.append(sessionActiveObs)
+
         let dnc = DistributedNotificationCenter.default()
+        let lockObs = dnc.addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleDisplaySleepOrLock(displayAsleep: nil, screenLocked: true)
+            }
+        }
+        distributedObservers.append(lockObs)
+
         let unlockObs = dnc.addObserver(
             forName: Notification.Name("com.apple.screenIsUnlocked"),
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.handleSystemWakeOrUnlock(delayMs: 1400)
+                self?.isScreenLocked = false
+                self?.isDisplayAsleep = false
+                self?.handleSystemWakeOrUnlock(delayMs: 1600)
             }
         }
         distributedObservers.append(unlockObs)
@@ -211,13 +264,77 @@ final class NotchWeatherMonitor {
         distributedObservers.removeAll(keepingCapacity: false)
     }
 
+    private func handleDisplaySleepOrLock(displayAsleep: Bool?, screenLocked: Bool?) {
+        if let displayAsleep { isDisplayAsleep = displayAsleep }
+        if let screenLocked { isScreenLocked = screenLocked }
+        wakeEvalTask?.cancel()
+        wakeEvalTask = nil
+        retryTask?.cancel()
+        retryTask = nil
+        retryAttempt = 0
+        removeReturnActivityMonitor()
+    }
+
+    private func currentPresenceContext() -> WeatherPresenceContext {
+        let displayAsleep = isDisplayAsleep || (CGDisplayIsAsleep(CGMainDisplayID()) != 0)
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let lockedFromSession = (session?["CGSSessionScreenIsLocked"] as? Bool) ?? false
+        let consoleActive = (session?["kCGSSessionOnConsoleKey"] as? Bool) ?? true
+        let anyInput = CGEventType(rawValue: UInt32.max)!
+        let idleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        return WeatherPresenceContext(
+            isDisplayAsleep: displayAsleep,
+            isScreenLocked: isScreenLocked || lockedFromSession,
+            isConsoleActive: consoleActive,
+            userIdleSeconds: idleSeconds
+        )
+    }
+
+    /// Installs a zero-polling, zero-permission one-shot pointer/scroll monitor when an undelivered
+    /// weather slot arrives while the user is away from an unlocked desk. Fires once on return and cleans itself up.
+    private func armReturnActivityMonitor() {
+        guard isRunning, returnGlobalActivityMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]
+        returnGlobalActivityMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleUserReturnedToDesk()
+            }
+        }
+        returnLocalActivityMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.handleUserReturnedToDesk()
+            return event
+        }
+    }
+
+    private func removeReturnActivityMonitor() {
+        if let g = returnGlobalActivityMonitor {
+            NSEvent.removeMonitor(g)
+            returnGlobalActivityMonitor = nil
+        }
+        if let l = returnLocalActivityMonitor {
+            NSEvent.removeMonitor(l)
+            returnLocalActivityMonitor = nil
+        }
+    }
+
+    private func handleUserReturnedToDesk() {
+        removeReturnActivityMonitor()
+        guard isRunning else { return }
+        retryAttempt = 0
+        evaluateSchedule(forceDeliver: false)
+    }
+
     private func handleSystemWakeOrUnlock(delayMs: Int) {
         guard isRunning else { return }
+        removeReturnActivityMonitor()
+        retryTask?.cancel()
+        retryTask = nil
+        retryAttempt = 0
         scheduleNextSlotBoundary()
         wakeEvalTask?.cancel()
         wakeEvalTask = Task { [weak self] in
             // Wait briefly after wake/unlock so Wi-Fi/DNS settles and the desktop finishes waking.
-            try? await Task.sleep(for: .milliseconds(delayMs))
+            try? await Task.sleep(for: .milliseconds(delayMs), clock: .continuous)
             guard !Task.isCancelled, let self, self.isRunning else { return }
             self.evaluateSchedule(forceDeliver: false)
         }
@@ -232,9 +349,27 @@ final class NotchWeatherMonitor {
         let delaySeconds = max(5.0, nextBoundary.timeIntervalSince(now) + 2.0)
         // Sleep cleanly until the next daily slot start (re-armed on wake/unlock to stay accurate across sleep).
         nextSlotTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delaySeconds))
+            try? await Task.sleep(for: .seconds(delaySeconds), clock: .continuous)
             guard !Task.isCancelled, let self, self.isRunning else { return }
             self.scheduleNextSlotBoundary()
+            self.evaluateSchedule(forceDeliver: false)
+        }
+    }
+
+    private func scheduleTransientRetry(reason: String) {
+        guard isRunning, retryAttempt < Self.wakeRetryDelaysSeconds.count else {
+            Self.log.notice("Weather retry budget exhausted (\(reason, privacy: .public)); will try again on next wake/unlock")
+            return
+        }
+        let delay = Self.wakeRetryDelaysSeconds[retryAttempt]
+        retryAttempt += 1
+        let attempt = retryAttempt
+        Self.log.notice("Scheduling weather retry #\(attempt) in \(Int(delay))s (\(reason, privacy: .public))")
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay), clock: .continuous)
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            self.retryTask = nil
             self.evaluateSchedule(forceDeliver: false)
         }
     }
@@ -244,6 +379,17 @@ final class NotchWeatherMonitor {
         let now = Date()
         if !forceDeliver {
             guard tracker.shouldDeliver(for: now) != nil else { return }
+            let presence = currentPresenceContext()
+            if !presence.isUserVisiblyPresent {
+                Self.log.notice(
+                    "Deferring weather greeting until user is present (asleep=\(presence.isDisplayAsleep), locked=\(presence.isScreenLocked), console=\(presence.isConsoleActive), idle=\(Int(presence.userIdleSeconds))s)"
+                )
+                if !presence.isDisplayAsleep && !presence.isScreenLocked && presence.isConsoleActive {
+                    armReturnActivityMonitor()
+                }
+                return
+            }
+            removeReturnActivityMonitor()
         }
         guard activeFetchTask == nil else { return }
         activeFetchTask = Task { [weak self] in
@@ -268,7 +414,22 @@ final class NotchWeatherMonitor {
             return
         }
 
-        guard let targetCity = await resolveTargetCity() else { return }
+        if !forceDeliver {
+            let presence = currentPresenceContext()
+            if !presence.isUserVisiblyPresent {
+                if !presence.isDisplayAsleep && !presence.isScreenLocked && presence.isConsoleActive {
+                    armReturnActivityMonitor()
+                }
+                return
+            }
+        }
+
+        guard let targetCity = await resolveTargetCity() else {
+            if !forceDeliver {
+                scheduleTransientRetry(reason: "location_unavailable")
+            }
+            return
+        }
         guard !Task.isCancelled else { return }
 
         let coordKey = String(format: "%.2f,%.2f", targetCity.latitude, targetCity.longitude)
@@ -291,15 +452,25 @@ final class NotchWeatherMonitor {
                 fetchedAt: cached.snapshot.fetchedAt
             )
         } else {
-            guard let fetched = await fetchForecast(for: targetCity) else { return }
+            guard let fetched = await fetchForecast(for: targetCity) else {
+                if !forceDeliver {
+                    scheduleTransientRetry(reason: "network_unavailable")
+                }
+                return
+            }
             guard !Task.isCancelled else { return }
             cachedForecast = (coordKey, fetched)
             snapshot = fetched
         }
 
-        if let activeSlot {
-            tracker.markDelivered(slot: activeSlot, at: now)
-            UserDefaults.standard.set(tracker.deliveredKeys, forKey: Self.deliveredSlotsKey)
+        if !forceDeliver {
+            let presence = currentPresenceContext()
+            if !presence.isUserVisiblyPresent {
+                if !presence.isDisplayAsleep && !presence.isScreenLocked && presence.isConsoleActive {
+                    armReturnActivityMonitor()
+                }
+                return
+            }
         }
 
         let notice = WeatherGreetingComposer.compose(
@@ -308,8 +479,23 @@ final class NotchWeatherMonitor {
             at: now,
             language: language
         )
+        let accepted = onGreetingReady?(notice) ?? false
+        guard accepted else {
+            Self.log.notice("Notch surface not ready for weather greeting; deferring slot=\(targetSlot.rawValue, privacy: .public)")
+            if !forceDeliver {
+                scheduleTransientRetry(reason: "surface_inactive")
+            }
+            return
+        }
+
+        retryAttempt = 0
+        retryTask?.cancel()
+        retryTask = nil
+        if let activeSlot {
+            tracker.markDelivered(slot: activeSlot, at: now)
+            UserDefaults.standard.set(tracker.deliveredKeys, forKey: Self.deliveredSlotsKey)
+        }
         Self.log.notice("Delivering weather greeting slot=\(targetSlot.rawValue, privacy: .public) tempC=\(snapshot.roundedTemperatureC)")
-        onGreetingReady?(notice)
     }
 
     private static func fallbackSlotForManualFetch(at date: Date, calendar: Calendar = .current) -> WeatherGreetingSlot {
@@ -479,10 +665,13 @@ final class NotchWeatherMonitor {
                   (200...299).contains(http.statusCode),
                   !data.isEmpty,
                   data.count <= Self.maxResponseBytes else {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                Self.log.notice("Weather HTTP unexpected status=\(status) bytes=\(data.count)")
                 return nil
             }
             return data
         } catch {
+            Self.log.notice("Weather fetch failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }

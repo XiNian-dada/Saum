@@ -55,7 +55,7 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
     /// Returns the active greeting slot for `date`, or `nil` outside the three natural windows.
     /// - Morning: `06:00 ..< 11:30`
     /// - Midday: `11:30 ..< 15:00`
-    /// - Afternoon / Evening: `16:30 ..< 23:00`
+    /// - Afternoon / Evening: `15:00 ..< 23:00`
     public static func activeSlot(for date: Date, calendar: Calendar = .current) -> WeatherGreetingSlot? {
         let comps = calendar.dateComponents([.hour, .minute], from: date)
         let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
@@ -64,7 +64,7 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
             return .morning
         case (11 * 60 + 30)..<(15 * 60):
             return .midday
-        case (16 * 60 + 30)..<(23 * 60):
+        case (15 * 60)..<(23 * 60):
             return .evening
         default:
             return nil
@@ -74,7 +74,7 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
     /// Returns the exact wall-clock start of the next greeting slot after `date` for single-shot scheduling.
     public static func nextSlotStart(after date: Date, calendar: Calendar = .current) -> Date {
         let startOfDay = calendar.startOfDay(for: date)
-        let starts: [(Int, Int)] = [(6, 0), (11, 30), (16, 30)]
+        let starts: [(Int, Int)] = [(6, 0), (11, 30), (15, 0)]
         for (hour, minute) in starts {
             if let candidate = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: startOfDay),
                candidate > date {
@@ -92,6 +92,38 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
         let m = comps.month ?? 0
         let d = comps.day ?? 0
         return String(format: "%04d-%02d-%02d:%@", y, m, d, slot.rawValue)
+    }
+}
+
+/// Pure user-presence snapshot preventing unattended weather fetches or slot consumption
+/// while the display is asleep, the screen is locked, or nobody is actively using the Mac.
+public struct WeatherPresenceContext: Sendable, Equatable {
+    public static let defaultMaxIdleSeconds: TimeInterval = 120
+
+    public let isDisplayAsleep: Bool
+    public let isScreenLocked: Bool
+    public let isConsoleActive: Bool
+    public let userIdleSeconds: TimeInterval
+
+    public init(
+        isDisplayAsleep: Bool,
+        isScreenLocked: Bool,
+        isConsoleActive: Bool,
+        userIdleSeconds: TimeInterval
+    ) {
+        self.isDisplayAsleep = isDisplayAsleep
+        self.isScreenLocked = isScreenLocked
+        self.isConsoleActive = isConsoleActive
+        self.userIdleSeconds = userIdleSeconds
+    }
+
+    public var isUserVisiblyPresent: Bool {
+        !isDisplayAsleep
+            && !isScreenLocked
+            && isConsoleActive
+            && userIdleSeconds.isFinite
+            && userIdleSeconds >= 0
+            && userIdleSeconds <= Self.defaultMaxIdleSeconds
     }
 }
 

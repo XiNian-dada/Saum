@@ -19,8 +19,7 @@ final class NotchWeatherTests: XCTestCase {
         XCTAssertEqual(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 11, 29), calendar: cal), .morning)
         XCTAssertEqual(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 11, 30), calendar: cal), .midday)
         XCTAssertEqual(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 14, 59), calendar: cal), .midday)
-        XCTAssertNil(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 15, 0), calendar: cal))
-        XCTAssertNil(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 16, 29), calendar: cal))
+        XCTAssertEqual(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 15, 0), calendar: cal), .evening)
         XCTAssertEqual(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 16, 30), calendar: cal), .evening)
         XCTAssertEqual(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 22, 59), calendar: cal), .evening)
         XCTAssertNil(WeatherGreetingSlot.activeSlot(for: date(2026, 11, 28, 23, 0), calendar: cal))
@@ -35,11 +34,54 @@ final class NotchWeatherTests: XCTestCase {
         )
         XCTAssertEqual(
             WeatherGreetingSlot.nextSlotStart(after: date(2026, 11, 28, 12, 0), calendar: cal),
-            date(2026, 11, 28, 16, 30)
+            date(2026, 11, 28, 15, 0)
         )
         XCTAssertEqual(
             WeatherGreetingSlot.nextSlotStart(after: date(2026, 11, 28, 21, 0), calendar: cal),
             date(2026, 11, 29, 6, 0)
+        )
+    }
+
+    func testWeatherPresenceContextBlocksLockedAsleepAndIdleUsers() {
+        XCTAssertTrue(
+            WeatherPresenceContext(
+                isDisplayAsleep: false,
+                isScreenLocked: false,
+                isConsoleActive: true,
+                userIdleSeconds: 12
+            ).isUserVisiblyPresent
+        )
+        XCTAssertFalse(
+            WeatherPresenceContext(
+                isDisplayAsleep: true,
+                isScreenLocked: false,
+                isConsoleActive: true,
+                userIdleSeconds: 0
+            ).isUserVisiblyPresent
+        )
+        XCTAssertFalse(
+            WeatherPresenceContext(
+                isDisplayAsleep: false,
+                isScreenLocked: true,
+                isConsoleActive: true,
+                userIdleSeconds: 0
+            ).isUserVisiblyPresent
+        )
+        XCTAssertFalse(
+            WeatherPresenceContext(
+                isDisplayAsleep: false,
+                isScreenLocked: false,
+                isConsoleActive: false,
+                userIdleSeconds: 0
+            ).isUserVisiblyPresent
+        )
+        XCTAssertFalse(
+            WeatherPresenceContext(
+                isDisplayAsleep: false,
+                isScreenLocked: false,
+                isConsoleActive: true,
+                userIdleSeconds: 600
+            ).isUserVisiblyPresent
         )
     }
 
