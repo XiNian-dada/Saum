@@ -633,8 +633,13 @@
 "settings.notch.preview.audio" = "Audio";
 "settings.notch.preview.headphonesConnect" = "Wired Headphones";
 "settings.notch.preview.airPodsConnect" = "AirPods";
+"settings.notch.preview.airPodsListeningMode" = "AirPods Mode";
 "notch.audio.headphones" = "Wired Headphones";
 "notch.audio.airpods" = "AirPods";
+"notch.audio.mode.off" = "Off";
+"notch.audio.mode.anc" = "Noise Cancellation";
+"notch.audio.mode.transparency" = "Transparency";
+"notch.audio.mode.adaptive" = "Adaptive";
 "notch.audio.connected" = "Connected";
 "notch.audio.both_in_case" = "Both earbuds in case";
 "notch.audio.left_in_case" = "Left earbud in case";

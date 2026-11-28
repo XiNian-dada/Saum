@@ -407,7 +407,9 @@ final class MenuBarOverflowController {
     }
 
     nonisolated static func visibleStatusFrames() -> [CGRect] {
-        scanRawStatusWindows(options: [.optionOnScreenOnly, .excludeDesktopElements]).map(\.bounds)
+        scanRawStatusWindows(options: [.optionOnScreenOnly, .excludeDesktopElements])
+            .filter { $0.windowTitle != "SysPulse.HideBarrier" }
+            .map(\.bounds)
     }
 
     nonisolated static func scanRawStatusWindows(windowID: CGWindowID? = nil, options: CGWindowListOption = .optionAll) -> [StatusBarWindowSnapshot] {

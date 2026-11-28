@@ -103,6 +103,87 @@ package struct NotchAudioNotice: Sendable, Equatable {
     }
 }
 
+/// Active Noise Control listening mode reported by CoreAudio BTAudioHAL (`'lstm'`).
+public enum AirPodsListeningMode: Int, Sendable, Equatable, CaseIterable {
+    case off = 1
+    case noiseCancellation = 2
+    case transparency = 3
+    case adaptive = 4
+
+    public init?(halValue: UInt32) {
+        switch halValue {
+        case 1: self = .off
+        case 2: self = .noiseCancellation
+        case 3: self = .transparency
+        case 4: self = .adaptive
+        default: return nil
+        }
+    }
+
+    public var titleKey: String {
+        switch self {
+        case .off: "notch.audio.mode.off"
+        case .noiseCancellation: "notch.audio.mode.anc"
+        case .transparency: "notch.audio.mode.transparency"
+        case .adaptive: "notch.audio.mode.adaptive"
+        }
+    }
+}
+
+/// Notch Island notice emitted when an AirPods / BTAudioHAL headset changes its listening mode.
+public struct AirPodsListeningModeNotice: Sendable, Equatable {
+    public let id: UUID
+    public let deviceKey: String
+    public let deviceName: String
+    public let mode: AirPodsListeningMode
+    public let previousMode: AirPodsListeningMode?
+
+    public init(
+        id: UUID = UUID(),
+        deviceKey: String,
+        deviceName: String,
+        mode: AirPodsListeningMode,
+        previousMode: AirPodsListeningMode? = nil
+    ) {
+        self.id = id
+        self.deviceKey = deviceKey
+        self.deviceName = deviceName
+        self.mode = mode
+        self.previousMode = previousMode
+    }
+}
+
+/// Tracks per-device listening mode baselines so initial connection stays silent and only real switches announce.
+package struct AirPodsListeningModeTracker: Sendable {
+    private var knownModes: [String: AirPodsListeningMode] = [:]
+
+    package init() {}
+
+    package mutating func update(deviceKey: String, deviceName: String, mode: AirPodsListeningMode?) -> AirPodsListeningModeNotice? {
+        guard let mode else { return nil }
+        guard let previous = knownModes[deviceKey] else {
+            knownModes[deviceKey] = mode
+            return nil
+        }
+        guard previous != mode else { return nil }
+        knownModes[deviceKey] = mode
+        return AirPodsListeningModeNotice(
+            deviceKey: deviceKey,
+            deviceName: deviceName,
+            mode: mode,
+            previousMode: previous
+        )
+    }
+
+    package mutating func prune(keeping activeKeys: Set<String>) {
+        knownModes = knownModes.filter { activeKeys.contains($0.key) }
+    }
+
+    package mutating func reset() {
+        knownModes.removeAll()
+    }
+}
+
 /// Recognizes physical headphone outputs and extracts display metadata for active AirPods.
 package enum NotchAudioOutput {
     package enum Transport: Sendable {

@@ -593,7 +593,7 @@ final class UIBenchmarkRunner {
                         case .headphonesConnect, .airPodsConnect: .audioConnection
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
-                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete: .systemEvent
+                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete, .airPodsListeningMode: .systemEvent
                         case .dropShelf: .dropShelf
                         case .nowPlaying: .nowPlaying
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
@@ -619,7 +619,7 @@ final class UIBenchmarkRunner {
                                 captureViewSnapshot(view, filename: "02_vol_\(effect.rawValue).png")
                             }
                         }
-                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete].contains(effect), let preview = hooks.settingsPreviewController() {
+                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete, .airPodsListeningMode].contains(effect), let preview = hooks.settingsPreviewController() {
                             try? await Task.sleep(for: .milliseconds(380))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_sys_\(effect.rawValue).png")

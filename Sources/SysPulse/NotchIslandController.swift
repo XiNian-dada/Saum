@@ -78,7 +78,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case powerConnected, powerDisconnected, batteryLimitReached, batteryLow
     case capsOn, capsOff
     case usbDrive, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
-    case headphonesConnect, airPodsConnect
+    case headphonesConnect, airPodsConnect, airPodsListeningMode
     case bluetoothKeyboard, bluetoothMouse
     case volumeUp, volumeMute, brightnessDisplay
     case privacyCamera, privacyMic
@@ -211,11 +211,11 @@ final class NotchIslandModel {
     }
 
     var showsNowPlayingArtworkOnLeftEar: Bool {
-        !hasScheduleBadge && !hasTimerBadge && nowPlayingTrack?.isPlaying == true
+        !hasScheduleBadge && !hasTimerBadge && nowPlayingTrack != nil
     }
 
     var showsNowPlayingSpectrumOnRightEar: Bool {
-        !showsPrivacyDotOnRightEar && !showsCapsLockOnRightEar && !showsFocusOnRightEar && nowPlayingTrack?.isPlaying == true
+        !showsPrivacyDotOnRightEar && !showsCapsLockOnRightEar && !showsFocusOnRightEar && nowPlayingTrack != nil
     }
 
     var hasLeftEarContent: Bool {
@@ -227,9 +227,12 @@ final class NotchIslandModel {
     }
 
     func restingLayout(isHovering: Bool) -> NotchRestingLayout {
-        NotchRestingLayout(
+        let isCompactMusicOnlyLeft = !hasScheduleBadge && !hasTimerBadge && showsNowPlayingArtworkOnLeftEar
+        return NotchRestingLayout(
             notchWidth: notchWidth, hasSchedule: hasLeftEarContent,
-            hasSystemHint: hasRightEarContent, isHovering: isHovering, sideClearance: restingSideClearance
+            hasSystemHint: hasRightEarContent, isHovering: isHovering,
+            sideClearance: restingSideClearance, compactLeftBadge: isCompactMusicOnlyLeft,
+            notchHeight: notchHeight
         )
     }
 
@@ -254,7 +257,7 @@ final class NotchIslandModel {
         case .dropShelf:
             return max(464, notchWidth + 270)
         case .nowPlaying:
-            return max(438, notchWidth + 246)
+            return max(414, notchWidth + 224)
         case .notificationStack:
             // Refined Apple notification card width anchored seamlessly to the physical notch.
             return max(396, notchWidth + 206)
@@ -333,8 +336,8 @@ final class NotchIslandModel {
             return topBarHeight + bodyHeight
         case .nowPlaying:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
-            let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 142 : 118
-            return topBarHeight + bodyHeight + (showLyrics ? 74 : 0)
+            let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 124 : 102
+            return topBarHeight + bodyHeight + (showLyrics ? 56 : 0)
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
@@ -559,6 +562,9 @@ final class NotchIslandController {
         nowPlayingMonitor.onTrackChanged = { [weak self] track, artwork, tint in
             self?.handleNowPlayingUpdate(track: track, artwork: artwork, tint: tint)
         }
+        nowPlayingMonitor.isCardExpanded = { [weak self] in
+            self?.model.phase == .nowPlaying
+        }
 
         usbMonitor.onNotice = { [weak self] notice in self?.receiveUSBEvent(notice) }
         usbMonitor.shouldSuppressAccessory = { [weak self] name in
@@ -568,6 +574,9 @@ final class NotchIslandController {
         audioMonitor.onNotice = { [weak self] notice in self?.receiveAudioEvent(notice) }
         audioMonitor.onUpdate = { [weak self] notice in self?.updateAudioEvent(notice) }
         audioMonitor.onRemoval = { [weak self] id in self?.removeAudioEvent(id: id) }
+        audioMonitor.onListeningModeChanged = { [weak self] notice in
+            self?.receiveSystemEvent(.listeningMode(notice))
+        }
         focusMonitor.onDetailedAccessChanged = { [weak self] granted in
             guard let self else { return }
             if self.appState.hasDetailedFocusAccess != granted {
@@ -851,7 +860,7 @@ final class NotchIslandController {
         case .expand, .schedule, .countdown, .alert: .seconds(5)
         case .weatherSunny, .weatherRainCold: .milliseconds(4200)
         case .volumeUp, .volumeMute, .brightnessDisplay: .milliseconds(2400)
-        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic:
+        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .airPodsListeningMode:
             .milliseconds(3600)
         case .timerComplete: .milliseconds(4200)
         case .dropShelf, .nowPlaying: .seconds(4)
@@ -992,6 +1001,26 @@ final class NotchIslandController {
                     updateAudioEvent(.init(id: id, kind: .airPods, displayName: name, battery: battery,
                                            placement: placement, previousPlacement: previous))
                     previous = placement
+                }
+            }
+        case .airPodsListeningMode:
+            let name = appState.t("notch.audio.preview_name")
+            let key = "preview-airpods-mode"
+            receiveSystemEvent(
+                .listeningMode(AirPodsListeningModeNotice(deviceKey: key, deviceName: name, mode: .noiseCancellation, previousMode: .off)),
+                forceImmediate: true
+            )
+            volumePreviewTask?.cancel()
+            volumePreviewTask = Task { @MainActor [weak self] in
+                for (delayMs, nextMode, prevMode) in [(950, AirPodsListeningMode.transparency, AirPodsListeningMode.noiseCancellation),
+                                                      (950, AirPodsListeningMode.adaptive, AirPodsListeningMode.transparency)] {
+                    try? await Task.sleep(for: .milliseconds(delayMs))
+                    guard !Task.isCancelled, let self, self.isSurfaceActive,
+                          case .listeningMode(let cur) = self.model.systemEvent, cur.deviceKey == key else { return }
+                    self.receiveSystemEvent(
+                        .listeningMode(AirPodsListeningModeNotice(deviceKey: key, deviceName: name, mode: nextMode, previousMode: prevMode)),
+                        forceImmediate: true
+                    )
                 }
             }
         case .weatherSunny:
@@ -2426,8 +2455,11 @@ final class NotchIslandController {
             dropUntargetTask = nil
             sensorDropTargeted = false
             panelDropTargeted = false
-            if previousPhase == .nowPlaying && model.nowPlayingTrack?.isPlaying == true {
+            if previousPhase == .nowPlaying && model.nowPlayingTrack != nil {
                 refreshRestingSideClearance()
+                if model.nowPlayingTrack?.isPlaying == false {
+                    nowPlayingMonitor.armPauseTuckIfPaused()
+                }
             }
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
                 model.visibleNotifications = []
@@ -2753,7 +2785,8 @@ final class NotchIslandController {
         switch model.phase {
         case .collapsed, .hoverPeek:
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            if model.nowPlayingTrack?.isPlaying == true {
+            if model.nowPlayingTrack?.isPlaying == true
+                || (model.nowPlayingTrack != nil && !model.hasScheduleBadge && !model.hasTimerBadge) {
                 openNowPlaying()
             } else {
                 expand()
@@ -2773,13 +2806,15 @@ final class NotchIslandController {
 
     private func handleNowPlayingUpdate(track: NowPlayingTrack?, artwork: NSImage?, tint: NSColor?) {
         guard isSurfaceActive else { return }
+        let hadTrack = model.nowPlayingTrack != nil
+        let hasTrack = track != nil
         let wasPlaying = model.nowPlayingTrack?.isPlaying == true
         let nextPlaying = track?.isPlaying == true
         let changedTrack = model.nowPlayingTrack?.trackID != track?.trackID
-        let shouldAnimate = (wasPlaying != nextPlaying) || (model.phase == .nowPlaying && (changedTrack || track == nil))
+        let shouldAnimate = (hadTrack != hasTrack) || (wasPlaying != nextPlaying) || (model.phase == .nowPlaying && changedTrack)
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
-        if !wasPlaying && nextPlaying {
+        if (!hadTrack && hasTrack) || (!wasPlaying && nextPlaying) {
             refreshRestingSideClearance()
         }
 
@@ -2856,7 +2891,7 @@ final class NotchIslandController {
         nowPlayingTickTask = Task { [weak self] in
             while !Task.isCancelled {
                 let desktop = self?.model.nowPlayingTrack?.source.usesAccessibility == true
-                try? await Task.sleep(for: desktop ? .milliseconds(320) : .seconds(1))
+                try? await Task.sleep(for: desktop ? .milliseconds(200) : .seconds(1))
                 guard !Task.isCancelled, let self else { return }
                 guard isSurfaceActive, model.phase == .nowPlaying, let current = model.nowPlayingTrack else {
                     nowPlayingTickTask = nil
@@ -3258,6 +3293,11 @@ final class NotchIslandController {
             if case .timerComplete = payload {
                 return model.phase != .expanded
             }
+            if case .listeningMode = payload {
+                if model.phase == .systemEvent, case .listeningMode = model.systemEvent {
+                    return settingsPreview == nil
+                }
+            }
             return settingsPreview == nil
                 && [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase)
         }()
@@ -3289,11 +3329,19 @@ final class NotchIslandController {
 
         let start = ContinuousClock.now
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let wingWidth: CGFloat? = peripheralMenuBarGeometry().flatMap {
-            NotchSystemEventCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
-        }
+        let isInPlaceModeMorph: Bool = {
+            guard model.phase == .systemEvent,
+                  case .listeningMode(let current) = model.systemEvent,
+                  case .listeningMode(let incoming) = payload else { return false }
+            return current.deviceKey == incoming.deviceKey
+        }()
+        let wingWidth: CGFloat? = isInPlaceModeMorph
+            ? model.systemEventWingWidth
+            : peripheralMenuBarGeometry().flatMap {
+                NotchSystemEventCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+            }
 
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : Self.hudSpring) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : (isInPlaceModeMorph ? Self.morphSpring : Self.hudSpring)) {
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
@@ -3307,19 +3355,20 @@ final class NotchIslandController {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.systemEventWingWidth = wingWidth
-            model.systemEventDetailsRevealed = reduceMotion
+            model.systemEventDetailsRevealed = reduceMotion || isInPlaceModeMorph
             model.systemEvent = payload
             model.phase = .systemEvent
         }
         syncPanelMousePassThrough()
 
         let stableID = payload.stableID
-        let holdMs: Int = {
-            if case .timerComplete = payload { return 12_000 }
-            return 4_200
-        }()
+        let holdMs: Int = switch payload {
+        case .timerComplete: 12_000
+        case .listeningMode: 2_600
+        default: 4_200
+        }
         hudDismissTask = Task { [weak self] in
-            if !reduceMotion {
+            if !reduceMotion && !isInPlaceModeMorph {
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(90)), clock: .continuous)
                 guard !Task.isCancelled, let self,
                       self.model.phase == .systemEvent,
@@ -4758,9 +4807,10 @@ private struct NotchIslandSurfaceView: View {
                         sourceSymbol: track.source.symbolName,
                         size: 18
                     )
+                    .opacity(track.isPlaying ? 1.0 : 0.65)
                     Text(verbatim: track.title)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.90))
+                        .foregroundStyle(.white.opacity(track.isPlaying ? 0.90 : 0.65))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -4773,6 +4823,7 @@ private struct NotchIslandSurfaceView: View {
                         maxHeight: 11
                     )
                     .frame(width: 15, height: 13)
+                    .opacity(track.isPlaying ? 1.0 : 0.50)
                 }
                 .padding(.horizontal, 10)
                 .scaleEffect(isHovering ? 1.04 : 1.0)
@@ -4866,11 +4917,16 @@ private struct NotchIslandSurfaceView: View {
                             .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
+                            let artSize: CGFloat = min(22, max(18, round(min(layout.wingWidth, model.notchHeight) - 12)))
                             NotchRestingArtworkBadge(
                                 artwork: model.nowPlayingArtwork,
                                 accentColor: Color(nsColor: model.nowPlayingAccentColor),
-                                sourceSymbol: track.source.symbolName
+                                sourceSymbol: track.source.symbolName,
+                                size: artSize
                             )
+                            .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.92)
+                            .opacity(track.isPlaying ? 1.0 : 0.64)
+                            .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.16), value: track.isPlaying)
                             .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
                             .accessibilityLabel("\(track.title) \(track.subtitle)")
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
@@ -4908,15 +4964,18 @@ private struct NotchIslandSurfaceView: View {
                                 .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         } else if model.showsNowPlayingSpectrumOnRightEar {
+                            let playing = model.nowPlayingTrack?.isPlaying == true
                             NotchMiniSpectrumView(
                                 tint: model.nowPlayingAccentColor,
-                                isPlaying: model.nowPlayingTrack?.isPlaying == true,
+                                isPlaying: playing,
                                 reduceMotion: reduceMotion,
                                 barWidth: 2.0,
                                 spacing: 1.8,
                                 maxHeight: 12
                             )
                             .frame(width: 16, height: 14)
+                            .opacity(playing ? 1.0 : 0.48)
+                            .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.24), value: playing)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         }
                     }

@@ -4,7 +4,10 @@ import SysPulseCore
 
 @MainActor
 final class NotchNowPlayingMonitor {
+    static let pauseTuckDelay: Duration = .seconds(12)
+
     var onTrackChanged: ((NowPlayingTrack?, NSImage?, NSColor?) -> Void)?
+    var isCardExpanded: (() -> Bool)?
 
     private var isRunning = false
     private var musicObserver: NSObjectProtocol?
@@ -18,6 +21,7 @@ final class NotchNowPlayingMonitor {
     private let urlSession: URLSession
     private var desktopSessions: [NowPlayingSource: pid_t] = [:]
     private var desktopSnapshots: [NowPlayingSource: NowPlayingTrack] = [:]
+    private var desktopClockCalibrator = DesktopClockCalibrator()
     private var missingDesktopSince: [NowPlayingSource: Date] = [:]
     private var desktopRead: Task<Void, Never>?
     private var launchObserver: NSObjectProtocol?
@@ -100,6 +104,7 @@ final class NotchNowPlayingMonitor {
                     if let pid = self.desktopSessions[source] { self.removeDesktopObserver(pid) }
                     self.desktopSessions[source] = nil
                     self.desktopSnapshots[source] = nil
+                    self.desktopClockCalibrator.reset(source: source)
                     self.missingDesktopSince[source] = nil
                 }
                 guard self.currentTrack?.source.bundleIdentifier == bid else { return }
@@ -130,6 +135,7 @@ final class NotchNowPlayingMonitor {
         desktopRead = nil
         desktopSessions.removeAll()
         desktopSnapshots.removeAll()
+        desktopClockCalibrator.resetAll()
         clearTrack(notify: false)
     }
 
@@ -183,24 +189,43 @@ final class NotchNowPlayingMonitor {
                     missingDesktopSince[source] = firstMiss
                     if Date().timeIntervalSince(firstMiss) >= 5 {
                         desktopSnapshots[source] = nil
+                        desktopClockCalibrator.reset(source: source)
                         if currentTrack?.source == source { clearTrack() }
                     }
                     continue
                 }
                 missingDesktopSince[source] = nil
                 desktopSnapshots[source] = reading
-                let changed = previous?.trackID != reading.trackID || previous?.isPlaying != reading.isPlaying
+                let changed = previous?.trackID != reading.trackID
+                    || previous?.isPlaying != reading.isPlaying
+                    || previous?.canSeek != reading.canSeek
                 let active = currentTrack
-                let correctedClock = active?.trackID == reading.trackID && reading.duration > 0
-                    && (active?.duration != reading.duration || abs((active?.estimatedElapsed(at: reading.snapshotDate) ?? 0) - reading.elapsedAtSnapshot) > 1.25)
+                let isSameActive = active?.trackID == reading.trackID
+                let sampleHalfWindow: TimeInterval = (isCardExpanded?() == true) ? 0.10 : 0.35
+                let calibration = desktopClockCalibrator.evaluate(
+                    source: source,
+                    trackID: reading.trackID,
+                    rawElapsed: reading.elapsedAtSnapshot,
+                    duration: reading.duration,
+                    isPlaying: reading.isPlaying,
+                    currentEstimatedElapsed: isSameActive ? active?.estimatedElapsed(at: reading.snapshotDate) : nil,
+                    sampleHalfWindow: sampleHalfWindow
+                )
+                let correctedClock = isSameActive && reading.duration > 0
+                    && (active?.duration != reading.duration || calibration.shouldSnap)
                 guard changed || correctedClock || (active == nil && reading.isPlaying) else { continue }
                 guard reading.isPlaying || currentTrack?.source == source else { continue }
                 if reading.duration == 0, let active, active.trackID == reading.trackID, active.duration > 0 {
-                    accept(active.updating(isPlaying: reading.isPlaying))
+                    accept(active.updating(isPlaying: reading.isPlaying, canSeek: reading.canSeek))
                 } else {
-                    if let active, active.trackID == reading.trackID, !active.album.isEmpty {
-                        accept(reading.updating(elapsed: reading.elapsedAtSnapshot, snapshotDate: reading.snapshotDate, album: active.album))
-                    } else { accept(reading) }
+                    let calibratedElapsed = reading.duration > 0 ? calibration.elapsed : reading.elapsedAtSnapshot
+                    let preservedAlbum = (isSameActive && !(active?.album.isEmpty ?? true)) ? active?.album : nil
+                    accept(reading.updating(
+                        elapsed: calibratedElapsed,
+                        snapshotDate: reading.snapshotDate,
+                        album: preservedAlbum,
+                        canSeek: reading.canSeek
+                    ))
                 }
             }
         }
@@ -252,15 +277,34 @@ final class NotchNowPlayingMonitor {
     }
 
     func seek(to fraction: Double) {
-        guard let track = currentTrack, !track.source.usesAccessibility, track.duration > 1.0, isAppRunning(track.source.bundleIdentifier) else { return }
+        guard let track = currentTrack, track.canSeek, track.duration > 1.0,
+              isAppRunning(track.source.bundleIdentifier) else { return }
         let clamped = min(max(fraction, 0), 1)
         let targetSeconds = clamped * track.duration
         let updated = track.updating(elapsed: targetSeconds, snapshotDate: Date())
         currentTrack = updated
         onTrackChanged?(updated, currentArtwork, currentTint)
 
+        if track.source.usesAccessibility {
+            guard let pid = desktopSessions[track.source] else { return }
+            let duration = track.duration
+            Task { [weak self, desktopReader] in
+                _ = await desktopReader.seek(to: clamped, duration: duration, source: track.source, pid: pid)
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, let self, self.isRunning, self.desktopSessions[track.source] == pid else { return }
+                self.sampleDesktopPlayers()
+            }
+            return
+        }
+
         let formatted = String(format: "%.2f", targetSeconds)
         runAppleScriptFireAndForget(#"tell application id "\#(track.source.bundleIdentifier)" to set player position to \#(formatted)"#)
+    }
+
+    /// Re-arms the pause-tuck grace countdown when the user collapses an open music card while paused.
+    func armPauseTuckIfPaused() {
+        guard isRunning, let track = currentTrack, !track.isPlaying else { return }
+        schedulePauseTuckIfNeeded(for: track)
     }
 
     func openSourceApp() {
@@ -349,7 +393,9 @@ final class NotchNowPlayingMonitor {
         schedulePauseTuckIfNeeded(for: track)
         onTrackChanged?(track, currentArtwork, currentTint)
         if track.source.usesAccessibility {
-            if desktopArtworkEnabled && (changed || receivedDuration) { enrichMetadata(for: track) }
+            if desktopArtworkEnabled && (changed || (receivedDuration && currentArtwork == nil && enrichTask == nil)) {
+                enrichMetadata(for: track)
+            }
         } else if changed || currentArtwork == nil {
             enrichMetadata(for: track)
         }
@@ -361,10 +407,12 @@ final class NotchNowPlayingMonitor {
         guard !track.isPlaying else { return }
         let trackID = track.trackID
         pauseTuckTask = Task { [weak self] in
-            // Keep paused track accessible briefly, then tuck back to 0-frame idle automatically.
-            try? await Task.sleep(for: .seconds(28))
+            // Keep paused track gently accessible on the resting ears for a brief grace window,
+            // then tuck smoothly back to 0-frame idle (and yield immediately if user is still viewing the open card).
+            try? await Task.sleep(for: Self.pauseTuckDelay)
             guard !Task.isCancelled, let self, self.isRunning,
                   let cur = self.currentTrack, cur.trackID == trackID, !cur.isPlaying else { return }
+            if self.isCardExpanded?() == true { return }
             self.clearTrack()
         }
     }
@@ -421,6 +469,7 @@ final class NotchNowPlayingMonitor {
 
             guard !Task.isCancelled, let self, self.isRunning,
                   var cur = self.currentTrack, cur.trackID == expectedID else { return }
+            self.enrichTask = nil
 
             var changed = false
             if let album = fetchedAlbum, !album.isEmpty, cur.album != album {

@@ -462,7 +462,7 @@ struct SettingsView: View {
                 previewRow("settings.notch.preview.battery", [.batteryLimitReached, .batteryLow])
                 previewRow("settings.notch.usb", [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval])
                 previewRow("settings.notch.displays", [.displayConnect, .displayDisconnect])
-                previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect])
+                previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect, .airPodsListeningMode])
                 previewRow("settings.notch.preview.bluetooth", [.bluetoothKeyboard, .bluetoothMouse])
                 previewRow("settings.notch.preview.volume", [.volumeUp, .volumeMute, .brightnessDisplay])
                 previewRow("settings.notch.preview.privacy", [.privacyCamera, .privacyMic])

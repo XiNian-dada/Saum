@@ -189,4 +189,87 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertEqual(LyricsRecording.match(records, track: track(0))?.plain, "wanted")
         XCTAssertNil(LyricsRecording.match(records, track: track(200)))
     }
+
+    func testTrackSeekCapabilityDefaultsBySourceAndPreservesExplicitOverride() {
+        let apple = NowPlayingTrack(source: .appleMusic, trackID: "a", title: "T", artist: "A", duration: 200, elapsedAtSnapshot: 10, isPlaying: true)
+        let spotify = NowPlayingTrack(source: .spotify, trackID: "s", title: "T", artist: "A", duration: 200, elapsedAtSnapshot: 10, isPlaying: true)
+        let qq = NowPlayingTrack(source: .qqMusic, trackID: "q", title: "T", artist: "A", duration: 200, elapsedAtSnapshot: 10, isPlaying: true)
+        let netEaseSeekable = NowPlayingTrack(source: .netEase, trackID: "n", title: "T", artist: "A", duration: 200, elapsedAtSnapshot: 10, isPlaying: true, canSeek: true)
+
+        XCTAssertTrue(apple.canSeek)
+        XCTAssertTrue(spotify.canSeek)
+        XCTAssertFalse(qq.canSeek)
+        XCTAssertTrue(netEaseSeekable.canSeek)
+        XCTAssertTrue(netEaseSeekable.updating(isPlaying: false).canSeek)
+        XCTAssertFalse(netEaseSeekable.updating(canSeek: false).canSeek)
+    }
+
+    func testDesktopClockCalibratorLocksOnSecondEdgeAndHandlesSeeks() {
+        var calibrator = DesktopClockCalibrator()
+        // First mid-track reading biases by +0.35s to counter integer truncation lag.
+        let first = calibrator.evaluate(
+            source: .qqMusic, trackID: "qq:1", rawElapsed: 16, duration: 240,
+            isPlaying: true, currentEstimatedElapsed: nil, sampleHalfWindow: 0.10
+        )
+        XCTAssertTrue(first.shouldSnap)
+        XCTAssertEqual(first.elapsed, 16.35, accuracy: 0.001)
+
+        // Same integer second stays quiet without churn.
+        let same = calibrator.evaluate(
+            source: .qqMusic, trackID: "qq:1", rawElapsed: 16, duration: 240,
+            isPlaying: true, currentEstimatedElapsed: 16.65, sampleHalfWindow: 0.10
+        )
+        XCTAssertFalse(same.shouldSnap)
+
+        // Crisp +1s tick edge locks accurately onto 17.10s.
+        let edge = calibrator.evaluate(
+            source: .qqMusic, trackID: "qq:1", rawElapsed: 17, duration: 240,
+            isPlaying: true, currentEstimatedElapsed: 16.85, sampleHalfWindow: 0.10
+        )
+        XCTAssertTrue(edge.shouldSnap)
+        XCTAssertEqual(edge.elapsed, 17.10, accuracy: 0.001)
+
+        // Steady subsequent +1s edge within 0.22s tolerance avoids redundant UI churn.
+        let steady = calibrator.evaluate(
+            source: .qqMusic, trackID: "qq:1", rawElapsed: 18, duration: 240,
+            isPlaying: true, currentEstimatedElapsed: 18.08, sampleHalfWindow: 0.10
+        )
+        XCTAssertFalse(steady.shouldSnap)
+
+        // Backwards seek snaps immediately and unlocks for the next edge.
+        let sought = calibrator.evaluate(
+            source: .qqMusic, trackID: "qq:1", rawElapsed: 5, duration: 240,
+            isPlaying: true, currentEstimatedElapsed: 18.2, sampleHalfWindow: 0.10
+        )
+        XCTAssertTrue(sought.shouldSnap)
+        XCTAssertEqual(sought.elapsed, 5.35, accuracy: 0.001)
+    }
+
+    func testAirPodsListeningModeHALDecodingAndSilentBaselineTracking() {
+        XCTAssertEqual(AirPodsListeningMode(halValue: 1), .off)
+        XCTAssertEqual(AirPodsListeningMode(halValue: 2), .noiseCancellation)
+        XCTAssertEqual(AirPodsListeningMode(halValue: 3), .transparency)
+        XCTAssertEqual(AirPodsListeningMode(halValue: 4), .adaptive)
+        XCTAssertNil(AirPodsListeningMode(halValue: 0))
+        XCTAssertNil(AirPodsListeningMode(halValue: 9))
+
+        var tracker = AirPodsListeningModeTracker()
+        // Initial observation silently captures baseline without firing a spurious HUD.
+        XCTAssertNil(tracker.update(deviceKey: "bt:a", deviceName: "AirPods Pro", mode: .noiseCancellation))
+        // Repeated identical mode stays quiet.
+        XCTAssertNil(tracker.update(deviceKey: "bt:a", deviceName: "AirPods Pro", mode: .noiseCancellation))
+
+        // Genuine mode switches emit notices with accurate previousMode.
+        let toTransparency = tracker.update(deviceKey: "bt:a", deviceName: "AirPods Pro", mode: .transparency)
+        XCTAssertEqual(toTransparency?.mode, .transparency)
+        XCTAssertEqual(toTransparency?.previousMode, .noiseCancellation)
+
+        let toAdaptive = tracker.update(deviceKey: "bt:a", deviceName: "AirPods Pro", mode: .adaptive)
+        XCTAssertEqual(toAdaptive?.mode, .adaptive)
+        XCTAssertEqual(toAdaptive?.previousMode, .transparency)
+
+        // Disconnect pruning clears baseline so reconnect starts fresh and silent.
+        tracker.prune(keeping: [])
+        XCTAssertNil(tracker.update(deviceKey: "bt:a", deviceName: "AirPods Pro", mode: .off))
+    }
 }

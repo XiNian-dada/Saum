@@ -31,12 +31,15 @@ package struct NotchRestingLayout {
         hasSchedule: Bool,
         hasSystemHint: Bool,
         isHovering: Bool,
-        sideClearance: CGFloat
+        sideClearance: CGFloat,
+        compactLeftBadge: Bool = false,
+        notchHeight: CGFloat = 32
     ) {
         self.notchWidth = notchWidth
         let preferredRadius: CGFloat = isHovering ? 7 : 6
-        let preferredWing: CGFloat = hasSchedule ? 40 : (hasSystemHint ? 20 : 0)
-        let minimumWing: CGFloat = hasSchedule ? 30 : (hasSystemHint ? 18 : 0)
+        let compactWing = max(28, min(38, notchHeight.rounded()))
+        let preferredWing: CGFloat = hasSchedule ? (compactLeftBadge ? compactWing : 40) : (hasSystemHint ? 20 : 0)
+        let minimumWing: CGFloat = hasSchedule ? (compactLeftBadge ? 22 : 30) : (hasSystemHint ? 18 : 0)
         earRadius = min(preferredRadius, sideClearance)
         let availableWing = max(0, sideClearance - earRadius)
         // Keep badges in the same row when the hover transition adds one point to the flare.

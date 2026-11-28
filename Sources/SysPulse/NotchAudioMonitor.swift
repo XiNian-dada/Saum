@@ -8,6 +8,7 @@ final class NotchAudioMonitor {
     var onNotice: ((NotchAudioNotice) -> Void)?
     var onUpdate: ((NotchAudioNotice) -> Void)?
     var onRemoval: ((String) -> Void)?
+    var onListeningModeChanged: ((AirPodsListeningModeNotice) -> Void)?
 
     private struct Property: Hashable {
         let object: AudioObjectID
@@ -34,6 +35,7 @@ final class NotchAudioMonitor {
     private static let budStates: UInt32 = 0x69657362 // 'iesb', [primary, secondary]
     private static let primaryBudSide: UInt32 = 0x70726973 // 'pris'
     private static let earDetectionEnabled: UInt32 = 0x69656465 // 'iede'
+    private static let listeningModeSelector: UInt32 = 0x6c73746d // 'lstm', 1=Off, 2=ANC, 3=Transparency, 4=Adaptive
 
     private struct BluetoothIdentity {
         enum Lookup {
@@ -60,6 +62,8 @@ final class NotchAudioMonitor {
     private var bluetoothIdentities: [String: BluetoothIdentity] = [:]
     private let casePower = AirPodsCasePowerMonitor()
     private var budListeners: [AudioObjectID: (key: String, block: AudioObjectPropertyListenerBlock)] = [:]
+    private var listeningModeListeners: [AudioObjectID: (key: String, name: String, block: AudioObjectPropertyListenerBlock)] = [:]
+    private var listeningModeTracker = AirPodsListeningModeTracker()
     private var pendingBudRefresh: [String: Task<Void, Never>] = [:]
     private var lastBudEvent: [String: NotchAudioNotice.Placement] = [:]
     private var recentDetachments: [String: (notice: NotchAudioNotice, expiry: Task<Void, Never>)] = [:]
@@ -99,6 +103,8 @@ final class NotchAudioMonitor {
         bluetoothIdentities.removeAll()
         bluetoothBaseline = nil
         updateBudListeners([:])
+        updateListeningModeListeners([:])
+        listeningModeTracker.reset()
         for task in pendingBudRefresh.values { task.cancel() }
         pendingBudRefresh.removeAll()
         lastBudEvent.removeAll()
@@ -133,6 +139,7 @@ final class NotchAudioMonitor {
         var airPodsNames: [String: String] = [:]
         var batteries: [String: NotchAudioNotice.Battery] = [:]
         var budDevices: [AudioObjectID: String] = [:]
+        var modeDevices: [AudioObjectID: (key: String, name: String)] = [:]
         var placements: [String: NotchAudioNotice.Placement] = [:]
         var usbNames: [String: String] = [:]
         for device in devices {
@@ -194,6 +201,10 @@ final class NotchAudioMonitor {
                         placements[key] = position.supplementing(placements[key] ?? .init())
                     }
                 }
+                if Self.supportsListeningMode(device) {
+                    let resolvedName = NotchAudioOutput.cleanedDisplayName(deviceName) ?? details?.displayName ?? "AirPods"
+                    modeDevices[device] = (key, resolvedName)
+                }
                 if kind == nil { pendingBluetooth.insert(key) }
             }
             guard let kind else { continue }
@@ -209,6 +220,7 @@ final class NotchAudioMonitor {
         }
         updateRegistrations(to: watched)
         updateBudListeners(budDevices)
+        updateListeningModeListeners(modeDevices)
         updateBluetoothIdentities(available: bluetoothOutputs, candidates: bluetoothCandidates, recognizedByHAL: knownAirPods)
         let changes = connectionState.update(connected, pendingBluetooth: pendingBluetooth,
                                              displayNames: airPodsNames, batteries: batteries, placements: placements)
@@ -265,6 +277,54 @@ final class NotchAudioMonitor {
               let states = readValues(Property(device, budStates)),
               readValue(Property(device, primaryBudSide)) == side else { return .init() }
         return .init(halStates: states, primarySide: side)
+    }
+
+    private static func supportsListeningMode(_ device: AudioObjectID) -> Bool {
+        var address = Property(device, listeningModeSelector).address
+        return AudioObjectHasProperty(device, &address)
+    }
+
+    private static func readListeningMode(_ device: AudioObjectID) -> AirPodsListeningMode? {
+        guard let raw = readValue(Property(device, listeningModeSelector)) else { return nil }
+        return AirPodsListeningMode(halValue: raw)
+    }
+
+    private func updateListeningModeListeners(_ devices: [AudioObjectID: (key: String, name: String)]) {
+        for (device, entry) in listeningModeListeners where devices[device]?.key != entry.key {
+            var address = Property(device, Self.listeningModeSelector).address
+            AudioObjectRemovePropertyListenerBlock(device, &address, .main, entry.block)
+            listeningModeListeners.removeValue(forKey: device)
+        }
+        listeningModeTracker.prune(keeping: Set(devices.values.map(\.key)))
+
+        let generation = self.generation
+        for (device, info) in devices {
+            if let existing = listeningModeListeners[device] {
+                if existing.name != info.name {
+                    listeningModeListeners[device] = (info.key, info.name, existing.block)
+                }
+                continue
+            }
+            // Record current listening mode silently on attach; emit HUD only on genuine user transitions.
+            _ = listeningModeTracker.update(deviceKey: info.key, deviceName: info.name, mode: Self.readListeningMode(device))
+
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == generation,
+                          let entry = self.listeningModeListeners[device] else { return }
+                    guard let mode = Self.readListeningMode(device),
+                          let notice = self.listeningModeTracker.update(deviceKey: entry.key, deviceName: entry.name, mode: mode) else {
+                        return
+                    }
+                    self.onListeningModeChanged?(notice)
+                }
+            }
+            listeningModeListeners[device] = (info.key, info.name, block)
+            var address = Property(device, Self.listeningModeSelector).address
+            if AudioObjectHasProperty(device, &address) {
+                AudioObjectAddPropertyListenerBlock(device, &address, .main, block)
+            }
+        }
     }
 
     private func updateBudListeners(_ devices: [AudioObjectID: String]) {

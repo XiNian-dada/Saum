@@ -633,8 +633,13 @@
 "settings.notch.preview.audio" = "耳机";
 "settings.notch.preview.headphonesConnect" = "有线耳机";
 "settings.notch.preview.airPodsConnect" = "AirPods";
+"settings.notch.preview.airPodsListeningMode" = "AirPods 降噪模式";
 "notch.audio.headphones" = "有线耳机";
 "notch.audio.airpods" = "AirPods";
+"notch.audio.mode.off" = "关闭";
+"notch.audio.mode.anc" = "降噪";
+"notch.audio.mode.transparency" = "通透";
+"notch.audio.mode.adaptive" = "自适应";
 "notch.audio.connected" = "已连接";
 "notch.audio.both_in_case" = "双耳已入盒";
 "notch.audio.left_in_case" = "左耳已入盒";

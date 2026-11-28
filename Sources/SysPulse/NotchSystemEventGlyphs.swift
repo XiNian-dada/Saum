@@ -9,6 +9,7 @@ enum NotchSystemEventPayload: Equatable {
     case network(NetworkTransitionNotice)
     case privacy(PrivacySensorNotice)
     case timerComplete(id: UUID, duration: TimeInterval)
+    case listeningMode(AirPodsListeningModeNotice)
 
     var stableID: String {
         switch self {
@@ -17,6 +18,7 @@ enum NotchSystemEventPayload: Equatable {
         case .network(let n): return "net-\(n.id.uuidString)"
         case .privacy(let n): return "privacy-\(n.kind.rawValue)-\(n.isActive)-\(n.id.uuidString)"
         case .timerComplete(let id, _): return "timer-\(id.uuidString)"
+        case .listeningMode(let n): return "airpods-mode-\(n.deviceKey)"
         }
     }
 }
@@ -468,6 +470,8 @@ struct NotchSystemEventCard: View {
                 shouldSwing: true
             )
             .scaleEffect(compact ? 1.05 : 1.25)
+        case .listeningMode(let notice):
+            NotchAirPodsListeningModeGlyph(mode: notice.mode, compact: compact, reduceMotion: reduceMotion)
         }
     }
 
@@ -543,6 +547,33 @@ struct NotchSystemEventCard: View {
                 .foregroundStyle(Color(red: 1.0, green: 0.68, blue: 0.24))
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
+
+        case .listeningMode(let notice):
+            let style: AnyShapeStyle = switch notice.mode {
+            case .noiseCancellation:
+                AnyShapeStyle(Color(red: 0.42, green: 0.60, blue: 1.0))
+            case .transparency:
+                AnyShapeStyle(Color(red: 0.26, green: 0.86, blue: 0.98))
+            case .adaptive:
+                AnyShapeStyle(LinearGradient(
+                    colors: [
+                        Color(red: 0.28, green: 0.88, blue: 0.96),
+                        Color(red: 0.66, green: 0.56, blue: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ))
+            case .off:
+                AnyShapeStyle(Color.white.opacity(0.62))
+            }
+            Text(verbatim: L10n.string(notice.mode.titleKey, language: language))
+                .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                .foregroundStyle(style)
+                .lineLimit(1)
+                .minimumScaleFactor(0.76)
+                .id(notice.mode)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
+                .animation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.34, bounce: 0.14), value: notice.mode)
         }
     }
 
@@ -630,6 +661,9 @@ struct NotchSystemEventCard: View {
             return base
         case .timerComplete:
             return L10n.string("notch.timer.complete_title", language: language)
+        case .listeningMode(let notice):
+            let trimmed = notice.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? L10n.string("notch.audio.airpods", language: language) : trimmed
         }
     }
 }
@@ -1211,5 +1245,180 @@ private struct PrivacyMicCadenceBars: View, Animatable {
         }
         .frame(width: 34, height: 18)
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - AirPods Listening Mode Animated Emblem (Noise Cancellation / Transparency / Adaptive / Off)
+
+/// Sculpted Apple Control Center acoustic mode emblem with smooth in-place spring morphs across
+/// Noise Cancellation (inward protective shield), Transparency (open outward ambient waves),
+/// Adaptive (iridescent cyan-violet harmonic dual arcs), and Off (minimal quiet ring). Zero timers.
+private struct NotchAirPodsListeningModeGlyph: View {
+    let mode: AirPodsListeningMode
+    let compact: Bool
+    let reduceMotion: Bool
+
+    @State private var pulseProgress: CGFloat = 0
+
+    private var accentColor: Color {
+        switch mode {
+        case .noiseCancellation: Color(red: 0.38, green: 0.56, blue: 1.0)
+        case .transparency: Color(red: 0.24, green: 0.86, blue: 0.98)
+        case .adaptive: Color(red: 0.48, green: 0.72, blue: 1.0)
+        case .off: Color.white.opacity(0.56)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if mode != .off {
+                Circle()
+                    .fill(accentColor.opacity(0.24))
+                    .frame(width: compact ? 18 : 22, height: compact ? 18 : 22)
+                    .blur(radius: 4.5)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: mode)
+            }
+
+            AirPodsListeningModeCanvas(
+                mode: mode,
+                pulse: reduceMotion ? 1.0 : pulseProgress
+            )
+            .frame(width: compact ? 22 : 28, height: compact ? 22 : 22)
+        }
+        .frame(width: compact ? 24 : 42, height: 22)
+        .onAppear {
+            triggerPulse()
+        }
+        .onChange(of: mode) { _, _ in
+            triggerPulse()
+        }
+    }
+
+    private func triggerPulse() {
+        guard !reduceMotion else {
+            pulseProgress = 1.0
+            return
+        }
+        var snap = Transaction()
+        snap.disablesAnimations = true
+        withTransaction(snap) {
+            pulseProgress = 0.0
+        }
+        DispatchQueue.main.async {
+            withAnimation(.spring(duration: 0.52, bounce: 0.20)) {
+                pulseProgress = 1.0
+            }
+        }
+    }
+}
+
+private struct AirPodsListeningModeCanvas: View, Animatable {
+    let mode: AirPodsListeningMode
+    var pulse: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { pulse }
+        set { pulse = newValue }
+    }
+
+    var body: some View {
+        let p = min(max(pulse, 0), 1)
+        Canvas { ctx, size in
+            let cx = size.width * 0.5
+            let cy = size.height * 0.5
+            let center = CGPoint(x: cx, y: cy)
+
+            // Center listener / acoustic core silhouette (Apple Control Center person-head + shoulders silhouette)
+            let headR: CGFloat = 2.7
+            let headCenter = CGPoint(x: cx, y: cy - 2.3)
+            let coreColor: Color = (mode == .off) ? Color.white.opacity(0.64) : Color.white.opacity(0.96)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: headCenter.x - headR, y: headCenter.y - headR, width: headR * 2, height: headR * 2)),
+                with: .color(coreColor)
+            )
+            var shoulders = Path()
+            shoulders.addArc(
+                center: CGPoint(x: cx, y: cy + 5.8),
+                radius: 4.5,
+                startAngle: .degrees(202),
+                endAngle: .degrees(338),
+                clockwise: false
+            )
+            shoulders.closeSubpath()
+            ctx.fill(shoulders, with: .color(coreColor))
+
+            switch mode {
+            case .noiseCancellation:
+                // Protective indigo acoustic shield contracting inward around the listener
+                let tint = Color(red: 0.40, green: 0.58, blue: 1.0)
+                let innerR: CGFloat = 7.4 + (1.0 - p) * 2.2
+                let outerR: CGFloat = 9.9 + (1.0 - p) * 2.6
+                for side in [-1.0, 1.0] {
+                    let startA = side > 0 ? -52.0 : 128.0
+                    let endA = side > 0 ? 52.0 : 232.0
+                    var inner = Path()
+                    inner.addArc(center: center, radius: innerR, startAngle: .degrees(startA), endAngle: .degrees(endA), clockwise: false)
+                    ctx.stroke(inner, with: .color(tint.opacity(0.94)), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+
+                    var outer = Path()
+                    outer.addArc(center: center, radius: outerR, startAngle: .degrees(startA + 10), endAngle: .degrees(endA - 10), clockwise: false)
+                    ctx.stroke(outer, with: .color(tint.opacity(0.42 + 0.22 * Double(p))), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+                }
+
+            case .transparency:
+                // Open sky-cyan ambient waves radiating smoothly outward through clear air
+                let tint = Color(red: 0.24, green: 0.86, blue: 0.98)
+                let ring1: CGFloat = 6.2 + p * 1.4
+                let ring2: CGFloat = 8.4 + p * 2.0
+                for side in [-1.0, 1.0] {
+                    let startA = side > 0 ? -42.0 : 138.0
+                    let endA = side > 0 ? 42.0 : 222.0
+                    var r1 = Path()
+                    r1.addArc(center: center, radius: ring1, startAngle: .degrees(startA), endAngle: .degrees(endA), clockwise: false)
+                    ctx.stroke(r1, with: .color(tint.opacity(0.95)), style: StrokeStyle(lineWidth: 1.45, lineCap: .round))
+
+                    var r2 = Path()
+                    r2.addArc(center: center, radius: ring2, startAngle: .degrees(startA - 6), endAngle: .degrees(endA + 6), clockwise: false)
+                    ctx.stroke(r2, with: .color(tint.opacity(0.54 * Double(p))), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, dash: [2.2, 2.0]))
+                }
+
+            case .adaptive:
+                // Iridescent cyan -> indigo -> violet harmonic dual arcs balancing shield + pass-through
+                let grad = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors: [
+                        Color(red: 0.24, green: 0.88, blue: 0.98),
+                        Color(red: 0.44, green: 0.62, blue: 1.0),
+                        Color(red: 0.72, green: 0.52, blue: 1.0)
+                    ]),
+                    startPoint: CGPoint(x: cx - 11, y: cy - 8),
+                    endPoint: CGPoint(x: cx + 11, y: cy + 8)
+                )
+                let sweep = Double(p) * 18.0
+                var leftArc = Path()
+                leftArc.addArc(center: center, radius: 7.4 + (1 - p) * 1.2, startAngle: .degrees(132 - sweep * 0.4), endAngle: .degrees(228 + sweep * 0.4), clockwise: false)
+                ctx.stroke(leftArc, with: grad, style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+
+                var rightArc = Path()
+                rightArc.addArc(center: center, radius: 7.4 + (1 - p) * 1.2, startAngle: .degrees(-48 - sweep * 0.4), endAngle: .degrees(48 + sweep * 0.4), clockwise: false)
+                ctx.stroke(rightArc, with: grad, style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+
+                var halo = Path()
+                halo.addArc(center: center, radius: 9.8, startAngle: .degrees(-35 + sweep), endAngle: .degrees(35 + sweep), clockwise: false)
+                ctx.stroke(halo, with: grad, style: StrokeStyle(lineWidth: 1.15, lineCap: .round, dash: [2.4, 2.2]))
+
+                var haloL = Path()
+                haloL.addArc(center: center, radius: 9.8, startAngle: .degrees(145 + sweep), endAngle: .degrees(215 + sweep), clockwise: false)
+                ctx.stroke(haloL, with: grad, style: StrokeStyle(lineWidth: 1.15, lineCap: .round, dash: [2.4, 2.2]))
+
+            case .off:
+                // Quiet muted outer ring signifying neutral passive audio
+                let ring = Path(ellipseIn: CGRect(x: cx - 8.2, y: cy - 8.2, width: 16.4, height: 16.4))
+                ctx.stroke(
+                    ring,
+                    with: .color(Color.white.opacity(0.28)),
+                    style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [2.2, 2.8])
+                )
+            }
+        }
     }
 }

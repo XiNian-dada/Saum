@@ -438,6 +438,26 @@ final class NotchIslandTests: XCTestCase {
         )
         XCTAssertFalse(noBadges.showsBadgesBelowNotch)
         XCTAssertEqual(noBadges.shapeWidth, 185)
+
+        // Compact 20pt music album cover uses a concentric 32pt wing (6pt inset on all sides) and stays in ears down to 29pt clearance.
+        let compactMusic = NotchRestingLayout(
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
+            isHovering: false, sideClearance: 32, compactLeftBadge: true
+        )
+        XCTAssertFalse(compactMusic.showsBadgesBelowNotch)
+        XCTAssertEqual(compactMusic.wingWidth, 26)
+        let spaciousMusic = NotchRestingLayout(
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
+            isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 32
+        )
+        XCTAssertFalse(spaciousMusic.showsBadgesBelowNotch)
+        XCTAssertEqual(spaciousMusic.wingWidth, 32)
+        let tallNotchMusic = NotchRestingLayout(
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
+            isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 37
+        )
+        XCTAssertFalse(tallNotchMusic.showsBadgesBelowNotch)
+        XCTAssertEqual(tallNotchMusic.wingWidth, 37)
     }
 
     func testSyncedICalendarAlarmsMultiTriggerAndLocationSanitization() {

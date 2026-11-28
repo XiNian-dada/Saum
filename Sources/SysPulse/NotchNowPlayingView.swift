@@ -3,10 +3,10 @@ import QuartzCore
 import SwiftUI
 import SysPulseCore
 
-/// Pure CoreAnimation GPU 4-bar miniature audio spectrum (`CAKeyframeAnimation` on `bounds.size.height`).
-/// Uses an explicit layer-hosting root `CALayer` so sublayers are never dropped during AppKit view transitions,
-/// and automatically strips animations on pause, detach, or Reduce Motion.
-struct NotchMiniSpectrumView: NSViewRepresentable {
+/// Pure SwiftUI GPU-composited 4-bar miniature audio spectrum.
+/// Compiles `.repeatForever` directly onto CoreAnimation's render server (zero SwiftUI timers / per-frame body rebuilds)
+/// and stays 100% immune to `NSViewRepresentable` layer clipping inside `.clipShape` / `.blur` transitions on macOS 26.
+struct NotchMiniSpectrumView: View {
     let tint: NSColor
     let isPlaying: Bool
     let reduceMotion: Bool
@@ -14,313 +14,98 @@ struct NotchMiniSpectrumView: NSViewRepresentable {
     var spacing: CGFloat = 2.0
     var maxHeight: CGFloat = 13.0
 
-    func makeNSView(context: Context) -> MiniSpectrumNSView {
-        let view = MiniSpectrumNSView()
-        view.configure(tint: tint, isPlaying: isPlaying, reduceMotion: reduceMotion, barWidth: barWidth, spacing: spacing, maxHeight: maxHeight)
-        return view
-    }
+    @State private var animating = false
 
-    func updateNSView(_ nsView: MiniSpectrumNSView, context: Context) {
-        nsView.configure(tint: tint, isPlaying: isPlaying, reduceMotion: reduceMotion, barWidth: barWidth, spacing: spacing, maxHeight: maxHeight)
-    }
-}
+    private static let restingFractions: [CGFloat] = [0.30, 0.50, 0.36, 0.26]
+    private static let peakFractions: [CGFloat] = [0.88, 1.00, 0.94, 0.74]
+    private static let lowFractions: [CGFloat] = [0.26, 0.32, 0.28, 0.24]
+    private static let durations: [Double] = [0.44, 0.34, 0.40, 0.48]
+    private static let delays: [Double] = [0.00, 0.11, 0.05, 0.17]
 
-@MainActor
-final class MiniSpectrumNSView: NSView {
-    private var barLayers: [CALayer] = []
-    private var barWidth: CGFloat = 2.2
-    private var spacing: CGFloat = 2.0
-    private var maxHeight: CGFloat = 13.0
-    private var isPlaying = false
-    private var reduceMotion = false
-    private var currentTint: NSColor = .white
-    private var animationsActive = false
+    private var color: Color { Color(nsColor: tint) }
 
-    private static let restingFractions: [CGFloat] = [0.28, 0.46, 0.34, 0.24]
-    private static let durations: [CFTimeInterval] = [0.74, 0.56, 0.66, 0.82]
-    private static let keyframeSequences: [[CGFloat]] = [
-        [0.28, 0.88, 0.38, 0.68, 0.24, 0.80, 0.28],
-        [0.44, 0.26, 0.98, 0.48, 0.86, 0.32, 0.44],
-        [0.34, 0.80, 0.30, 0.94, 0.42, 0.74, 0.34],
-        [0.24, 0.64, 0.46, 0.78, 0.28, 0.58, 0.24]
-    ]
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        // Explicit layer-hosting view ensures `self.layer` is always non-nil and stable.
-        let root = CALayer()
-        self.layer = root
-        self.wantsLayer = true
-        for _ in 0..<4 {
-            let bar = CALayer()
-            bar.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            bar.cornerCurve = .continuous
-            root.addSublayer(bar)
-            barLayers.append(bar)
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func layout() {
-        super.layout()
-        ensureBarsAttached()
-        layoutBars()
-        if isPlaying && !reduceMotion && window != nil && !animationsActive {
-            syncAnimations()
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            stopAnimations()
-        } else {
-            ensureBarsAttached()
-            layoutBars()
-            syncAnimations()
-        }
-    }
-
-    private func ensureBarsAttached() {
-        if layer == nil {
-            let root = CALayer()
-            layer = root
-            wantsLayer = true
-        }
-        guard let root = layer else { return }
-        for bar in barLayers where bar.superlayer !== root {
-            root.addSublayer(bar)
-        }
-    }
-
-    func configure(tint: NSColor, isPlaying: Bool, reduceMotion: Bool, barWidth: CGFloat, spacing: CGFloat, maxHeight: CGFloat) {
-        ensureBarsAttached()
-        let geomChanged = (self.barWidth != barWidth || self.spacing != spacing || self.maxHeight != maxHeight)
-        let colorChanged = (self.currentTint != tint)
-        let stateChanged = (self.isPlaying != isPlaying || self.reduceMotion != reduceMotion)
-
-        self.barWidth = barWidth
-        self.spacing = spacing
-        self.maxHeight = maxHeight
-        self.currentTint = tint
-        self.isPlaying = isPlaying
-        self.reduceMotion = reduceMotion
-
-        if colorChanged || geomChanged || stateChanged {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let cg = tint.cgColor
-            for bar in barLayers {
-                bar.backgroundColor = cg
-                bar.cornerRadius = barWidth * 0.5
-                bar.shadowColor = cg
-                bar.shadowOpacity = isPlaying ? 0.50 : 0.0
-                bar.shadowRadius = 2.2
-                bar.shadowOffset = .zero
+    var body: some View {
+        HStack(alignment: .center, spacing: spacing) {
+            ForEach(0..<4, id: \.self) { idx in
+                let fraction: CGFloat = {
+                    guard isPlaying else { return Self.restingFractions[idx] }
+                    if reduceMotion { return max(0.42, Self.restingFractions[idx] * 1.4) }
+                    return animating ? Self.peakFractions[idx] : Self.lowFractions[idx]
+                }()
+                Capsule(style: .continuous)
+                    .fill(color)
+                    .frame(width: barWidth, height: maxHeight)
+                    .scaleEffect(y: fraction, anchor: .center)
+                    .shadow(color: color.opacity(isPlaying ? 0.50 : 0.0), radius: 2.0, x: 0, y: 0)
+                    .animation(
+                        (isPlaying && !reduceMotion && animating)
+                            ? .easeInOut(duration: Self.durations[idx]).repeatForever(autoreverses: true).delay(Self.delays[idx])
+                            : .easeOut(duration: 0.22),
+                        value: animating
+                    )
             }
-            CATransaction.commit()
-            layoutBars()
         }
-        if stateChanged || geomChanged || !animationsActive {
-            syncAnimations()
+        .onAppear {
+            animating = isPlaying && !reduceMotion
         }
-    }
-
-    private func layoutBars() {
-        let totalW = CGFloat(barLayers.count) * barWidth + CGFloat(max(0, barLayers.count - 1)) * spacing
-        let w = bounds.width > 0 ? bounds.width : totalW
-        let h = bounds.height > 0 ? bounds.height : maxHeight
-        let startX = (w - totalW) * 0.5 + barWidth * 0.5
-        let cy = h * 0.5
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (idx, bar) in barLayers.enumerated() {
-            let restingH = max(3.0, maxHeight * Self.restingFractions[idx])
-            bar.bounds = CGRect(x: 0, y: 0, width: barWidth, height: restingH)
-            bar.position = CGPoint(x: startX + CGFloat(idx) * (barWidth + spacing), y: cy)
-            bar.cornerRadius = barWidth * 0.5
+        .onChange(of: isPlaying) { _, playing in
+            animating = playing && !reduceMotion
         }
-        CATransaction.commit()
-    }
-
-    private func stopAnimations() {
-        animationsActive = false
-        for bar in barLayers {
-            bar.removeAnimation(forKey: "eqPulse")
+        .onChange(of: reduceMotion) { _, rm in
+            animating = isPlaying && !rm
         }
-        layoutBars()
-    }
-
-    private func syncAnimations() {
-        guard window != nil, isPlaying, !reduceMotion else {
-            stopAnimations()
-            return
-        }
-        animationsActive = true
-        for (idx, bar) in barLayers.enumerated() {
-            let anim = CAKeyframeAnimation(keyPath: "bounds.size.height")
-            anim.values = Self.keyframeSequences[idx].map { max(3.0, maxHeight * $0) }
-            anim.duration = Self.durations[idx]
-            anim.repeatCount = .infinity
-            anim.calculationMode = .cubic
-            anim.isRemovedOnCompletion = false
-            anim.beginTime = CACurrentMediaTime() - Double(idx) * 0.13
-            bar.add(anim, forKey: "eqPulse")
+        .onDisappear {
+            animating = false
         }
     }
 }
 
-/// Pure CoreAnimation GPU 3-dot Apple Music instrumental interlude pulse.
-/// Zero SwiftUI timers; smoothly animates staggered breathing dots while playing and freezes cleanly on pause/Reduce Motion.
-struct NotchLyricInterludeDots: NSViewRepresentable {
+/// Pure SwiftUI GPU 3-dot Apple Music instrumental interlude breathing wave (zero SwiftUI timers).
+struct NotchLyricInterludeDots: View {
     let tint: NSColor
     let isPlaying: Bool
     let reduceMotion: Bool
 
-    func makeNSView(context: Context) -> LyricInterludeDotsNSView {
-        let view = LyricInterludeDotsNSView()
-        view.configure(tint: tint, isPlaying: isPlaying, reduceMotion: reduceMotion)
-        return view
+    @State private var pulsing = false
+
+    private var dotColor: Color {
+        Color(nsColor: NSColor.white.blended(withFraction: 0.24, of: tint) ?? .white)
     }
 
-    func updateNSView(_ nsView: LyricInterludeDotsNSView, context: Context) {
-        nsView.configure(tint: tint, isPlaying: isPlaying, reduceMotion: reduceMotion)
-    }
-}
-
-@MainActor
-final class LyricInterludeDotsNSView: NSView {
-    private var dotLayers: [CALayer] = []
-    private var isPlaying = false
-    private var reduceMotion = false
-    private var tintColor: NSColor = .white
-    private var animationsActive = false
-
-    private let dotSize: CGFloat = 6.0
-    private let dotSpacing: CGFloat = 6.5
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        let root = CALayer()
-        self.layer = root
-        self.wantsLayer = true
-        for _ in 0..<3 {
-            let dot = CALayer()
-            dot.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            dot.cornerRadius = dotSize * 0.5
-            root.addSublayer(dot)
-            dotLayers.append(dot)
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func layout() {
-        super.layout()
-        layoutDots()
-        if isPlaying && !reduceMotion && window != nil && !animationsActive {
-            syncAnimations()
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            stopAnimations()
-        } else {
-            layoutDots()
-            syncAnimations()
-        }
-    }
-
-    func configure(tint: NSColor, isPlaying: Bool, reduceMotion: Bool) {
-        let stateChanged = (self.isPlaying != isPlaying || self.reduceMotion != reduceMotion)
-        let colorChanged = (self.tintColor != tint)
-        self.tintColor = tint
-        self.isPlaying = isPlaying
-        self.reduceMotion = reduceMotion
-
-        if colorChanged || stateChanged {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let blended = NSColor.white.blended(withFraction: 0.22, of: tint) ?? .white
-            for dot in dotLayers {
-                dot.backgroundColor = blended.cgColor
-                dot.shadowColor = tint.cgColor
-                dot.shadowOpacity = isPlaying ? 0.55 : 0.0
-                dot.shadowRadius = 3.5
-                dot.shadowOffset = .zero
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<3, id: \.self) { idx in
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .scaleEffect((isPlaying && !reduceMotion && pulsing) ? 1.20 : 0.84)
+                    .opacity(isPlaying ? ((pulsing && !reduceMotion) ? 0.96 : 0.36) : 0.40)
+                    .shadow(color: Color(nsColor: tint).opacity(isPlaying ? 0.45 : 0.0), radius: 3, x: 0, y: 0)
+                    .animation(
+                        (isPlaying && !reduceMotion && pulsing)
+                            ? .easeInOut(duration: 0.72).repeatForever(autoreverses: true).delay(Double(idx) * 0.20)
+                            : .easeOut(duration: 0.20),
+                        value: pulsing
+                    )
             }
-            CATransaction.commit()
-            layoutDots()
         }
-        if stateChanged || !animationsActive {
-            syncAnimations()
+        .onAppear {
+            pulsing = isPlaying && !reduceMotion
         }
-    }
-
-    private func layoutDots() {
-        let cy = (bounds.height > 0 ? bounds.height : 12) * 0.5
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (idx, dot) in dotLayers.enumerated() {
-            dot.bounds = CGRect(x: 0, y: 0, width: dotSize, height: dotSize)
-            dot.position = CGPoint(x: dotSize * 0.5 + CGFloat(idx) * (dotSize + dotSpacing), y: cy)
-            dot.opacity = isPlaying ? 0.85 : 0.42
-            dot.transform = CATransform3DIdentity
+        .onChange(of: isPlaying) { _, playing in
+            pulsing = playing && !reduceMotion
         }
-        CATransaction.commit()
-    }
-
-    private func stopAnimations() {
-        animationsActive = false
-        for dot in dotLayers {
-            dot.removeAnimation(forKey: "dotPulse")
+        .onChange(of: reduceMotion) { _, rm in
+            pulsing = isPlaying && !rm
         }
-        layoutDots()
-    }
-
-    private func syncAnimations() {
-        guard window != nil, isPlaying, !reduceMotion else {
-            stopAnimations()
-            return
-        }
-        animationsActive = true
-        let period: CFTimeInterval = 1.65
-        let now = CACurrentMediaTime()
-        for (idx, dot) in dotLayers.enumerated() {
-            let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
-            opacityAnim.values = [0.28, 0.96, 0.55, 0.28, 0.28]
-            opacityAnim.keyTimes = [0.0, 0.28, 0.56, 0.78, 1.0]
-
-            let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-            scaleAnim.values = [0.84, 1.18, 0.94, 0.84, 0.84]
-            scaleAnim.keyTimes = [0.0, 0.28, 0.56, 0.78, 1.0]
-
-            let group = CAAnimationGroup()
-            group.animations = [opacityAnim, scaleAnim]
-            group.duration = period
-            group.repeatCount = .infinity
-            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            group.isRemovedOnCompletion = false
-            group.beginTime = now - Double(idx) * 0.24
-            dot.add(group, forKey: "dotPulse")
+        .onDisappear {
+            pulsing = false
         }
     }
 }
 
 /// Compact rounded album cover badge for the collapsed resting notch ear or crowded mini-player strip.
+/// Uses exact 5pt inner corner radius on a 20pt cover (`11pt` outer bottom radius - `6pt` inset = `5pt` concentric).
 struct NotchRestingArtworkBadge: View {
     let artwork: NSImage?
     let accentColor: Color
@@ -328,7 +113,7 @@ struct NotchRestingArtworkBadge: View {
     var size: CGFloat = 20
 
     var body: some View {
-        let radius = max(4.5, size * 0.275)
+        let radius = max(4.5, size * 0.25)
         ZStack {
             if let artwork {
                 Image(nsImage: artwork)
@@ -352,7 +137,7 @@ struct NotchRestingArtworkBadge: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
         )
     }
 }
@@ -366,7 +151,7 @@ private struct LyricDepthModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(scale, anchor: .leading)
+            .scaleEffect(scale, anchor: .center)
             .offset(y: offsetY)
             .blur(radius: blurRadius)
             .opacity(opacity)
@@ -377,11 +162,11 @@ private extension AnyTransition {
     static var appleMusicLyricLine: AnyTransition {
         .asymmetric(
             insertion: .modifier(
-                active: LyricDepthModifier(blurRadius: 2.6, offsetY: 16, scale: 0.93, opacity: 0.0),
+                active: LyricDepthModifier(blurRadius: 2.2, offsetY: 14, scale: 0.94, opacity: 0.0),
                 identity: LyricDepthModifier(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0)
             ),
             removal: .modifier(
-                active: LyricDepthModifier(blurRadius: 3.2, offsetY: -15, scale: 0.94, opacity: 0.0),
+                active: LyricDepthModifier(blurRadius: 2.8, offsetY: -13, scale: 0.94, opacity: 0.0),
                 identity: LyricDepthModifier(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0)
             )
         )
@@ -422,80 +207,80 @@ private struct NotchLyricSweepOverlay: View, Animatable {
     }
 }
 
-/// Active Apple Music lyric line with soft progressive left-to-right luminance sweep and pause relaxation.
+/// Active Apple Music line-synced lyric view with crisp optical arrival sheen, subtle album-tinted vocal glow,
+/// and pause relaxation. Avoids mismatched fake linear karaoke wipes on line-timed LRC files so vocal rhythm stays tight.
 private struct NotchLyricActiveLineView: View {
     let lineKey: String
     let text: String
-    let initialProgress: Double
-    let sweepDuration: TimeInterval
     let isPlaying: Bool
     let accentColor: Color
     let reduceMotion: Bool
 
-    @State private var animatedProgress: CGFloat = 0
+    @State private var arrivalSheen: CGFloat = 0
 
     var body: some View {
         let baseText = Text(verbatim: text)
-            .font(.system(size: 14.5, weight: .bold))
-            .lineSpacing(1.5)
+            .font(.system(size: 16.5, weight: .bold))
+            .multilineTextAlignment(.center)
+            .lineSpacing(1.0)
             .lineLimit(2)
+            .minimumScaleFactor(0.86)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
 
         Group {
             if reduceMotion {
                 baseText
-                    .foregroundStyle(.white.opacity(isPlaying ? 0.97 : 0.72))
+                    .foregroundStyle(.white.opacity(isPlaying ? 0.98 : 0.74))
             } else {
-                ZStack(alignment: .leading) {
-                    // Upcoming un-sung words on the current line stay softly illuminated
+                ZStack {
                     baseText
-                        .foregroundStyle(.white.opacity(0.38))
+                        .foregroundStyle(.white.opacity(0.56))
 
-                    // Sung words illuminate smoothly left-to-right with subtle album-tinted vocal glow
                     baseText
-                        .foregroundStyle(.white.opacity(0.98))
+                        .foregroundStyle(.white)
                         .shadow(color: accentColor.opacity(isPlaying ? 0.42 : 0.14), radius: 5, x: 0, y: 0)
                         .mask(
-                            NotchLyricSweepOverlay(progress: animatedProgress, featherWidth: 32)
+                            NotchLyricSweepOverlay(progress: arrivalSheen, featherWidth: 36)
                         )
                 }
-                .scaleEffect(isPlaying ? 1.0 : 0.975, anchor: .leading)
-                .opacity(isPlaying ? 1.0 : 0.76)
-                .animation(.spring(duration: 0.34, bounce: 0.12), value: isPlaying)
+                .scaleEffect(isPlaying ? 1.0 : 0.97, anchor: .center)
+                .opacity(isPlaying ? 1.0 : 0.78)
+                .animation(.spring(duration: 0.32, bounce: 0.12), value: isPlaying)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
         .onAppear {
-            restartSweep(from: initialProgress, animate: isPlaying)
+            triggerArrivalSheen(animate: isPlaying)
         }
         .onChange(of: lineKey) { _, _ in
-            restartSweep(from: initialProgress, animate: isPlaying)
-        }
-        .onChange(of: isPlaying) { _, playing in
-            restartSweep(from: initialProgress, animate: playing)
+            triggerArrivalSheen(animate: isPlaying)
         }
     }
 
-    private func restartSweep(from start: Double, animate: Bool) {
-        let clampedStart = CGFloat(min(max(start, 0), 1))
+    private func triggerArrivalSheen(animate: Bool) {
+        guard animate, !reduceMotion else {
+            var snap = Transaction()
+            snap.disablesAnimations = true
+            withTransaction(snap) { arrivalSheen = 1.0 }
+            return
+        }
         var snap = Transaction()
         snap.disablesAnimations = true
-        withTransaction(snap) {
-            animatedProgress = clampedStart
-        }
-        guard animate, !reduceMotion, clampedStart < 0.995 else { return }
-        let remaining = max(0.18, sweepDuration * Double(1.0 - clampedStart))
+        withTransaction(snap) { arrivalSheen = 0.0 }
         DispatchQueue.main.async {
-            withAnimation(.linear(duration: remaining)) {
-                animatedProgress = 1.0
+            withAnimation(.easeOut(duration: 0.30)) {
+                arrivalSheen = 1.0
             }
         }
     }
 }
 
 /// Apple Music-inspired multi-line depth-of-field synchronized lyrics stage with exact-millisecond
-/// zero-polling transition wakes, instrumental breathing dots, and click-to-seek upcoming line preview.
+/// zero-polling transition wakes, anticipatory downbeat lead, instrumental breathing dots, and click-to-seek preview.
 private struct NotchAppleMusicLyricsStage: View {
+    /// Anticipate the visual spring lift by 140ms so the incoming line lands in sharp focus right on the vocal downbeat.
+    private static let visualAnticipationLead: TimeInterval = 0.14
+
     let track: NowPlayingTrack
     let lyrics: SongLyrics
     let externalScrubElapsed: TimeInterval?
@@ -519,7 +304,9 @@ private struct NotchAppleMusicLyricsStage: View {
     }
 
     private var currentElapsed: TimeInterval {
-        externalScrubElapsed ?? track.estimatedElapsed(at: syncNow)
+        if let scrub = externalScrubElapsed { return scrub }
+        let base = track.estimatedElapsed(at: syncNow)
+        return track.isPlaying ? min(track.duration, base + Self.visualAnticipationLead) : base
     }
 
     var body: some View {
@@ -531,24 +318,25 @@ private struct NotchAppleMusicLyricsStage: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     Text(verbatim: lyrics.plain)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineSpacing(3.5)
-                        .foregroundStyle(.white.opacity(0.84))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 6)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3.0)
+                        .foregroundStyle(.white.opacity(0.86))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 4)
                 }
                 .id(track.trackID)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 64, alignment: .center)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(height: 50, alignment: .center)
         .clipped()
         .mask(
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: .white, location: 0.10),
-                    .init(color: .white, location: 0.86),
+                    .init(color: .white, location: 0.08),
+                    .init(color: .white, location: 0.88),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
@@ -566,21 +354,21 @@ private struct NotchAppleMusicLyricsStage: View {
             guard track.isPlaying, track.duration > 1.0, !lyrics.lines.isEmpty else { return }
             while !Task.isCancelled {
                 let now = Date()
-                let elapsed = track.estimatedElapsed(at: now)
-                guard let currentFrame = lyrics.frame(at: elapsed, trackDuration: track.duration),
+                let effective = min(track.duration, track.estimatedElapsed(at: now) + Self.visualAnticipationLead)
+                guard let currentFrame = lyrics.frame(at: effective, trackDuration: track.duration),
                       let wake = currentFrame.nextWakeTime else {
                     return
                 }
-                let delay = max(0.03, wake - elapsed + 0.015)
+                let delay = max(0.02, wake - effective + 0.01)
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
                 let nextNow = Date()
                 if reduceMotion {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(.easeOut(duration: 0.14)) {
                         syncNow = nextNow
                     }
                 } else {
-                    withAnimation(.spring(duration: 0.54, bounce: 0.14)) {
+                    withAnimation(.spring(duration: 0.44, bounce: 0.14)) {
                         syncNow = nextNow
                     }
                 }
@@ -594,10 +382,10 @@ private struct NotchAppleMusicLyricsStage: View {
             ? "\(track.trackID):gap:\(Int((frame.lineStart * 10).rounded()))"
             : "\(track.trackID):line:\(frame.activeIndex ?? -1)"
 
-        VStack(alignment: .leading, spacing: 5) {
-            ZStack(alignment: .leading) {
+        VStack(alignment: .center, spacing: 3.5) {
+            ZStack {
                 if frame.isInterlude {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 7) {
                         NotchLyricInterludeDots(
                             tint: accentNSColor,
                             isPlaying: track.isPlaying,
@@ -607,20 +395,18 @@ private struct NotchAppleMusicLyricsStage: View {
 
                         if frame.previousText == nil {
                             Text(verbatim: L10n.string("notch.lyrics.intro", language: language))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.42))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.48))
                                 .lineLimit(1)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .center)
                     .id(stageID)
                     .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
                 } else if let activeText = frame.activeText {
                     NotchLyricActiveLineView(
                         lineKey: stageID,
                         text: activeText,
-                        initialProgress: frame.activeProgress,
-                        sweepDuration: frame.sweepDuration,
                         isPlaying: track.isPlaying && externalScrubElapsed == nil,
                         accentColor: accentColor,
                         reduceMotion: reduceMotion
@@ -630,7 +416,7 @@ private struct NotchAppleMusicLyricsStage: View {
                 }
             }
             .animation(
-                reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.54, bounce: 0.14),
+                reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.44, bounce: 0.14),
                 value: stageID
             )
 
@@ -642,12 +428,12 @@ private struct NotchAppleMusicLyricsStage: View {
                     }
                 } label: {
                     Text(verbatim: nextText)
-                        .font(.system(size: 11.8, weight: .medium))
-                        .foregroundStyle(.white.opacity(isNextLineHovered && canSeek ? 0.64 : 0.34))
-                        .blur(radius: (reduceMotion || (isNextLineHovered && canSeek)) ? 0 : 0.45)
+                        .font(.system(size: 12.8, weight: .medium))
+                        .foregroundStyle(.white.opacity(isNextLineHovered && canSeek ? 0.72 : 0.46))
+                        .blur(radius: (reduceMotion || (isNextLineHovered && canSeek)) ? 0 : 0.30)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -660,8 +446,8 @@ private struct NotchAppleMusicLyricsStage: View {
                 }
                 .id(nextKey)
                 .transition(reduceMotion ? .opacity : .asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 8)),
-                    removal: .opacity.combined(with: .offset(y: -8))
+                    insertion: .opacity.combined(with: .offset(y: 7)),
+                    removal: .opacity.combined(with: .offset(y: -7))
                 ))
                 .animation(
                     reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.48, bounce: 0.10),
@@ -669,7 +455,7 @@ private struct NotchAppleMusicLyricsStage: View {
                 )
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 3)
     }
 }
 
@@ -712,20 +498,20 @@ struct NotchNowPlayingCardView: View {
         let liveFraction = dragScrubFraction ?? track.progressFraction(at: clockTick)
         let displayedElapsed = dragScrubFraction.map { $0 * track.duration } ?? track.estimatedElapsed(at: clockTick)
         let displayedRemaining = max(0, track.duration - displayedElapsed)
-        let canSeek = !track.source.usesAccessibility && track.duration > 1.0
+        let canSeek = track.canSeek && track.duration > 1.0
         let slideDir: CGFloat = skipDirection >= 0 ? 1 : -1
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             // Top flanking header bar (aligned with physical hardware notch)
             HStack(spacing: 0) {
                 Button(action: onOpenPlayer) {
                     HStack(spacing: 5.5) {
                         Image(systemName: track.source.symbolName)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(accentColor)
                         Text(verbatim: track.source.name(in: language))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.86))
                             .lineLimit(1)
                     }
                     .padding(.vertical, 2)
@@ -797,13 +583,13 @@ struct NotchNowPlayingCardView: View {
             .frame(height: topBarHeight)
 
             // Hero Track Row: Cover with Apple pause-compression + Directional Track Metadata + Live GPU Spectrum
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 11) {
                 Button(action: onOpenPlayer) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .fill(accentColor.opacity(track.isPlaying ? 0.36 : 0.12))
-                            .frame(width: 48, height: 48)
-                            .blur(radius: 11)
+                            .frame(width: 44, height: 44)
+                            .blur(radius: 10)
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: track.isPlaying)
 
                         ZStack {
@@ -821,42 +607,42 @@ struct NotchNowPlayingCardView: View {
                                     endPoint: .bottomTrailing
                                 )
                                 Image(systemName: track.source.symbolName)
-                                    .font(.system(size: 20, weight: .semibold))
+                                    .font(.system(size: 19, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.95))
                             }
                         }
                         .animation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.12), value: artwork.map(ObjectIdentifier.init))
-                        .frame(width: 50, height: 50)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .frame(width: 46, height: 46)
+                        .clipShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
                         )
                         .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.88)
                         .opacity(track.isPlaying ? 1.0 : 0.80)
                         .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.20), value: track.isPlaying)
                     }
-                    .frame(width: 52, height: 52)
+                    .frame(width: 48, height: 48)
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("notch.music.open_player", language: language))
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2.5) {
                     Text(verbatim: track.title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.96))
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.97))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if !track.subtitle.isEmpty {
                         Text(verbatim: track.subtitle)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.58))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.64))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     } else if !track.isPlaying {
                         Text(verbatim: L10n.string("notch.music.paused", language: language))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.48))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.52))
                             .lineLimit(1)
                     }
                 }
@@ -883,10 +669,10 @@ struct NotchNowPlayingCardView: View {
                 let isEngaged = canSeek && (dragScrubFraction != nil || isScrubberHovered)
                 HStack(spacing: 8) {
                     Text(verbatim: NowPlayingTrack.formatClock(displayedElapsed))
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(isEngaged ? 0.80 : 0.54))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
                         .appleNumericRoll(value: floor(displayedElapsed))
-                        .frame(minWidth: 32, alignment: .leading)
+                        .frame(minWidth: 34, alignment: .leading)
 
                     GeometryReader { geo in
                         let w = max(1, geo.size.width)
@@ -945,14 +731,14 @@ struct NotchNowPlayingCardView: View {
                     .allowsHitTesting(canSeek)
 
                     Text(verbatim: "-\(NowPlayingTrack.formatClock(displayedRemaining))")
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(isEngaged ? 0.80 : 0.54))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
                         .appleNumericRoll(value: floor(displayedRemaining))
-                        .frame(minWidth: 36, alignment: .trailing)
+                        .frame(minWidth: 38, alignment: .trailing)
                 }
             }
 
-            // Apple Music Synchronized Multi-Line Lyrics Stage
+            // Apple Music Synchronized Multi-Line Lyrics Stage (centered to balance card symmetry)
             if showLyrics {
                 Group {
                     if let loadedLyrics, loadedLyrics.id == MusicRecordingKey(track) {
@@ -972,10 +758,10 @@ struct NotchNowPlayingCardView: View {
                             )
                         } else {
                             Text(verbatim: L10n.string(lyricsFailed ? "notch.lyrics.failed" : "notch.lyrics.empty", language: language))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.46))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(height: 64)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.48))
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .frame(height: 50)
                         }
                     } else {
                         HStack(spacing: 8) {
@@ -986,39 +772,39 @@ struct NotchNowPlayingCardView: View {
                             )
                             .frame(width: 34, height: 14)
                             Text(verbatim: L10n.string("notch.lyrics.loading", language: language))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.48))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.50))
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 64)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .frame(height: 50)
                     }
                 }
                 .accessibilityIdentifier("notch.music.lyrics")
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 5)))
             }
 
-            // Centered Tactile Apple Transport Controls
-            HStack(spacing: 22) {
+            // Centered Plush Apple Dynamic Island Transport Controls (soft-rounded sculpted glyphs, zero sharp tips)
+            HStack(spacing: 24) {
                 Spacer(minLength: 0)
                 NotchTransportButton(
-                    symbol: "backward.fill", direction: -1, reduceMotion: reduceMotion,
+                    kind: .previous, reduceMotion: reduceMotion,
                     label: L10n.string("notch.music.previous", language: language), action: onPreviousTrack
                 )
                 NotchTransportButton(
-                    symbol: track.isPlaying ? "pause.fill" : "play.fill", direction: 0, reduceMotion: reduceMotion,
+                    kind: .playPause(isPlaying: track.isPlaying), reduceMotion: reduceMotion,
                     label: L10n.string(track.isPlaying ? "notch.music.pause" : "notch.music.play", language: language),
                     action: onTogglePlayPause
                 )
                 NotchTransportButton(
-                    symbol: "forward.fill", direction: 1, reduceMotion: reduceMotion,
+                    kind: .next, reduceMotion: reduceMotion,
                     label: L10n.string("notch.music.next", language: language), action: onNextTrack
                 )
                 Spacer(minLength: 0)
             }
             .padding(.top, -2)
         }
-        .padding(.horizontal, earRadius + 15)
-        .padding(.bottom, 12)
+        .padding(.horizontal, earRadius + 12)
+        .padding(.bottom, 10)
         .background(alignment: .topLeading) {
             // Whisper-soft Apple Music album-color ambient aura (pure black across top bezel for seamless hardware cutout blend)
             RadialGradient(
@@ -1093,38 +879,121 @@ struct NotchNowPlayingCardView: View {
     }
 }
 
-/// The tap acknowledges immediately. The play/pause glyph follows the player's confirmed state.
+/// Continuous tangent-rounded Apple media triangle (no sharp 0pt-radius vertices).
+private struct AppleRoundedTriangle: Shape {
+    let pointsRight: Bool
+    let cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let p0: CGPoint
+        let p1: CGPoint
+        let p2: CGPoint
+        if pointsRight {
+            p0 = CGPoint(x: rect.minX, y: rect.minY)
+            p1 = CGPoint(x: rect.maxX, y: rect.midY)
+            p2 = CGPoint(x: rect.minX, y: rect.maxY)
+        } else {
+            p0 = CGPoint(x: rect.maxX, y: rect.minY)
+            p1 = CGPoint(x: rect.minX, y: rect.midY)
+            p2 = CGPoint(x: rect.maxX, y: rect.maxY)
+        }
+        let r = min(cornerRadius, rect.width * 0.32, rect.height * 0.32)
+        let mid20 = CGPoint(x: (p2.x + p0.x) * 0.5, y: (p2.y + p0.y) * 0.5)
+        var path = Path()
+        path.move(to: mid20)
+        path.addArc(tangent1End: p0, tangent2End: p1, radius: r)
+        path.addArc(tangent1End: p1, tangent2End: p2, radius: r)
+        path.addArc(tangent1End: p2, tangent2End: p0, radius: r)
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Plush Apple Music / Dynamic Island sculpted media glyphs (soft rounded triangles & full-pill pause bars).
 private struct NotchTransportButton: View {
-    let symbol: String
-    let direction: CGFloat
+    enum Kind: Equatable {
+        case previous
+        case playPause(isPlaying: Bool)
+        case next
+    }
+
+    let kind: Kind
     let reduceMotion: Bool
     let label: String
     let action: () -> Void
     @State private var taps = 0
 
+    private var direction: CGFloat {
+        switch kind {
+        case .previous: -1
+        case .playPause: 0
+        case .next: 1
+        }
+    }
+
     var body: some View {
-        let primary = direction == 0
+        let dir = direction
+        let primary = (dir == 0)
         Button {
             taps &+= 1
             action()
         } label: {
-            Image(systemName: symbol)
-                .font(.system(size: primary ? 16 : 13.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(primary ? 1 : 0.86))
-                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
-                .frame(width: primary ? 34 : 30, height: primary ? 34 : 30)
-                .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
-                    glyph
-                        .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.16)
-                        .offset(x: reduceMotion ? 0 : direction * 3 * pulse)
-                        .background(Circle().fill(.white.opacity((primary ? 0.14 : 0) + 0.23 * pulse)))
-                } keyframes: { _ in
-                    CubicKeyframe(1, duration: 0.07)
-                    CubicKeyframe(0, duration: 0.16)
+            ZStack {
+                switch kind {
+                case .previous:
+                    HStack(spacing: -2.0) {
+                        AppleRoundedTriangle(pointsRight: false, cornerRadius: 2.3)
+                            .fill(.white.opacity(0.92))
+                            .frame(width: 11.5, height: 13.0)
+                        AppleRoundedTriangle(pointsRight: false, cornerRadius: 2.3)
+                            .fill(.white.opacity(0.92))
+                            .frame(width: 11.5, height: 13.0)
+                    }
+                case .next:
+                    HStack(spacing: -2.0) {
+                        AppleRoundedTriangle(pointsRight: true, cornerRadius: 2.3)
+                            .fill(.white.opacity(0.92))
+                            .frame(width: 11.5, height: 13.0)
+                        AppleRoundedTriangle(pointsRight: true, cornerRadius: 2.3)
+                            .fill(.white.opacity(0.92))
+                            .frame(width: 11.5, height: 13.0)
+                    }
+                case .playPause(let isPlaying):
+                    ZStack {
+                        if isPlaying {
+                            HStack(spacing: 4.8) {
+                                Capsule(style: .continuous)
+                                    .fill(.white)
+                                    .frame(width: 5.2, height: 17.5)
+                                Capsule(style: .continuous)
+                                    .fill(.white)
+                                    .frame(width: 5.2, height: 17.5)
+                            }
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.72)))
+                        } else {
+                            AppleRoundedTriangle(pointsRight: true, cornerRadius: 3.3)
+                                .fill(.white)
+                                .frame(width: 17.0, height: 18.5)
+                                .offset(x: 1.5)
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.72)))
+                        }
+                    }
+                    .animation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.28, bounce: 0.22), value: isPlaying)
                 }
-                .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
-                .clipShape(Circle())
-                .contentShape(Circle())
+            }
+            .frame(width: primary ? 38 : 34, height: primary ? 36 : 34)
+            .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
+                glyph
+                    .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.16)
+                    .offset(x: reduceMotion ? 0 : dir * 3.5 * pulse)
+                    .background(Circle().fill(.white.opacity(0.24 * pulse)))
+            } keyframes: { _ in
+                CubicKeyframe(1, duration: 0.07)
+                CubicKeyframe(0, duration: 0.16)
+            }
+            .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
+            .clipShape(Circle())
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help(label)

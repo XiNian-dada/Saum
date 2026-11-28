@@ -1,15 +1,15 @@
 import Foundation
 import SysPulseCore
 
-/// AX clients supply no album of their own. An album filled in by the catalog must not restart a lookup.
+/// Stable lookup identity for album artwork and lyrics.
+/// AX clients supply no album and may briefly report `duration == 0` right after a track change;
+/// excluding volatile duration avoids cancelling in-flight lookups or invalidating caches mid-load.
 struct MusicRecordingKey: Hashable, Sendable {
     let id: String
-    let duration: TimeInterval
     let album: String
 
     init(_ track: NowPlayingTrack) {
         id = track.trackID
-        duration = track.duration
         album = track.source.usesAccessibility ? "" : track.album
     }
 }
@@ -21,6 +21,25 @@ actor DesktopMusicCatalog {
         let id: String
         let album: String
         let artwork: URL?
+    }
+    private struct QQSmartbox: Decodable {
+        struct Payload: Decodable { let song: Songs? }
+        struct Songs: Decodable { let itemlist: [Item]? }
+        struct Item: Decodable { let mid: String, name: String, singer: String }
+        let data: Payload?
+    }
+    private struct QQSongDetailResponse: Decodable {
+        struct Block: Decodable { let data: DetailData? }
+        struct DetailData: Decodable { let track_info: TrackInfo? }
+        struct Singer: Decodable { let name: String }
+        struct Album: Decodable { let mid: String, name: String }
+        struct TrackInfo: Decodable {
+            let mid: String, name: String
+            let interval: Double
+            let singer: [Singer]
+            let album: Album
+        }
+        let songinfo: Block?
     }
     private struct QQSearch: Decodable {
         struct Payload: Decodable { let song: Songs }
@@ -57,12 +76,16 @@ actor DesktopMusicCatalog {
     }
 
     private let cache = LRUCache<MusicRecordingKey, Recording>(capacity: 24)
+    private let qqMidCache = LRUCache<MusicRecordingKey, String>(capacity: 32)
+    private var inFlightRecordings: [MusicRecordingKey: Task<Recording?, Error>] = [:]
+    private var inFlightQQMids: [MusicRecordingKey: Task<String?, Error>] = [:]
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 4
-        config.timeoutIntervalForResource = 6
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 7
         config.httpShouldSetCookies = false
         config.urlCache = nil
+        config.httpMaximumConnectionsPerHost = 6
         return URLSession(configuration: config)
     }()
 
@@ -70,23 +93,149 @@ actor DesktopMusicCatalog {
         guard track.source.usesAccessibility, !track.artist.isEmpty else { return nil }
         let key = MusicRecordingKey(track)
         if let hit = cache.get(key) { return hit }
-        let query = track.title + " " + track.artist
-        let result: Recording?
+        if let existing = inFlightRecordings[key] {
+            return try await existing.value
+        }
+        let task = Task<Recording?, Error> { [track] in
+            try await self.resolveRecording(for: track, key: key)
+        }
+        inFlightRecordings[key] = task
+        defer { inFlightRecordings[key] = nil }
+        let result = try await task.value
+        if let result {
+            cache.set(key, value: result)
+            if track.source == .qqMusic { qqMidCache.set(key, value: result.id) }
+        }
+        return result
+    }
+
+    func lyrics(for track: NowPlayingTrack) async throws -> SongLyrics? {
+        guard track.source.usesAccessibility, !track.artist.isEmpty else { return nil }
+        let key = MusicRecordingKey(track)
+        let songID: String?
+        if let cached = cache.get(key) {
+            songID = cached.id
+        } else if track.source == .qqMusic {
+            // Fast path: QQ smartbox (~210ms) resolves exact songmid directly so lyrics run in parallel
+            // with song_detail_yqq + cover art instead of waiting on a serial fallback chain.
+            if let fastMid = try? await resolveFastQQMid(for: track, key: key) {
+                songID = fastMid
+            } else {
+                songID = try await recording(for: track)?.id
+            }
+        } else {
+            songID = try await recording(for: track)?.id
+        }
+        guard let songID, !songID.isEmpty else { return nil }
+
+        let text: String?
         switch track.source {
         case .qqMusic:
-            let response: QQSearch = try await fetch("https://c.y.qq.com/soso/fcgi-bin/client_search_cp", ["format": "json", "w": query, "p": "1", "n": "10"])
+            let reply: QQLyrics = try await fetch(
+                "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
+                ["songmid": songID, "format": "json", "nobase64": "1"],
+                referer: "https://y.qq.com/"
+            )
+            text = reply.code == 0 ? reply.lyric : nil
+        case .netEase:
+            let reply: NetEaseLyrics = try await fetch(
+                "https://music.163.com/api/song/lyric",
+                ["id": songID, "lv": "-1"],
+                referer: "https://music.163.com/"
+            )
+            text = reply.lrc?.lyric
+        default:
+            return nil
+        }
+        return SongLyrics(synced: text, plain: nil)
+    }
+
+    private func resolveFastQQMid(for track: NowPlayingTrack, key: MusicRecordingKey) async throws -> String? {
+        if let hit = qqMidCache.get(key) { return hit }
+        if let existing = inFlightQQMids[key] {
+            return try await existing.value
+        }
+        let task = Task<String?, Error> { [track] in
+            let query = track.title + " " + track.artist
+            let response: QQSmartbox = try await self.fetch(
+                "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg",
+                ["format": "json", "key": query],
+                referer: "https://y.qq.com/"
+            )
+            let items = response.data?.song?.itemlist ?? []
+            guard !items.isEmpty else { return nil }
+            let probe = NowPlayingTrack(
+                source: track.source, trackID: track.trackID,
+                title: track.title, artist: track.artist, album: "",
+                duration: 0, elapsedAtSnapshot: 0, isPlaying: track.isPlaying
+            )
+            let candidates = items.map { item -> (title: String, artists: [String], duration: Double, album: String) in
+                let singers = item.singer.split(separator: "/").map { $0.trimmingCharacters(in: .whitespaces) }
+                return (item.name, singers.isEmpty ? [item.singer] : singers, 0, "")
+            }
+            guard let index = DesktopPlayerMetadata.recordingIndex(for: probe, candidates: candidates) else { return nil }
+            let mid = items[index].mid
+            return mid.isEmpty ? nil : mid
+        }
+        inFlightQQMids[key] = task
+        defer { inFlightQQMids[key] = nil }
+        let mid = try await task.value
+        if let mid { qqMidCache.set(key, value: mid) }
+        return mid
+    }
+
+    private func resolveQQDetail(mid: String, track: NowPlayingTrack) async throws -> Recording? {
+        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return nil }
+        let payload: [String: Any] = [
+            "comm": ["ct": 24, "cv": 0],
+            "songinfo": [
+                "method": "get_song_detail_yqq",
+                "module": "music.pf_song_detail_svr",
+                "param": ["song_mid": mid]
+            ]
+        ]
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await Self.data(for: request, in: session, limit: 256 * 1024)
+        let reply = try JSONDecoder().decode(QQSongDetailResponse.self, from: data)
+        guard let info = reply.songinfo?.data?.track_info, !info.mid.isEmpty else { return nil }
+        let candidates = [(info.name, info.singer.map(\.name), info.interval, info.album.name)]
+        guard DesktopPlayerMetadata.recordingIndex(for: track, candidates: candidates) != nil else { return nil }
+        return Recording(id: info.mid, album: info.album.name, artwork: Self.qqArtworkURL(albumMID: info.album.mid))
+    }
+
+    private func resolveRecording(for track: NowPlayingTrack, key: MusicRecordingKey) async throws -> Recording? {
+        let query = track.title + " " + track.artist
+        switch track.source {
+        case .qqMusic:
+            // Primary fast path: smartbox (~210ms) + get_song_detail_yqq (~300ms), ~7x faster than legacy client_search_cp.
+            if let fastMid = try? await resolveFastQQMid(for: track, key: key),
+               let verified = try? await resolveQQDetail(mid: fastMid, track: track) {
+                return verified
+            }
+            // Fallback for niche/live editions outside smartbox top suggestions.
+            let response: QQSearch = try await fetch(
+                "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
+                ["format": "json", "w": query, "p": "1", "n": "10"],
+                referer: "https://y.qq.com/"
+            )
             let songs = response.data.song.list
             guard let index = DesktopPlayerMetadata.recordingIndex(for: track, candidates: songs.map {
                 ($0.songname, $0.singer.map(\.name), $0.interval, $0.albumname)
             }) else { return nil }
             let song = songs[index]
             guard !song.songmid.isEmpty else { return nil }
-            let mid = song.albummid
-            let validMID = !mid.isEmpty && mid.count <= 32 && mid.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
-            result = Recording(id: song.songmid, album: song.albumname,
-                               artwork: validMID ? URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(mid).jpg") : nil)
+            return Recording(id: song.songmid, album: song.albumname, artwork: Self.qqArtworkURL(albumMID: song.albummid))
+
         case .netEase:
-            let response: NetEaseSearch = try await fetch("https://music.163.com/api/search/get/web", ["s": query, "type": "1", "limit": "10"])
+            let response: NetEaseSearch = try await fetch(
+                "https://music.163.com/api/search/get/web",
+                ["s": query, "type": "1", "limit": "10"],
+                referer: "https://music.163.com/"
+            )
             let songs = response.result.songs ?? []
             guard let index = DesktopPlayerMetadata.recordingIndex(for: track, candidates: songs.map {
                 ($0.name, $0.artists.map(\.name), $0.duration / 1000, $0.album.name)
@@ -94,33 +243,28 @@ actor DesktopMusicCatalog {
             let song = songs[index]
             var image = song.album.picUrl
             if image == nil {
-                let detail: NetEaseDetail = try await fetch("https://music.163.com/api/song/detail", ["id": "\(song.id)", "ids": "[\(song.id)]"])
+                let detail: NetEaseDetail = try await fetch(
+                    "https://music.163.com/api/song/detail",
+                    ["id": "\(song.id)", "ids": "[\(song.id)]"],
+                    referer: "https://music.163.com/"
+                )
                 image = detail.songs.first(where: { $0.id == song.id })?.album.picUrl
             }
             let allowed = image?.host?.hasSuffix(".music.126.net") == true
             var url = image.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
             url?.scheme = "https"
             url?.queryItems = [.init(name: "param", value: "300y300")]
-            result = Recording(id: "\(song.id)", album: song.album.name, artwork: allowed ? url?.url : nil)
-        default: return nil
+            return Recording(id: "\(song.id)", album: song.album.name, artwork: allowed ? url?.url : nil)
+
+        default:
+            return nil
         }
-        if let result { cache.set(key, value: result) }
-        return result
     }
 
-    func lyrics(for track: NowPlayingTrack) async throws -> SongLyrics? {
-        guard let recording = try await recording(for: track) else { return nil }
-        let text: String?
-        switch track.source {
-        case .qqMusic:
-            let reply: QQLyrics = try await fetch("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg", ["songmid": recording.id, "format": "json", "nobase64": "1"], referer: "https://y.qq.com/")
-            text = reply.code == 0 ? reply.lyric : nil
-        case .netEase:
-            let reply: NetEaseLyrics = try await fetch("https://music.163.com/api/song/lyric", ["id": recording.id, "lv": "-1"])
-            text = reply.lrc?.lyric
-        default: return nil
-        }
-        return SongLyrics(synced: text, plain: nil)
+    private static func qqArtworkURL(albumMID mid: String) -> URL? {
+        let validMID = !mid.isEmpty && mid.count <= 32
+            && mid.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
+        return validMID ? URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(mid).jpg") : nil
     }
 
     private func fetch<T: Decodable>(_ endpoint: String, _ parameters: [String: String], referer: String? = nil) async throws -> T {
@@ -134,15 +278,14 @@ actor DesktopMusicCatalog {
     }
 
     nonisolated static func data(for request: URLRequest, in session: URLSession, limit: Int) async throws -> Data {
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.expectedContentLength <= limit else { throw URLError(.badServerResponse) }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
-            data.append(byte)
-        }
+        let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        if http.expectedContentLength > limit || data.count > limit {
+            throw URLError(.dataLengthExceedsMaximum)
+        }
         return data
     }
 }
