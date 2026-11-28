@@ -58,6 +58,8 @@ final class NotchWeatherMonitor {
     private var locationDelegate: LocationDelegateBridge?
     private var locationContinuation: CheckedContinuation<CLLocation?, Never>?
     private var locationTimeoutTask: Task<Void, Never>?
+    private var locationPromptFallbackTask: Task<Void, Never>?
+    private var hasAttemptedLocationPrompt = false
 
     init(language: AppLanguage) {
         self.language = language
@@ -133,6 +135,8 @@ final class NotchWeatherMonitor {
         activeFetchTask?.cancel()
         activeFetchTask = nil
         removeReturnActivityMonitor()
+        locationPromptFallbackTask?.cancel()
+        locationPromptFallbackTask = nil
         cancelInFlightLocationRequest()
         removeObservers()
     }
@@ -149,7 +153,34 @@ final class NotchWeatherMonitor {
         case .denied:
             SystemActions.openLocationPrivacySettings()
         case .notDetermined:
-            manager.requestWhenInUseAuthorization()
+            guard CLLocationManager.locationServicesEnabled() else {
+                SystemActions.openLocationPrivacySettings()
+                return
+            }
+            if hasAttemptedLocationPrompt {
+                SystemActions.openLocationPrivacySettings()
+                return
+            }
+            hasAttemptedLocationPrompt = true
+            NSApp.activate(ignoringOtherApps: true)
+            // On macOS, LSUIElement apps require an active location call alongside authorization
+            // to trigger locationd's TCC prompt and register the bundle in Location Services.
+            manager.requestAlwaysAuthorization()
+            manager.startUpdatingLocation()
+
+            locationPromptFallbackTask?.cancel()
+            locationPromptFallbackTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled, let self else { return }
+                self.locationManager?.stopUpdatingLocation()
+                let current = Self.mapAuthorizationStatus(self.locationManager?.authorizationStatus ?? .notDetermined)
+                self.onLocationAccessChanged?(current)
+                // If macOS silently suppressed the modal prompt (no system agent stole focus and status
+                // remains notDetermined), open Location Services settings so the user never hits a dead button.
+                if current == .notDetermined && NSApp.isActive {
+                    SystemActions.openLocationPrivacySettings()
+                }
+            }
         case .authorized:
             if isRunning {
                 evaluateSchedule(forceDeliver: false)
@@ -592,7 +623,13 @@ final class NotchWeatherMonitor {
     }
 
     private func handleAuthorizationChange(_ rawStatus: CLAuthorizationStatus) {
+        locationPromptFallbackTask?.cancel()
+        locationPromptFallbackTask = nil
+        locationManager?.stopUpdatingLocation()
         let mapped = Self.mapAuthorizationStatus(rawStatus)
+        if mapped != .notDetermined {
+            hasAttemptedLocationPrompt = false
+        }
         onLocationAccessChanged?(mapped)
         if mapped == .authorized && isRunning && locationMode == .automatic {
             evaluateSchedule(forceDeliver: false)

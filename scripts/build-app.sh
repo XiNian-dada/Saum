@@ -82,6 +82,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>SysPulse optionally uses coarse city-level location only when you enable automatic location for daily Notch Island weather greetings.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>SysPulse optionally uses coarse city-level location only when you enable automatic location for daily Notch Island weather greetings.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>SysPulse optionally uses coarse city-level location only when you enable automatic location for daily Notch Island weather greetings.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>SysPulse optionally reads cover art and sends play/pause or skip commands to Apple Music or Spotify when you interact with the Notch Island Now Playing card.</string>
 </dict>

@@ -623,6 +623,20 @@ struct NotchCollapsedLyricStripView: View {
                     let words = frame.activeIndex.flatMap { lyrics?.lines[$0].words } ?? []
                     compactLineContent(stageID: stageID, text: activeText, words: words)
                 }
+            } else {
+                // Held chin during a track skip while the next song's lyrics load: keep calm breathing dots
+                // instead of collapsing the chin or flashing an empty bar.
+                NotchLyricInterludeDots(
+                    tint: accentNSColor,
+                    isPlaying: track.isPlaying,
+                    reduceMotion: reduceMotion,
+                    dotSize: 4.2,
+                    spacing: 4.5
+                )
+                .frame(width: 24, height: 12)
+                .padding(.bottom, 3)
+                .id("\(track.trackID):chin:loading")
+                .transition(reduceMotion ? .opacity : .compactChinLyricLine)
             }
         }
         .animation(lineAnimation, value: stageID)

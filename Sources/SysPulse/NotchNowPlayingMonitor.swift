@@ -409,9 +409,13 @@ final class NotchNowPlayingMonitor {
             enrichTask?.cancel()
             enrichTask = nil
             currentArtwork = nil
-            // Preserve the previous album accent color while the new cover loads so the card never
-            // flashes bright placeholder green mid-skip; fall back cleanly if lookup is off or fails.
-            if !willFetchArtwork || currentTint == nil {
+            // Never flash neon player-default green while the next album cover is loading:
+            // preserve the previous album accent until the new cover confirms (or use neutral platinum on first track).
+            if willFetchArtwork {
+                if currentTint == nil {
+                    currentTint = Self.neutralLoadingTint
+                }
+            } else {
                 currentTint = Self.defaultTint(for: track.source)
             }
         }
@@ -507,12 +511,13 @@ final class NotchNowPlayingMonitor {
             }
             if let art = fetchedArt {
                 self.currentArtwork = art
-                self.currentTint = Self.extractAccentColor(from: art) ?? Self.defaultTint(for: source)
+                self.currentTint = Self.extractAccentColor(from: art) ?? Self.neutralLoadingTint
                 changed = true
-            } else if self.currentArtwork == nil {
-                let fallback = Self.defaultTint(for: source)
-                if self.currentTint != fallback {
-                    self.currentTint = fallback
+            } else if self.currentArtwork == nil, cur.duration > 0 {
+                // Only settle away from the held previous accent once the track metadata is complete
+                // and confirmed to have no cover; use calm neutral platinum instead of jarring player green.
+                if self.currentTint != Self.neutralLoadingTint {
+                    self.currentTint = Self.neutralLoadingTint
                     changed = true
                 }
             }
@@ -606,6 +611,8 @@ final class NotchNowPlayingMonitor {
         return out
     }
 
+    private nonisolated static let neutralLoadingTint = NSColor(srgbRed: 0.82, green: 0.85, blue: 0.90, alpha: 1.0)
+
     private nonisolated static func defaultTint(for source: NowPlayingSource) -> NSColor {
         switch source {
         case .qqMusic: return .systemGreen
@@ -615,8 +622,9 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    /// Lightweight vibrant-pixel sampler on a 16x16 downsampled bitmap with dark-surface vibrancy boost
-    /// so even mostly-white covers extract a rich, crisp accent for spectrum bars, scrubber, and lyric glow.
+    /// Hue-histogram dominant album accent sampler on a 16x16 sRGB bitmap.
+    /// Requires a genuine color region (>= 3 pixels) so tiny stray badges/watermarks never hijack the theme,
+    /// and returns a refined temperature-matched silver/platinum accent for monochrome covers instead of `nil`.
     nonisolated static func extractAccentColor(from image: NSImage) -> NSColor? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let dim = 16
@@ -632,31 +640,79 @@ final class NotchNowPlayingMonitor {
         ) else { return nil }
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dim, height: dim))
 
-        var bestScore: CGFloat = -1
-        var bestR: CGFloat = 0.95
-        var bestG: CGFloat = 0.38
-        var bestB: CGFloat = 0.52
+        struct HueBin {
+            var count: Int = 0
+            var score: CGFloat = 0
+            var sumR: CGFloat = 0
+            var sumG: CGFloat = 0
+            var sumB: CGFloat = 0
+            var sumWeight: CGFloat = 0
+        }
+
+        var bins = Array(repeating: HueBin(), count: 12)
+        var monoR: CGFloat = 0, monoB: CGFloat = 0, monoCount: CGFloat = 0
+
         for i in stride(from: 0, to: pixels.count, by: 4) {
             let r = CGFloat(pixels[i]) / 255.0
             let g = CGFloat(pixels[i + 1]) / 255.0
             let b = CGFloat(pixels[i + 2]) / 255.0
             let maxC = max(r, max(g, b))
             let minC = min(r, min(g, b))
-            let sat = maxC > 0.01 ? (maxC - minC) / maxC : 0
+            let delta = maxC - minC
+            let sat = maxC > 0.01 ? delta / maxC : 0
             let lum = 0.299 * r + 0.587 * g + 0.114 * b
-            guard lum > 0.14 && lum < 0.92 else { continue }
-            let score = sat * 2.4 + (1.0 - abs(lum - 0.52)) * 0.55
-            if sat >= 0.18 && score > bestScore {
-                bestScore = score
-                bestR = r; bestG = g; bestB = b
+
+            if lum > 0.08 && lum < 0.96 {
+                monoR += r; monoB += b; monoCount += 1
             }
+            guard lum > 0.10 && lum < 0.94, sat >= 0.14, delta > 0.01 else { continue }
+
+            var hue: CGFloat
+            if maxC == r {
+                hue = ((g - b) / delta).truncatingRemainder(dividingBy: 6)
+            } else if maxC == g {
+                hue = (b - r) / delta + 2
+            } else {
+                hue = (r - g) / delta + 4
+            }
+            hue /= 6
+            if hue < 0 { hue += 1 }
+
+            let binIdx = min(11, max(0, Int(hue * 12)))
+            let lumWeight = 1.0 - abs(lum - 0.52) * 0.75
+            let w = (0.35 + sat * 1.85) * max(0.35, lumWeight)
+            bins[binIdx].count += 1
+            bins[binIdx].score += w
+            bins[binIdx].sumR += r * w
+            bins[binIdx].sumG += g * w
+            bins[binIdx].sumB += b * w
+            bins[binIdx].sumWeight += w
         }
-        guard bestScore > 0 else { return nil }
-        let rawColor = NSColor(srgbRed: bestR, green: bestG, blue: bestB, alpha: 1.0)
-        var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 1
-        rawColor.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
-        let boostedSat = min(0.88, max(0.56, s * 1.25))
-        let boostedBri = min(0.96, max(0.78, v * 1.15 + 0.10))
-        return NSColor(hue: h, saturation: boostedSat, brightness: boostedBri, alpha: 1.0)
+
+        if let winner = bins.filter({ $0.count >= 3 && $0.sumWeight > 0 }).max(by: { $0.score < $1.score }) {
+            let avgR = winner.sumR / winner.sumWeight
+            let avgG = winner.sumG / winner.sumWeight
+            let avgB = winner.sumB / winner.sumWeight
+            let rawColor = NSColor(srgbRed: avgR, green: avgG, blue: avgB, alpha: 1.0)
+            var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 1
+            rawColor.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+            let boostedSat = min(0.86, max(0.46, s * 1.20))
+            let boostedBri = min(0.95, max(0.78, v * 1.12 + 0.12))
+            return NSColor(hue: h, saturation: boostedSat, brightness: boostedBri, alpha: 1.0)
+        }
+
+        // Monochrome / grayscale cover: derive a tasteful warm-ivory or cool-platinum accent from cover tone.
+        if monoCount > 0 {
+            let avgR = monoR / monoCount
+            let avgB = monoB / monoCount
+            let warmth = max(-0.08, min(0.08, (avgR - avgB) * 0.6))
+            return NSColor(
+                srgbRed: min(0.92, max(0.76, 0.84 + warmth)),
+                green: 0.85,
+                blue: min(0.94, max(0.76, 0.88 - warmth)),
+                alpha: 1.0
+            )
+        }
+        return Self.neutralLoadingTint
     }
 }

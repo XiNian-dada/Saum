@@ -111,6 +111,73 @@ public struct SongLyrics: Sendable, Equatable {
     public let lines: [Line]
     public let plain: String
 
+    private init(lines: [Line], plain: String) {
+        self.lines = lines
+        self.plain = plain
+    }
+
+    /// Converts Simplified Chinese lyrics to Traditional Chinese using full-line ICU phrase context
+    /// while preserving exact per-word millisecond timing boundaries.
+    public func convertingToTraditionalChinese() -> SongLyrics {
+        let toTrad = StringTransform("Simplified-Traditional")
+        let convertedLines: [Line] = lines.map { line in
+            let tradText = line.text.applyingTransform(toTrad, reverse: false) ?? line.text
+            guard !line.words.isEmpty else {
+                return Line(time: line.time, text: tradText)
+            }
+            if tradText.count == line.text.count {
+                var remaining = tradText[...]
+                var convertedWords: [Word] = []
+                convertedWords.reserveCapacity(line.words.count)
+                var aligned = true
+                for word in line.words {
+                    guard let end = remaining.index(remaining.startIndex, offsetBy: word.text.count, limitedBy: remaining.endIndex) else {
+                        aligned = false
+                        break
+                    }
+                    convertedWords.append(Word(text: String(remaining[..<end]), start: word.start, end: word.end))
+                    remaining = remaining[end...]
+                }
+                if aligned && remaining.isEmpty {
+                    return Line(time: line.time, text: tradText, words: convertedWords)
+                }
+            }
+            let fallbackWords = line.words.map { w in
+                Word(text: w.text.applyingTransform(toTrad, reverse: false) ?? w.text, start: w.start, end: w.end)
+            }
+            return Line(time: line.time, text: tradText, words: fallbackWords)
+        }
+        let convertedPlain = plain.applyingTransform(toTrad, reverse: false) ?? plain
+        return SongLyrics(lines: convertedLines, plain: convertedPlain)
+    }
+
+    /// Infers whether the desktop player is actively converting Simplified source lyrics into Traditional Chinese.
+    /// Returns `true` for Traditional, `false` for Simplified, or `nil` when the line has no distinguishing characters.
+    public static func detectsTraditionalPreference(displayed: String, source: String) -> Bool? {
+        guard !displayed.isEmpty, !source.isEmpty else { return nil }
+        let toSimp = StringTransform("Traditional-Simplified")
+        let toTrad = StringTransform("Simplified-Traditional")
+        guard let simpDisplayed = displayed.applyingTransform(toSimp, reverse: false),
+              let simpSource = source.applyingTransform(toSimp, reverse: false),
+              simpDisplayed == simpSource else {
+            return nil
+        }
+        if displayed != source {
+            if displayed != simpDisplayed && source == simpSource {
+                return true
+            }
+            if displayed == simpDisplayed && source != simpSource {
+                return false
+            }
+            return nil
+        }
+        // Displayed matches source identically: only conclude Simplified if source actually has Simplified-only characters.
+        if let tradSource = source.applyingTransform(toTrad, reverse: false), tradSource != source, source == simpSource {
+            return false
+        }
+        return nil
+    }
+
     public init?(synced: String?, plain: String?) {
         var timed: [Line] = []
         var offset: TimeInterval = 0

@@ -162,6 +162,7 @@ final class NotchIslandModel {
     var nowPlayingSkipDirection: Int = 1
     var nowPlayingLyrics: (id: MusicRecordingKey, lyrics: SongLyrics?)?
     var nowPlayingLyricsFailed = false
+    var holdCollapsedLyricChin = false
     var benchLyrics: SongLyrics?
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
@@ -226,12 +227,13 @@ final class NotchIslandModel {
     var hasCollapsedLyricContent: Bool {
         guard showCollapsedLyrics, let track = nowPlayingTrack else { return false }
         if track.liveLyric != nil { return true }
-        guard track.duration > 1.0 else { return false }
-        let key = MusicRecordingKey(track)
-        if let loaded = nowPlayingLyrics, loaded.id == key, let lyrics = loaded.lyrics, !lyrics.lines.isEmpty {
-            return true
+        if track.duration > 1.0 {
+            let key = MusicRecordingKey(track)
+            if let loaded = nowPlayingLyrics, loaded.id == key, let lyrics = loaded.lyrics, !lyrics.lines.isEmpty {
+                return true
+            }
         }
-        return false
+        return holdCollapsedLyricChin
     }
 
     var hasLeftEarContent: Bool {
@@ -437,6 +439,9 @@ final class NotchIslandController {
     private var timerTickTask: Task<Void, Never>?
     private var lyricsLoadTask: Task<Void, Never>?
     private var lyricsLoadingKey: MusicRecordingKey?
+    private var rawNowPlayingLyrics: (id: MusicRecordingKey, lyrics: SongLyrics?)?
+    private static let qqTraditionalLyricsKey = "SysPulse.qqMusicPrefersTraditionalLyrics"
+    private var qqPrefersTraditionalLyrics: Bool = false
     private var volumePreviewTask: Task<Void, Never>?
     private var volumeBoundaryStep = 0
     private var dropShelfQueue = NotchDropShelfQueue()
@@ -1596,10 +1601,12 @@ final class NotchIslandController {
         lyricsLoadTask?.cancel()
         lyricsLoadTask = nil
         lyricsLoadingKey = nil
+        rawNowPlayingLyrics = nil
         model.nowPlayingTrack = nil
         model.nowPlayingArtwork = nil
         model.nowPlayingLyrics = nil
         model.nowPlayingLyricsFailed = false
+        model.holdCollapsedLyricChin = false
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -2338,6 +2345,9 @@ final class NotchIslandController {
 
     private func enterHoverPeek() {
         guard isSurfaceActive else { return }
+        if model.phase == .collapsed && !isPreviewSurface && !appState.suppressPreferencesPersistence {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hoverPeekSpring) {
             model.phase = .hoverPeek
@@ -2719,6 +2729,7 @@ final class NotchIslandController {
             let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
                 model.showCollapsedLyrics = nextCollapsedLyrics
+                if !nextCollapsedLyrics { model.holdCollapsedLyricChin = false }
             }
             syncNowPlayingLyricsIfNeeded()
             syncNowPlayingTick()
@@ -2872,11 +2883,25 @@ final class NotchIslandController {
             refreshRestingSideClearance()
         }
 
+        let wasHoldingChin = model.hasCollapsedLyricContent
         let apply = {
             self.model.nowPlayingTrack = track
             self.model.nowPlayingArtwork = artwork
             if let tint {
                 self.model.nowPlayingAccentColor = tint
+            }
+            if track == nil {
+                self.model.holdCollapsedLyricChin = false
+                self.model.nowPlayingLyrics = nil
+                self.model.nowPlayingLyricsFailed = false
+            } else if changedTrack {
+                // Keep the collapsed chin steadily open across track skips while the next song's lyrics load
+                // so the peninsula never retracts and re-expands on F9 / Next / Previous.
+                self.model.holdCollapsedLyricChin = wasHoldingChin
+                self.model.nowPlayingLyricsFailed = false
+                if let nextTrack = track, self.model.nowPlayingLyrics?.id != MusicRecordingKey(nextTrack) {
+                    self.model.nowPlayingLyrics = nil
+                }
             }
             self.model.clockTick = Date()
         }
@@ -2892,13 +2917,12 @@ final class NotchIslandController {
             lyricsLoadTask?.cancel()
             lyricsLoadTask = nil
             lyricsLoadingKey = nil
-            model.nowPlayingLyrics = nil
-            model.nowPlayingLyricsFailed = false
-        } else if changedTrack {
-            model.nowPlayingLyricsFailed = false
-            if model.nowPlayingLyrics?.id != MusicRecordingKey(track!) {
-                model.nowPlayingLyrics = nil
+            rawNowPlayingLyrics = nil
+        } else if let track {
+            if changedTrack, rawNowPlayingLyrics?.id != MusicRecordingKey(track) {
+                rawNowPlayingLyrics = nil
             }
+            observeQQMusicLyricScriptIfAvailable(for: track)
         }
         syncNowPlayingLyricsIfNeeded()
 
@@ -3064,6 +3088,7 @@ final class NotchIslandController {
         appState.prefs.notchShowCollapsedLyrics = next
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
             model.showCollapsedLyrics = next
+            if !next { model.holdCollapsedLyricChin = false }
         }
         syncNowPlayingLyricsIfNeeded()
         syncNowPlayingTick()
@@ -3077,10 +3102,14 @@ final class NotchIslandController {
     /// Loads timed lyrics once per recording whenever either the expanded lyrics stage or the
     /// collapsed chin lyric strip needs them, sharing the result across both surfaces with zero duplicate requests.
     private func syncNowPlayingLyricsIfNeeded() {
+        if !appState.suppressPreferencesPersistence && !isPreviewSurface {
+            qqPrefersTraditionalLyrics = UserDefaults.standard.bool(forKey: Self.qqTraditionalLyricsKey)
+        }
         guard isSurfaceActive, let track = model.nowPlayingTrack else {
             lyricsLoadTask?.cancel()
             lyricsLoadTask = nil
             lyricsLoadingKey = nil
+            rawNowPlayingLyrics = nil
             model.nowPlayingLyrics = nil
             model.nowPlayingLyricsFailed = false
             return
@@ -3106,7 +3135,17 @@ final class NotchIslandController {
             }
             return
         }
-        if model.nowPlayingLyrics?.id == key || lyricsLoadingKey == key {
+        if model.nowPlayingLyrics?.id == key {
+            if model.holdCollapsedLyricChin && track.duration > 1.0 {
+                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                    model.holdCollapsedLyricChin = false
+                }
+                syncPanelMousePassThrough()
+            }
+            return
+        }
+        if lyricsLoadingKey == key {
             return
         }
 
@@ -3161,18 +3200,68 @@ final class NotchIslandController {
     }
 
     private func applyLoadedLyrics(_ entry: (id: MusicRecordingKey, lyrics: SongLyrics?), failed: Bool) {
+        rawNowPlayingLyrics = entry
+        if let track = model.nowPlayingTrack, MusicRecordingKey(track) == entry.id {
+            observeQQMusicLyricScriptIfAvailable(for: track)
+        }
+        let displayedLyrics: SongLyrics? = {
+            guard let raw = entry.lyrics else { return nil }
+            if model.nowPlayingTrack?.source == .qqMusic && qqPrefersTraditionalLyrics {
+                return raw.convertingToTraditionalChinese()
+            }
+            return raw
+        }()
+        let displayedEntry = (id: entry.id, lyrics: displayedLyrics)
+        let hasTimedLyrics = displayedLyrics.map { !$0.lines.isEmpty } ?? false
+        let durationReady = (model.nowPlayingTrack?.duration ?? 0) > 1.0
+        let shouldReleaseHold = hasTimedLyrics || durationReady
         let shouldAnimateChin = model.isResting && model.showCollapsedLyrics
         if shouldAnimateChin {
             let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
                 model.nowPlayingLyricsFailed = failed
-                model.nowPlayingLyrics = entry
+                model.nowPlayingLyrics = displayedEntry
+                if shouldReleaseHold { model.holdCollapsedLyricChin = false }
             }
         } else {
             model.nowPlayingLyricsFailed = failed
-            model.nowPlayingLyrics = entry
+            model.nowPlayingLyrics = displayedEntry
+            if shouldReleaseHold { model.holdCollapsedLyricChin = false }
         }
         syncPanelMousePassThrough()
+    }
+
+    /// Automatically tracks whether QQ Music is configured for Traditional Chinese lyrics whenever
+    /// its foreground lyric table is visible, so minimizing QQ Music preserves Traditional script seamlessly.
+    private func observeQQMusicLyricScriptIfAvailable(for track: NowPlayingTrack) {
+        guard track.source == .qqMusic,
+              let cue = track.liveLyric,
+              let rawEntry = rawNowPlayingLyrics,
+              rawEntry.id == MusicRecordingKey(track),
+              let rawLyrics = rawEntry.lyrics,
+              !rawLyrics.lines.isEmpty else { return }
+        let elapsed = track.estimatedElapsed(at: Date())
+        let nearLines: [SongLyrics.Line] = {
+            if let idx = rawLyrics.frame(at: elapsed, trackDuration: track.duration)?.activeIndex {
+                return [idx, idx + 1, idx - 1]
+                    .filter { $0 >= 0 && $0 < rawLyrics.lines.count }
+                    .map { rawLyrics.lines[$0] }
+            }
+            return Array(rawLyrics.lines.prefix(24))
+        }()
+        for line in nearLines {
+            if let prefersTraditional = SongLyrics.detectsTraditionalPreference(displayed: cue.text, source: line.text) {
+                if qqPrefersTraditionalLyrics != prefersTraditional {
+                    qqPrefersTraditionalLyrics = prefersTraditional
+                    if !appState.suppressPreferencesPersistence && !isPreviewSurface {
+                        UserDefaults.standard.set(prefersTraditional, forKey: Self.qqTraditionalLyricsKey)
+                    }
+                    let refreshed = prefersTraditional ? rawLyrics.convertingToTraditionalChinese() : rawLyrics
+                    model.nowPlayingLyrics = (rawEntry.id, refreshed)
+                }
+                return
+            }
+        }
     }
 
     private func refreshRestingSideClearance() {

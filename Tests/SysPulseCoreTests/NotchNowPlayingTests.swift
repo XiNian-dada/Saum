@@ -358,6 +358,21 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertEqual(settled.glow, 0.16, accuracy: 0.01)
     }
 
+    func testTraditionalChineseLyricDetectionAndContextualWordConversion() throws {
+        XCTAssertEqual(SongLyrics.detectsTraditionalPreference(displayed: "愛是個什麼東西", source: "爱是个什么东西"), true)
+        XCTAssertEqual(SongLyrics.detectsTraditionalPreference(displayed: "爱是个什么东西", source: "爱是个什么东西"), false)
+        // Script-neutral lines must return nil (inconclusive) without overriding existing preference.
+        XCTAssertNil(SongLyrics.detectsTraditionalPreference(displayed: "Midnight City", source: "Midnight City"))
+        XCTAssertNil(SongLyrics.detectsTraditionalPreference(displayed: "我不哭", source: "我不哭"))
+
+        let simplified = try XCTUnwrap(SongLyrics(wordTimed: "[1000,1200](1000,300,0)头(1300,300,0)发(1600,300,0)皇(1900,300,0)后"))
+        let traditional = simplified.convertingToTraditionalChinese()
+        XCTAssertEqual(traditional.lines.first?.text, "頭髮皇后")
+        XCTAssertEqual(traditional.lines.first?.words.map(\.text), ["頭", "髮", "皇", "后"])
+        XCTAssertEqual(traditional.lines.first?.words.map(\.start), [1.0, 1.3, 1.6, 1.9])
+        XCTAssertEqual(traditional.lines.first?.words.map(\.end), [1.3, 1.6, 1.9, 2.2])
+    }
+
     func testAirPodsListeningModeHALDecodingAndSilentBaselineTracking() {
         XCTAssertEqual(AirPodsListeningMode(halValue: 1), .off)
         XCTAssertEqual(AirPodsListeningMode(halValue: 2), .noiseCancellation)
