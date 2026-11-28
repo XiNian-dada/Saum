@@ -1,9 +1,32 @@
 import Foundation
 
 public struct SongLyrics: Sendable, Equatable {
+    public struct Word: Sendable, Equatable {
+        public let text: String
+        public let start: TimeInterval
+        public let end: TimeInterval
+
+        private var attack: TimeInterval { min(0.09, (end - start) / 2) }
+
+        public func highlightOpacity(at time: TimeInterval) -> Double {
+            if time < start { return 0.48 }
+            if time >= end { return 0.79 }
+            return 0.84 + 0.16 * min(1, (time - start) / attack)
+        }
+
+        public func nextHighlightChange(after time: TimeInterval) -> TimeInterval? {
+            if time < start { return start }
+            if time >= end { return nil }
+            let attackEnd = start + attack
+            return time < attackEnd ? min(attackEnd, time + 1.0 / 30) : end
+        }
+    }
+
     public struct Line: Sendable, Equatable {
         public let time: TimeInterval
         public let text: String
+        public var words: [Word] = []
+        public var vocalEnd: TimeInterval? { words.last?.end }
     }
 
     public let lines: [Line]
@@ -33,6 +56,46 @@ public struct SongLyrics: Sendable, Equatable {
         let supplied = plain?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.plain = supplied.isEmpty ? lines.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n") : supplied
         if self.plain.isEmpty { return nil }
+    }
+
+    /// YRC stores absolute millisecond onsets and durations for each sung syllable.
+    public init?(wordTimed text: String) {
+        var parsed: [Line] = []
+        for row in text.split(whereSeparator: \.isNewline).prefix(2000) where row.hasPrefix("[") {
+            guard let headerEnd = row.firstIndex(of: "]"), row.utf8.count <= 16_384 else { continue }
+            let header = row.dropFirst()[..<headerEnd].split(separator: ",")
+            guard header.count == 2, let start = Int(header[0]), (0...86_400_000).contains(start) else { continue }
+            var tail = row[row.index(after: headerEnd)...]
+            var words: [Word] = []
+            var pendingSpace = ""
+            while !tail.isEmpty, words.count < 512 {
+                guard tail.first == "(", let end = tail.firstIndex(of: ")") else { break }
+                let fields = tail[tail.index(after: tail.startIndex)..<end].split(separator: ",")
+                guard fields.count == 3, let ms = Int(fields[0]), let length = Int(fields[1]),
+                      (0...86_400_000).contains(ms), (0...86_400_000).contains(length) else { break }
+                tail = tail[tail.index(after: end)...]
+                // Parentheses in sung text are literal unless they introduce a numeric timing tag.
+                let nextTag = tail.range(of: #"\(\d+,\d+,\d+\)"#, options: .regularExpression)?.lowerBound ?? tail.endIndex
+                let token = String(tail[..<nextTag])
+                tail = tail[nextTag...]
+                if length == 0 && token.allSatisfy(\.isWhitespace) {
+                    pendingSpace += token
+                    continue
+                }
+                let onset = Double(ms) / 1000
+                guard ms >= start, onset >= (words.last?.start ?? 0) else { words.removeAll(); break }
+                words.append(Word(text: pendingSpace + token, start: onset, end: Double(ms + length) / 1000))
+                pendingSpace = ""
+            }
+            guard tail.isEmpty, !words.isEmpty else { continue }
+            let lineText = words.map(\.text).joined()
+            if !lineText.trimmingCharacters(in: .whitespaces).isEmpty {
+                parsed.append(Line(time: Double(start) / 1000, text: lineText, words: words))
+            }
+        }
+        guard !parsed.isEmpty else { return nil }
+        lines = parsed.sorted { $0.time < $1.time }
+        plain = lines.map(\.text).joined(separator: "\n")
     }
 
     public struct Frame: Sendable, Equatable {
@@ -141,12 +204,16 @@ public struct SongLyrics: Sendable, Equatable {
         }()
         // Clamp visual sweep length so long instrumental tails never drag a short lyric for 30s+.
         let clampedSweep = min(max(fallbackDuration, 0.9), 10.0)
-        let lineEnd = current.time + clampedSweep
+        let lineEnd = current.vocalEnd ?? (current.time + clampedSweep)
         let progress = min(max((safeElapsed - current.time) / clampedSweep, 0), 1)
 
         // If a song has no explicit empty LRC marker but a huge >12s gap after the current vocal line finishes,
         // gracefully transition into interlude dots once the vocal sweep settles + 2.5s hold.
         let syntheticInterludeAt: TimeInterval? = {
+            if let end = current.vocalEnd {
+                let next = nextRawTime ?? trackDuration
+                return next - end > 1.5 ? end : nil
+            }
             guard let nextRawTime, nextRawTime - current.time >= 13.0, upcoming != nil else { return nil }
             let cutoff = current.time + min(7.5, clampedSweep)
             return cutoff < nextRawTime - 2.0 ? cutoff : nil

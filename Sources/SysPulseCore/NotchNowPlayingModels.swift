@@ -137,8 +137,7 @@ public struct NowPlayingTrack: Equatable, Sendable {
     }
 }
 
-/// Calibrates integer-second quantized desktop player clocks (e.g. QQ Music / NetEase) by locking onto
-/// crisp integer-second tick edges (`N -> N+1`), cutting lyric-to-audio drift from ±1.25s down to ~±0.10s.
+/// Bracket an integer-clock edge with two real sample times, preserving fractional position on pause.
 package struct DesktopClockCalibrator: Sendable {
     package struct Calibration: Equatable, Sendable {
         package let elapsed: TimeInterval
@@ -146,63 +145,55 @@ package struct DesktopClockCalibrator: Sendable {
     }
 
     private struct State: Sendable {
-        var trackID: String
-        var rawSecond: Int
-        var calibrated: Bool
+        let trackID: String
+        let second: Int
+        let sampledAt: Date
+        let playing: Bool
+        let locked: Bool
     }
-
     private var states: [NowPlayingSource: State] = [:]
-
     package init() {}
 
-    /// Evaluates a freshly sampled integer-second reading against the current estimated playback clock.
-    /// `sampleHalfWindow` is half the sampling cadence (~0.10s at 200ms polling).
     package mutating func evaluate(
-        source: NowPlayingSource,
-        trackID: String,
-        rawElapsed: TimeInterval,
-        duration: TimeInterval,
-        isPlaying: Bool,
-        currentEstimatedElapsed: TimeInterval?,
-        sampleHalfWindow: TimeInterval = 0.10
+        source: NowPlayingSource, trackID: String, rawElapsed: TimeInterval, duration: TimeInterval,
+        isPlaying: Bool, currentEstimatedElapsed estimate: TimeInterval?, sampledAt: Date
     ) -> Calibration {
         guard duration > 0, rawElapsed.isFinite, rawElapsed >= 0 else {
-            return Calibration(elapsed: max(0, rawElapsed), shouldSnap: false)
+            return Calibration(elapsed: 0, shouldSnap: false)
         }
-        let clampedRaw = min(rawElapsed, duration)
-        let rawSec = Int(clampedRaw.rounded(.down))
-
-        if !isPlaying {
-            states[source] = State(trackID: trackID, rawSecond: rawSec, calibrated: false)
-            return Calibration(elapsed: clampedRaw, shouldSnap: false)
+        let raw = min(duration, rawElapsed)
+        let second = Int(raw)
+        let previous = states[source].flatMap { $0.trackID == trackID ? $0 : nil }
+        var locked = previous?.locked == true
+        defer {
+            states[source] = State(trackID: trackID, second: second, sampledAt: sampledAt, playing: isPlaying, locked: locked)
         }
-
-        guard let prev = states[source], prev.trackID == trackID else {
-            let initial = rawSec > 0 ? min(duration, Double(rawSec) + 0.35) : 0
-            states[source] = State(trackID: trackID, rawSecond: rawSec, calibrated: rawSec == 0)
-            return Calibration(elapsed: initial, shouldSnap: true)
+        let estimated = estimate ?? raw
+        let withinSecond = min(duration, min(raw + 0.999, max(raw, estimated)))
+        guard isPlaying else {
+            locked = false
+            return Calibration(elapsed: withinSecond, shouldSnap: previous?.second != second || previous?.playing == true)
         }
-
-        let step = rawSec - prev.rawSecond
-        if step == 0 {
-            if let est = currentEstimatedElapsed, abs(est - (Double(rawSec) + 0.5)) > 1.15 {
-                states[source] = State(trackID: trackID, rawSecond: rawSec, calibrated: false)
-                return Calibration(elapsed: min(duration, Double(rawSec) + 0.35), shouldSnap: true)
-            }
-            return Calibration(elapsed: currentEstimatedElapsed ?? clampedRaw, shouldSnap: false)
+        guard let previous else {
+            locked = false
+            return Calibration(elapsed: second == 0 ? raw : min(duration, raw + 0.35), shouldSnap: true)
         }
-
-        if step == 1 || step == 2 {
-            let edgeElapsed = min(duration, Double(rawSec) + sampleHalfWindow)
-            let drift = currentEstimatedElapsed.map { abs($0 - edgeElapsed) } ?? .greatestFiniteMagnitude
-            let shouldSnap = !prev.calibrated || drift > 0.22
-            states[source] = State(trackID: trackID, rawSecond: rawSec, calibrated: true)
-            return Calibration(elapsed: edgeElapsed, shouldSnap: shouldSnap)
+        let step = second - previous.second
+        let interval = sampledAt.timeIntervalSince(previous.sampledAt)
+        if previous.playing, step == 1, interval > 0, interval <= 0.45 {
+            let atEdge = min(duration, raw + interval / 2)
+            let snap = !locked || abs(estimated - atEdge) > max(0.055, interval / 2)
+            locked = true
+            return Calibration(elapsed: atEdge, shouldSnap: snap)
         }
-
-        let jumped = min(duration, Double(rawSec) + 0.35)
-        states[source] = State(trackID: trackID, rawSecond: rawSec, calibrated: false)
-        return Calibration(elapsed: jumped, shouldSnap: true)
+        if step == 0 && !previous.playing {
+            return Calibration(elapsed: withinSecond, shouldSnap: true)
+        }
+        if step >= 0 && estimated >= raw - 0.1 && estimated < raw + 1.1 {
+            return Calibration(elapsed: estimated, shouldSnap: false)
+        }
+        locked = false
+        return Calibration(elapsed: min(duration, raw + 0.35), shouldSnap: true)
     }
 
     package mutating func reset(source: NowPlayingSource) {

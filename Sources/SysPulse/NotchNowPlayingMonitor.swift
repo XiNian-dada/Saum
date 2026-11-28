@@ -201,7 +201,6 @@ final class NotchNowPlayingMonitor {
                     || previous?.canSeek != reading.canSeek
                 let active = currentTrack
                 let isSameActive = active?.trackID == reading.trackID
-                let sampleHalfWindow: TimeInterval = (isCardExpanded?() == true) ? 0.10 : 0.35
                 let calibration = desktopClockCalibrator.evaluate(
                     source: source,
                     trackID: reading.trackID,
@@ -209,7 +208,7 @@ final class NotchNowPlayingMonitor {
                     duration: reading.duration,
                     isPlaying: reading.isPlaying,
                     currentEstimatedElapsed: isSameActive ? active?.estimatedElapsed(at: reading.snapshotDate) : nil,
-                    sampleHalfWindow: sampleHalfWindow
+                    sampledAt: reading.snapshotDate
                 )
                 let correctedClock = isSameActive && reading.duration > 0
                     && (active?.duration != reading.duration || calibration.shouldSnap)

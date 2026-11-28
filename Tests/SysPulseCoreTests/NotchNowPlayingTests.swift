@@ -204,45 +204,43 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertFalse(netEaseSeekable.updating(canSeek: false).canSeek)
     }
 
-    func testDesktopClockCalibratorLocksOnSecondEdgeAndHandlesSeeks() {
+    func testDesktopClockUsesObservedEdgeAndKeepsFractionOnPauseAndResume() {
         var calibrator = DesktopClockCalibrator()
-        // First mid-track reading biases by +0.35s to counter integer truncation lag.
-        let first = calibrator.evaluate(
-            source: .qqMusic, trackID: "qq:1", rawElapsed: 16, duration: 240,
-            isPlaying: true, currentEstimatedElapsed: nil, sampleHalfWindow: 0.10
-        )
-        XCTAssertTrue(first.shouldSnap)
-        XCTAssertEqual(first.elapsed, 16.35, accuracy: 0.001)
-
-        // Same integer second stays quiet without churn.
-        let same = calibrator.evaluate(
-            source: .qqMusic, trackID: "qq:1", rawElapsed: 16, duration: 240,
-            isPlaying: true, currentEstimatedElapsed: 16.65, sampleHalfWindow: 0.10
-        )
-        XCTAssertFalse(same.shouldSnap)
-
-        // Crisp +1s tick edge locks accurately onto 17.10s.
-        let edge = calibrator.evaluate(
-            source: .qqMusic, trackID: "qq:1", rawElapsed: 17, duration: 240,
-            isPlaying: true, currentEstimatedElapsed: 16.85, sampleHalfWindow: 0.10
-        )
+        func sample(_ second: Double, _ wall: Double, _ estimate: Double?, playing: Bool = true) -> DesktopClockCalibrator.Calibration {
+            calibrator.evaluate(source: .qqMusic, trackID: "record", rawElapsed: second, duration: 240,
+                                isPlaying: playing, currentEstimatedElapsed: estimate, sampledAt: Date(timeIntervalSince1970: wall))
+        }
+        XCTAssertTrue(sample(16, 0, nil).shouldSnap)
+        XCTAssertFalse(sample(16, 0.6, 16.8).shouldSnap)
+        let edge = sample(17, 0.68, 16.88)
         XCTAssertTrue(edge.shouldSnap)
-        XCTAssertEqual(edge.elapsed, 17.10, accuracy: 0.001)
+        XCTAssertEqual(edge.elapsed, 17.04, accuracy: 0.001)
+        XCTAssertEqual(sample(17, 1.11, 17.47, playing: false).elapsed, 17.47, accuracy: 0.001)
+        XCTAssertEqual(sample(17, 3.11, 17.47).elapsed, 17.47, accuracy: 0.001)
+        XCTAssertTrue(sample(5, 3.31, 17.67).shouldSnap)
+        XCTAssertFalse(sample(7, 5.31, 7.35).shouldSnap)
+    }
 
-        // Steady subsequent +1s edge within 0.22s tolerance avoids redundant UI churn.
-        let steady = calibrator.evaluate(
-            source: .qqMusic, trackID: "qq:1", rawElapsed: 18, duration: 240,
-            isPlaying: true, currentEstimatedElapsed: 18.08, sampleHalfWindow: 0.10
-        )
-        XCTAssertFalse(steady.shouldSnap)
-
-        // Backwards seek snaps immediately and unlocks for the next edge.
-        let sought = calibrator.evaluate(
-            source: .qqMusic, trackID: "qq:1", rawElapsed: 5, duration: 240,
-            isPlaying: true, currentEstimatedElapsed: 18.2, sampleHalfWindow: 0.10
-        )
-        XCTAssertTrue(sought.shouldSnap)
-        XCTAssertEqual(sought.elapsed, 5.35, accuracy: 0.001)
+    func testWordTimingsPreserveSubsecondStartsSpacesAndPauses() throws {
+        let words = "[1000,1500](1010,90,0)红(0,0,0) (1400,800,0)叶\n[5000,300](5000,300,0)落"
+        let lyrics = try XCTUnwrap(SongLyrics(wordTimed: words))
+        XCTAssertEqual(lyrics.lines.first?.text, "红 叶")
+        XCTAssertEqual(lyrics.lines[0].words.map(\.start), [1.01, 1.4])
+        XCTAssertEqual(lyrics.lines[0].words.map(\.end), [1.1, 2.2])
+        let word = lyrics.lines[0].words[1]
+        XCTAssertEqual(word.nextHighlightChange(after: 1.2), 1.4)
+        XCTAssertLessThan(word.highlightOpacity(at: 1.399), word.highlightOpacity(at: 1.4))
+        XCTAssertEqual(word.highlightOpacity(at: 1.5), 1)
+        XCTAssertEqual(word.nextHighlightChange(after: 1.6), 2.2)
+        XCTAssertNil(word.nextHighlightChange(after: 2.2))
+        XCTAssertEqual(lyrics.frame(at: 1.005)?.nextWakeTime, 2.2)
+        XCTAssertTrue(lyrics.frame(at: 2.201, trackDuration: 8)?.isInterlude == true)
+        XCTAssertTrue(lyrics.frame(at: 5.4, trackDuration: 8)?.isInterlude == true)
+        XCTAssertNil(SongLyrics(wordTimed: "[10,20](broken)Text"))
+        let line = try XCTUnwrap(SongLyrics(synced: "[00:01.075]A\n[00:01.275]B", plain: nil))
+        XCTAssertEqual(line.frame(at: 1.274)?.activeText, "A")
+        XCTAssertEqual(line.frame(at: 1.275)?.activeText, "B")
+        XCTAssertTrue(line.lines.allSatisfy { $0.words.isEmpty })
     }
 
     func testAirPodsListeningModeHALDecodingAndSilentBaselineTracking() {
