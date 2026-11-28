@@ -1,15 +1,15 @@
 import Foundation
 import SysPulseCore
 
-/// Stable lookup identity for album artwork and lyrics.
-/// AX clients supply no album and may briefly report `duration == 0` right after a track change;
-/// excluding volatile duration avoids cancelling in-flight lookups or invalidating caches mid-load.
+/// A known duration distinguishes editions of a song; recheck a provisional match when it arrives.
 struct MusicRecordingKey: Hashable, Sendable {
     let id: String
     let album: String
+    let duration: TimeInterval
 
     init(_ track: NowPlayingTrack) {
         id = track.trackID
+        duration = track.duration
         album = track.source.usesAccessibility ? "" : track.album
     }
 }
@@ -20,6 +20,7 @@ actor DesktopMusicCatalog {
     struct Recording: Sendable {
         let id: String
         let album: String
+        let duration: TimeInterval
         let artwork: URL?
     }
     private struct QQSmartbox: Decodable {
@@ -111,23 +112,8 @@ actor DesktopMusicCatalog {
 
     func lyrics(for track: NowPlayingTrack) async throws -> SongLyrics? {
         guard track.source.usesAccessibility, !track.artist.isEmpty else { return nil }
-        let key = MusicRecordingKey(track)
-        let songID: String?
-        if let cached = cache.get(key) {
-            songID = cached.id
-        } else if track.source == .qqMusic {
-            // Fast path: QQ smartbox (~210ms) resolves exact songmid directly so lyrics run in parallel
-            // with song_detail_yqq + cover art instead of waiting on a serial fallback chain.
-            if let fastMid = try? await resolveFastQQMid(for: track, key: key) {
-                songID = fastMid
-            } else {
-                songID = try await recording(for: track)?.id
-            }
-        } else {
-            songID = try await recording(for: track)?.id
-        }
-        guard let songID, !songID.isEmpty else { return nil }
-
+        guard let record = try await recording(for: track) else { return nil }
+        let songID = record.id
         let text: String?
         switch track.source {
         case .qqMusic:
@@ -148,6 +134,35 @@ actor DesktopMusicCatalog {
             return nil
         }
         return SongLyrics(synced: text, plain: nil)
+    }
+
+    /// AMLL publishes openly available syllable times indexed by the platform's recording ID.
+    func wordTimedLyrics(for track: NowPlayingTrack) async throws -> SongLyrics? {
+        guard track.source.usesAccessibility, track.duration > 0,
+              let record = try await recording(for: track), abs(record.duration - track.duration) <= 4,
+              !record.id.isEmpty, record.id.utf8.count <= 32,
+              record.id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        try Task.checkCancellation()
+        let folder = track.source == .qqMusic ? "qq-lyrics" : "ncm-lyrics"
+        let url = URL(string: "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/")!
+            .appendingPathComponent(folder).appendingPathComponent(record.id + ".yrc")
+        let request = URLRequest(url: url, timeoutInterval: 3)
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 404 { return nil }
+        guard http.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let limit = 256 * 1024
+        guard response.expectedContentLength <= limit else { return nil }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { return nil }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        guard let text = String(data: data, encoding: .utf8),
+              let lyrics = SongLyrics(wordTimed: text),
+              let last = lyrics.lines.last, (last.vocalEnd ?? last.time) <= track.duration + 4 else { return nil }
+        return lyrics
     }
 
     private func resolveFastQQMid(for track: NowPlayingTrack, key: MusicRecordingKey) async throws -> String? {
@@ -204,7 +219,7 @@ actor DesktopMusicCatalog {
         guard let info = reply.songinfo?.data?.track_info, !info.mid.isEmpty else { return nil }
         let candidates = [(info.name, info.singer.map(\.name), info.interval, info.album.name)]
         guard DesktopPlayerMetadata.recordingIndex(for: track, candidates: candidates) != nil else { return nil }
-        return Recording(id: info.mid, album: info.album.name, artwork: Self.qqArtworkURL(albumMID: info.album.mid))
+        return Recording(id: info.mid, album: info.album.name, duration: info.interval, artwork: Self.qqArtworkURL(albumMID: info.album.mid))
     }
 
     private func resolveRecording(for track: NowPlayingTrack, key: MusicRecordingKey) async throws -> Recording? {
@@ -228,7 +243,7 @@ actor DesktopMusicCatalog {
             }) else { return nil }
             let song = songs[index]
             guard !song.songmid.isEmpty else { return nil }
-            return Recording(id: song.songmid, album: song.albumname, artwork: Self.qqArtworkURL(albumMID: song.albummid))
+            return Recording(id: song.songmid, album: song.albumname, duration: song.interval, artwork: Self.qqArtworkURL(albumMID: song.albummid))
 
         case .netEase:
             let response: NetEaseSearch = try await fetch(
@@ -254,7 +269,7 @@ actor DesktopMusicCatalog {
             var url = image.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
             url?.scheme = "https"
             url?.queryItems = [.init(name: "param", value: "300y300")]
-            return Recording(id: "\(song.id)", album: song.album.name, artwork: allowed ? url?.url : nil)
+            return Recording(id: "\(song.id)", album: song.album.name, duration: song.duration / 1000, artwork: allowed ? url?.url : nil)
 
         default:
             return nil

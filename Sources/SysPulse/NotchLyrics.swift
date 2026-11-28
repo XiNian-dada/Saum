@@ -4,6 +4,8 @@ import SysPulseCore
 actor NotchLyrics {
     static let shared = NotchLyrics()
     private let cache = LRUCache<MusicRecordingKey, SongLyrics>(capacity: 16)
+    private enum WordTiming { case found(SongLyrics), unavailable }
+    private let wordCache = LRUCache<MusicRecordingKey, WordTiming>(capacity: 16)
     private let session: URLSession
 
     init() {
@@ -13,6 +15,18 @@ actor NotchLyrics {
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         session = URLSession(configuration: configuration)
+    }
+
+    func wordTiming(_ track: NowPlayingTrack) async throws -> SongLyrics? {
+        let key = MusicRecordingKey(track)
+        if let cached = wordCache.get(key) {
+            if case let .found(lyrics) = cached { return lyrics }
+            return nil
+        }
+        let words = try await DesktopMusicCatalog.shared.wordTimedLyrics(for: track)
+        try Task.checkCancellation()
+        wordCache.set(key, value: words.map(WordTiming.found) ?? .unavailable)
+        return words
     }
 
     func lookup(_ track: NowPlayingTrack) async throws -> SongLyrics? {
