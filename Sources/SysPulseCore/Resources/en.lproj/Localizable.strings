@@ -325,6 +325,7 @@
 "overview.battery_limit_fmt" = "Limit %d%%";
 "overview.battery_charging" = "Charging";
 "overview.battery_paused" = "At Charge Limit";
+"overview.battery_inhibited" = "Charging Paused";
 "overview.battery_discharging" = "Discharging";
 "overview.battery_on_battery" = "On Battery";
 "overview.battery_ac" = "On AC";
@@ -344,6 +345,7 @@
 "battery.action.topup" = "Top Up 100%";
 "battery.action.stop_topup" = "Stop Top Up";
 "battery.status.paused" = "At Charge Limit · AC Power";
+"battery.status.inhibited_below_limit" = "Charging Paused (SMC Lock)";
 "battery.status.normal" = "Normal";
 "battery.status.charging" = "Charging";
 "battery.status.discharging" = "Discharging (AC Bypassed)";

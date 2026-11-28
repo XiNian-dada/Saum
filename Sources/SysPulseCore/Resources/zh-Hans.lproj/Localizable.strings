@@ -325,6 +325,7 @@
 "overview.battery_limit_fmt" = "限充 %d%%";
 "overview.battery_charging" = "充电中";
 "overview.battery_paused" = "已达充电上限";
+"overview.battery_inhibited" = "充电已暂停";
 "overview.battery_discharging" = "放电中";
 "overview.battery_on_battery" = "使用电池";
 "overview.battery_ac" = "电源供电";
@@ -344,6 +345,7 @@
 "battery.action.topup" = "充满 100%";
 "battery.action.stop_topup" = "停止充满";
 "battery.status.paused" = "已达充电上限 · 电源供电";
+"battery.status.inhibited_below_limit" = "充电已暂停（SMC 锁定）";
 "battery.status.normal" = "正常";
 "battery.status.charging" = "正在充电";
 "battery.status.discharging" = "放电中（已切断适配器供电）";

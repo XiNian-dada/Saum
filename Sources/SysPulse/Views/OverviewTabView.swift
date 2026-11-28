@@ -704,6 +704,9 @@ private struct OverviewPrimaryVitalsSection: View {
     }
 
     private func batteryCard(_ bat: BatteryTelemetry) -> some View {
+        let isAtConfiguredLimit = state.prefs.chargeLimitEnabled
+            && bat.chargePercent + state.prefs.chargeHysteresisPercent >= state.prefs.chargeLimitPercent
+        let isInhibitedBelowLimit = bat.isChargingInhibitedSMC && !isAtConfiguredLimit
         let statusText: String = {
             if bat.isAdapterInhibitedSMC || state.isDischargeActive {
                 return state.t("overview.battery_discharging")
@@ -715,12 +718,12 @@ private struct OverviewPrimaryVitalsSection: View {
                 return state.t("overview.battery_charging")
             }
             if bat.isChargingInhibitedSMC {
-                return state.t("overview.battery_paused")
+                return state.t(isInhibitedBelowLimit ? "overview.battery_inhibited" : "overview.battery_paused")
             }
             return state.t("overview.battery_ac")
         }()
         let statusTextColor: Color = {
-            if bat.isAdapterInhibitedSMC || state.isDischargeActive {
+            if bat.isAdapterInhibitedSMC || state.isDischargeActive || isInhibitedBelowLimit {
                 return .orange
             }
             if !bat.isExternalConnected {
