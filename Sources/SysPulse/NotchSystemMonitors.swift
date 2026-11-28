@@ -542,7 +542,10 @@ final class NotchBrightnessMonitor {
         let nextID = targetDisplayID()
         if watchedDisplayID == nextID { return }
         unregisterCurrentDisplay()
-        filter.reset(baseline: DisplayServicesAPI.read(displayID: nextID))
+        filter.reset(
+            baseline: DisplayServicesAPI.read(displayID: nextID),
+            at: ProcessInfo.processInfo.systemUptime
+        )
         let observer = Unmanaged.passUnretained(self).toOpaque()
         if DisplayServicesAPI.registerNotifications?(nextID, observer, Self.brightnessCallback) == 0 {
             watchedDisplayID = nextID
@@ -556,7 +559,8 @@ final class NotchBrightnessMonitor {
         _ = DisplayServicesAPI.unregisterNotifications?(id, observer)
     }
 
-    private static let brightnessCallback: DisplayServicesAPI.CallbackFn = { observer, _ in
+    // DisplayServices invokes `(notificationInfo, observer)` with the registered `observer` pointer in parameter 2.
+    private static let brightnessCallback: DisplayServicesAPI.CallbackFn = { _, observer in
         guard let observer else { return }
         let monitor = Unmanaged<NotchBrightnessMonitor>.fromOpaque(observer).takeUnretainedValue()
         DispatchQueue.main.async { [weak monitor] in
@@ -567,7 +571,7 @@ final class NotchBrightnessMonitor {
     private func handleBrightnessEvent() {
         guard isRunning, let displayID = watchedDisplayID else { return }
         guard let rawLevel = DisplayServicesAPI.read(displayID: displayID) else { return }
-        guard let accepted = filter.accept(rawLevel) else { return }
+        guard let accepted = filter.accept(rawLevel, at: ProcessInfo.processInfo.systemUptime) else { return }
         onBrightnessChanged?(NotchVolumeState(kind: .displayBrightness, level: accepted, isMuted: false))
     }
 }

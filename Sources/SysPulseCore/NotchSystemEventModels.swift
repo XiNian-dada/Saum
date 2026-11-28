@@ -191,35 +191,73 @@ public struct NotchVolumeState: Equatable, Sendable {
     }
 }
 
-/// Pure ambient-light-sensor drift filter for Display/Keyboard brightness callbacks.
-/// macOS Auto-Brightness emits continuous micro-steps (`0.002–0.006`); updating the baseline silently on
-/// sub-threshold callbacks prevents cumulative ambient drift from flashing the HUD while still responding
-/// instantaneously to user brightness keys (`1/16 = 0.0625`, fine `1/64 = 0.0156`) and slider drags.
+/// Pure time-windowed ambient-light-sensor drift filter for Display/Keyboard brightness callbacks.
+/// - Slow macOS Auto-Brightness micro-steps (`0.002–0.006` spaced `> 0.45s` apart) advance the anchor silently
+///   so ambient drift never flashes the HUD.
+/// - Rapid smooth keyboard brightness ramps (`F1`/`F2` interpolating `1/16 = 0.0625` over ~150ms in 60Hz frames)
+///   and Control Center slider drags accumulate against the anchor within `0.45s` and emit smoothly.
 public struct BrightnessChangeFilter: Sendable {
-    private var lastLevel: Double?
+    private var anchorLevel: Double?
+    private var lastEventTime: TimeInterval?
+    private var lastAcceptedTime: TimeInterval?
     private let minStep: Double
+    private let activeStep: Double
+    private let rampWindow: TimeInterval
+    private let activeHoldWindow: TimeInterval
 
-    public init(minStep: Double = 0.013) {
+    public init(
+        minStep: Double = 0.012,
+        activeStep: Double = 0.004,
+        rampWindow: TimeInterval = 0.45,
+        activeHoldWindow: TimeInterval = 1.2
+    ) {
         self.minStep = minStep
+        self.activeStep = activeStep
+        self.rampWindow = rampWindow
+        self.activeHoldWindow = activeHoldWindow
     }
 
-    public mutating func reset(baseline: Double? = nil) {
-        lastLevel = baseline.map { min(max($0.isFinite ? $0 : 0, 0), 1) }
+    public mutating func reset(baseline: Double? = nil, at now: TimeInterval? = nil) {
+        anchorLevel = baseline.map { min(max($0.isFinite ? $0 : 0, 0), 1) }
+        lastEventTime = (baseline != nil) ? now : nil
+        lastAcceptedTime = nil
     }
 
-    /// Returns a clamped brightness level when the step represents an intentional user change, or `nil`
-    /// when absorbing startup baseline or ambient auto-brightness drift.
-    public mutating func accept(_ rawLevel: Double) -> Double? {
+    /// Evaluates a brightness sample at monotonic timestamp `now` (seconds).
+    public mutating func accept(_ rawLevel: Double, at now: TimeInterval) -> Double? {
         guard rawLevel.isFinite else { return nil }
         let clamped = min(max(rawLevel, 0), 1)
-        guard let previous = lastLevel else {
-            lastLevel = clamped
+        guard let anchor = anchorLevel else {
+            anchorLevel = clamped
+            lastEventTime = now
             return nil
         }
-        let delta = abs(clamped - previous)
-        lastLevel = clamped
-        guard delta >= minStep else { return nil }
-        return clamped
+
+        let prevTime = lastEventTime ?? now
+        let dt = max(0, now - prevTime)
+        lastEventTime = now
+
+        let isActiveSession = lastAcceptedTime.map { (now - $0) <= activeHoldWindow } ?? false
+        let threshold = isActiveSession ? activeStep : minStep
+        let delta = abs(clamped - anchor)
+
+        if delta >= threshold {
+            anchorLevel = clamped
+            lastAcceptedTime = now
+            return clamped
+        }
+
+        // Slow isolated ambient drift after a quiet gap resets the anchor so drift never accumulates into a false trigger.
+        if dt > rampWindow && !isActiveSession {
+            anchorLevel = clamped
+        }
+        return nil
+    }
+
+    /// Convenience overload for direct single-step evaluation.
+    public mutating func accept(_ rawLevel: Double) -> Double? {
+        let nextTime = (lastEventTime ?? 0) + rampWindow + 0.5
+        return accept(rawLevel, at: nextTime)
     }
 }
 

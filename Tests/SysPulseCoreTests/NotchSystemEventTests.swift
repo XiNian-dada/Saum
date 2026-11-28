@@ -177,15 +177,27 @@ final class NotchSystemEventTests: XCTestCase {
 
         var filter = BrightnessChangeFilter()
         // Baseline absorbed silently
-        XCTAssertNil(filter.accept(0.50))
-        // Gradual ambient auto-brightness drift (0.004 per tick) must NEVER flash the HUD even across 10 ticks
+        XCTAssertNil(filter.accept(0.50, at: 0.0))
+        // Gradual ambient auto-brightness drift (0.004 every 2s) must NEVER flash the HUD even across 10 ticks
         for step in 1...10 {
-            XCTAssertNil(filter.accept(0.50 + Double(step) * 0.004))
+            XCTAssertNil(filter.accept(0.50 + Double(step) * 0.004, at: Double(step) * 2.0))
         }
         // User brightness key step (+0.0625) fires immediately
-        let stepped = filter.accept(0.54 + 0.0625)
+        let stepped = filter.accept(0.54 + 0.0625, at: 22.0)
         XCTAssertNotNil(stepped)
         XCTAssertEqual(stepped ?? 0, 0.6025, accuracy: 0.001)
+
+        // Smooth macOS brightness key ramp (10 frames at 60Hz, +0.006 per frame) must accumulate and fire cleanly
+        var rampFilter = BrightnessChangeFilter()
+        XCTAssertNil(rampFilter.accept(0.50, at: 0.0))
+        var rampOutputs: [Double] = []
+        for frame in 1...10 {
+            if let v = rampFilter.accept(0.50 + Double(frame) * 0.006, at: 10.0 + Double(frame) * 0.016) {
+                rampOutputs.append(v)
+            }
+        }
+        XCTAssertFalse(rampOutputs.isEmpty)
+        XCTAssertEqual(rampOutputs.last ?? 0, 0.56, accuracy: 0.001)
     }
 
     func testPrivacySensorTrackerAbsorbsBaselineAndDeduplicatesTransitions() {
@@ -214,9 +226,16 @@ final class NotchSystemEventTests: XCTestCase {
         let prefs = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
         XCTAssertTrue(prefs.notchShowBatteryMilestones)
         XCTAssertTrue(prefs.notchShowBluetoothPeripherals)
-        XCTAssertFalse(prefs.notchShowVolumeHUD)
-        XCTAssertFalse(prefs.notchShowBrightnessHUD)
-        XCTAssertFalse(prefs.notchShowPrivacyIndicators)
-        XCTAssertFalse(prefs.notchShowNetworkStatus)
+        XCTAssertTrue(prefs.notchShowAudioConnections)
+        XCTAssertTrue(prefs.notchShowVolumeHUD)
+        XCTAssertTrue(prefs.notchShowBrightnessHUD)
+        XCTAssertTrue(prefs.notchShowPrivacyIndicators)
+        XCTAssertTrue(prefs.notchShowNetworkStatus)
+
+        let explicitOffJSON = #"{"notchShowVolumeHUD":false,"notchShowBrightnessHUD":false,"notchShowPrivacyIndicators":false}"#
+        let offPrefs = try JSONDecoder().decode(UserPreferences.self, from: Data(explicitOffJSON.utf8))
+        XCTAssertFalse(offPrefs.notchShowVolumeHUD)
+        XCTAssertFalse(offPrefs.notchShowBrightnessHUD)
+        XCTAssertFalse(offPrefs.notchShowPrivacyIndicators)
     }
 }
