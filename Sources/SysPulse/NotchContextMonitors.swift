@@ -178,10 +178,30 @@ final class FocusModeMonitor {
         }
 
         let activeID = FocusDatabaseParser.parseActiveModeIdentifier(fromAssertionsData: assertionsData)
-        return FocusDatabaseParser.resolveState(
+        let resolved = FocusDatabaseParser.resolveState(
             activeIdentifier: activeID,
             configurations: cachedConfigs,
             language: language
+        )
+        guard resolved.isActive else { return resolved }
+        // Guard against Focus database SF Symbols unavailable on the host macOS version (e.g. iOS-only symbols
+        // like `person.lanyardcard.fill`) which otherwise render as invisible 0x0 views on the right notch ear.
+        if NSImage(systemSymbolName: resolved.symbolName, accessibilityDescription: nil) != nil {
+            return resolved
+        }
+        let fallbackSymbol: String = {
+            let lower = (resolved.modeIdentifier ?? "").lowercased()
+            if lower.contains("work") { return "briefcase.fill" }
+            if lower.contains("sleep") || lower.contains("bed") { return "bed.double.fill" }
+            if lower.contains("personal") { return "person.fill" }
+            return "moon.fill"
+        }()
+        return FocusModeState(
+            isActive: resolved.isActive,
+            modeIdentifier: resolved.modeIdentifier,
+            displayName: resolved.displayName,
+            symbolName: fallbackSymbol,
+            tint: resolved.tint
         )
     }
 

@@ -69,14 +69,14 @@ public struct SongLyrics: Sendable, Equatable {
                 return Motion(fill: fill, lift: lift, glow: glow)
             }
 
-            // After syllable ends: stays cleanly illuminated & elevated; glow dissolves softly into a subtle sheen.
+            // After syllable ends: stays cleanly illuminated & elevated; glow dissolves continuously from 0.85 into a subtle sheen.
             let afterEnd = time - end
             let glowDecay: TimeInterval = isSustained ? 0.62 : 0.52
             let residualSheen = 0.16
             let glow: Double = {
                 guard afterEnd < glowDecay else { return residualSheen }
                 let u = min(max(afterEnd / glowDecay, 0), 1)
-                let peak = isSustained ? 0.92 : 0.85
+                let peak = 0.85
                 return residualSheen + (peak - residualSheen) * pow(1 - u, 2.2)
             }()
             return Motion(fill: 1, lift: baseRise, glow: glow)

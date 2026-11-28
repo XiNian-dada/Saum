@@ -401,20 +401,24 @@ final class NotchNowPlayingMonitor {
     private func accept(_ track: NowPlayingTrack) {
         let changed = currentTrack?.trackID != track.trackID || currentTrack?.source != track.source
         let receivedDuration = (currentTrack?.duration ?? 0) == 0 && track.duration > 0
+        let willFetchArtwork = track.source.usesAccessibility
+            ? (desktopArtworkEnabled && (changed || (receivedDuration && currentArtwork == nil && enrichTask == nil)))
+            : (changed || currentArtwork == nil)
         if changed {
             lyricTimeline = nil
             enrichTask?.cancel()
+            enrichTask = nil
             currentArtwork = nil
-            currentTint = Self.defaultTint(for: track.source)
+            // Preserve the previous album accent color while the new cover loads so the card never
+            // flashes bright placeholder green mid-skip; fall back cleanly if lookup is off or fails.
+            if !willFetchArtwork || currentTint == nil {
+                currentTint = Self.defaultTint(for: track.source)
+            }
         }
         currentTrack = track
         schedulePauseTuckIfNeeded(for: track)
         onTrackChanged?(track, currentArtwork, currentTint)
-        if track.source.usesAccessibility {
-            if desktopArtworkEnabled && (changed || (receivedDuration && currentArtwork == nil && enrichTask == nil)) {
-                enrichMetadata(for: track)
-            }
-        } else if changed || currentArtwork == nil {
+        if willFetchArtwork {
             enrichMetadata(for: track)
         }
     }
@@ -505,6 +509,12 @@ final class NotchNowPlayingMonitor {
                 self.currentArtwork = art
                 self.currentTint = Self.extractAccentColor(from: art) ?? Self.defaultTint(for: source)
                 changed = true
+            } else if self.currentArtwork == nil {
+                let fallback = Self.defaultTint(for: source)
+                if self.currentTint != fallback {
+                    self.currentTint = fallback
+                    changed = true
+                }
             }
             if changed {
                 self.onTrackChanged?(cur, self.currentArtwork, self.currentTint)

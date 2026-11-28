@@ -75,10 +75,12 @@ final class NotchNowPlayingTests: XCTestCase {
         let legacy = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchIslandEnabled":true}"#.utf8))
         XCTAssertTrue(legacy.notchShowNowPlaying)
         XCTAssertFalse(legacy.notchShowLyrics)
+        XCTAssertFalse(legacy.notchShowCollapsedLyrics)
         XCTAssertFalse(legacy.notchOnlineArtwork)
-        let online = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchOnlineArtwork":true,"notchShowLyrics":true}"#.utf8))
+        let online = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchOnlineArtwork":true,"notchShowLyrics":true,"notchShowCollapsedLyrics":true}"#.utf8))
         XCTAssertTrue(online.notchOnlineArtwork)
         XCTAssertTrue(online.notchShowLyrics)
+        XCTAssertTrue(online.notchShowCollapsedLyrics)
 
         let explicitOff = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchShowNowPlaying":false}"#.utf8))
         XCTAssertFalse(explicitOff.notchShowNowPlaying)
@@ -340,6 +342,10 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertEqual(mid.fill, 0.5, accuracy: 0.02)
         XCTAssertGreaterThan(mid.lift, 1.0) // sustained vocal swell above lifted baseline
         XCTAssertGreaterThan(mid.glow, 1.0)
+
+        let justBeforeEnd = word.appleMusicMotion(at: 2.199)
+        let justAfterEnd = word.appleMusicMotion(at: 2.201)
+        XCTAssertEqual(justBeforeEnd.glow, justAfterEnd.glow, accuracy: 0.02, "Glow must stay C0-continuous across word.end")
 
         let post = word.appleMusicMotion(at: 2.35) // 0.15s after end: stays elevated at ~1.0 while glow trails softly
         XCTAssertEqual(post.fill, 1.0, accuracy: 0.001)

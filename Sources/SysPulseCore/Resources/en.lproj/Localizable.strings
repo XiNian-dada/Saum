@@ -829,6 +829,8 @@
 "settings.notch.desktop_music" = "QQ Music and NetEase Cloud Music";
 "settings.notch.desktop_music.help" = "Allow Accessibility to read the desktop player and use its playback menu. Keep the player window open.";
 "settings.notch.lyrics" = "Show lyrics";
+"settings.notch.collapsed_lyrics" = "Show single-line lyrics below collapsed notch";
+"settings.notch.collapsed_lyrics.help" = "Extends the collapsed notch slightly downward during playback to show the current lyric line without a floating lyrics window.";
 "settings.notch.artwork" = "Online album artwork";
 "settings.notch.artwork.help" = "Look up covers by song and artist in the QQ Music or NetEase catalog.";
 "settings.notch.lyrics.help" = "QQ Music uses the player’s highlighted line and cached word timings when available. Missing lyrics are looked up in the player’s catalog, LRCLIB, or the AMLL database on GitHub.";
@@ -935,3 +937,4 @@
 "settings.hotkeys.toggle_popover" = "Toggle SysPulse Panel";
 "settings.hotkeys.toggle_shelf" = "Toggle Overflow Bar";
 "settings.hotkeys.toggle_timer" = "Start / Pause 25m Focus Timer";
+"settings.hotkeys.toggle_collapsed_lyrics" = "Toggle Collapsed Notch Lyrics";

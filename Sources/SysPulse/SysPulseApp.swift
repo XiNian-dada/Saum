@@ -222,6 +222,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.handleSecondaryStatusBarClick(takingKeyboardFocus: true)
             case .toggleFocusTimer:
                 self.notchIslandController?.toggleDefaultFocusTimer()
+            case .toggleCollapsedLyrics:
+                self.notchIslandController?.toggleCollapsedLyrics()
             }
         }
         hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
@@ -1056,6 +1058,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchDropShelfEnabled
         _ = state.prefs.notchOnlineArtwork
         _ = state.prefs.notchShowLyrics
+        _ = state.prefs.notchShowCollapsedLyrics
         _ = state.prefs.notchShowNowPlaying
         _ = state.prefs.notchShowNetworkStatus
         _ = state.prefs.weatherLocationMode
@@ -1071,6 +1074,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.hotkeyTogglePopover
         _ = state.prefs.hotkeyToggleShelf
         _ = state.prefs.hotkeyToggleFocusTimer
+        _ = state.prefs.hotkeyToggleCollapsedLyrics
         hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
         notchIslandController?.syncEnabledState()
         notchIslandController?.syncDynamicTelemetryHints()

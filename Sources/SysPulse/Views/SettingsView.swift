@@ -234,6 +234,7 @@ struct SettingsView: View {
                         hotkeyRow(.togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
                         hotkeyRow(.toggleOverflowShelf, isOn: $state.prefs.hotkeyToggleShelf)
                         hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
+                        hotkeyRow(.toggleCollapsedLyrics, isOn: $state.prefs.hotkeyToggleCollapsedLyrics)
                     }
                     .transition(reduceMotion ? .opacity : .appleReveal)
                 }
@@ -593,6 +594,7 @@ struct SettingsView: View {
                             rowDivider
                             alignedSwitchRow(state.t("settings.notch.artwork"), subtitle: state.t("settings.notch.artwork.help"), isOn: $state.prefs.notchOnlineArtwork)
                             alignedSwitchRow(state.t("settings.notch.lyrics"), subtitle: state.t("settings.notch.lyrics.help"), isOn: $state.prefs.notchShowLyrics)
+                            alignedSwitchRow(state.t("settings.notch.collapsed_lyrics"), subtitle: state.t("settings.notch.collapsed_lyrics.help"), isOn: $state.prefs.notchShowCollapsedLyrics)
                             capabilityPermissionRow(
                                 title: state.t("settings.notch.desktop_music"), subtitle: state.t("settings.notch.desktop_music.help"),
                                 granted: state.hasAccessibilityPermission, optional: true,

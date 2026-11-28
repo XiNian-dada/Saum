@@ -24,6 +24,7 @@ final class GlobalHotkeyManager {
         if prefs.hotkeyTogglePopover { desired.insert(.togglePopover) }
         if prefs.hotkeyToggleShelf { desired.insert(.toggleOverflowShelf) }
         if prefs.hotkeyToggleFocusTimer { desired.insert(.toggleFocusTimer) }
+        if prefs.hotkeyToggleCollapsedLyrics { desired.insert(.toggleCollapsedLyrics) }
 
         guard desired != registeredActions else { return }
 

@@ -829,6 +829,8 @@
 "settings.notch.desktop_music" = "QQ 音乐与网易云音乐";
 "settings.notch.desktop_music.help" = "允许辅助功能后，可识别桌面播放器并控制播放。请保留播放器窗口。";
 "settings.notch.lyrics" = "显示歌词";
+"settings.notch.collapsed_lyrics" = "收起时在刘海下方显示单行歌词";
+"settings.notch.collapsed_lyrics.help" = "播放音乐时将刘海向下微延一行，实时展示当前歌词，无需桌面悬浮歌词窗。";
 "settings.notch.artwork" = "在线专辑封面";
 "settings.notch.artwork.help" = "按歌名和歌手从 QQ 音乐或网易云音乐获取专辑封面。";
 "settings.notch.lyrics.help" = "QQ 音乐优先使用客户端歌词与逐字缓存。缺少歌词时，按曲目信息查询播放器曲库、LRCLIB 或 GitHub 上的 AMLL 歌词库。";
@@ -935,3 +937,4 @@
 "settings.hotkeys.toggle_popover" = "呼出 / 收起主面板";
 "settings.hotkeys.toggle_shelf" = "展开 / 收起扩展顶栏";
 "settings.hotkeys.toggle_timer" = "开始 / 暂停 25 分钟专注";
+"settings.hotkeys.toggle_collapsed_lyrics" = "显示 / 隐藏刘海单行歌词";

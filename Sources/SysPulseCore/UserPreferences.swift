@@ -69,6 +69,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var hotkeyTogglePopover: Bool = true
     public var hotkeyToggleShelf: Bool = true
     public var hotkeyToggleFocusTimer: Bool = true
+    public var hotkeyToggleCollapsedLyrics: Bool = true
 
     // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
     public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
@@ -94,6 +95,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchDropShelfEnabled: Bool = true
     public var notchOnlineArtwork: Bool = false
     public var notchShowLyrics: Bool = false
+    public var notchShowCollapsedLyrics: Bool = false
     public var notchShowNowPlaying: Bool = true
     public var notchShowNetworkStatus: Bool = true
     public var notchShowWeatherGreeting: Bool = false
@@ -167,6 +169,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.hotkeyTogglePopover = try c.decodeIfPresent(Bool.self, forKey: .hotkeyTogglePopover) ?? d.hotkeyTogglePopover
         self.hotkeyToggleShelf = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleShelf) ?? d.hotkeyToggleShelf
         self.hotkeyToggleFocusTimer = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleFocusTimer) ?? d.hotkeyToggleFocusTimer
+        self.hotkeyToggleCollapsedLyrics = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleCollapsedLyrics) ?? d.hotkeyToggleCollapsedLyrics
 
         self.menuBarShelfMode = try c.decodeIfPresent(MenuBarShelfMode.self, forKey: .menuBarShelfMode) ?? d.menuBarShelfMode
         self.menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? d.menuBarLayoutStyle
@@ -190,6 +193,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchDropShelfEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchDropShelfEnabled) ?? d.notchDropShelfEnabled
         self.notchOnlineArtwork = try c.decodeIfPresent(Bool.self, forKey: .notchOnlineArtwork) ?? d.notchOnlineArtwork
         self.notchShowLyrics = try c.decodeIfPresent(Bool.self, forKey: .notchShowLyrics) ?? d.notchShowLyrics
+        self.notchShowCollapsedLyrics = try c.decodeIfPresent(Bool.self, forKey: .notchShowCollapsedLyrics) ?? d.notchShowCollapsedLyrics
         self.notchShowNowPlaying = try c.decodeIfPresent(Bool.self, forKey: .notchShowNowPlaying) ?? d.notchShowNowPlaying
         self.notchShowNetworkStatus = try c.decodeIfPresent(Bool.self, forKey: .notchShowNetworkStatus) ?? d.notchShowNetworkStatus
         self.notchShowWeatherGreeting = try c.decodeIfPresent(Bool.self, forKey: .notchShowWeatherGreeting) ?? d.notchShowWeatherGreeting

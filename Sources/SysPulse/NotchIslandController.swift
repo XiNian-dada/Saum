@@ -155,10 +155,13 @@ final class NotchIslandModel {
     var dropShelfThumbnailIDs: Set<UUID> = []
     var isDropTargeted: Bool = false
     var showLyrics = false
+    var showCollapsedLyrics = false
     var nowPlayingTrack: NowPlayingTrack?
     var nowPlayingArtwork: NSImage?
     var nowPlayingAccentColor: NSColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
     var nowPlayingSkipDirection: Int = 1
+    var nowPlayingLyrics: (id: MusicRecordingKey, lyrics: SongLyrics?)?
+    var nowPlayingLyricsFailed = false
     var benchLyrics: SongLyrics?
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
@@ -208,7 +211,7 @@ final class NotchIslandModel {
     }
 
     var showsFocusOnRightEar: Bool {
-        focusState.isActive && !isCapsLockActive && !showsPrivacyDotOnRightEar
+        focusState.isActive && !isCapsLockActive && !showsPrivacyDotOnRightEar && nowPlayingTrack?.isPlaying != true
     }
 
     var showsNowPlayingArtworkOnLeftEar: Bool {
@@ -216,7 +219,19 @@ final class NotchIslandModel {
     }
 
     var showsNowPlayingSpectrumOnRightEar: Bool {
-        !showsPrivacyDotOnRightEar && !showsCapsLockOnRightEar && !showsFocusOnRightEar && nowPlayingTrack != nil
+        guard !showsPrivacyDotOnRightEar, !showsCapsLockOnRightEar, let track = nowPlayingTrack else { return false }
+        return track.isPlaying || !focusState.isActive
+    }
+
+    var hasCollapsedLyricContent: Bool {
+        guard showCollapsedLyrics, let track = nowPlayingTrack else { return false }
+        if track.liveLyric != nil { return true }
+        guard track.duration > 1.0 else { return false }
+        let key = MusicRecordingKey(track)
+        if let loaded = nowPlayingLyrics, loaded.id == key, let lyrics = loaded.lyrics, !lyrics.lines.isEmpty {
+            return true
+        }
+        return false
     }
 
     var hasLeftEarContent: Bool {
@@ -373,7 +388,9 @@ final class NotchIslandModel {
         case .collapsed, .hoverPeek:
             let isHovering = phase == .hoverPeek
             let badgeRow: CGFloat = restingLayout(isHovering: isHovering).showsBadgesBelowNotch ? 30 : 0
-            return notchHeight + badgeRow + (isHovering ? 7 : 0)
+            let lyricChin: CGFloat = hasCollapsedLyricContent ? 24 : 0
+            let hoverBreath: CGFloat = isHovering ? (hasCollapsedLyricContent ? 4 : 7) : 0
+            return notchHeight + badgeRow + lyricChin + hoverBreath
         }
     }
 }
@@ -418,6 +435,8 @@ final class NotchIslandController {
     private var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?
     private var pendingSystemEvent: (payload: NotchSystemEventPayload, receivedAt: ContinuousClock.Instant)?
     private var timerTickTask: Task<Void, Never>?
+    private var lyricsLoadTask: Task<Void, Never>?
+    private var lyricsLoadingKey: MusicRecordingKey?
     private var volumePreviewTask: Task<Void, Never>?
     private var volumeBoundaryStep = 0
     private var dropShelfQueue = NotchDropShelfQueue()
@@ -564,7 +583,9 @@ final class NotchIslandController {
             self?.handleNowPlayingUpdate(track: track, artwork: artwork, tint: tint)
         }
         nowPlayingMonitor.shouldReadDesktopLyrics = { [weak self] in
-            self?.model.phase == .nowPlaying && self?.model.showLyrics == true
+            guard let self else { return false }
+            return (self.model.phase == .nowPlaying && self.model.showLyrics)
+                || (self.model.isResting && self.model.showCollapsedLyrics)
         }
         nowPlayingMonitor.isCardExpanded = { [weak self] in
             self?.model.phase == .nowPlaying
@@ -836,6 +857,8 @@ final class NotchIslandController {
         preview.model.isDropTargeted = false
         preview.model.nowPlayingTrack = nil
         preview.model.nowPlayingArtwork = nil
+        preview.model.nowPlayingLyrics = nil
+        preview.model.nowPlayingLyricsFailed = false
         preview.model.nowPlayingAccentColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
         preview.model.visibleNotifications = []
         preview.model.notificationOverflowCount = 0
@@ -843,6 +866,7 @@ final class NotchIslandController {
         preview.model.phase = .collapsed
         preview.updateScreenGeometry(for: screen)
         preview.model.showLyrics = appState.prefs.notchShowLyrics
+        preview.model.showCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
         preview.model.showCalendarSection = appState.prefs.notchShowCalendar
         preview.model.calendarAccess = .authorized
         preview.ensurePanel()
@@ -1569,8 +1593,13 @@ final class NotchIslandController {
         model.dropShelfIcons.removeAll(keepingCapacity: false)
         model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
         model.isDropTargeted = false
+        lyricsLoadTask?.cancel()
+        lyricsLoadTask = nil
+        lyricsLoadingKey = nil
         model.nowPlayingTrack = nil
         model.nowPlayingArtwork = nil
+        model.nowPlayingLyrics = nil
+        model.nowPlayingLyricsFailed = false
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1713,7 +1742,6 @@ final class NotchIslandController {
             onSeekNowPlaying: { [weak self] fraction in
                 self?.seekNowPlaying(to: fraction)
             },
-            onLyricTimeline: { [weak self] timeline, id in self?.nowPlayingMonitor.setLyricTimeline(timeline, for: id) },
             onToggleNowPlayingLyrics: { [weak self] in
                 self?.toggleNowPlayingLyrics()
             },
@@ -2492,6 +2520,8 @@ final class NotchIslandController {
         if model.activeTimer != nil {
             scheduleNextTimerTick()
         }
+        syncNowPlayingTick()
+        syncNowPlayingLyricsIfNeeded()
         syncPanelMousePassThrough()
     }
 
@@ -2682,7 +2712,20 @@ final class NotchIslandController {
     // MARK: - Zero-Polling System Monitors (Volume HUD, Bluetooth HID, Network, Battery Milestones, Focus Timer)
 
     private func syncSystemEventMonitors() {
+        let lyricsToggled = model.showLyrics != appState.prefs.notchShowLyrics
         model.showLyrics = appState.prefs.notchShowLyrics
+        let nextCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
+        if model.showCollapsedLyrics != nextCollapsedLyrics {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.showCollapsedLyrics = nextCollapsedLyrics
+            }
+            syncNowPlayingLyricsIfNeeded()
+            syncNowPlayingTick()
+            syncPanelMousePassThrough()
+        } else if lyricsToggled {
+            syncNowPlayingLyricsIfNeeded()
+        }
         let allowLiveMonitors = !appState.suppressPreferencesPersistence && !isPreviewSurface
 
         if appState.prefs.notchShowVolumeHUD && allowLiveMonitors {
@@ -2772,9 +2815,14 @@ final class NotchIslandController {
             nowPlayingTickTask?.cancel()
             nowPlayingTickTask = nil
             if !appState.prefs.notchShowNowPlaying {
-                if model.nowPlayingTrack != nil {
+                lyricsLoadTask?.cancel()
+                lyricsLoadTask = nil
+                lyricsLoadingKey = nil
+                if model.nowPlayingTrack != nil || model.nowPlayingLyrics != nil {
                     model.nowPlayingTrack = nil
                     model.nowPlayingArtwork = nil
+                    model.nowPlayingLyrics = nil
+                    model.nowPlayingLyricsFailed = false
                     syncPanelMousePassThrough()
                 }
                 if model.phase == .nowPlaying {
@@ -2840,9 +2888,23 @@ final class NotchIslandController {
             apply()
         }
 
+        if track == nil {
+            lyricsLoadTask?.cancel()
+            lyricsLoadTask = nil
+            lyricsLoadingKey = nil
+            model.nowPlayingLyrics = nil
+            model.nowPlayingLyricsFailed = false
+        } else if changedTrack {
+            model.nowPlayingLyricsFailed = false
+            if model.nowPlayingLyrics?.id != MusicRecordingKey(track!) {
+                model.nowPlayingLyrics = nil
+            }
+        }
+        syncNowPlayingLyricsIfNeeded()
+
         if track == nil && model.phase == .nowPlaying {
             collapse()
-        } else if model.phase == .nowPlaying {
+        } else {
             syncNowPlayingTick()
         }
         syncPanelMousePassThrough()
@@ -2882,13 +2944,26 @@ final class NotchIslandController {
             model.phase = .nowPlaying
         }
         panel?.ignoresMouseEvents = false
+        syncNowPlayingLyricsIfNeeded()
         syncNowPlayingTick()
         if !isPreviewSurface { installDismissMonitors() }
     }
 
     private func syncNowPlayingTick() {
-        guard isSurfaceActive, model.phase == .nowPlaying, let track = model.nowPlayingTrack,
-              track.source.usesAccessibility || (track.isPlaying && track.duration > 0) else {
+        guard isSurfaceActive, let track = model.nowPlayingTrack else {
+            nowPlayingTickTask?.cancel()
+            nowPlayingTickTask = nil
+            return
+        }
+        let expandedNeedsTick = model.phase == .nowPlaying
+            && (track.source.usesAccessibility || (track.isPlaying && track.duration > 0))
+        let collapsedNeedsDesktopSync = model.isResting
+            && model.showCollapsedLyrics
+            && track.source.usesAccessibility
+            && track.isPlaying
+            && !isPreviewSurface
+            && !appState.suppressPreferencesPersistence
+        guard expandedNeedsTick || collapsedNeedsDesktopSync else {
             nowPlayingTickTask?.cancel()
             nowPlayingTickTask = nil
             return
@@ -2897,18 +2972,33 @@ final class NotchIslandController {
         nowPlayingTickTask = Task { [weak self] in
             while !Task.isCancelled {
                 let desktop = self?.model.nowPlayingTrack?.source.usesAccessibility == true
-                try? await Task.sleep(for: desktop ? .milliseconds(200) : .seconds(1))
+                let isExpanded = self?.model.phase == .nowPlaying
+                try? await Task.sleep(for: desktop ? .milliseconds(isExpanded ? 200 : 250) : .seconds(1))
                 guard !Task.isCancelled, let self else { return }
-                guard isSurfaceActive, model.phase == .nowPlaying, let current = model.nowPlayingTrack else {
+                guard isSurfaceActive, let current = model.nowPlayingTrack else {
+                    nowPlayingTickTask = nil
+                    return
+                }
+                let stillExpanded = model.phase == .nowPlaying
+                    && (current.source.usesAccessibility || (current.isPlaying && current.duration > 0))
+                let stillCollapsedDesktop = model.isResting
+                    && model.showCollapsedLyrics
+                    && current.source.usesAccessibility
+                    && current.isPlaying
+                    && !isPreviewSurface
+                    && !appState.suppressPreferencesPersistence
+                guard stillExpanded || stillCollapsedDesktop else {
                     nowPlayingTickTask = nil
                     return
                 }
                 if desktop && !isPreviewSurface && !appState.suppressPreferencesPersistence {
                     nowPlayingMonitor.sampleDesktopPlayers()
                 }
-                let now = Date()
-                if current.isPlaying && Int(current.estimatedElapsed(at: now)) != Int(current.estimatedElapsed(at: model.clockTick)) {
-                    model.clockTick = now
+                if model.phase == .nowPlaying {
+                    let now = Date()
+                    if current.isPlaying && Int(current.estimatedElapsed(at: now)) != Int(current.estimatedElapsed(at: model.clockTick)) {
+                        model.clockTick = now
+                    }
                 }
             }
         }
@@ -2961,6 +3051,126 @@ final class NotchIslandController {
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
                 model.showLyrics = next
             }
+        }
+        syncNowPlayingLyricsIfNeeded()
+        syncPanelMousePassThrough()
+    }
+
+    func toggleCollapsedLyrics() {
+        guard isSurfaceActive, appState.prefs.notchIslandEnabled, appState.prefs.notchShowNowPlaying else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let next = !appState.prefs.notchShowCollapsedLyrics
+        appState.prefs.notchShowCollapsedLyrics = next
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            model.showCollapsedLyrics = next
+        }
+        syncNowPlayingLyricsIfNeeded()
+        syncNowPlayingTick()
+        syncPanelMousePassThrough()
+    }
+
+    private enum SharedLyricLookupResult: Sendable {
+        case line(SongLyrics?), words(SongLyrics?), failed
+    }
+
+    /// Loads timed lyrics once per recording whenever either the expanded lyrics stage or the
+    /// collapsed chin lyric strip needs them, sharing the result across both surfaces with zero duplicate requests.
+    private func syncNowPlayingLyricsIfNeeded() {
+        guard isSurfaceActive, let track = model.nowPlayingTrack else {
+            lyricsLoadTask?.cancel()
+            lyricsLoadTask = nil
+            lyricsLoadingKey = nil
+            model.nowPlayingLyrics = nil
+            model.nowPlayingLyricsFailed = false
+            return
+        }
+        let needsLyrics = model.showCollapsedLyrics || (model.phase == .nowPlaying && model.showLyrics)
+        guard needsLyrics else {
+            lyricsLoadTask?.cancel()
+            lyricsLoadTask = nil
+            lyricsLoadingKey = nil
+            return
+        }
+        let key = MusicRecordingKey(track)
+        if let benchLyrics = model.benchLyrics {
+            if model.nowPlayingLyrics?.id != key || model.nowPlayingLyrics?.lyrics != benchLyrics {
+                applyLoadedLyrics((key, benchLyrics), failed: false)
+            }
+            return
+        }
+        if isPreviewSurface || appState.suppressPreferencesPersistence {
+            if model.nowPlayingLyrics?.id != key {
+                let preview = NotchNowPlayingCardView.previewSyncedLyrics(for: track, language: appState.language)
+                applyLoadedLyrics((key, preview), failed: false)
+            }
+            return
+        }
+        if model.nowPlayingLyrics?.id == key || lyricsLoadingKey == key {
+            return
+        }
+
+        lyricsLoadTask?.cancel()
+        lyricsLoadingKey = key
+        model.nowPlayingLyricsFailed = false
+        lyricsLoadTask = Task { [weak self] in
+            var loaded: SongLyrics?
+            var failed = false
+            await withTaskGroup(of: SharedLyricLookupResult.self) { group in
+                group.addTask {
+                    do { return .line(try await NotchLyrics.shared.lookup(track)) }
+                    catch { return .failed }
+                }
+                if track.source.usesAccessibility {
+                    group.addTask { .words(try? await NotchLyrics.shared.wordTiming(track)) }
+                }
+                for await result in group {
+                    guard !Task.isCancelled else { group.cancelAll(); return }
+                    switch result {
+                    case .words(let lyrics?):
+                        loaded = lyrics
+                        await self?.publishLoadedLyrics(lyrics, for: track, key: key)
+                        group.cancelAll()
+                        return
+                    case .line(let lyrics?):
+                        loaded = lyrics
+                        await self?.publishLoadedLyrics(lyrics, for: track, key: key)
+                    case .failed:
+                        failed = true
+                    default:
+                        break
+                    }
+                }
+            }
+            guard !Task.isCancelled, let self, self.lyricsLoadingKey == key else { return }
+            self.lyricsLoadingKey = nil
+            self.lyricsLoadTask = nil
+            if loaded == nil {
+                self.applyLoadedLyrics((key, nil), failed: failed)
+            }
+        }
+    }
+
+    private func publishLoadedLyrics(_ lyrics: SongLyrics, for track: NowPlayingTrack, key: MusicRecordingKey) async {
+        guard !Task.isCancelled, isSurfaceActive, model.nowPlayingTrack.map(MusicRecordingKey.init) == key else { return }
+        applyLoadedLyrics((key, lyrics), failed: false)
+        if track.source == .qqMusic, track.duration == 0 || track.usesLyricClock, !lyrics.lines.isEmpty,
+           let timeline = await NotchLyrics.shared.timeline(lyrics, for: track), !Task.isCancelled {
+            nowPlayingMonitor.setLyricTimeline(timeline, for: track.trackID)
+        }
+    }
+
+    private func applyLoadedLyrics(_ entry: (id: MusicRecordingKey, lyrics: SongLyrics?), failed: Bool) {
+        let shouldAnimateChin = model.isResting && model.showCollapsedLyrics
+        if shouldAnimateChin {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.nowPlayingLyricsFailed = failed
+                model.nowPlayingLyrics = entry
+            }
+        } else {
+            model.nowPlayingLyricsFailed = failed
+            model.nowPlayingLyrics = entry
         }
         syncPanelMousePassThrough()
     }
@@ -4437,7 +4647,6 @@ private struct NotchIslandSurfaceView: View {
     let onPreviousNowPlayingTrack: () -> Void
     let onNextNowPlayingTrack: () -> Void
     let onSeekNowPlaying: (Double) -> Void
-    let onLyricTimeline: (PlayerLyricTimeline, String) -> Void
     let onToggleNowPlayingLyrics: () -> Void
     let onOpenNowPlayingApp: () -> Void
     let onOpenAgendaFromMusic: () -> Void
@@ -4452,15 +4661,15 @@ private struct NotchIslandSurfaceView: View {
         case .expanded, .dropShelf, .nowPlaying: return 24
         case .notificationStack: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
-        case .hoverPeek: return 13
+        case .hoverPeek: return model.hasCollapsedLyricContent ? 15 : 13
         case .focusHUD, .volumeHUD: return 14
-        case .collapsed: return 11
+        case .collapsed: return model.hasCollapsedLyricContent ? 14 : 11
         }
     }
 
     private var strokeOpacity: Double {
         switch model.phase {
-        case .collapsed: return 0.0
+        case .collapsed: return model.hasCollapsedLyricContent ? 0.08 : 0.0
         case .hoverPeek: return 0.14
         case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.14
         case .expanded, .dropShelf, .nowPlaying: return 0.12
@@ -4610,8 +4819,8 @@ private struct NotchIslandSurfaceView: View {
                             clockTick: model.clockTick,
                             language: appState.language,
                             showLyrics: model.showLyrics,
-                            previewLyrics: previewMusic,
-                            overrideLyrics: model.benchLyrics,
+                            sharedLyrics: model.nowPlayingLyrics,
+                            sharedLyricsFailed: model.nowPlayingLyricsFailed,
                             skipDirection: model.nowPlayingSkipDirection,
                             notchWidth: model.notchWidth,
                             notchHeight: model.notchHeight,
@@ -4622,7 +4831,6 @@ private struct NotchIslandSurfaceView: View {
                             onPreviousTrack: onPreviousNowPlayingTrack,
                             onNextTrack: onNextNowPlayingTrack,
                             onSeek: onSeekNowPlaying,
-                            onLyricTimeline: onLyricTimeline,
                             onToggleLyrics: onToggleNowPlayingLyrics,
                             onOpenPlayer: onOpenNowPlayingApp,
                             onOpenAgenda: onOpenAgendaFromMusic,
@@ -4638,10 +4846,10 @@ private struct NotchIslandSurfaceView: View {
             .frame(width: width, height: height)
             .clipShape(shape)
             .shadow(
-                color: .black.opacity(model.phase == .collapsed ? 0.0 : (model.phase == .hoverPeek ? 0.48 : 0.46)),
-                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
+                color: .black.opacity(model.phase == .collapsed ? (model.hasCollapsedLyricContent ? 0.24 : 0.0) : (model.phase == .hoverPeek ? 0.48 : 0.46)),
+                radius: model.phase == .collapsed ? (model.hasCollapsedLyricContent ? 7 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
                 x: 0,
-                y: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying || model.phase == .notificationStack ? 6 : 4)
+                y: model.phase == .collapsed ? (model.hasCollapsedLyricContent ? 2 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying || model.phase == .notificationStack ? 6 : 4)
             )
             .contentShape(Rectangle())
             .onTapGesture {
@@ -4829,7 +5037,9 @@ private struct NotchIslandSurfaceView: View {
                         reduceMotion: reduceMotion,
                         barWidth: 1.9,
                         spacing: 1.7,
-                        maxHeight: 11
+                        maxHeight: 11,
+                        track: track,
+                        lyrics: model.nowPlayingLyrics?.id == MusicRecordingKey(track) ? model.nowPlayingLyrics?.lyrics : nil
                     )
                     .frame(width: 15, height: 13)
                     .opacity(track.isPlaying ? 1.0 : 0.50)
@@ -4973,14 +5183,20 @@ private struct NotchIslandSurfaceView: View {
                                 .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         } else if model.showsNowPlayingSpectrumOnRightEar {
-                            let playing = model.nowPlayingTrack?.isPlaying == true
+                            let track = model.nowPlayingTrack
+                            let playing = track?.isPlaying == true
+                            let activeLyrics: SongLyrics? = track.flatMap { t in
+                                model.nowPlayingLyrics?.id == MusicRecordingKey(t) ? model.nowPlayingLyrics?.lyrics : nil
+                            }
                             NotchMiniSpectrumView(
                                 tint: model.nowPlayingAccentColor,
                                 isPlaying: playing,
                                 reduceMotion: reduceMotion,
                                 barWidth: 2.0,
                                 spacing: 1.8,
-                                maxHeight: 12
+                                maxHeight: 12,
+                                track: track,
+                                lyrics: activeLyrics
                             )
                             .frame(width: 16, height: 14)
                             .opacity(playing ? 1.0 : 0.48)
@@ -5004,9 +5220,25 @@ private struct NotchIslandSurfaceView: View {
     // MARK: - Collapsed + Hover Peek Shared Container (Zero Identity Flicker, Symmetrical Breath)
 
     private var collapsedAndHoverContent: some View {
-        ZStack(alignment: .top) {
+        let isHovering = (model.phase == .hoverPeek)
+        let layout = model.restingLayout(isHovering: isHovering)
+        let badgeRow: CGFloat = layout.showsBadgesBelowNotch ? 30 : 0
+        return ZStack(alignment: .top) {
             collapsedWingStrip
-            if model.phase == .hoverPeek {
+            if model.hasCollapsedLyricContent, let track = model.nowPlayingTrack {
+                let rec = MusicRecordingKey(track)
+                let lyrics = model.nowPlayingLyrics?.id == rec ? model.nowPlayingLyrics?.lyrics : nil
+                NotchCollapsedLyricStripView(
+                    track: track,
+                    lyrics: lyrics,
+                    accentNSColor: model.nowPlayingAccentColor,
+                    reduceMotion: reduceMotion
+                )
+                .padding(.horizontal, max(12, earRadius + 10))
+                .padding(.top, model.notchHeight + badgeRow)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
+            }
+            if isHovering && !model.hasCollapsedLyricContent {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     NotchHoverHandlePill(reduceMotion: reduceMotion)
