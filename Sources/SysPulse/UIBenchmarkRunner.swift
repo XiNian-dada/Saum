@@ -594,6 +594,7 @@ final class UIBenchmarkRunner {
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
                         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete: .systemEvent
                         case .dropShelf: .dropShelf
+                        case .nowPlaying: .nowPlaying
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -629,6 +630,12 @@ final class UIBenchmarkRunner {
                                 captureViewSnapshot(view, filename: "02_drop_\(effect.rawValue).png")
                             }
                         }
+                        if effect == .nowPlaying, let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(360))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_music_\(effect.rawValue).png")
+                            }
+                        }
                         if [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if effect == .usbDrive {
                                 guard preview.model.usbNotice?.kind == .storageConnected else { exitStatus = 2; continue }
@@ -659,7 +666,7 @@ final class UIBenchmarkRunner {
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                     while let phase = hooks.settingsPreviewPhase(),
-                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent || phase == .dropShelf,
+                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent || phase == .dropShelf || phase == .nowPlaying,
                           ContinuousClock.now < dismissDeadline {
                         try? await Task.sleep(for: .milliseconds(80))
                     }
@@ -3082,6 +3089,10 @@ final class UIBenchmarkRunner {
         appState.prefs.notchShowBatteryMilestones = true
         appState.prefs.notchShowBluetoothPeripherals = true
         appState.prefs.notchShowVolumeHUD = true
+        appState.prefs.notchShowBrightnessHUD = true
+        appState.prefs.notchShowPrivacyIndicators = true
+        appState.prefs.notchDropShelfEnabled = true
+        appState.prefs.notchShowNowPlaying = true
         appState.prefs.notchShowNetworkStatus = true
         appState.prefs.menuBarIcons[.cpu] = .cpuLabel
         appState.prefs.menuBarIcons[.memory] = .ramLabel
@@ -3230,21 +3241,88 @@ final class UIBenchmarkRunner {
             ]
         )
 
-        // 5. CoreAudio Liquid Volume HUD (Smooth Rise -> 100% Elastic Stretch -> Mute Shake -> Recovery)
+        // 5. CoreAudio Liquid Volume HUD & Rotating Display Brightness Sun
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(320))
 
         await captureSequence(
             subdir: "seq_volume_hud",
-            totalFrames: 120,
+            totalFrames: 186,
             events: [
                 8: { controller.presentVolumeHUD(NotchVolumeState(level: 0.28, isMuted: false)) },
                 18: { controller.presentVolumeHUD(NotchVolumeState(level: 0.56, isMuted: false)) },
                 28: { controller.presentVolumeHUD(NotchVolumeState(level: 0.84, isMuted: false)) },
                 38: { controller.presentVolumeHUD(NotchVolumeState(level: 1.00, isMuted: false)) },
                 56: { controller.presentVolumeHUD(NotchVolumeState(level: 0.64, isMuted: true)) },
-                78: { controller.presentVolumeHUD(NotchVolumeState(level: 0.64, isMuted: false)) },
-                100: { controller.previewCollapse() }
+                76: { controller.presentVolumeHUD(NotchVolumeState(level: 0.64, isMuted: false)) },
+                96: { controller.previewCollapse() },
+                110: { controller.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.28, isMuted: false)) },
+                122: { controller.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.58, isMuted: false)) },
+                134: { controller.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.86, isMuted: false)) },
+                146: { controller.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 1.00, isMuted: false)) },
+                168: { controller.previewCollapse() }
+            ]
+        )
+
+        // 5b. Privacy Indicators (Camera Sonar + Mic Vocal Cadence) & Notch Drop Shelf
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+
+        await captureSequence(
+            subdir: "seq_privacy_drop",
+            totalFrames: 196,
+            events: [
+                8: { controller.performSampleEffect(.privacyCamera) },
+                54: { controller.previewCollapse() },
+                68: { controller.performSampleEffect(.privacyMic) },
+                112: { controller.previewCollapse() },
+                126: { controller.performSampleEffect(.dropShelf) },
+                176: { controller.previewCollapse() }
+            ]
+        )
+
+        // 5c. Now Playing Music Card (Resting Cover + GPU Spectrum -> Hover -> Expanded -> Pause Shrink -> Track Switch -> Collapse)
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+        let cover1 = NotchNowPlayingArtworkFactory.previewCover(variant: 0)
+        let cover2 = NotchNowPlayingArtworkFactory.previewCover(variant: 1)
+        let musicTrack1 = NowPlayingTrack(
+            source: .appleMusic,
+            trackID: "gif:midnight-city",
+            title: "Midnight City",
+            artist: "M83",
+            album: "Hurry Up, We're Dreaming",
+            duration: 243,
+            elapsedAtSnapshot: 78,
+            snapshotDate: Date(),
+            isPlaying: true
+        )
+        let musicTrack1Paused = musicTrack1.updating(isPlaying: false, elapsed: 80, snapshotDate: Date())
+        let musicTrack1Resumed = musicTrack1.updating(isPlaying: true, elapsed: 80, snapshotDate: Date())
+        let musicTrack2 = NowPlayingTrack(
+            source: .spotify,
+            trackID: "gif:starlight",
+            title: "Starlight",
+            artist: "Muse",
+            album: "Black Holes and Revelations",
+            duration: 240,
+            elapsedAtSnapshot: 42,
+            snapshotDate: Date(),
+            isPlaying: true
+        )
+
+        await captureSequence(
+            subdir: "seq_now_playing",
+            totalFrames: 210,
+            events: [
+                6: { controller.injectBenchNowPlaying(track: musicTrack1, artwork: cover1.image, accent: cover1.accent) },
+                28: { controller.previewHoverPeek() },
+                46: { controller.openNowPlayingForBench() },
+                88: { controller.injectBenchNowPlaying(track: musicTrack1Paused, artwork: cover1.image, accent: cover1.accent) },
+                118: { controller.injectBenchNowPlaying(track: musicTrack1Resumed, artwork: cover1.image, accent: cover1.accent) },
+                146: { controller.injectBenchNowPlaying(track: musicTrack2, artwork: cover2.image, accent: cover2.accent) },
+                186: { controller.previewCollapse() },
+                198: { controller.injectBenchNowPlaying(track: nil, artwork: nil, accent: nil) }
             ]
         )
 

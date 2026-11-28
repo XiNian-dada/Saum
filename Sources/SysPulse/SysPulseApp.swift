@@ -1054,6 +1054,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchShowBrightnessHUD
         _ = state.prefs.notchShowPrivacyIndicators
         _ = state.prefs.notchDropShelfEnabled
+        _ = state.prefs.notchShowNowPlaying
         _ = state.prefs.notchShowNetworkStatus
         _ = state.prefs.weatherLocationMode
         _ = (state.prefs.weatherManualCity?.id.isEmpty == false)

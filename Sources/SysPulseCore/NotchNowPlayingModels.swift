@@ -1,0 +1,242 @@
+import Foundation
+
+/// Sanctioned macOS media player publishing playback metadata over official DistributedNotifications
+/// and AppleEvents (without bypassing macOS 15.4+ MediaRemote code-signing restrictions).
+public enum NowPlayingSource: String, Codable, Equatable, Sendable {
+    case appleMusic
+    case spotify
+
+    public var bundleIdentifier: String {
+        switch self {
+        case .appleMusic: return "com.apple.Music"
+        case .spotify: return "com.spotify.client"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .appleMusic: return "Apple Music"
+        case .spotify: return "Spotify"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .appleMusic: return "music.note"
+        case .spotify: return "waveform"
+        }
+    }
+}
+
+/// Immutable snapshot of the currently active music track for Notch Island resting ears and player card.
+public struct NowPlayingTrack: Equatable, Sendable {
+    public let source: NowPlayingSource
+    public let trackID: String
+    public let title: String
+    public let artist: String
+    public let album: String
+    public let duration: TimeInterval
+    public let elapsedAtSnapshot: TimeInterval
+    public let snapshotDate: Date
+    public let isPlaying: Bool
+    public let artworkURL: URL?
+
+    public init(
+        source: NowPlayingSource,
+        trackID: String,
+        title: String,
+        artist: String,
+        album: String = "",
+        duration: TimeInterval,
+        elapsedAtSnapshot: TimeInterval,
+        snapshotDate: Date = Date(),
+        isPlaying: Bool,
+        artworkURL: URL? = nil
+    ) {
+        self.source = source
+        self.trackID = trackID
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration.isFinite ? max(0, duration) : 0
+        let safeElapsed = elapsedAtSnapshot.isFinite ? max(0, elapsedAtSnapshot) : 0
+        self.elapsedAtSnapshot = self.duration > 0 ? min(safeElapsed, self.duration) : safeElapsed
+        self.snapshotDate = snapshotDate
+        self.isPlaying = isPlaying
+        self.artworkURL = artworkURL
+    }
+
+    public var subtitle: String {
+        let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alb = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !a.isEmpty && !alb.isEmpty {
+            return "\(a) · \(alb)"
+        }
+        return !a.isEmpty ? a : alb
+    }
+
+    public func estimatedElapsed(at now: Date) -> TimeInterval {
+        let delta = isPlaying ? max(0, now.timeIntervalSince(snapshotDate)) : 0
+        let raw = max(0, elapsedAtSnapshot + delta)
+        return duration > 0 ? min(raw, duration) : raw
+    }
+
+    public func progressFraction(at now: Date) -> Double {
+        guard duration > 0.5 else { return 0 }
+        return min(max(estimatedElapsed(at: now) / duration, 0), 1)
+    }
+
+    public func remainingSeconds(at now: Date) -> TimeInterval {
+        guard duration > 0 else { return 0 }
+        return max(0, duration - estimatedElapsed(at: now))
+    }
+
+    public func updating(
+        isPlaying: Bool? = nil,
+        elapsed: TimeInterval? = nil,
+        snapshotDate: Date = Date(),
+        artworkURL: URL?? = nil
+    ) -> NowPlayingTrack {
+        NowPlayingTrack(
+            source: source,
+            trackID: trackID,
+            title: title,
+            artist: artist,
+            album: album,
+            duration: duration,
+            elapsedAtSnapshot: elapsed ?? estimatedElapsed(at: snapshotDate),
+            snapshotDate: snapshotDate,
+            isPlaying: isPlaying ?? self.isPlaying,
+            artworkURL: artworkURL ?? self.artworkURL
+        )
+    }
+
+    public static func formatClock(_ rawSeconds: TimeInterval) -> String {
+        guard rawSeconds.isFinite else { return "0:00" }
+        let total = max(0, Int(rawSeconds.rounded(.down)))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+}
+
+/// Pure parsers for Apple Music (`com.apple.Music.playerInfo`) and Spotify (`com.spotify.client.PlaybackStateChanged`)
+/// distributed notifications.
+public enum NowPlayingNotificationParser {
+    public enum ParseOutcome: Equatable, Sendable {
+        case track(NowPlayingTrack)
+        case stopped
+        case ignored
+    }
+
+    public static func parseAppleMusic(
+        userInfo: [AnyHashable: Any],
+        now: Date = Date(),
+        previousTrack: NowPlayingTrack? = nil
+    ) -> ParseOutcome {
+        let stateRaw = (userInfo["Player State"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if stateRaw == "stopped" {
+            return .stopped
+        }
+        guard stateRaw == "playing" || stateRaw == "paused" else {
+            return .ignored
+        }
+        let title = (userInfo["Name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return .ignored }
+
+        let artist = (userInfo["Artist"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = (userInfo["Album"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let totalMs = doubleValue(userInfo["Total Time"]) ?? 0
+        let duration = totalMs > 0 ? totalMs / 1000.0 : 0
+
+        let rawID: String = {
+            if let num = userInfo["PersistentID"] as? NSNumber {
+                return "am-\(num.int64Value)"
+            }
+            if let str = userInfo["PersistentID"] as? String, !str.isEmpty {
+                return "am-\(str)"
+            }
+            return "am-\(title)|\(artist)|\(album)"
+        }()
+
+        let isSameTrack = previousTrack?.source == .appleMusic && previousTrack?.trackID == rawID
+        let elapsed = isSameTrack ? (previousTrack?.estimatedElapsed(at: now) ?? 0) : 0
+
+        return .track(
+            NowPlayingTrack(
+                source: .appleMusic,
+                trackID: rawID,
+                title: title,
+                artist: artist,
+                album: album,
+                duration: duration,
+                elapsedAtSnapshot: elapsed,
+                snapshotDate: now,
+                isPlaying: stateRaw == "playing"
+            )
+        )
+    }
+
+    public static func parseSpotify(
+        userInfo: [AnyHashable: Any],
+        now: Date = Date(),
+        previousTrack: NowPlayingTrack? = nil
+    ) -> ParseOutcome {
+        let stateRaw = (userInfo["Player State"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if stateRaw == "stopped" {
+            return .stopped
+        }
+        guard stateRaw == "playing" || stateRaw == "paused" else {
+            return .ignored
+        }
+        let title = (userInfo["Name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return .ignored }
+
+        let artist = (userInfo["Artist"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = (userInfo["Album"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawDur = doubleValue(userInfo["Duration"]) ?? 0
+        // Spotify distributed notifications report seconds, though some versions report ms (> 10_000).
+        let duration = rawDur > 10_000 ? rawDur / 1000.0 : rawDur
+
+        let rawID: String = {
+            if let str = userInfo["Track ID"] as? String, !str.isEmpty {
+                return "sp-\(str)"
+            }
+            return "sp-\(title)|\(artist)|\(album)"
+        }()
+
+        let isSameTrack = previousTrack?.source == .spotify && previousTrack?.trackID == rawID
+        let position = doubleValue(userInfo["Playback Position"])
+            ?? (isSameTrack ? previousTrack?.estimatedElapsed(at: now) : nil)
+            ?? 0
+
+        let artworkURL: URL? = (userInfo["Artwork URL"] as? String).flatMap(URL.init(string:))
+            ?? (isSameTrack ? previousTrack?.artworkURL : nil)
+
+        return .track(
+            NowPlayingTrack(
+                source: .spotify,
+                trackID: rawID,
+                title: title,
+                artist: artist,
+                album: album,
+                duration: duration,
+                elapsedAtSnapshot: position,
+                snapshotDate: now,
+                isPlaying: stateRaw == "playing",
+                artworkURL: artworkURL
+            )
+        )
+    }
+
+    private static func doubleValue(_ value: Any?) -> Double? {
+        if let d = value as? Double { return d }
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s) }
+        return nil
+    }
+}

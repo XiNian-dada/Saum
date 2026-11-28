@@ -818,6 +818,7 @@
 "settings.notch.brightness_hud" = "亮度液态提示";
 "settings.notch.privacy_indicators" = "相机与麦克风提示";
 "settings.notch.drop_shelf" = "刘海文件暂存托盘";
+"settings.notch.now_playing" = "正在播放（Apple Music / Spotify）";
 "settings.notch.network_status" = "网络与热点提示";
 "settings.notch.preview.battery" = "电池节点";
 "settings.notch.preview.batteryLimitReached" = "达到限充";
@@ -838,6 +839,8 @@
 "settings.notch.preview.timer" = "专注计时";
 "settings.notch.preview.timerComplete" = "计时结束";
 "settings.notch.preview.dropShelf" = "暂存托盘";
+"settings.notch.preview.music" = "正在播放";
+"settings.notch.preview.nowPlaying" = "音乐卡片";
 "notch.battery.limit_title_fmt" = "已达 %d%% 限充保护";
 "notch.battery.limit_badge" = "已限充";
 "notch.battery.full_title" = "电池已充满";
@@ -889,6 +892,14 @@
 "notch.drop.remove_item" = "移出托盘";
 "notch.drop.airdrop_help" = "通过隔空投送分享暂存文件";
 "notch.drop.open_help" = "打开暂存托盘";
+"notch.music.previous" = "上一曲";
+"notch.music.play" = "播放";
+"notch.music.pause" = "暂停";
+"notch.music.next" = "下一曲";
+"notch.music.open_player" = "打开播放器";
+"notch.music.open_card" = "查看正在播放";
+"notch.music.open_agenda" = "返回日程面板";
+"notch.music.paused" = "已暂停";
 "settings.section.profiles" = "电源与温控情景";
 "settings.profiles.subtitle" = "一键联动切换电池限充、风扇曲线与灵动半岛静音隐私策略。";
 "profile.balanced.title" = "日常均衡";

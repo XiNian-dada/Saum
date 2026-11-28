@@ -64,6 +64,8 @@ enum NotchIslandPhase: Equatable {
     case notificationStack
     /// Zero-overhead file drop shelf for stowing and dragging files across windows.
     case dropShelf
+    /// Sanctioned, zero-polling Now Playing music controller card (Apple Music & Spotify).
+    case nowPlaying
     /// Full breathing-room minimalist expanded peninsula.
     case expanded
 }
@@ -84,6 +86,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case weatherSunny, weatherRainCold
     case timerComplete
     case dropShelf
+    case nowPlaying
 
     var titleKey: String {
         switch self {
@@ -151,6 +154,9 @@ final class NotchIslandModel {
     var dropShelfIcons: [UUID: NSImage] = [:]
     var dropShelfThumbnailIDs: Set<UUID> = []
     var isDropTargeted: Bool = false
+    var nowPlayingTrack: NowPlayingTrack?
+    var nowPlayingArtwork: NSImage?
+    var nowPlayingAccentColor: NSColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -202,12 +208,20 @@ final class NotchIslandModel {
         focusState.isActive && !isCapsLockActive && !showsPrivacyDotOnRightEar
     }
 
+    var showsNowPlayingArtworkOnLeftEar: Bool {
+        !hasScheduleBadge && !hasTimerBadge && nowPlayingTrack?.isPlaying == true
+    }
+
+    var showsNowPlayingSpectrumOnRightEar: Bool {
+        !showsPrivacyDotOnRightEar && !showsCapsLockOnRightEar && !showsFocusOnRightEar && nowPlayingTrack?.isPlaying == true
+    }
+
     var hasLeftEarContent: Bool {
-        hasScheduleBadge || hasTimerBadge
+        hasScheduleBadge || hasTimerBadge || showsNowPlayingArtworkOnLeftEar
     }
 
     var hasRightEarContent: Bool {
-        showsPrivacyDotOnRightEar || showsCapsLockOnRightEar || showsFocusOnRightEar
+        showsPrivacyDotOnRightEar || showsCapsLockOnRightEar || showsFocusOnRightEar || showsNowPlayingSpectrumOnRightEar
     }
 
     func restingLayout(isHovering: Bool) -> NotchRestingLayout {
@@ -221,7 +235,7 @@ final class NotchIslandModel {
 
     var currentEarRadius: CGFloat {
         switch phase {
-        case .expanded, .dropShelf: return 13
+        case .expanded, .dropShelf, .nowPlaying: return 13
         case .notificationStack: return 11
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
         case .focusHUD, .volumeHUD: return 8
@@ -237,6 +251,8 @@ final class NotchIslandModel {
             return max(492, notchWidth + 298)
         case .dropShelf:
             return max(464, notchWidth + 270)
+        case .nowPlaying:
+            return max(438, notchWidth + 246)
         case .notificationStack:
             // Refined Apple notification card width anchored seamlessly to the physical notch.
             return max(396, notchWidth + 206)
@@ -313,6 +329,10 @@ final class NotchIslandModel {
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             let bodyHeight: CGFloat = dropShelfItems.isEmpty ? 104 : 134
             return topBarHeight + bodyHeight
+        case .nowPlaying:
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 142 : 118
+            return topBarHeight + bodyHeight
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
@@ -386,6 +406,8 @@ final class NotchIslandController {
     private let privacySensorMonitor = NotchPrivacySensorMonitor()
     private let networkMonitor = NotchNetworkMonitor()
     private let bluetoothHIDMonitor = NotchBluetoothHIDMonitor()
+    private let nowPlayingMonitor = NotchNowPlayingMonitor()
+    private var nowPlayingTickTask: Task<Void, Never>?
     private var batteryMilestoneTracker = BatteryMilestoneTracker()
     private var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?
     private var pendingSystemEvent: (payload: NotchSystemEventPayload, receivedAt: ContinuousClock.Instant)?
@@ -531,6 +553,9 @@ final class NotchIslandController {
         }
         bluetoothHIDMonitor.onNotice = { [weak self] notice in
             self?.receiveSystemEvent(.bluetooth(notice))
+        }
+        nowPlayingMonitor.onTrackChanged = { [weak self] track, artwork, tint in
+            self?.handleNowPlayingUpdate(track: track, artwork: artwork, tint: tint)
         }
 
         usbMonitor.onNotice = { [weak self] notice in self?.receiveUSBEvent(notice) }
@@ -794,6 +819,9 @@ final class NotchIslandController {
         preview.model.dropShelfIcons = [:]
         preview.model.dropShelfThumbnailIDs = []
         preview.model.isDropTargeted = false
+        preview.model.nowPlayingTrack = nil
+        preview.model.nowPlayingArtwork = nil
+        preview.model.nowPlayingAccentColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
         preview.model.visibleNotifications = []
         preview.model.notificationOverflowCount = 0
         preview.model.isNotificationStackHovered = false
@@ -823,7 +851,7 @@ final class NotchIslandController {
         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic:
             .milliseconds(3600)
         case .timerComplete: .milliseconds(4200)
-        case .dropShelf: .seconds(4)
+        case .dropShelf, .nowPlaying: .seconds(4)
         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
              .headphonesConnect, .airPodsConnect: nil
         }
@@ -1106,6 +1134,23 @@ final class NotchIslandController {
                 sample2.id: NSWorkspace.shared.icon(for: .png)
             ]
             openDropShelf(targeted: false)
+        case .nowPlaying:
+            let cover = NotchNowPlayingArtworkFactory.previewCover(variant: 0)
+            let sampleTrack = NowPlayingTrack(
+                source: .appleMusic,
+                trackID: "preview:midnight-city",
+                title: "Midnight City",
+                artist: "M83",
+                album: "Hurry Up, We're Dreaming",
+                duration: 243,
+                elapsedAtSnapshot: 78,
+                snapshotDate: Date(),
+                isPlaying: true
+            )
+            model.nowPlayingTrack = sampleTrack
+            model.nowPlayingArtwork = cover.image
+            model.nowPlayingAccentColor = cover.accent
+            openNowPlaying()
         }
     }
 
@@ -1182,6 +1227,15 @@ final class NotchIslandController {
         model.dayAgendas = NotchSchedulePlanner.buildDayAgendas(from: sampleEvents, now: now)
         model.visibleEventCount = min(2, digest.displayEvents.count)
         syncPanelMousePassThrough()
+    }
+
+    func injectBenchNowPlaying(track: NowPlayingTrack?, artwork: NSImage?, accent: NSColor?) {
+        guard isSurfaceActive else { return }
+        handleNowPlayingUpdate(track: track, artwork: artwork, tint: accent)
+    }
+
+    func openNowPlayingForBench() {
+        openNowPlaying()
     }
 
     func previewSelectDayOffset(_ offset: Int) {
@@ -1430,6 +1484,9 @@ final class NotchIslandController {
         privacySensorMonitor.stop()
         networkMonitor.stop()
         bluetoothHIDMonitor.stop()
+        nowPlayingMonitor.stop()
+        nowPlayingTickTask?.cancel()
+        nowPlayingTickTask = nil
         batteryMilestoneTracker.reset()
         timerTickTask?.cancel()
         timerTickTask = nil
@@ -1474,6 +1531,8 @@ final class NotchIslandController {
         model.dropShelfIcons.removeAll(keepingCapacity: false)
         model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
         model.isDropTargeted = false
+        model.nowPlayingTrack = nil
+        model.nowPlayingArtwork = nil
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1513,20 +1572,7 @@ final class NotchIslandController {
             self?.model.phase == .expanded || self?.model.phase == .dropShelf
         }
         p.onDirectNotchClick = { [weak self] in
-            guard let self, self.isSurfaceActive else { return }
-            // Never hijack clicks inside `.expanded`, `.dropShelf`, `.schedulePeek`, or `.notificationStack`.
-            switch self.model.phase {
-            case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                self.expand()
-            case .weatherGreeting:
-                self.collapse(userInitiated: true)
-            case .systemEvent:
-                if case .timerComplete = self.model.systemEvent { break }
-                self.collapse(userInitiated: true)
-            case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
-                break
-            }
+            self?.handleDirectNotchTap()
         }
         p.onRightClickDismiss = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
@@ -1554,19 +1600,7 @@ final class NotchIslandController {
             appState: appState,
             model: model,
             onTapNotch: { [weak self] in
-                guard let self else { return }
-                switch self.model.phase {
-                case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    self.expand()
-                case .weatherGreeting:
-                    self.collapse(userInitiated: true)
-                case .systemEvent:
-                    if case .timerComplete = self.model.systemEvent { break }
-                    self.collapse(userInitiated: true)
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
-                    break
-                }
+                self?.handleDirectNotchTap()
             },
             onOpenMainPopover: { [weak self] in
                 self?.collapse()
@@ -1624,6 +1658,27 @@ final class NotchIslandController {
             },
             onAirDropShelf: { [weak self] in
                 self?.airDropShelfItems()
+            },
+            onOpenNowPlaying: { [weak self] in
+                self?.openNowPlaying()
+            },
+            onToggleNowPlayingPlayPause: { [weak self] in
+                self?.toggleNowPlayingPlayPause()
+            },
+            onPreviousNowPlayingTrack: { [weak self] in
+                self?.previousNowPlayingTrack()
+            },
+            onNextNowPlayingTrack: { [weak self] in
+                self?.nextNowPlayingTrack()
+            },
+            onSeekNowPlaying: { [weak self] fraction in
+                self?.seekNowPlaying(to: fraction)
+            },
+            onOpenNowPlayingApp: { [weak self] in
+                self?.openNowPlayingApp()
+            },
+            onOpenAgendaFromMusic: { [weak self] in
+                self?.expand()
             },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
@@ -1743,19 +1798,7 @@ final class NotchIslandController {
             sensor.isMovable = false
             sensor.ignoresMouseEvents = false
             sensor.onDirectNotchClick = { [weak self] in
-                guard let self, self.isSurfaceActive else { return }
-                switch self.model.phase {
-                case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    self.expand()
-                case .weatherGreeting:
-                    self.collapse(userInitiated: true)
-                case .systemEvent:
-                    if case .timerComplete = self.model.systemEvent { break }
-                    self.collapse(userInitiated: true)
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
-                    break
-                }
+                self?.handleDirectNotchTap()
             }
 
             let container = NotchDropHostingContainerView(frame: NSRect(origin: .zero, size: sensor.frame.size))
@@ -1865,10 +1908,9 @@ final class NotchIslandController {
                     let mouse = NSEvent.mouseLocation
                     guard mouse.y >= self.cachedPanelTopY - Self.canvasHeight - 24 else { return }
                     if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
-                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                        self.expand()
+                        self.handleDirectNotchTap()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
                     break
                 }
             }
@@ -1941,7 +1983,7 @@ final class NotchIslandController {
     }
 
     private func presentCapsLockHUD(enabled: Bool) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
         hudDismissTask?.cancel()
@@ -2177,7 +2219,7 @@ final class NotchIslandController {
             hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .usbConnection, .audioConnection:
+        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection:
             break
         }
     }
@@ -2208,12 +2250,12 @@ final class NotchIslandController {
             scheduleSystemEventAutoDismiss(afterSeconds: 1.8)
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
-        case .expanded, .dropShelf:
+        case .expanded, .dropShelf, .nowPlaying:
             if model.phase == .dropShelf && model.isDropTargeted { return }
             let targetPhase = model.phase
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(targetPhase == .dropShelf ? 520 : 360))
+                try? await Task.sleep(for: .milliseconds(targetPhase == .expanded ? 360 : 520))
                 guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == targetPhase else { return }
                 if targetPhase == .dropShelf && self.model.isDropTargeted { return }
                 self.collapse()
@@ -2244,6 +2286,8 @@ final class NotchIslandController {
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
+        nowPlayingTickTask?.cancel()
+        nowPlayingTickTask = nil
         delayedNotificationTask?.cancel()
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
@@ -2304,6 +2348,8 @@ final class NotchIslandController {
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
+        nowPlayingTickTask?.cancel()
+        nowPlayingTickTask = nil
         removeDismissMonitors()
 
         if userInitiated {
@@ -2432,7 +2478,7 @@ final class NotchIslandController {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
-        } else if deltaY > 14 && (showingPeripheralNotice || model.phase == .weatherGreeting || model.phase == .systemEvent || model.phase == .volumeHUD) {
+        } else if deltaY > 14 && (showingPeripheralNotice || model.phase == .weatherGreeting || model.phase == .systemEvent || model.phase == .volumeHUD || model.phase == .nowPlaying) {
             lastScrollGestureAt = now
             collapse(userInitiated: true)
         } else if deltaY > 14 && model.phase == .schedulePeek {
@@ -2665,6 +2711,220 @@ final class NotchIslandController {
             }
         }
         syncDropSensorPanel()
+
+        if appState.prefs.notchShowNowPlaying && allowLiveMonitors {
+            nowPlayingMonitor.start()
+        } else {
+            nowPlayingMonitor.stop()
+            nowPlayingTickTask?.cancel()
+            nowPlayingTickTask = nil
+            if !appState.prefs.notchShowNowPlaying {
+                if model.nowPlayingTrack != nil {
+                    model.nowPlayingTrack = nil
+                    model.nowPlayingArtwork = nil
+                    syncPanelMousePassThrough()
+                }
+                if model.phase == .nowPlaying {
+                    collapse()
+                }
+            }
+        }
+    }
+
+    // MARK: - Direct Tap Dispatch & Sanctioned Now Playing Card
+
+    private func handleDirectNotchTap() {
+        guard isSurfaceActive else { return }
+        switch model.phase {
+        case .collapsed, .hoverPeek:
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            if model.nowPlayingTrack?.isPlaying == true {
+                openNowPlaying()
+            } else {
+                expand()
+            }
+        case .focusHUD, .volumeHUD:
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            expand()
+        case .weatherGreeting:
+            collapse(userInitiated: true)
+        case .systemEvent:
+            if case .timerComplete = model.systemEvent { break }
+            collapse(userInitiated: true)
+        case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection:
+            break
+        }
+    }
+
+    private func handleNowPlayingUpdate(track: NowPlayingTrack?, artwork: NSImage?, tint: NSColor?) {
+        guard isSurfaceActive else { return }
+        let wasPlaying = model.nowPlayingTrack?.isPlaying == true
+        let nextPlaying = track?.isPlaying == true
+        let changedTrack = model.nowPlayingTrack?.trackID != track?.trackID
+        let shouldAnimate = (wasPlaying != nextPlaying) || (model.phase == .nowPlaying && (changedTrack || track == nil))
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        let apply = {
+            self.model.nowPlayingTrack = track
+            self.model.nowPlayingArtwork = artwork
+            if let tint {
+                self.model.nowPlayingAccentColor = tint
+            }
+            self.model.clockTick = Date()
+        }
+        if shouldAnimate {
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                apply()
+            }
+        } else {
+            apply()
+        }
+
+        if track == nil && model.phase == .nowPlaying {
+            collapse()
+        } else if model.phase == .nowPlaying {
+            syncNowPlayingTick()
+        }
+        syncPanelMousePassThrough()
+    }
+
+    func openNowPlaying() {
+        guard isSurfaceActive, model.nowPlayingTrack != nil else { return }
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+        audioDisconnectGraceTask?.cancel()
+        audioDisconnectGraceTask = nil
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
+        countdownTickTask?.cancel()
+        countdownTickTask = nil
+        delayedNotificationTask?.cancel()
+
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
+            model.audioNotice = nil
+            model.audioInitialPose = nil
+            model.audioPlacementSteps = []
+            model.usbNotice = nil
+            model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.showTimerPresetBar = false
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
+            model.clockTick = Date()
+            model.phase = .nowPlaying
+        }
+        panel?.ignoresMouseEvents = false
+        syncNowPlayingTick()
+        if !isPreviewSurface { installDismissMonitors() }
+    }
+
+    private func syncNowPlayingTick() {
+        nowPlayingTickTask?.cancel()
+        nowPlayingTickTask = nil
+        guard isSurfaceActive,
+              model.phase == .nowPlaying,
+              let track = model.nowPlayingTrack,
+              track.isPlaying,
+              track.duration > 1.0 else { return }
+        let expectedID = track.trackID
+        nowPlayingTickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled,
+                      let self,
+                      self.isSurfaceActive,
+                      self.model.phase == .nowPlaying,
+                      let cur = self.model.nowPlayingTrack,
+                      cur.trackID == expectedID,
+                      cur.isPlaying else { return }
+                self.model.clockTick = Date()
+            }
+        }
+    }
+
+    private func toggleNowPlayingPlayPause() {
+        guard isSurfaceActive, let cur = model.nowPlayingTrack else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        if isPreviewSurface || appState.suppressPreferencesPersistence {
+            let next = cur.updating(isPlaying: !cur.isPlaying, snapshotDate: Date())
+            handleNowPlayingUpdate(track: next, artwork: model.nowPlayingArtwork, tint: model.nowPlayingAccentColor)
+        } else {
+            nowPlayingMonitor.togglePlayPause()
+        }
+    }
+
+    private func nextNowPlayingTrack() {
+        guard isSurfaceActive else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        if isPreviewSurface {
+            cyclePreviewMusicTrack()
+        } else {
+            nowPlayingMonitor.nextTrack()
+        }
+    }
+
+    private func previousNowPlayingTrack() {
+        guard isSurfaceActive else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        if isPreviewSurface {
+            cyclePreviewMusicTrack()
+        } else {
+            nowPlayingMonitor.previousTrack()
+        }
+    }
+
+    private func cyclePreviewMusicTrack() {
+        let isFirst = model.nowPlayingTrack?.trackID == "preview:midnight-city"
+        let cover = NotchNowPlayingArtworkFactory.previewCover(variant: isFirst ? 1 : 0)
+        let track: NowPlayingTrack = isFirst
+            ? NowPlayingTrack(
+                source: .spotify,
+                trackID: "preview:starlight",
+                title: "Starlight",
+                artist: "Muse",
+                album: "Black Holes and Revelations",
+                duration: 240,
+                elapsedAtSnapshot: 42,
+                snapshotDate: Date(),
+                isPlaying: true
+            )
+            : NowPlayingTrack(
+                source: .appleMusic,
+                trackID: "preview:midnight-city",
+                title: "Midnight City",
+                artist: "M83",
+                album: "Hurry Up, We're Dreaming",
+                duration: 243,
+                elapsedAtSnapshot: 78,
+                snapshotDate: Date(),
+                isPlaying: true
+            )
+        handleNowPlayingUpdate(track: track, artwork: cover.image, tint: cover.accent)
+    }
+
+    private func seekNowPlaying(to fraction: Double) {
+        guard isSurfaceActive, let cur = model.nowPlayingTrack, cur.duration > 1.0 else { return }
+        let clamped = min(max(fraction, 0), 1)
+        if isPreviewSurface || appState.suppressPreferencesPersistence {
+            let next = cur.updating(elapsed: clamped * cur.duration, snapshotDate: Date())
+            handleNowPlayingUpdate(track: next, artwork: model.nowPlayingArtwork, tint: model.nowPlayingAccentColor)
+        } else {
+            nowPlayingMonitor.seek(to: clamped)
+        }
+    }
+
+    private func openNowPlayingApp() {
+        guard !isPreviewSurface else { return }
+        nowPlayingMonitor.openSourceApp()
+        collapse(userInitiated: true)
     }
 
     // MARK: - Notch Drop Shelf (Zero-Overhead File Drop Tray)
@@ -3385,7 +3645,7 @@ final class NotchIslandController {
     }
 
     private func presentPowerChangeHUD(connected: Bool, percent: Int) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
         hudDismissTask?.cancel()
@@ -3421,7 +3681,7 @@ final class NotchIslandController {
     }
 
     private func presentFocusHUD(for focus: FocusModeState) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
         hudDismissTask?.cancel()
@@ -3457,7 +3717,7 @@ final class NotchIslandController {
     }
 
     private func presentSchedulePeek(for event: CalendarEventSummary, now: Date, persistent: Bool) {
-        guard isSurfaceActive, model.phase != .expanded else { return }
+        guard isSurfaceActive, model.phase != .expanded, model.phase != .nowPlaying else { return }
 
         // If the exact same persistent 3-minute countdown strip is already visible, update silently without re-animating.
         if persistent && model.phase == .schedulePeek && model.isPersistentSchedulePeek && model.previewEvent?.id == event.id {
@@ -3661,8 +3921,8 @@ final class NotchIslandController {
                 return
             }
         }
-        // Respect active manual inspection (`.expanded`) and pinned final-3-minute countdowns.
-        guard model.phase != .expanded, !model.isPersistentSchedulePeek else { return }
+        // Respect active manual inspection (`.expanded`, `.nowPlaying`) and pinned final-3-minute countdowns.
+        guard model.phase != .expanded, model.phase != .nowPlaying, !model.isPersistentSchedulePeek else { return }
 
         let now = Date()
         guard notificationQueue.enqueue(item, now: now) else { return }
@@ -3844,6 +4104,8 @@ final class NotchIslandController {
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
+        nowPlayingTickTask?.cancel()
+        nowPlayingTickTask = nil
         volumePreviewTask?.cancel()
         volumePreviewTask = nil
     }
@@ -4062,6 +4324,13 @@ private struct NotchIslandSurfaceView: View {
     let onRemoveDropItem: (UUID) -> Void
     let onClearDropShelf: () -> Void
     let onAirDropShelf: () -> Void
+    let onOpenNowPlaying: () -> Void
+    let onToggleNowPlayingPlayPause: () -> Void
+    let onPreviousNowPlayingTrack: () -> Void
+    let onNextNowPlayingTrack: () -> Void
+    let onSeekNowPlaying: (Double) -> Void
+    let onOpenNowPlayingApp: () -> Void
+    let onOpenAgendaFromMusic: () -> Void
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
@@ -4070,7 +4339,7 @@ private struct NotchIslandSurfaceView: View {
 
     private var bottomRadius: CGFloat {
         switch model.phase {
-        case .expanded, .dropShelf: return 24
+        case .expanded, .dropShelf, .nowPlaying: return 24
         case .notificationStack: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek: return 13
@@ -4084,7 +4353,7 @@ private struct NotchIslandSurfaceView: View {
         case .collapsed: return 0.0
         case .hoverPeek: return 0.14
         case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.14
-        case .expanded, .dropShelf: return 0.12
+        case .expanded, .dropShelf, .nowPlaying: return 0.12
         }
     }
 
@@ -4222,6 +4491,29 @@ private struct NotchIslandSurfaceView: View {
                         onCollapse: onCollapse
                     )
                     .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                case .nowPlaying:
+                    if let track = model.nowPlayingTrack {
+                        NotchNowPlayingCardView(
+                            track: track,
+                            artwork: model.nowPlayingArtwork,
+                            accentNSColor: model.nowPlayingAccentColor,
+                            clockTick: model.clockTick,
+                            language: appState.language,
+                            notchWidth: model.notchWidth,
+                            notchHeight: model.notchHeight,
+                            hasHardwareNotch: model.hasHardwareNotch,
+                            earRadius: earRadius,
+                            reduceMotion: reduceMotion,
+                            onTogglePlayPause: onToggleNowPlayingPlayPause,
+                            onPreviousTrack: onPreviousNowPlayingTrack,
+                            onNextTrack: onNextNowPlayingTrack,
+                            onSeek: onSeekNowPlaying,
+                            onOpenPlayer: onOpenNowPlayingApp,
+                            onOpenAgenda: onOpenAgendaFromMusic,
+                            onCollapse: onCollapse
+                        )
+                        .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                    }
                 case .expanded:
                     expandedContent
                         .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
@@ -4231,9 +4523,9 @@ private struct NotchIslandSurfaceView: View {
             .clipShape(shape)
             .shadow(
                 color: .black.opacity(model.phase == .collapsed ? 0.0 : (model.phase == .hoverPeek ? 0.48 : 0.46)),
-                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
+                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
                 x: 0,
-                y: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .notificationStack ? 6 : 4)
+                y: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying || model.phase == .notificationStack ? 6 : 4)
             )
             .contentShape(Rectangle())
             .onTapGesture {
@@ -4245,7 +4537,7 @@ private struct NotchIslandSurfaceView: View {
                 case .systemEvent:
                     if case .timerComplete = model.systemEvent { break }
                     onCollapse()
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection:
                     break
                 }
             }
@@ -4479,6 +4771,15 @@ private struct NotchIslandSurfaceView: View {
                         .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
                         .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                    } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
+                        NotchRestingArtworkBadge(
+                            artwork: model.nowPlayingArtwork,
+                            accentColor: Color(nsColor: model.nowPlayingAccentColor),
+                            sourceSymbol: track.source.symbolName
+                        )
+                        .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
+                        .accessibilityLabel("\(track.title) \(track.subtitle)")
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
@@ -4512,6 +4813,17 @@ private struct NotchIslandSurfaceView: View {
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                    } else if model.showsNowPlayingSpectrumOnRightEar {
+                        NotchMiniSpectrumView(
+                            tint: model.nowPlayingAccentColor,
+                            isPlaying: model.nowPlayingTrack?.isPlaying == true,
+                            reduceMotion: reduceMotion,
+                            barWidth: 2.0,
+                            spacing: 1.8,
+                            maxHeight: 12
+                        )
+                        .frame(width: 16, height: 14)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
@@ -5074,6 +5386,38 @@ private struct NotchIslandSurfaceView: View {
                 }
 
                 Spacer(minLength: 4)
+
+                if !model.showTimerPresetBar, let track = model.nowPlayingTrack {
+                    let musicTint = Color(nsColor: model.nowPlayingAccentColor)
+                    Button(action: onOpenNowPlaying) {
+                        HStack(spacing: 4) {
+                            Image(systemName: track.source.symbolName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(musicTint)
+                            NotchMiniSpectrumView(
+                                tint: model.nowPlayingAccentColor,
+                                isPlaying: track.isPlaying,
+                                reduceMotion: reduceMotion,
+                                barWidth: 1.8,
+                                spacing: 1.5,
+                                maxHeight: 10
+                            )
+                            .frame(width: 13, height: 11)
+                        }
+                        .padding(.horizontal, 7.5)
+                        .frame(height: 22)
+                        .background(
+                            ZStack {
+                                Capsule().fill(musicTint.opacity(0.18))
+                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                            }
+                        )
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .help(appState.t("notch.music.open_card"))
+                    .accessibilityLabel(appState.t("notch.music.open_card"))
+                }
 
                 if !model.showTimerPresetBar && appState.prefs.notchDropShelfEnabled {
                     Button(action: onOpenDropShelf) {

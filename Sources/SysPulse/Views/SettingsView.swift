@@ -468,6 +468,7 @@ struct SettingsView: View {
                 previewRow("settings.notch.preview.privacy", [.privacyCamera, .privacyMic])
                 previewRow("settings.notch.preview.network", [.networkHotspot, .networkOffline])
                 previewRow("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold])
+                previewRow("settings.notch.preview.music", [.nowPlaying])
                 previewRow("settings.notch.preview.timer", [.timerComplete, .dropShelf])
                 previewRow("notch.capslock.title", [.capsOn, .capsOff])
             }
@@ -578,6 +579,7 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.brightness_hud"), isOn: $state.prefs.notchShowBrightnessHUD)
                             alignedColumnToggle(state.t("settings.notch.privacy_indicators"), isOn: $state.prefs.notchShowPrivacyIndicators)
                             alignedColumnToggle(state.t("settings.notch.drop_shelf"), isOn: $state.prefs.notchDropShelfEnabled)
+                            alignedColumnToggle(state.t("settings.notch.now_playing"), isOn: $state.prefs.notchShowNowPlaying)
                             alignedColumnToggle(state.t("settings.notch.network_status"), isOn: $state.prefs.notchShowNetworkStatus)
                             alignedColumnToggle(
                                 state.t("settings.notch.weather"),

@@ -818,6 +818,7 @@
 "settings.notch.brightness_hud" = "Brightness Liquid HUD";
 "settings.notch.privacy_indicators" = "Camera & Mic Indicators";
 "settings.notch.drop_shelf" = "Notch Drop Shelf";
+"settings.notch.now_playing" = "Now Playing (Apple Music / Spotify)";
 "settings.notch.network_status" = "Network & Hotspot";
 "settings.notch.preview.battery" = "Battery";
 "settings.notch.preview.batteryLimitReached" = "Charge Limit";
@@ -838,6 +839,8 @@
 "settings.notch.preview.timer" = "Focus Timer";
 "settings.notch.preview.timerComplete" = "Timer Done";
 "settings.notch.preview.dropShelf" = "Drop Shelf";
+"settings.notch.preview.music" = "Music";
+"settings.notch.preview.nowPlaying" = "Now Playing";
 "notch.battery.limit_title_fmt" = "Charge limit reached at %d%%";
 "notch.battery.limit_badge" = "Paused";
 "notch.battery.full_title" = "Battery fully charged";
@@ -889,6 +892,14 @@
 "notch.drop.remove_item" = "Remove from Drop Shelf";
 "notch.drop.airdrop_help" = "Share stowed files via AirDrop";
 "notch.drop.open_help" = "Open Drop Shelf";
+"notch.music.previous" = "Previous Track";
+"notch.music.play" = "Play";
+"notch.music.pause" = "Pause";
+"notch.music.next" = "Next Track";
+"notch.music.open_player" = "Open Player";
+"notch.music.open_card" = "Show Now Playing";
+"notch.music.open_agenda" = "Back to Agenda";
+"notch.music.paused" = "Paused";
 "settings.section.profiles" = "Power & Thermal Profiles";
 "settings.profiles.subtitle" = "Switch charge limit, fan curve, and Notch privacy together in one click.";
 "profile.balanced.title" = "Balanced";
