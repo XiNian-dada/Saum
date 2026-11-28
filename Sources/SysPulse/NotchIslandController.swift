@@ -1485,6 +1485,7 @@ final class NotchIslandController {
         networkMonitor.stop()
         bluetoothHIDMonitor.stop()
         nowPlayingMonitor.stop()
+        if !isPreviewSurface { appState.onMusicSamplingTick = nil }
         nowPlayingTickTask?.cancel()
         nowPlayingTickTask = nil
         batteryMilestoneTracker.reset()
@@ -2714,8 +2715,10 @@ final class NotchIslandController {
 
         if appState.prefs.notchShowNowPlaying && allowLiveMonitors {
             nowPlayingMonitor.start()
+            appState.onMusicSamplingTick = { [weak self] in self?.nowPlayingMonitor.sampleDesktopPlayers() }
         } else {
             nowPlayingMonitor.stop()
+            if !isPreviewSurface { appState.onMusicSamplingTick = nil }
             nowPlayingTickTask?.cancel()
             nowPlayingTickTask = nil
             if !appState.prefs.notchShowNowPlaying {

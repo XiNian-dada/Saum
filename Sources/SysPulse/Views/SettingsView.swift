@@ -589,6 +589,15 @@ struct SettingsView: View {
                             )
                         }
 
+                        if state.prefs.notchShowNowPlaying {
+                            rowDivider
+                            capabilityPermissionRow(
+                                title: state.t("settings.notch.desktop_music"), subtitle: state.t("settings.notch.desktop_music.help"),
+                                granted: state.hasAccessibilityPermission, optional: true,
+                                action: { state.onRequestAccessibilityPermission?() }
+                            )
+                        }
+
                         if state.prefs.notchShowWeatherGreeting {
                             rowDivider
                             weatherGreetingSettingsBlock

@@ -818,7 +818,11 @@
 "settings.notch.brightness_hud" = "Brightness Liquid HUD";
 "settings.notch.privacy_indicators" = "Camera & Mic Indicators";
 "settings.notch.drop_shelf" = "Notch Drop Shelf";
-"settings.notch.now_playing" = "Now Playing (Apple Music / Spotify)";
+"settings.notch.now_playing" = "Now Playing";
+"notch.music.qq" = "QQ Music";
+"notch.music.netease" = "NetEase Cloud Music";
+"settings.notch.desktop_music" = "QQ Music and NetEase Cloud Music";
+"settings.notch.desktop_music.help" = "Allow Accessibility to read the desktop player and use its playback menu. Keep the player window open.";
 "settings.notch.network_status" = "Network & Hotspot";
 "settings.notch.preview.battery" = "Battery";
 "settings.notch.preview.batteryLimitReached" = "Charge Limit";

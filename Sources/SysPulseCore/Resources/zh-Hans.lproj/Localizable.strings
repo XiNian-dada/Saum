@@ -818,7 +818,11 @@
 "settings.notch.brightness_hud" = "亮度液态提示";
 "settings.notch.privacy_indicators" = "相机与麦克风提示";
 "settings.notch.drop_shelf" = "刘海文件暂存托盘";
-"settings.notch.now_playing" = "正在播放（Apple Music / Spotify）";
+"settings.notch.now_playing" = "正在播放";
+"notch.music.qq" = "QQ 音乐";
+"notch.music.netease" = "网易云音乐";
+"settings.notch.desktop_music" = "QQ 音乐与网易云音乐";
+"settings.notch.desktop_music.help" = "允许辅助功能后，可识别桌面播放器并控制播放。请保留播放器窗口。";
 "settings.notch.network_status" = "网络与热点提示";
 "settings.notch.preview.battery" = "电池节点";
 "settings.notch.preview.batteryLimitReached" = "达到限充";

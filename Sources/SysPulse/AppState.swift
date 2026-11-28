@@ -264,6 +264,7 @@ public final class AppState {
     @ObservationIgnored public var onRequestWeatherLocationAccess: (() -> Void)?
     @ObservationIgnored public var onRefreshWeatherGreetingNow: (() -> Void)?
     @ObservationIgnored public var onSearchWeatherCities: ((String) async -> [SavedWeatherCity])?
+    @ObservationIgnored var onMusicSamplingTick: (() -> Void)?
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
     @ObservationIgnored private var lastNotchAlertAt: [String: Date] = [:]
 
@@ -1398,6 +1399,7 @@ public final class AppState {
         guard !isSamplingVitals else { return }
         isSamplingVitals = true
         defer { isSamplingVitals = false }
+        onMusicSamplingTick?()
 
         let plan = HardwareProbePlanner.plan(
             isPopoverOpen: isPopoverOpen,

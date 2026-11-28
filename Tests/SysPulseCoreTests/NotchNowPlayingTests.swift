@@ -78,4 +78,21 @@ final class NotchNowPlayingTests: XCTestCase {
         let explicitOff = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchShowNowPlaying":false}"#.utf8))
         XCTAssertFalse(explicitOff.notchShowNowPlaying)
     }
+
+    func testQQControlsSeparateSongAndArtistWithoutReadingPlaylistRows() {
+        let song = DesktopPlayerMetadata.song("歌曲名：One - Two - 歌手名：Artist", source: .qqMusic)
+        XCTAssertEqual(song?.title, "One - Two")
+        XCTAssertEqual(song?.artist, "Artist")
+        XCTAssertNil(DesktopPlayerMetadata.song("播放列表：One - Two", source: .qqMusic))
+        XCTAssertNil(DesktopPlayerMetadata.song("歌曲名： - 歌手名：Artist", source: .qqMusic))
+    }
+
+    func testNetEaseWindowTitlesAndBundleIdentity() {
+        let song = DesktopPlayerMetadata.song("网易云音乐 - Track - Artist", source: .netEase)
+        XCTAssertEqual(song?.title, "Track")
+        XCTAssertEqual(song?.artist, "Artist")
+        XCTAssertNil(DesktopPlayerMetadata.song("网易云音乐", source: .netEase))
+        XCTAssertEqual(NowPlayingSource.netEase.bundleIdentifier, "com.netease.163music")
+        XCTAssertEqual(NowPlayingSource.qqMusic.bundleIdentifier, "com.tencent.QQMusicMac")
+    }
 }

@@ -2,10 +2,6 @@ import AppKit
 import Foundation
 import SysPulseCore
 
-/// Zero-polling, sanctioned media monitor listening strictly to official Apple Music
-/// (`com.apple.Music.playerInfo`) and Spotify (`com.spotify.client.PlaybackStateChanged`)
-/// distributed notifications. Never spawns background polling timers and never bypasses
-/// macOS 15.4+ MediaRemote code-signing restrictions.
 @MainActor
 final class NotchNowPlayingMonitor {
     var onTrackChanged: ((NowPlayingTrack?, NSImage?, NSColor?) -> Void)?
@@ -20,6 +16,11 @@ final class NotchNowPlayingMonitor {
     private var enrichTask: Task<Void, Never>?
     private var pauseTuckTask: Task<Void, Never>?
     private let urlSession: URLSession
+    private var desktopSessions: [NowPlayingSource: pid_t] = [:]
+    private var desktopSnapshots: [NowPlayingSource: NowPlayingTrack] = [:]
+    private var desktopRead: Task<Void, Never>?
+    private var launchObserver: NSObjectProtocol?
+    private let desktopReader = DesktopPlayerReader()
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -57,6 +58,15 @@ final class NotchNowPlayingMonitor {
             }
         }
 
+        for source in [NowPlayingSource.qqMusic, .netEase] {
+            desktopSessions[source] = NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).first?.processIdentifier
+        }
+        launchObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let source = [NowPlayingSource.qqMusic, .netEase].first(where: { $0.bundleIdentifier == app.bundleIdentifier }) else { return }
+            MainActor.assumeIsolated { self?.desktopSessions[source] = app.processIdentifier }
+        }
+        sampleDesktopPlayers()
         terminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: nil,
@@ -64,7 +74,12 @@ final class NotchNowPlayingMonitor {
         ) { [weak self] note in
             let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
             MainActor.assumeIsolated {
-                guard let self, let bid, self.currentTrack?.source.bundleIdentifier == bid else { return }
+                guard let self, let bid else { return }
+                if let source = self.desktopSessions.keys.first(where: { $0.bundleIdentifier == bid }) {
+                    self.desktopSessions[source] = nil
+                    self.desktopSnapshots[source] = nil
+                }
+                guard self.currentTrack?.source.bundleIdentifier == bid else { return }
                 self.clearTrack()
             }
         }
@@ -80,46 +95,75 @@ final class NotchNowPlayingMonitor {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             terminateObserver = nil
         }
+        if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
+        launchObserver = nil
+        desktopRead?.cancel()
+        desktopRead = nil
+        desktopSessions.removeAll()
+        desktopSnapshots.removeAll()
         clearTrack(notify: false)
+    }
+
+    func sampleDesktopPlayers() {
+        guard isRunning, desktopRead == nil, !desktopSessions.isEmpty else { return }
+        let sessions = desktopSessions
+        desktopRead = Task { [weak self, desktopReader] in
+            let readings = await desktopReader.read(sessions)
+            guard !Task.isCancelled, let self, isRunning else { return }
+            desktopRead = nil
+            for source in [NowPlayingSource.qqMusic, .netEase] where sessions[source] != nil && sessions[source] == desktopSessions[source] {
+                let previous = desktopSnapshots[source]
+                let reading = readings[source]
+                desktopSnapshots[source] = reading
+                guard let reading else {
+                    if currentTrack?.source == source { clearTrack() }
+                    continue
+                }
+                let changed = previous?.trackID != reading.trackID || previous?.isPlaying != reading.isPlaying
+                guard changed || (currentTrack == nil && reading.isPlaying) else { continue }
+                guard reading.isPlaying || currentTrack?.source == source else { continue }
+                accept(reading)
+            }
+        }
+    }
+
+    private func desktopControl(_ command: DesktopPlayerCommand, track: NowPlayingTrack) {
+        guard let pid = desktopSessions[track.source] else { return }
+        Task { [weak self, desktopReader] in
+            await desktopReader.press(command, for: track, pid: pid)
+            self?.sampleDesktopPlayers()
+        }
     }
 
     // MARK: - Playback Controls (Official AppleEvents, Only If Source App Is Running)
 
     func togglePlayPause() {
         guard let track = currentTrack, isAppRunning(track.source.bundleIdentifier) else { return }
+        if track.source.usesAccessibility { desktopControl(.toggle, track: track); return }
         let nextPlaying = !track.isPlaying
         let updated = track.updating(isPlaying: nextPlaying, snapshotDate: Date())
         currentTrack = updated
         schedulePauseTuckIfNeeded(for: updated)
         onTrackChanged?(updated, currentArtwork, currentTint)
 
-        let script: String = switch track.source {
-        case .appleMusic: #"tell application id "com.apple.Music" to playpause"#
-        case .spotify: #"tell application id "com.spotify.client" to playpause"#
-        }
-        runAppleScriptFireAndForget(script)
+        runAppleScriptFireAndForget(#"tell application id "\#(track.source.bundleIdentifier)" to playpause"#)
     }
 
-    func nextTrack() {
-        guard let track = currentTrack, isAppRunning(track.source.bundleIdentifier) else { return }
-        let script: String = switch track.source {
-        case .appleMusic: #"tell application id "com.apple.Music" to next track"#
-        case .spotify: #"tell application id "com.spotify.client" to next track"#
-        }
-        runAppleScriptFireAndForget(script)
-    }
+    func nextTrack() { skip(.next) }
+    func previousTrack() { skip(.previous) }
 
-    func previousTrack() {
+    private func skip(_ direction: DesktopPlayerCommand) {
         guard let track = currentTrack, isAppRunning(track.source.bundleIdentifier) else { return }
-        let script: String = switch track.source {
-        case .appleMusic: #"tell application id "com.apple.Music" to previous track"#
-        case .spotify: #"tell application id "com.spotify.client" to previous track"#
+        if track.source.usesAccessibility {
+            desktopControl(direction, track: track)
+        } else {
+            let action = direction == .next ? "next track" : "previous track"
+            runAppleScriptFireAndForget(#"tell application id "\#(track.source.bundleIdentifier)" to \#(action)"#)
         }
-        runAppleScriptFireAndForget(script)
     }
 
     func seek(to fraction: Double) {
-        guard let track = currentTrack, track.duration > 1.0, isAppRunning(track.source.bundleIdentifier) else { return }
+        guard let track = currentTrack, !track.source.usesAccessibility, track.duration > 1.0, isAppRunning(track.source.bundleIdentifier) else { return }
         let clamped = min(max(fraction, 0), 1)
         let targetSeconds = clamped * track.duration
         let updated = track.updating(elapsed: targetSeconds, snapshotDate: Date())
@@ -127,11 +171,7 @@ final class NotchNowPlayingMonitor {
         onTrackChanged?(updated, currentArtwork, currentTint)
 
         let formatted = String(format: "%.2f", targetSeconds)
-        let script: String = switch track.source {
-        case .appleMusic: #"tell application id "com.apple.Music" to set player position to \#(formatted)"#
-        case .spotify: #"tell application id "com.spotify.client" to set player position to \#(formatted)"#
-        }
-        runAppleScriptFireAndForget(script)
+        runAppleScriptFireAndForget(#"tell application id "\#(track.source.bundleIdentifier)" to set player position to \#(formatted)"#)
     }
 
     func openSourceApp() {
@@ -188,6 +228,7 @@ final class NotchNowPlayingMonitor {
         let userInfo = payload.asUserInfo
         let now = Date()
         let outcome: NowPlayingNotificationParser.ParseOutcome = switch source {
+        case .qqMusic, .netEase: .ignored
         case .appleMusic:
             NowPlayingNotificationParser.parseAppleMusic(userInfo: userInfo, now: now, previousTrack: currentTrack)
         case .spotify:
@@ -202,19 +243,22 @@ final class NotchNowPlayingMonitor {
                 clearTrack()
             }
         case .track(let track):
-            let trackChanged = currentTrack?.trackID != track.trackID || currentTrack?.source != track.source
-            if trackChanged {
-                currentArtwork = nil
-                currentTint = Self.defaultTint(for: track.source)
-            }
-            currentTrack = track
-            schedulePauseTuckIfNeeded(for: track)
-            onTrackChanged?(track, currentArtwork, currentTint)
-
-            if trackChanged || currentArtwork == nil {
-                enrichMetadata(for: track)
-            }
+            guard track.isPlaying || currentTrack == nil || currentTrack?.source == source else { return }
+            accept(track)
         }
+    }
+
+    private func accept(_ track: NowPlayingTrack) {
+        let changed = currentTrack?.trackID != track.trackID || currentTrack?.source != track.source
+        if changed {
+            enrichTask?.cancel()
+            currentArtwork = nil
+            currentTint = Self.defaultTint(for: track.source)
+        }
+        currentTrack = track
+        schedulePauseTuckIfNeeded(for: track)
+        onTrackChanged?(track, currentArtwork, currentTint)
+        if !track.source.usesAccessibility && (changed || currentArtwork == nil) { enrichMetadata(for: track) }
     }
 
     private func schedulePauseTuckIfNeeded(for track: NowPlayingTrack) {
@@ -376,6 +420,8 @@ final class NotchNowPlayingMonitor {
 
     private nonisolated static func defaultTint(for source: NowPlayingSource) -> NSColor {
         switch source {
+        case .qqMusic: return .systemGreen
+        case .netEase: return .systemRed
         case .appleMusic: return NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
         case .spotify: return NSColor(red: 0.18, green: 0.84, blue: 0.44, alpha: 1.0)
         }

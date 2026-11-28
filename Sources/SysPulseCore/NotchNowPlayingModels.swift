@@ -1,29 +1,36 @@
 import Foundation
 
-/// Sanctioned macOS media player publishing playback metadata over official DistributedNotifications
-/// and AppleEvents (without bypassing macOS 15.4+ MediaRemote code-signing restrictions).
 public enum NowPlayingSource: String, Codable, Equatable, Sendable {
-    case appleMusic
-    case spotify
+    case appleMusic, spotify, qqMusic, netEase
 
     public var bundleIdentifier: String {
         switch self {
-        case .appleMusic: return "com.apple.Music"
-        case .spotify: return "com.spotify.client"
+        case .appleMusic: "com.apple.Music"
+        case .spotify: "com.spotify.client"
+        case .qqMusic: "com.tencent.QQMusicMac"
+        case .netEase: "com.netease.163music"
         }
     }
 
-    public var displayName: String {
+    public var usesAccessibility: Bool { self == .qqMusic || self == .netEase }
+
+    public func name(in language: AppLanguage) -> String {
         switch self {
-        case .appleMusic: return "Apple Music"
-        case .spotify: return "Spotify"
+        case .appleMusic: "Apple Music"
+        case .spotify: "Spotify"
+        case .qqMusic: L10n.string("notch.music.qq", language: language)
+        case .netEase: L10n.string("notch.music.netease", language: language)
         }
     }
+
+    public var displayName: String { name(in: .system) }
 
     public var symbolName: String {
         switch self {
-        case .appleMusic: return "music.note"
-        case .spotify: return "waveform"
+        case .appleMusic: "music.note"
+        case .spotify: "waveform"
+        case .qqMusic: "music.note"
+        case .netEase: "opticaldisc"
         }
     }
 }

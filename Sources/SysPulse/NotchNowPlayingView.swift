@@ -220,7 +220,7 @@ struct NotchNowPlayingCardView: View {
                         Image(systemName: track.source.symbolName)
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(accentColor)
-                        Text(verbatim: track.source.displayName)
+                        Text(verbatim: track.source.name(in: language))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.84))
                             .lineLimit(1)
