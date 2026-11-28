@@ -20,6 +20,67 @@ public struct SongLyrics: Sendable, Equatable {
             let attackEnd = start + attack
             return time < attackEnd ? min(attackEnd, time + 1.0 / 30) : end
         }
+
+        /// Continuous Apple Music Sing animation envelope for a single timed syllable/word.
+        public struct Motion: Sendable, Equatable {
+            /// Left-to-right liquid illumination fraction in `0...1` (stays `1` once sung).
+            public let fill: Double
+            /// Buoyant upward float factor (`0` resting, `~1.0` active, up to `~1.2` on sustained notes).
+            public let lift: Double
+            /// Luminous vocal glow halo intensity (`0` idle, peaking during active vocals and decaying smoothly).
+            public let glow: Double
+
+            public init(fill: Double, lift: Double, glow: Double) {
+                self.fill = fill
+                self.lift = lift
+                self.glow = glow
+            }
+        }
+
+        /// Computes continuous Apple Music Sing motion: a smooth rising-tide silk float (sung syllables
+        /// rise once and stay gracefully elevated without popping up and down), continuous liquid fill,
+        /// and gentle lyrical swell reserved for genuinely sustained vocal notes (>= 0.65s).
+        public func appleMusicMotion(at time: TimeInterval) -> Motion {
+            let duration = max(0.06, end - start)
+            let isSustained = (end - start) >= 0.65
+
+            if time <= start {
+                return Motion(fill: 0, lift: 0, glow: 0)
+            }
+
+            let elapsed = time - start
+            // Monotonic rising-tide float: rises smoothly once and stays elevated at 1.0 (zero popcorn bounce).
+            let riseWindow = max(0.32, min(0.58, duration))
+            let uRise = min(1, elapsed / riseWindow)
+            let baseRise = 1 - pow(1 - uRise, 4)
+
+            if time < end {
+                let raw = min(max(elapsed / duration, 0), 1)
+                let smooth = raw * raw * (3 - 2 * raw)
+                let fill = 0.80 * raw + 0.20 * smooth
+
+                let swell = isSustained ? (0.38 * sin(raw * .pi)) : 0.0
+                let lift = baseRise + swell
+
+                let glowAttack = min(0.18, duration * 0.55)
+                let uGlow = min(1, elapsed / max(0.04, glowAttack))
+                let baseGlow = (1 - pow(1 - uGlow, 2)) * 0.85
+                let glow = baseGlow + (isSustained ? (0.40 * sin(raw * .pi)) : 0.0)
+                return Motion(fill: fill, lift: lift, glow: glow)
+            }
+
+            // After syllable ends: stays cleanly illuminated & elevated; glow dissolves softly into a subtle sheen.
+            let afterEnd = time - end
+            let glowDecay: TimeInterval = isSustained ? 0.62 : 0.52
+            let residualSheen = 0.16
+            let glow: Double = {
+                guard afterEnd < glowDecay else { return residualSheen }
+                let u = min(max(afterEnd / glowDecay, 0), 1)
+                let peak = isSustained ? 0.92 : 0.85
+                return residualSheen + (peak - residualSheen) * pow(1 - u, 2.2)
+            }()
+            return Motion(fill: 1, lift: baseRise, glow: glow)
+        }
     }
 
     public struct Line: Sendable, Equatable {

@@ -8,7 +8,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
 ![Version](https://img.shields.io/badge/version-0.6.0-0f766e?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-177_passing-15803d?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-191_passing-15803d?style=flat-square)
 
 [灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
 
@@ -30,15 +30,15 @@
 
 <div align="center">
 
-| 音频外设与 AirPods 连续回盒 | U 盘同卡挂载、推出与外接显示器 |
+| 音频外设、AirPods 连续回盒与降噪模式 | U 盘同卡挂载、推出与外接显示器 |
 |:---:|:---:|
-| <img src="docs/assets/notch-airpods.gif" alt="AirPods sequential wear and case return plus wired headphones" width="440"/> | <img src="docs/assets/notch-usb-display.gif" alt="USB drive mount morph, safe eject, and external display connection" width="440"/> |
-| AirPods 依次戴上、连续放回左右耳有序动画与有线耳机接入 | U 盘接入→挂载就绪绿勾与容量条、安全推出与外接屏玻璃扫光 |
+| <img src="docs/assets/notch-airpods.gif" alt="AirPods sequential wear, case return, listening mode switch, and wired headphones" width="440"/> | <img src="docs/assets/notch-usb-display.gif" alt="USB drive mount morph, safe eject, and external display connection" width="440"/> |
+| AirPods 依次戴上/回盒、降噪·通透·自适应模式原地切换与有线耳机接入 | U 盘接入→挂载就绪绿勾与容量条、安全推出与外接屏玻璃扫光 |
 
-| 正在播放音乐卡片（含可选歌词） | 隐私占用脉冲与刘海文件暂存托盘 |
+| 正在播放音乐卡片（逐字流光歌词） | 隐私占用脉冲与刘海文件暂存托盘 |
 |:---:|:---:|
-| <img src="docs/assets/notch-now-playing.gif" alt="Now Playing music card with album art, GPU audio spectrum, pause compression, and track transition" width="440"/> | <img src="docs/assets/notch-privacy-drop.gif" alt="Camera sonar, microphone vocal bars, and Notch Drop Shelf with file tiles" width="440"/> |
-| 收起态左耳封面与右耳 GPU 4 柱频谱，展开暂停缩放、拖拽进度条与切歌过渡 | 摄像头绿灯声呐、麦克风 4 柱声波与磁吸刘海文件暂存托盘（支持 AirDrop 与一键拖出） |
+| <img src="docs/assets/notch-now-playing.gif" alt="Now Playing music card with album art, GPU audio spectrum, and Apple Music Sing style word-timed lyrics" width="440"/> | <img src="docs/assets/notch-privacy-drop.gif" alt="Camera sonar, microphone vocal bars, and Notch Drop Shelf with file tiles" width="440"/> |
+| 收起态同心左耳封面与右耳 GPU 频谱，展开实时逐字流光歌词、双层光晕与苹果风播控 | 摄像头绿灯声呐、麦克风 4 柱声波与磁吸刘海文件暂存托盘（支持 AirDrop 与一键拖出） |
 
 | 液态音量、静音与旋转亮度 HUD | 专注模式、Caps Lock 与网络 / 热点 |
 |:---:|:---:|

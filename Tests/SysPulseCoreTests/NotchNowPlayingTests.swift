@@ -243,6 +243,28 @@ final class NotchNowPlayingTests: XCTestCase {
         let held = try XCTUnwrap(SongLyrics(synced: "[00:01.00]Hold\n[00:18.00]Next", plain: nil))
         XCTAssertEqual(held.frame(at: 14)?.activeText, "Hold")
         XCTAssertTrue(line.lines.allSatisfy { $0.words.isEmpty })
+
+        // Apple Music Sing rising-tide motion: smooth liquid fill, monotonic silk lift (no popcorn drop-back),
+        // lyrical swell on sustained notes, and soft trailing glow sheen.
+        let pre = word.appleMusicMotion(at: 1.39)
+        XCTAssertEqual(pre.fill, 0, accuracy: 0.001)
+        XCTAssertEqual(pre.lift, 0, accuracy: 0.001)
+        XCTAssertEqual(pre.glow, 0, accuracy: 0.001)
+
+        let mid = word.appleMusicMotion(at: 1.80) // mid-way through 0.8s sustained syllable [1.4, 2.2]
+        XCTAssertEqual(mid.fill, 0.5, accuracy: 0.02)
+        XCTAssertGreaterThan(mid.lift, 1.0) // sustained vocal swell above lifted baseline
+        XCTAssertGreaterThan(mid.glow, 1.0)
+
+        let post = word.appleMusicMotion(at: 2.35) // 0.15s after end: stays elevated at ~1.0 while glow trails softly
+        XCTAssertEqual(post.fill, 1.0, accuracy: 0.001)
+        XCTAssertEqual(post.lift, 1.0, accuracy: 0.001)
+        XCTAssertGreaterThan(post.glow, 0.25)
+
+        let settled = word.appleMusicMotion(at: 3.00) // settled: stays illuminated & elevated with soft residual sheen
+        XCTAssertEqual(settled.fill, 1.0, accuracy: 0.001)
+        XCTAssertEqual(settled.lift, 1.0, accuracy: 0.001)
+        XCTAssertEqual(settled.glow, 0.16, accuracy: 0.01)
     }
 
     func testAirPodsListeningModeHALDecodingAndSilentBaselineTracking() {

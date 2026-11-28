@@ -159,6 +159,7 @@ final class NotchIslandModel {
     var nowPlayingArtwork: NSImage?
     var nowPlayingAccentColor: NSColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
     var nowPlayingSkipDirection: Int = 1
+    var benchLyrics: SongLyrics?
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -337,7 +338,7 @@ final class NotchIslandModel {
         case .nowPlaying:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 124 : 102
-            return topBarHeight + bodyHeight + (showLyrics ? 56 : 0)
+            return topBarHeight + bodyHeight + (showLyrics ? 68 : 0)
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
@@ -1264,8 +1265,9 @@ final class NotchIslandController {
         syncPanelMousePassThrough()
     }
 
-    func injectBenchNowPlaying(track: NowPlayingTrack?, artwork: NSImage?, accent: NSColor?) {
+    func injectBenchNowPlaying(track: NowPlayingTrack?, artwork: NSImage?, accent: NSColor?, lyrics: SongLyrics? = nil) {
         guard isSurfaceActive else { return }
+        model.benchLyrics = lyrics
         handleNowPlayingUpdate(track: track, artwork: artwork, tint: accent)
     }
 
@@ -4609,6 +4611,7 @@ private struct NotchIslandSurfaceView: View {
                             language: appState.language,
                             showLyrics: model.showLyrics,
                             previewLyrics: previewMusic,
+                            overrideLyrics: model.benchLyrics,
                             skipDirection: model.nowPlayingSkipDirection,
                             notchWidth: model.notchWidth,
                             notchHeight: model.notchHeight,

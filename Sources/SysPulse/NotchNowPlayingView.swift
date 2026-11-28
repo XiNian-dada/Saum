@@ -162,18 +162,115 @@ private extension AnyTransition {
     static var appleMusicLyricLine: AnyTransition {
         .asymmetric(
             insertion: .modifier(
-                active: LyricDepthModifier(blurRadius: 2.2, offsetY: 14, scale: 0.94, opacity: 0.0),
+                active: LyricDepthModifier(blurRadius: 1.8, offsetY: 16, scale: 0.93, opacity: 0.0),
                 identity: LyricDepthModifier(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0)
             ),
             removal: .modifier(
-                active: LyricDepthModifier(blurRadius: 2.8, offsetY: -13, scale: 0.94, opacity: 0.0),
+                active: LyricDepthModifier(blurRadius: 2.8, offsetY: -16, scale: 0.95, opacity: 0.0),
                 identity: LyricDepthModifier(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0)
             )
         )
     }
 }
 
-/// The stage wakes at line boundaries. The active line follows its own word timestamps.
+/// GPU-driven horizontal feathered mask for smooth line-arrival optical sheen when word timings are unavailable.
+private struct NotchLyricArrivalMask: View, Animatable {
+    var progress: CGFloat
+    let featherWidth: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let clamped = min(max(progress, 0), 1)
+            let leadX = clamped * (w + featherWidth)
+            let solidStop = min(max((leadX - featherWidth) / w, 0), 1)
+            let edgeStop = min(max(leadX / w, solidStop), 1)
+
+            LinearGradient(
+                stops: [
+                    .init(color: .white, location: 0),
+                    .init(color: .white, location: solidStop),
+                    .init(color: .clear, location: edgeStop),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        }
+    }
+}
+
+/// Lush Apple Music line-focused lyric view used when only line-level LRC timestamps are available.
+private struct NotchLineFocusLyricView: View {
+    let lineKey: String
+    let text: String
+    let isPlaying: Bool
+    let accentColor: Color
+    let reduceMotion: Bool
+
+    @State private var arrivalSheen: CGFloat = 0
+
+    var body: some View {
+        let baseText = Text(verbatim: text)
+            .font(.system(size: 16.5, weight: .bold))
+            .multilineTextAlignment(.center)
+            .lineSpacing(1.0)
+            .lineLimit(2)
+            .minimumScaleFactor(0.86)
+            .fixedSize(horizontal: false, vertical: true)
+
+        Group {
+            if reduceMotion {
+                baseText
+                    .foregroundStyle(.white.opacity(isPlaying ? 0.98 : 0.74))
+            } else {
+                ZStack {
+                    baseText
+                        .foregroundStyle(.white.opacity(0.42))
+
+                    baseText
+                        .foregroundStyle(.white)
+                        .shadow(color: .white.opacity(isPlaying ? 0.34 : 0.08), radius: 2.5, x: 0, y: 0)
+                        .shadow(color: accentColor.opacity(isPlaying ? 0.48 : 0.12), radius: 9.5, x: 0, y: 0)
+                        .mask(
+                            NotchLyricArrivalMask(progress: arrivalSheen, featherWidth: 42)
+                        )
+                }
+                .scaleEffect(isPlaying ? 1.0 : 0.965, anchor: .center)
+                .opacity(isPlaying ? 1.0 : 0.76)
+                .animation(.spring(duration: 0.34, bounce: 0.12), value: isPlaying)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .onAppear { triggerSheen(animate: isPlaying) }
+        .onChange(of: lineKey) { _, _ in triggerSheen(animate: isPlaying) }
+    }
+
+    private func triggerSheen(animate: Bool) {
+        guard animate, !reduceMotion else {
+            var snap = Transaction()
+            snap.disablesAnimations = true
+            withTransaction(snap) { arrivalSheen = 1.0 }
+            return
+        }
+        var snap = Transaction()
+        snap.disablesAnimations = true
+        withTransaction(snap) { arrivalSheen = 0.0 }
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.36)) {
+                arrivalSheen = 1.0
+            }
+        }
+    }
+}
+
+/// The stage wakes at line boundaries with Apple Music elastic depth-of-field scroll.
+/// Active lines render per-word Apple Music Sing liquid illumination & buoyant float when QRC/YRC timings exist.
 private struct NotchAppleMusicLyricsStage: View {
     let track: NowPlayingTrack
     let lyrics: SongLyrics?
@@ -188,6 +285,12 @@ private struct NotchAppleMusicLyricsStage: View {
     @State private var isNextLineHovered = false
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
+    private var lineScrollAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.62, bounce: 0.06)
+    }
+    private var nextLineAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.56, bounce: 0.05)
+    }
 
     private struct SyncTaskKey: Equatable {
         let trackID: String
@@ -208,30 +311,7 @@ private struct NotchAppleMusicLyricsStage: View {
 
         Group {
             if let cue = track.liveLyric, externalScrubElapsed == nil {
-                let words = frame?.activeIndex.flatMap { lyrics?.lines[$0].words(displaying: cue.text) } ?? []
-                VStack(spacing: 3.5) {
-                    Group {
-                        if !reduceMotion, !words.isEmpty {
-                            NotchTimedLyricLine(words: words, track: track, scrub: nil)
-                        } else {
-                            Text(verbatim: cue.text)
-                                .font(.system(size: 16.5, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.96))
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.86)
-                        }
-                    }
-                    .id(cue.index)
-                    .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
-                    if let next = cue.next {
-                        Text(verbatim: next)
-                            .font(.system(size: 12.8, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.48))
-                            .lineLimit(1)
-                    }
-                }
-                .multilineTextAlignment(.center)
-                .animation(.easeOut(duration: 0.16), value: cue.index)
+                liveCueStage(cue: cue, frame: frame)
             } else if let frame {
                 syncedStage(frame)
             } else if let lyrics {
@@ -248,14 +328,14 @@ private struct NotchAppleMusicLyricsStage: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .center)
-        .frame(height: 50, alignment: .center)
+        .frame(height: 64, alignment: .center)
         .clipped()
         .mask(
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: .white, location: 0.08),
-                    .init(color: .white, location: 0.88),
+                    .init(color: .white, location: 0.05),
+                    .init(color: .white, location: 0.93),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
@@ -277,9 +357,46 @@ private struct NotchAppleMusicLyricsStage: View {
                 let delay = wake - elapsed
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
-                syncNow = Date()
+                withAnimation(lineScrollAnimation) {
+                    syncNow = Date()
+                }
             }
         }
+    }
+
+    private func matchedWords(for cueText: String, near frame: SongLyrics.Frame?) -> [SongLyrics.Word] {
+        guard let lines = lyrics?.lines, !lines.isEmpty else { return [] }
+        if let idx = frame?.activeIndex {
+            // Check active index first, then immediate ±1 neighbor within 2.5s so live cue flips latch QRC words on frame 0.
+            let candidates = [idx, idx + 1, idx - 1].filter { $0 >= 0 && $0 < lines.count }
+            for i in candidates where abs(lines[i].time - currentElapsed) <= 2.5 {
+                let matched = lines[i].words(displaying: cueText)
+                if !matched.isEmpty { return matched }
+            }
+        }
+        return []
+    }
+
+    @ViewBuilder
+    private func liveCueStage(cue: PlayerLyricCue, frame: SongLyrics.Frame?) -> some View {
+        let stageID = "\(track.trackID):cue:\(cue.index)"
+        let words = matchedWords(for: cue.text, near: frame)
+
+        VStack(alignment: .center, spacing: 2.5) {
+            ZStack {
+                activeLyricContent(stageID: stageID, text: cue.text, words: words, scrub: nil)
+            }
+            .animation(lineScrollAnimation, value: stageID)
+
+            if let next = cue.next, !next.isEmpty {
+                upcomingLineRow(
+                    text: next,
+                    key: "\(track.trackID):cuenext:\(cue.index):\(next)",
+                    seekTime: nil
+                )
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     @ViewBuilder
@@ -288,7 +405,7 @@ private struct NotchAppleMusicLyricsStage: View {
             ? "\(track.trackID):gap:\(Int((frame.lineStart * 10).rounded()))"
             : "\(track.trackID):line:\(frame.activeIndex ?? -1)"
 
-        VStack(alignment: .center, spacing: 3.5) {
+        VStack(alignment: .center, spacing: 2.5) {
             ZStack {
                 if frame.isInterlude {
                     HStack(spacing: 7) {
@@ -306,70 +423,83 @@ private struct NotchAppleMusicLyricsStage: View {
                                 .lineLimit(1)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .center)
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .center)
                     .id(stageID)
                     .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
                 } else if let activeText = frame.activeText {
                     let words = frame.activeIndex.flatMap { lyrics?.lines[$0].words } ?? []
-                    Group {
-                        if !words.isEmpty && !reduceMotion {
-                            NotchTimedLyricLine(words: words, track: track, scrub: externalScrubElapsed)
-                        } else {
-                            Text(verbatim: activeText)
-                                .font(.system(size: 16.5, weight: .bold))
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.86)
-                                .foregroundStyle(.white.opacity(0.96))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .id(stageID)
-                    .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
+                    activeLyricContent(stageID: stageID, text: activeText, words: words, scrub: externalScrubElapsed)
                 }
             }
-            .animation(
-                reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.16),
-                value: stageID
-            )
+            .animation(lineScrollAnimation, value: stageID)
 
             if let nextText = frame.nextText {
-                let nextKey = "\(track.trackID):next:\(nextText):\(Int(((frame.nextTime ?? 0) * 10).rounded()))"
-                Button {
-                    if canSeek, let nextTime = frame.nextTime {
-                        onSeekToTime(nextTime)
-                    }
-                } label: {
-                    Text(verbatim: nextText)
-                        .font(.system(size: 12.8, weight: .medium))
-                        .foregroundStyle(.white.opacity(isNextLineHovered && canSeek ? 0.72 : 0.46))
-                        .blur(radius: (reduceMotion || (isNextLineHovered && canSeek)) ? 0 : 0.30)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSeek)
-                .onHover { hovering in
-                    guard canSeek else { return }
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        isNextLineHovered = hovering
-                    }
-                }
-                .id(nextKey)
-                .transition(reduceMotion ? .opacity : .asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 7)),
-                    removal: .opacity.combined(with: .offset(y: -7))
-                ))
-                .animation(
-                    reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.20),
-                    value: nextKey
+                upcomingLineRow(
+                    text: nextText,
+                    key: "\(track.trackID):next:\(nextText):\(Int(((frame.nextTime ?? 0) * 10).rounded()))",
+                    seekTime: frame.nextTime
                 )
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func activeLyricContent(stageID: String, text: String, words: [SongLyrics.Word], scrub: TimeInterval?) -> some View {
+        Group {
+            if !words.isEmpty {
+                NotchTimedLyricLine(
+                    words: words,
+                    track: track,
+                    scrub: scrub,
+                    accentNSColor: accentNSColor,
+                    reduceMotion: reduceMotion
+                )
+            } else {
+                NotchLineFocusLyricView(
+                    lineKey: stageID,
+                    text: text,
+                    isPlaying: track.isPlaying && scrub == nil,
+                    accentColor: accentColor,
+                    reduceMotion: reduceMotion
+                )
+            }
+        }
+        .id(stageID)
+        .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
+    }
+
+    @ViewBuilder
+    private func upcomingLineRow(text: String, key: String, seekTime: TimeInterval?) -> some View {
+        let interactive = canSeek && seekTime != nil
+        Button {
+            if interactive, let seekTime {
+                onSeekToTime(seekTime)
+            }
+        } label: {
+            Text(verbatim: text)
+                .font(.system(size: 12.8, weight: .medium))
+                .foregroundStyle(.white.opacity(isNextLineHovered && interactive ? 0.72 : 0.42))
+                .blur(radius: (reduceMotion || (isNextLineHovered && interactive)) ? 0 : 0.45)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!interactive)
+        .onHover { hovering in
+            guard interactive else { return }
+            withAnimation(.easeOut(duration: 0.15)) {
+                isNextLineHovered = hovering
+            }
+        }
+        .id(key)
+        .transition(reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 9)),
+            removal: .opacity.combined(with: .offset(y: -9))
+        ))
+        .animation(nextLineAnimation, value: key)
     }
 }
 
@@ -384,6 +514,7 @@ struct NotchNowPlayingCardView: View {
     let language: AppLanguage
     let showLyrics: Bool
     let previewLyrics: Bool
+    var overrideLyrics: SongLyrics? = nil
     let skipDirection: Int
     let notchWidth: CGFloat
     let notchHeight: CGFloat
@@ -673,7 +804,7 @@ struct NotchNowPlayingCardView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.48))
                             .frame(maxWidth: .infinity, alignment: .center)
-                            .frame(height: 50)
+                            .frame(height: 64)
                     } else {
                         HStack(spacing: 8) {
                             NotchLyricInterludeDots(
@@ -687,7 +818,7 @@ struct NotchNowPlayingCardView: View {
                                 .foregroundStyle(.white.opacity(0.50))
                         }
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .frame(height: 50)
+                        .frame(height: 64)
                     }
                 }
                 .accessibilityIdentifier("notch.music.lyrics")
@@ -718,16 +849,32 @@ struct NotchNowPlayingCardView: View {
         .padding(.bottom, 10)
         .background(alignment: .topLeading) {
             // Whisper-soft Apple Music album-color ambient aura (pure black across top bezel for seamless hardware cutout blend)
-            RadialGradient(
-                colors: [
-                    accentColor.opacity(track.isPlaying ? 0.16 : 0.05),
-                    accentColor.opacity(track.isPlaying ? 0.05 : 0.015),
-                    .clear
-                ],
-                center: UnitPoint(x: 0.18, y: 0.34),
-                startRadius: 8,
-                endRadius: 210
-            )
+            ZStack {
+                RadialGradient(
+                    colors: [
+                        accentColor.opacity(track.isPlaying ? 0.18 : 0.05),
+                        accentColor.opacity(track.isPlaying ? 0.06 : 0.015),
+                        .clear
+                    ],
+                    center: UnitPoint(x: 0.18, y: 0.34),
+                    startRadius: 8,
+                    endRadius: 210
+                )
+
+                if showLyrics {
+                    // Luminous stage pool floating softly behind active Apple Music Sing vocals
+                    RadialGradient(
+                        colors: [
+                            accentColor.opacity(track.isPlaying ? 0.14 : 0.03),
+                            accentColor.opacity(track.isPlaying ? 0.04 : 0.0),
+                            .clear
+                        ],
+                        center: UnitPoint(x: 0.50, y: 0.72),
+                        startRadius: 6,
+                        endRadius: 155
+                    )
+                }
+            }
             .mask(
                 LinearGradient(
                     stops: [
@@ -750,6 +897,10 @@ struct NotchNowPlayingCardView: View {
             lyricsFailed = false
             guard showLyrics else { return }
             let id = MusicRecordingKey(track)
+            if let overrideLyrics {
+                loadedLyrics = (id, overrideLyrics)
+                return
+            }
             if previewLyrics {
                 loadedLyrics = (id, Self.previewSyncedLyrics(for: track, language: language))
                 return
@@ -800,25 +951,30 @@ struct NotchNowPlayingCardView: View {
 
     private static func previewSyncedLyrics(for track: NowPlayingTrack, language: AppLanguage) -> SongLyrics? {
         let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
-        let base = max(0, Int(track.elapsedAtSnapshot) - 1)
-        func stamp(_ offset: Int) -> String {
-            let t = max(0, base + offset)
-            return String(format: "[%02d:%02d.00]", t / 60, t % 60)
+        let baseMs = max(0, Int((track.elapsedAtSnapshot - 0.9) * 1000))
+        func yrcLine(offsetMs: Int, tokens: [(String, Int)]) -> String {
+            let lineStart = baseMs + offsetMs
+            let totalDur = tokens.reduce(0) { $0 + $1.1 }
+            var cursor = lineStart
+            var body = "[\(lineStart),\(totalDur)]"
+            for (tok, dur) in tokens {
+                body += "(\(cursor),\(dur),0)\(tok)"
+                cursor += dur
+            }
+            return body
         }
-        let lrc: String = isZh
-            ? """
-            \(stamp(0))\(L10n.string("notch.lyrics.preview", language: language))
-            \(stamp(3))夜色沿着霓虹温柔倾洒
-            \(stamp(6))风穿过空旷的午夜街道
-            \(stamp(9))把心事轻轻放进旋律里
-            """
-            : """
-            \(stamp(0))\(L10n.string("notch.lyrics.preview", language: language))
-            \(stamp(3))Waiting for a ride in the neon dark
-            \(stamp(6))The city is my church tonight
-            \(stamp(9))Under the glow of midnight lights
-            """
-        return SongLyrics(synced: lrc, plain: nil)
+        let yrc: String = isZh
+            ? [
+                yrcLine(offsetMs: 0, tokens: [("末", 260), ("班", 240), ("车", 320), ("沿", 300), ("着", 260), ("海", 480), ("岸", 560), ("驶", 340), ("过", 620)]),
+                yrcLine(offsetMs: 3400, tokens: [("夜", 280), ("色", 260), ("沿", 240), ("着", 240), ("霓", 360), ("虹", 420), ("温", 320), ("柔", 380), ("倾", 320), ("洒", 560)]),
+                yrcLine(offsetMs: 6800, tokens: [("风", 360), ("穿", 280), ("过", 260), ("空", 340), ("旷", 380), ("的", 220), ("午", 320), ("夜", 360), ("街", 340), ("道", 580)])
+            ].joined(separator: "\n")
+            : [
+                yrcLine(offsetMs: 0, tokens: [("Waiting ", 460), ("in ", 220), ("a ", 180), ("car ", 560), ("by ", 280), ("the ", 240), ("neon ", 540), ("shore", 720)]),
+                yrcLine(offsetMs: 3400, tokens: [("Waiting ", 460), ("for ", 240), ("a ", 180), ("ride ", 560), ("in ", 240), ("the ", 220), ("dark", 780)]),
+                yrcLine(offsetMs: 6800, tokens: [("The ", 240), ("city ", 460), ("is ", 260), ("my ", 320), ("church ", 580), ("tonight", 820)])
+            ].joined(separator: "\n")
+        return SongLyrics(wordTimed: yrc)
     }
 }
 
