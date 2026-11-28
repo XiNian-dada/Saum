@@ -3,6 +3,7 @@ import Observation
 import OSLog
 import SwiftUI
 import SysPulseCore
+import UniformTypeIdentifiers
 
 /// Transient Focus HUD payload shown symmetrically in the Notch Island ear wings.
 struct NotchFocusHUD: Equatable {
@@ -60,6 +61,8 @@ enum NotchIslandPhase: Equatable {
     case systemEvent
     /// Vertically expanding Apple-style notification stack anchored seamlessly beneath the hardware notch.
     case notificationStack
+    /// Zero-overhead file drop shelf for stowing and dragging files across windows.
+    case dropShelf
     /// Full breathing-room minimalist expanded peninsula.
     case expanded
 }
@@ -79,6 +82,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case networkHotspot, networkOffline
     case weatherSunny, weatherRainCold
     case timerComplete
+    case dropShelf
 
     var titleKey: String {
         switch self {
@@ -142,6 +146,9 @@ final class NotchIslandModel {
     var systemEventDetailsRevealed = false
     var activeTimer: NotchTimerState?
     var showTimerPresetBar: Bool = false
+    var dropShelfItems: [NotchDropItem] = []
+    var dropShelfIcons: [UUID: NSImage] = [:]
+    var isDropTargeted: Bool = false
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -212,7 +219,7 @@ final class NotchIslandModel {
 
     var currentEarRadius: CGFloat {
         switch phase {
-        case .expanded: return 13
+        case .expanded, .dropShelf: return 13
         case .notificationStack: return 11
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
         case .focusHUD, .volumeHUD: return 8
@@ -226,6 +233,8 @@ final class NotchIslandModel {
         case .expanded:
             // Wide enough to flank the hardware notch with symmetrical ~118pt ears + 10pt bezel clearance even at 100%.
             return max(492, notchWidth + 298)
+        case .dropShelf:
+            return max(464, notchWidth + 270)
         case .notificationStack:
             // Refined Apple notification card width anchored seamlessly to the physical notch.
             return max(396, notchWidth + 206)
@@ -298,6 +307,10 @@ final class NotchIslandModel {
                 return 54 + expandedEventListHeight
             }()
             return topBarHeight + footerAndChrome + calendarHeight
+        case .dropShelf:
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            let bodyHeight: CGFloat = dropShelfItems.isEmpty ? 104 : 134
+            return topBarHeight + bodyHeight
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
@@ -377,6 +390,9 @@ final class NotchIslandController {
     private var timerTickTask: Task<Void, Never>?
     private var volumePreviewTask: Task<Void, Never>?
     private var volumeBoundaryStep = 0
+    private var dropShelfQueue = NotchDropShelfQueue()
+    private var cachedDragPasteboardChangeCount: Int = -1
+    private var cachedDragHasFileURL: Bool = false
     private var pendingUSB = PendingUSBNotices()
     private var usbShownAt: ContinuousClock.Instant?
     private(set) var audioShownAt: ContinuousClock.Instant?
@@ -763,6 +779,9 @@ final class NotchIslandController {
         preview.model.systemEventDetailsRevealed = false
         preview.model.activeTimer = nil
         preview.model.showTimerPresetBar = false
+        preview.model.dropShelfItems = []
+        preview.model.dropShelfIcons = [:]
+        preview.model.isDropTargeted = false
         preview.model.visibleNotifications = []
         preview.model.notificationOverflowCount = 0
         preview.model.isNotificationStackHovered = false
@@ -792,6 +811,7 @@ final class NotchIslandController {
         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic:
             .milliseconds(3600)
         case .timerComplete: .milliseconds(4200)
+        case .dropShelf: .seconds(4)
         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
              .headphonesConnect, .airPodsConnect: nil
         }
@@ -1053,6 +1073,25 @@ final class NotchIslandController {
                 .timerComplete(id: UUID(), duration: 25 * 60),
                 forceImmediate: true
             )
+        case .dropShelf:
+            let sample1 = NotchDropItem(
+                url: URL(fileURLWithPath: "/tmp/SysPulse-Report.pdf"),
+                fileName: "SysPulse-Report.pdf",
+                isDirectory: false,
+                fileSizeBytes: 420_000
+            )
+            let sample2 = NotchDropItem(
+                url: URL(fileURLWithPath: "/tmp/Design-Mockup.png"),
+                fileName: "Design-Mockup.png",
+                isDirectory: false,
+                fileSizeBytes: 1_280_000
+            )
+            model.dropShelfItems = [sample1, sample2]
+            model.dropShelfIcons = [
+                sample1.id: NSWorkspace.shared.icon(for: .pdf),
+                sample2.id: NSWorkspace.shared.icon(for: .png)
+            ]
+            openDropShelf(targeted: false)
         }
     }
 
@@ -1409,6 +1448,10 @@ final class NotchIslandController {
         model.systemEventDetailsRevealed = false
         model.activeTimer = nil
         model.showTimerPresetBar = false
+        dropShelfQueue.clear()
+        model.dropShelfItems = []
+        model.dropShelfIcons.removeAll(keepingCapacity: false)
+        model.isDropTargeted = false
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -1445,11 +1488,11 @@ final class NotchIslandController {
             self?.stepDay(by: step)
         }
         p.isExpandedProvider = { [weak self] in
-            self?.model.phase == .expanded
+            self?.model.phase == .expanded || self?.model.phase == .dropShelf
         }
         p.onDirectNotchClick = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
-            // Never hijack clicks inside `.expanded`, `.schedulePeek`, or `.notificationStack`.
+            // Never hijack clicks inside `.expanded`, `.dropShelf`, `.schedulePeek`, or `.notificationStack`.
             switch self.model.phase {
             case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -1459,7 +1502,7 @@ final class NotchIslandController {
             case .systemEvent:
                 if case .timerComplete = self.model.systemEvent { break }
                 self.collapse(userInitiated: true)
-            case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
+            case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
                 break
             }
         }
@@ -1499,7 +1542,7 @@ final class NotchIslandController {
                 case .systemEvent:
                     if case .timerComplete = self.model.systemEvent { break }
                     self.collapse(userInitiated: true)
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
                     break
                 }
             },
@@ -1545,6 +1588,21 @@ final class NotchIslandController {
             onToggleTimerPresets: { [weak self] in
                 self?.toggleTimerPresetBar()
             },
+            onOpenDropShelf: { [weak self] in
+                self?.openDropShelf(targeted: false)
+            },
+            onRevealDropItem: { [weak self] item in
+                self?.revealDropShelfItem(item)
+            },
+            onRemoveDropItem: { [weak self] id in
+                self?.removeDropShelfItem(id: id)
+            },
+            onClearDropShelf: { [weak self] in
+                self?.clearDropShelf()
+            },
+            onAirDropShelf: { [weak self] in
+                self?.airDropShelfItems()
+            },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
             }
@@ -1553,7 +1611,21 @@ final class NotchIslandController {
         let hosting = NSHostingView(rootView: rootSwiftUI)
         hosting.frame = rect
         hosting.autoresizingMask = [.width, .height]
-        p.contentView = hosting
+
+        let dropContainer = NotchDropHostingContainerView(frame: rect)
+        dropContainer.autoresizingMask = [.width, .height]
+        dropContainer.isDropEnabled = { [weak self] in
+            guard let self else { return false }
+            return self.isSurfaceActive && !self.isPreviewSurface && self.appState.prefs.notchDropShelfEnabled
+        }
+        dropContainer.onDragHoverChanged = { [weak self] targeted in
+            self?.handleDropShelfHoverChanged(targeted)
+        }
+        dropContainer.onFilesDropped = { [weak self] urls in
+            self?.handleDroppedFiles(urls)
+        }
+        dropContainer.addSubview(hosting)
+        p.contentView = dropContainer
         self.panel = p
     }
 
@@ -1651,13 +1723,13 @@ final class NotchIslandController {
     private func installPointerMonitors() {
         removePointerMonitors()
         // NSEvent global monitors always invoke on the main thread; assumeIsolated avoids 120Hz Task heap churn.
-        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
             MainActor.assumeIsolated {
-                self?.evaluatePointerLocation()
+                self?.evaluatePointerLocation(isDragging: event.type == .leftMouseDragged)
             }
         }
         localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
-            self?.evaluatePointerLocation()
+            self?.evaluatePointerLocation(isDragging: event.type == .leftMouseDragged)
             return event
         }
         // Fallback for clicks pinned at the absolute top bezel row (y == screen.maxY) if WindowServer routes to menu bar.
@@ -1672,7 +1744,7 @@ final class NotchIslandController {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                         self.expand()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
                     break
                 }
             }
@@ -1781,9 +1853,40 @@ final class NotchIslandController {
         )
     }
 
-    private func evaluatePointerLocation() {
+    private func dragPasteboardContainsFiles() -> Bool {
+        let pb = NSPasteboard(name: .drag)
+        let cc = pb.changeCount
+        if cc == cachedDragPasteboardChangeCount {
+            return cachedDragHasFileURL
+        }
+        cachedDragPasteboardChangeCount = cc
+        let types = pb.types ?? []
+        cachedDragHasFileURL = types.contains(.fileURL)
+            || types.contains(NSPasteboard.PasteboardType("public.file-url"))
+            || types.contains(NSPasteboard.PasteboardType("NSFilenamesPboardType"))
+        return cachedDragHasFileURL
+    }
+
+    private func evaluatePointerLocation(isDragging: Bool = false) {
         guard isSurfaceActive, settingsPreview == nil, let p = panel, p.isVisible else { return }
         let mouse = NSEvent.mouseLocation
+
+        // Zero-polling magnetic approach: when the user drags files near the hardware notch,
+        // flip mouse transparency off and bloom straight into the Drop Shelf to receive the drop.
+        if isDragging && appState.prefs.notchDropShelfEnabled && !isPreviewSurface {
+            let centerX = cachedPanelMidX + model.currentHorizontalOffset
+            let nearDropZone = mouse.y >= cachedPanelTopY - 88
+                && mouse.y <= cachedPanelTopY + 18
+                && abs(mouse.x - centerX) <= max(model.notchWidth * 0.5 + 115, 210)
+            if nearDropZone && dragPasteboardContainsFiles() {
+                if p.ignoresMouseEvents { p.ignoresMouseEvents = false }
+                if model.phase != .dropShelf {
+                    openDropShelf(targeted: true)
+                }
+                isPointerInsideIsland = true
+                return
+            }
+        }
 
         // Fast-path 4-bound scalar rejection: moving the cursor across external monitors or main workspace costs ~2ns.
         let halfCanvas = Self.canvasWidth * 0.5 + 24
@@ -1873,7 +1976,7 @@ final class NotchIslandController {
             hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .usbConnection, .audioConnection:
+        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .usbConnection, .audioConnection:
             break
         }
     }
@@ -1904,11 +2007,14 @@ final class NotchIslandController {
             scheduleSystemEventAutoDismiss(afterSeconds: 1.8)
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
-        case .expanded:
+        case .expanded, .dropShelf:
+            if model.phase == .dropShelf && model.isDropTargeted { return }
+            let targetPhase = model.phase
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(360))
-                guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == .expanded else { return }
+                try? await Task.sleep(for: .milliseconds(targetPhase == .dropShelf ? 520 : 360))
+                guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == targetPhase else { return }
+                if targetPhase == .dropShelf && self.model.isDropTargeted { return }
                 self.collapse()
             }
         case .collapsed, .focusHUD, .volumeHUD, .usbConnection, .audioConnection:
@@ -2336,6 +2442,138 @@ final class NotchIslandController {
             if case .battery = pendingSystemEvent?.payload { pendingSystemEvent = nil }
             if model.phase == .systemEvent, case .battery = model.systemEvent { collapse() }
         }
+
+        if !appState.prefs.notchDropShelfEnabled {
+            dropShelfQueue.clear()
+            model.dropShelfItems = []
+            model.dropShelfIcons.removeAll(keepingCapacity: false)
+            model.isDropTargeted = false
+            if model.phase == .dropShelf {
+                collapse()
+            }
+        }
+    }
+
+    // MARK: - Notch Drop Shelf (Zero-Overhead File Drop Tray)
+
+    func openDropShelf(targeted: Bool) {
+        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchDropShelfEnabled else { return }
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.expandSpring) {
+            model.audioNotice = nil
+            model.usbNotice = nil
+            model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.showTimerPresetBar = false
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isDropTargeted = targeted
+            model.phase = .dropShelf
+        }
+        panel?.ignoresMouseEvents = false
+        if !isPreviewSurface { installDismissMonitors() }
+    }
+
+    private func handleDropShelfHoverChanged(_ targeted: Bool) {
+        guard isSurfaceActive, appState.prefs.notchDropShelfEnabled else { return }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+            model.isDropTargeted = targeted
+        }
+        if targeted {
+            hoverLeaveTask?.cancel()
+            if model.phase != .dropShelf {
+                openDropShelf(targeted: true)
+            }
+        } else if model.phase == .dropShelf && model.dropShelfItems.isEmpty {
+            hoverLeaveTask?.cancel()
+            hoverLeaveTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(320))
+                guard !Task.isCancelled, let self, self.model.phase == .dropShelf, !self.model.isDropTargeted, self.model.dropShelfItems.isEmpty else { return }
+                self.collapse()
+            }
+        }
+    }
+
+    private func handleDroppedFiles(_ urls: [URL]) {
+        guard isSurfaceActive, appState.prefs.notchDropShelfEnabled else { return }
+        let incoming: [NotchDropItem] = urls.map { url in
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .localizedNameKey])
+            return NotchDropItem(
+                url: url,
+                fileName: values?.localizedName ?? url.lastPathComponent,
+                isDirectory: values?.isDirectory ?? false,
+                fileSizeBytes: values?.fileSize.map(Int64.init)
+            )
+        }
+        let added = dropShelfQueue.add(incoming)
+        guard added > 0 else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        syncDropShelfModel()
+        if model.phase != .dropShelf {
+            openDropShelf(targeted: false)
+        }
+    }
+
+    private func syncDropShelfModel() {
+        let items = dropShelfQueue.items
+        var icons = model.dropShelfIcons
+        let validIDs = Set(items.map(\.id))
+        icons = icons.filter { validIDs.contains($0.key) }
+        for item in items where icons[item.id] == nil {
+            let icon = NSWorkspace.shared.icon(forFile: item.url.path)
+            let sized = (icon.copy() as? NSImage) ?? icon
+            sized.size = NSSize(width: 34, height: 34)
+            icons[item.id] = sized
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            model.dropShelfItems = items
+            model.dropShelfIcons = icons
+        }
+    }
+
+    private func revealDropShelfItem(_ item: NotchDropItem) {
+        guard !isPreviewSurface else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([item.url])
+    }
+
+    private func removeDropShelfItem(id: UUID) {
+        dropShelfQueue.remove(id: id)
+        syncDropShelfModel()
+        if dropShelfQueue.isEmpty && model.phase == .dropShelf {
+            collapse(userInitiated: true)
+        }
+    }
+
+    private func clearDropShelf() {
+        dropShelfQueue.clear()
+        model.dropShelfItems = []
+        model.dropShelfIcons.removeAll(keepingCapacity: false)
+        model.isDropTargeted = false
+        if model.phase == .dropShelf {
+            collapse(userInitiated: true)
+        }
+    }
+
+    private func airDropShelfItems() {
+        guard !isPreviewSurface else { return }
+        let urls = dropShelfQueue.urls
+        guard !urls.isEmpty,
+              let service = NSSharingService(named: .sendViaAirDrop),
+              service.canPerform(withItems: urls) else {
+            return
+        }
+        service.perform(withItems: urls)
     }
 
     func presentVolumeHUD(_ next: NotchVolumeState) {
@@ -3485,6 +3723,11 @@ private struct NotchIslandSurfaceView: View {
     let onToggleTimerPause: () -> Void
     let onCancelTimer: () -> Void
     let onToggleTimerPresets: () -> Void
+    let onOpenDropShelf: () -> Void
+    let onRevealDropItem: (NotchDropItem) -> Void
+    let onRemoveDropItem: (UUID) -> Void
+    let onClearDropShelf: () -> Void
+    let onAirDropShelf: () -> Void
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
@@ -3493,7 +3736,7 @@ private struct NotchIslandSurfaceView: View {
 
     private var bottomRadius: CGFloat {
         switch model.phase {
-        case .expanded: return 24
+        case .expanded, .dropShelf: return 24
         case .notificationStack: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek: return 13
@@ -3507,7 +3750,7 @@ private struct NotchIslandSurfaceView: View {
         case .collapsed: return 0.0
         case .hoverPeek: return 0.14
         case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.14
-        case .expanded: return 0.12
+        case .expanded, .dropShelf: return 0.12
         }
     }
 
@@ -3626,6 +3869,24 @@ private struct NotchIslandSurfaceView: View {
                 case .notificationStack:
                     notificationStackContent
                         .transition(topAnchorTransition(offsetY: 6, scale: 0.95))
+                case .dropShelf:
+                    NotchDropShelfContentView(
+                        items: model.dropShelfItems,
+                        iconsByID: model.dropShelfIcons,
+                        isDropTargeted: model.isDropTargeted,
+                        language: appState.language,
+                        notchWidth: model.notchWidth,
+                        notchHeight: model.notchHeight,
+                        hasHardwareNotch: model.hasHardwareNotch,
+                        earRadius: earRadius,
+                        reduceMotion: reduceMotion,
+                        onRevealItem: onRevealDropItem,
+                        onRemoveItem: onRemoveDropItem,
+                        onClearAll: onClearDropShelf,
+                        onAirDropAll: onAirDropShelf,
+                        onCollapse: onCollapse
+                    )
+                    .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                 case .expanded:
                     expandedContent
                         .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
@@ -3635,9 +3896,9 @@ private struct NotchIslandSurfaceView: View {
             .clipShape(shape)
             .shadow(
                 color: .black.opacity(model.phase == .collapsed ? 0.0 : (model.phase == .hoverPeek ? 0.48 : 0.46)),
-                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
+                radius: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
                 x: 0,
-                y: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .notificationStack ? 6 : 4)
+                y: model.phase == .collapsed ? 0 : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .notificationStack ? 6 : 4)
             )
             .contentShape(Rectangle())
             .onTapGesture {
@@ -3649,7 +3910,7 @@ private struct NotchIslandSurfaceView: View {
                 case .systemEvent:
                     if case .timerComplete = model.systemEvent { break }
                     onCollapse()
-                case .schedulePeek, .notificationStack, .expanded, .usbConnection, .audioConnection:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
                     break
                 }
             }
@@ -4478,6 +4739,33 @@ private struct NotchIslandSurfaceView: View {
                 }
 
                 Spacer(minLength: 4)
+
+                if !model.showTimerPresetBar && appState.prefs.notchDropShelfEnabled {
+                    Button(action: onOpenDropShelf) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: model.dropShelfItems.isEmpty ? "tray.and.arrow.down" : "tray.full.fill")
+                                .font(.system(size: 10, weight: .medium))
+                            if !model.dropShelfItems.isEmpty {
+                                Text(verbatim: "\(model.dropShelfItems.count)")
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .monospacedDigit()
+                            }
+                        }
+                        .foregroundStyle(model.dropShelfItems.isEmpty ? .white.opacity(0.76) : Color(red: 0.34, green: 0.68, blue: 1.0))
+                        .padding(.horizontal, model.dropShelfItems.isEmpty ? 7 : 8)
+                        .frame(height: 22)
+                        .background(
+                            ZStack {
+                                Capsule().fill(model.dropShelfItems.isEmpty ? Color.white.opacity(0.10) : Color(red: 0.34, green: 0.68, blue: 1.0).opacity(0.18))
+                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                            }
+                        )
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .help(appState.t("notch.drop.open_help"))
+                    .accessibilityLabel(appState.t("notch.drop.open_help"))
+                }
 
                 footerTimerControl
 

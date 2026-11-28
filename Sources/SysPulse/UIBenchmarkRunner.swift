@@ -593,6 +593,7 @@ final class UIBenchmarkRunner {
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
                         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete: .systemEvent
+                        case .dropShelf: .dropShelf
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }

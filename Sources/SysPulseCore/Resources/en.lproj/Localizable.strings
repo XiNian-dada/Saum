@@ -812,6 +812,7 @@
 "settings.notch.volume_hud" = "Volume Liquid HUD";
 "settings.notch.brightness_hud" = "Brightness Liquid HUD";
 "settings.notch.privacy_indicators" = "Camera & Mic Indicators";
+"settings.notch.drop_shelf" = "Notch Drop Shelf";
 "settings.notch.network_status" = "Network & Hotspot";
 "settings.notch.preview.battery" = "Battery";
 "settings.notch.preview.batteryLimitReached" = "Charge Limit";
@@ -831,6 +832,7 @@
 "settings.notch.preview.networkOffline" = "Offline";
 "settings.notch.preview.timer" = "Focus Timer";
 "settings.notch.preview.timerComplete" = "Timer Done";
+"settings.notch.preview.dropShelf" = "Drop Shelf";
 "notch.battery.limit_title_fmt" = "Charge limit reached at %d%%";
 "notch.battery.limit_badge" = "Paused";
 "notch.battery.full_title" = "Battery fully charged";
@@ -873,3 +875,12 @@
 "notch.timer.cancel" = "Cancel";
 "notch.timer.preset_fmt" = "%dm";
 "notch.timer.start_help" = "Start Focus Timer";
+"notch.drop.title" = "Drop Shelf";
+"notch.drop.empty_hint" = "Drop files here to hold across windows";
+"notch.drop.release_hint" = "Release to stow in Notch";
+"notch.drop.drag_out_hint" = "Drag out to deliver · Click to reveal";
+"notch.drop.drag_all_fmt" = "Drag All (%d)";
+"notch.drop.clear" = "Clear";
+"notch.drop.remove_item" = "Remove from Drop Shelf";
+"notch.drop.airdrop_help" = "Share stowed files via AirDrop";
+"notch.drop.open_help" = "Open Drop Shelf";

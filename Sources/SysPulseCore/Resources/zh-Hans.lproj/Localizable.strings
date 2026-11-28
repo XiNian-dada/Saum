@@ -812,6 +812,7 @@
 "settings.notch.volume_hud" = "音量液态提示";
 "settings.notch.brightness_hud" = "亮度液态提示";
 "settings.notch.privacy_indicators" = "相机与麦克风提示";
+"settings.notch.drop_shelf" = "刘海文件暂存托盘";
 "settings.notch.network_status" = "网络与热点提示";
 "settings.notch.preview.battery" = "电池节点";
 "settings.notch.preview.batteryLimitReached" = "达到限充";
@@ -831,6 +832,7 @@
 "settings.notch.preview.networkOffline" = "网络断开";
 "settings.notch.preview.timer" = "专注计时";
 "settings.notch.preview.timerComplete" = "计时结束";
+"settings.notch.preview.dropShelf" = "暂存托盘";
 "notch.battery.limit_title_fmt" = "已达 %d%% 限充保护";
 "notch.battery.limit_badge" = "已限充";
 "notch.battery.full_title" = "电池已充满";
@@ -873,3 +875,12 @@
 "notch.timer.cancel" = "取消";
 "notch.timer.preset_fmt" = "%d分";
 "notch.timer.start_help" = "开启专注倒计时";
+"notch.drop.title" = "暂存托盘";
+"notch.drop.empty_hint" = "将文件拖到此处跨窗口暂存";
+"notch.drop.release_hint" = "松手即可放入刘海暂存";
+"notch.drop.drag_out_hint" = "拖出投递至任意应用 · 点击定位文件";
+"notch.drop.drag_all_fmt" = "拖出全部 (%d)";
+"notch.drop.clear" = "清空";
+"notch.drop.remove_item" = "移出托盘";
+"notch.drop.airdrop_help" = "通过隔空投送分享暂存文件";
+"notch.drop.open_help" = "打开暂存托盘";

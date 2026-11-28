@@ -84,6 +84,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowVolumeHUD: Bool = false
     public var notchShowBrightnessHUD: Bool = false
     public var notchShowPrivacyIndicators: Bool = false
+    public var notchDropShelfEnabled: Bool = false
     public var notchShowNetworkStatus: Bool = false
     public var notchShowWeatherGreeting: Bool = false
     public var weatherLocationMode: WeatherLocationMode = .manual
@@ -170,6 +171,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowVolumeHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowVolumeHUD) ?? d.notchShowVolumeHUD
         self.notchShowBrightnessHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowBrightnessHUD) ?? d.notchShowBrightnessHUD
         self.notchShowPrivacyIndicators = try c.decodeIfPresent(Bool.self, forKey: .notchShowPrivacyIndicators) ?? d.notchShowPrivacyIndicators
+        self.notchDropShelfEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchDropShelfEnabled) ?? d.notchDropShelfEnabled
         self.notchShowNetworkStatus = try c.decodeIfPresent(Bool.self, forKey: .notchShowNetworkStatus) ?? d.notchShowNetworkStatus
         self.notchShowWeatherGreeting = try c.decodeIfPresent(Bool.self, forKey: .notchShowWeatherGreeting) ?? d.notchShowWeatherGreeting
         self.weatherLocationMode = try c.decodeIfPresent(WeatherLocationMode.self, forKey: .weatherLocationMode) ?? d.weatherLocationMode
