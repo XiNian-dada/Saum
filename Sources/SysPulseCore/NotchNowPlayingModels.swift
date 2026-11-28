@@ -102,14 +102,15 @@ public struct NowPlayingTrack: Equatable, Sendable {
         isPlaying: Bool? = nil,
         elapsed: TimeInterval? = nil,
         snapshotDate: Date = Date(),
-        artworkURL: URL?? = nil
+        artworkURL: URL?? = nil,
+        album: String? = nil
     ) -> NowPlayingTrack {
         NowPlayingTrack(
             source: source,
             trackID: trackID,
             title: title,
             artist: artist,
-            album: album,
+            album: album ?? self.album,
             duration: duration,
             elapsedAtSnapshot: elapsed ?? estimatedElapsed(at: snapshotDate),
             snapshotDate: snapshotDate,

@@ -75,6 +75,10 @@ final class NotchNowPlayingTests: XCTestCase {
         let legacy = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchIslandEnabled":true}"#.utf8))
         XCTAssertTrue(legacy.notchShowNowPlaying)
         XCTAssertFalse(legacy.notchShowLyrics)
+        XCTAssertFalse(legacy.notchOnlineArtwork)
+        let online = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchOnlineArtwork":true,"notchShowLyrics":true}"#.utf8))
+        XCTAssertTrue(online.notchOnlineArtwork)
+        XCTAssertTrue(online.notchShowLyrics)
 
         let explicitOff = try JSONDecoder().decode(UserPreferences.self, from: Data(#"{"notchShowNowPlaying":false}"#.utf8))
         XCTAssertFalse(explicitOff.notchShowNowPlaying)
@@ -95,6 +99,33 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertNil(DesktopPlayerMetadata.song("网易云音乐", source: .netEase))
         XCTAssertEqual(NowPlayingSource.netEase.bundleIdentifier, "com.netease.163music")
         XCTAssertEqual(NowPlayingSource.qqMusic.bundleIdentifier, "com.tencent.QQMusicMac")
+    }
+
+    func testDesktopPlayerClocks() {
+        XCTAssertEqual(DesktopPlayerMetadata.clock("00:00"), 0)
+        XCTAssertEqual(DesktopPlayerMetadata.clock(" 04:10 "), 250)
+        XCTAssertEqual(DesktopPlayerMetadata.clock("1:03:45"), 3825)
+        XCTAssertEqual(DesktopPlayerMetadata.playbackTimes("01:12 / 04:00")?.elapsed, 72)
+        XCTAssertEqual(DesktopPlayerMetadata.playbackTimes("01:12 / 04:00")?.duration, 240)
+        XCTAssertNil(DesktopPlayerMetadata.playbackTimes("05:10 / 04:00"))
+        XCTAssertNil(DesktopPlayerMetadata.playbackTimes("50%"))
+        for invalid in ["04:60", ":", "4:", "4:1", "-1:20", "1:72:00", "4:10 / 4:50", "10秒"] {
+            XCTAssertNil(DesktopPlayerMetadata.clock(invalid))
+        }
+    }
+
+    func testCatalogRequiresExactRecordingAndChoosesNearestDuration() {
+        let track = NowPlayingTrack(source: .qqMusic, trackID: "test", title: "Song", artist: "A / B",
+                                    duration: 250, elapsedAtSnapshot: 10, isPlaying: true)
+        let candidates = [("Song (Live)", ["A", "B"], 250.0, "Live"), ("Song", ["A"], 250, "Solo"),
+                          ("Song", ["A", "B"], 227, "Edit"), ("Song", ["A", "B"], 248, "Old"),
+                          ("Song", ["B", "A"], 250, "Album")]
+        XCTAssertEqual(DesktopPlayerMetadata.recordingIndex(for: track, candidates: candidates), 4)
+        XCTAssertNil(DesktopPlayerMetadata.recordingIndex(for: track, candidates: Array(candidates.prefix(3))))
+        XCTAssertEqual(DesktopPlayerMetadata.recordingIndex(for: track.updating(album: "Old"), candidates: candidates), 3)
+        let band = NowPlayingTrack(source: .netEase, trackID: "band", title: "Song", artist: "AC/DC",
+                                   duration: 0, elapsedAtSnapshot: 0, isPlaying: true)
+        XCTAssertEqual(DesktopPlayerMetadata.recordingIndex(for: band, candidates: [("Song", ["AC/DC"], 240, "")]), 0)
     }
 
     func testTimedLyricsHandleOffsetsRepeatedTimesAndInstrumentalGaps() throws {
