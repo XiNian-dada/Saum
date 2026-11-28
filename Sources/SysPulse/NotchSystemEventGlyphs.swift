@@ -389,8 +389,8 @@ struct NotchSystemEventCard: View {
     let onRestartTimer: ((TimeInterval) -> Void)?
     let onDismiss: (() -> Void)?
 
-    static let wideDetailsHeight: CGFloat = 34
-    static let crowdedDetailsHeight: CGFloat = 52
+    static let wideDetailsHeight: CGFloat = 38
+    static let crowdedDetailsHeight: CGFloat = 54
 
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         let available = NotchRestingLayout.sideClearance(cutout: cutout, menuBar: bar, statusFrames: statusFrames) - 10
@@ -415,8 +415,8 @@ struct NotchSystemEventCard: View {
 
                     bottomRow(compact: false)
                         .padding(.horizontal, 24)
-                        .frame(height: Self.wideDetailsHeight, alignment: .center)
                         .padding(.bottom, 7)
+                        .frame(height: Self.wideDetailsHeight, alignment: .center)
                         .modifier(SystemEventDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
@@ -432,7 +432,7 @@ struct NotchSystemEventCard: View {
                         .frame(height: 20, alignment: .center)
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, 7)
+                .padding(.bottom, 9)
                 .frame(width: notchWidth)
                 .modifier(SystemEventDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 .padding(.top, notchHeight + 2)

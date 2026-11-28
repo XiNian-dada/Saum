@@ -341,7 +341,7 @@ struct NotchDropShelfContentView: View {
                 .frame(height: 82)
                 .background(
                     ZStack {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(isDropTargeted ? Self.accentBlue.opacity(0.12) : Color.white.opacity(0.05))
                         if isDropTargeted {
                             LinearGradient(
@@ -349,12 +349,12 @@ struct NotchDropShelfContentView: View {
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
                             isDropTargeted ? Self.accentBlue.opacity(0.76) : Color.white.opacity(0.16),
                             style: StrokeStyle(lineWidth: isDropTargeted ? 1.25 : 1.05, dash: [5, 4])
@@ -390,13 +390,13 @@ struct NotchDropShelfContentView: View {
                             )
                         }
                     }
-                    .padding(.horizontal, 2)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
                 }
-                .frame(height: 80)
+                .frame(height: 84)
                 .background(
                     ZStack {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(isDropTargeted ? Self.accentBlue.opacity(0.12) : Color.white.opacity(0.045))
                         if isDropTargeted {
                             LinearGradient(
@@ -404,12 +404,12 @@ struct NotchDropShelfContentView: View {
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
                             isDropTargeted ? Self.accentBlue.opacity(0.72) : Color.white.opacity(0.10),
                             lineWidth: isDropTargeted ? 1.15 : 0.6
@@ -545,17 +545,17 @@ private struct DropShelfItemTile: View {
             .padding(.vertical, 7)
             .background(
                 ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                         .fill(Color.white.opacity(0.075))
-                    HoverHighlightBackdrop(cornerRadius: 11, hoverColor: .white, hoverAlpha: 0.085)
+                    HoverHighlightBackdrop(cornerRadius: 8.5, hoverColor: .white, hoverAlpha: 0.085)
                     if !reduceMotion {
                         DropTileArrivalSheen(progress: sheenProgress)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
                     }
                 }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
             )
             .overlay(

@@ -380,7 +380,7 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertEqual(center, 863.5)
         XCTAssertNotEqual(center, screen.midX)
 
-        let states = [(false, false, 0.0), (true, false, 40.0), (false, true, 20.0), (true, true, 40.0)]
+        let states = [(false, false, 0.0), (true, false, 40.0), (false, true, 30.0), (true, true, 40.0)]
         for (schedule, systemHint, baseWing) in states {
             for isHovering in [false, true] {
                 let layout = NotchRestingLayout(
@@ -439,25 +439,31 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertFalse(noBadges.showsBadgesBelowNotch)
         XCTAssertEqual(noBadges.shapeWidth, 185)
 
-        // Compact 20pt music album cover uses a concentric 32pt wing (6pt inset on all sides) and stays in ears down to 29pt clearance.
-        let compactMusic = NotchRestingLayout(
+        // Music album cover requires concentric >= 30pt wing clearance (drops below notch if tighter)
+        // and expands to a spacious concentric 38pt wing on 32pt notch (42pt on 37pt notch).
+        let crowdedMusic = NotchRestingLayout(
             notchWidth: 185, hasSchedule: true, hasSystemHint: true,
             isHovering: false, sideClearance: 32, compactLeftBadge: true
         )
+        XCTAssertTrue(crowdedMusic.showsBadgesBelowNotch)
+        let compactMusic = NotchRestingLayout(
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
+            isHovering: false, sideClearance: 38, compactLeftBadge: true
+        )
         XCTAssertFalse(compactMusic.showsBadgesBelowNotch)
-        XCTAssertEqual(compactMusic.wingWidth, 26)
+        XCTAssertEqual(compactMusic.wingWidth, 32)
         let spaciousMusic = NotchRestingLayout(
             notchWidth: 185, hasSchedule: true, hasSystemHint: true,
             isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 32
         )
         XCTAssertFalse(spaciousMusic.showsBadgesBelowNotch)
-        XCTAssertEqual(spaciousMusic.wingWidth, 32)
+        XCTAssertEqual(spaciousMusic.wingWidth, 38)
         let tallNotchMusic = NotchRestingLayout(
             notchWidth: 185, hasSchedule: true, hasSystemHint: true,
             isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 37
         )
         XCTAssertFalse(tallNotchMusic.showsBadgesBelowNotch)
-        XCTAssertEqual(tallNotchMusic.wingWidth, 37)
+        XCTAssertEqual(tallNotchMusic.wingWidth, 42)
     }
 
     func testSyncedICalendarAlarmsMultiTriggerAndLocationSanitization() {

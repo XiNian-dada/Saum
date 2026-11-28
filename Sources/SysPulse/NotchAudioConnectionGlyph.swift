@@ -20,9 +20,9 @@ struct NotchAudioConnectionCard: View {
         placementSteps.isEmpty ? [notice.placement] : placementSteps
     }
 
-    static let wideDetailsHeight: CGFloat = 28
-    static let crowdedEarDetailsHeight: CGFloat = 56
-    static let crowdedCompactDetailsHeight: CGFloat = 44
+    static let wideDetailsHeight: CGFloat = 32
+    static let crowdedEarDetailsHeight: CGFloat = 58
+    static let crowdedCompactDetailsHeight: CGFloat = 46
 
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         // Reserve outer corner clearance beyond each wing so icons & text breathe cleanly inside the curved wall.
@@ -35,7 +35,7 @@ struct NotchAudioConnectionCard: View {
             if let wingWidth {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        glyph.scaleEffect(min(1, wingWidth / 54)).frame(width: wingWidth)
+                        glyph.scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54))).frame(width: wingWidth)
                         Color.clear.frame(width: notchWidth)
                         indicator.frame(width: wingWidth)
                     }
@@ -47,8 +47,8 @@ struct NotchAudioConnectionCard: View {
                         earReading(notice.battery?.rightPercent, side: "notch.audio.right_short")
                             .frame(width: wingWidth)
                     }
+                    .padding(.bottom, 6)
                     .frame(height: Self.wideDetailsHeight, alignment: .center)
-                    .padding(.bottom, 3)
                     .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
@@ -70,7 +70,7 @@ struct NotchAudioConnectionCard: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, 6)
+                .padding(.bottom, 8)
                 .frame(width: notchWidth)
                 .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 .padding(.top, notchHeight + 2)

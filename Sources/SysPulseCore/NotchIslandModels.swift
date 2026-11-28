@@ -37,9 +37,11 @@ package struct NotchRestingLayout {
     ) {
         self.notchWidth = notchWidth
         let preferredRadius: CGFloat = isHovering ? 7 : 6
-        let compactWing = max(28, min(38, notchHeight.rounded()))
-        let preferredWing: CGFloat = hasSchedule ? (compactLeftBadge ? compactWing : 40) : (hasSystemHint ? 20 : 0)
-        let minimumWing: CGFloat = hasSchedule ? (compactLeftBadge ? 22 : 30) : (hasSystemHint ? 18 : 0)
+        // Reserve generous Apple concentric breathing room (>= 9pt outer/inner margin on a 20pt cover,
+        // >= 11pt on the right spectrum, and >= 7.5pt on solo Focus/Caps Lock icons).
+        let compactWing = max(36, min(42, notchHeight.rounded() + 6))
+        let preferredWing: CGFloat = hasSchedule ? (compactLeftBadge ? compactWing : 40) : (hasSystemHint ? 30 : 0)
+        let minimumWing: CGFloat = hasSchedule ? 30 : (hasSystemHint ? 24 : 0)
         earRadius = min(preferredRadius, sideClearance)
         let availableWing = max(0, sideClearance - earRadius)
         // Keep badges in the same row when the hover transition adds one point to the flare.

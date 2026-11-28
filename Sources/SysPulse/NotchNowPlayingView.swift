@@ -156,9 +156,10 @@ struct NotchRestingArtworkBadge: View {
     let accentColor: Color
     let sourceSymbol: String
     var size: CGFloat = 20
+    var cornerRadius: CGFloat? = nil
 
     var body: some View {
-        let radius = max(4.5, size * 0.25)
+        let radius = cornerRadius ?? max(4.5, size * 0.25)
         ZStack {
             if let artwork {
                 Image(nsImage: artwork)
@@ -864,9 +865,9 @@ struct NotchNowPlayingCardView: View {
                         .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.14), value: track.trackID)
                         .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.12), value: artwork.map(ObjectIdentifier.init))
                         .frame(width: 46, height: 46)
-                        .clipShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
                         )
                         .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.88)
@@ -1056,8 +1057,8 @@ struct NotchNowPlayingCardView: View {
             }
             .padding(.top, -2)
         }
-        .padding(.horizontal, earRadius + 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, earRadius + 14)
+        .padding(.bottom, 12)
         .background(alignment: .topLeading) {
             // Whisper-soft Apple Music album-color ambient aura (pure black across top bezel for seamless hardware cutout blend)
             ZStack {

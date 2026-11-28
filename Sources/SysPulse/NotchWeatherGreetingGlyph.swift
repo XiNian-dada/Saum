@@ -13,8 +13,8 @@ struct NotchWeatherGreetingCard: View {
     let detailsRevealed: Bool
     let reduceMotion: Bool
 
-    static let wideDetailsHeight: CGFloat = 31
-    static let crowdedDetailsHeight: CGFloat = 52
+    static let wideDetailsHeight: CGFloat = 34
+    static let crowdedDetailsHeight: CGFloat = 54
 
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         // Reserve outer corner clearance beyond each wing so the island never touches neighboring status items.
@@ -46,8 +46,8 @@ struct NotchWeatherGreetingCard: View {
 
                     greetingSummaryLine(compact: false)
                         .padding(.horizontal, 24)
+                        .padding(.bottom, 6)
                         .frame(height: Self.wideDetailsHeight, alignment: .center)
-                        .padding(.bottom, 5)
                         .modifier(WeatherDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
@@ -63,7 +63,7 @@ struct NotchWeatherGreetingCard: View {
                         .frame(height: 18, alignment: .center)
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, 7)
+                .padding(.bottom, 9)
                 .frame(width: notchWidth)
                 .modifier(WeatherDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 .padding(.top, notchHeight + 2)

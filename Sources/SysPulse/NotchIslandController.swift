@@ -275,7 +275,7 @@ final class NotchIslandModel {
         case .dropShelf:
             return max(464, notchWidth + 270)
         case .nowPlaying:
-            return max(414, notchWidth + 224)
+            return max(418, notchWidth + 228)
         case .notificationStack:
             // Refined Apple notification card width anchored seamlessly to the physical notch.
             return max(396, notchWidth + 206)
@@ -350,7 +350,7 @@ final class NotchIslandModel {
             return topBarHeight + footerAndChrome + calendarHeight
         case .dropShelf:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
-            let bodyHeight: CGFloat = dropShelfItems.isEmpty ? 104 : 134
+            let bodyHeight: CGFloat = dropShelfItems.isEmpty ? 104 : 138
             return topBarHeight + bodyHeight
         case .nowPlaying:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
@@ -2530,6 +2530,7 @@ final class NotchIslandController {
         if model.activeTimer != nil {
             scheduleNextTimerTick()
         }
+        refreshRestingSideClearance()
         syncNowPlayingTick()
         syncNowPlayingLyricsIfNeeded()
         syncPanelMousePassThrough()
@@ -5057,7 +5058,7 @@ private struct NotchIslandSurfaceView: View {
                 let usableWing = max(0, layout.wing - earRadius)
                 HStack(spacing: 0) {
                     glyph
-                        .scaleEffect(min(1, usableWing / 52))
+                        .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
                         .frame(width: usableWing)
                     Color.clear.frame(width: model.notchWidth)
                     ViewThatFits(in: .horizontal) {
@@ -5079,9 +5080,9 @@ private struct NotchIslandSurfaceView: View {
                     HStack(spacing: 5) { glyph; indicator; caption }
                     detail
                 }
-                .padding(.horizontal, earRadius + 10)
+                .padding(.horizontal, earRadius + 12)
                 .padding(.top, model.notchHeight + 4)
-                .padding(.bottom, 9)
+                .padding(.bottom, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -5134,12 +5135,14 @@ private struct NotchIslandSurfaceView: View {
                     .opacity(track.isPlaying ? 1.0 : 0.50)
                 }
                 .padding(.horizontal, 10)
-                .scaleEffect(isHovering ? 1.04 : 1.0)
+                .scaleEffect((isHovering && !reduceMotion) ? 1.04 : 1.0)
                 .frame(width: model.notchWidth, height: 29)
                 .padding(.top, model.notchHeight)
                 .frame(height: model.currentHeight, alignment: .top)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             } else {
+                let baseWing = model.restingLayout(isHovering: false).wingWidth
+                let ringSize: CGFloat = min(22, max(19, floor(min(baseWing - 12, model.notchHeight - 10))))
                 HStack(spacing: 0) {
                     // Keep schedule and system badges on their original sides, including in the crowded layout.
                     ZStack {
@@ -5166,8 +5169,8 @@ private struct NotchIslandSurfaceView: View {
                                     ScheduleCountdownRing(
                                         remainingFraction: urgent.remainingFraction(at: now),
                                         color: color,
-                                        size: 24,
-                                        lineWidth: 2.1
+                                        size: ringSize,
+                                        lineWidth: 2.0
                                     )
                                 } else {
                                     // Subtle dashed ring for imminent upcoming events (distinct from in-progress arc)
@@ -5183,17 +5186,17 @@ private struct NotchIslandSurfaceView: View {
                                 }
                                 HStack(alignment: .firstTextBaseline, spacing: 0.5) {
                                     Text(verbatim: comps.value)
-                                        .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
+                                        .font(.system(size: comps.value.count >= 2 ? 7.4 : 8.2, weight: .bold, design: .rounded))
                                         .foregroundStyle(.white.opacity(0.96))
                                         .appleNumericRoll(value: Double(comps.value) ?? 0)
                                     Text(verbatim: comps.unit)
-                                        .font(.system(size: 5.8, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 5.5, weight: .semibold, design: .rounded))
                                         .foregroundStyle(.white.opacity(0.68))
                                 }
                                 .lineLimit(1)
                                 .fixedSize()
                             }
-                            .frame(width: 24, height: 24)
+                            .frame(width: ringSize, height: ringSize)
                             .help(tooltipText)
                             .accessibilityLabel(tooltipText)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
@@ -5205,32 +5208,35 @@ private struct NotchIslandSurfaceView: View {
                                 ScheduleCountdownRing(
                                     remainingFraction: timer.remainingFraction(at: now),
                                     color: timer.isPaused ? amber.opacity(0.45) : amber,
-                                    size: 24,
-                                    lineWidth: 2.1
+                                    size: ringSize,
+                                    lineWidth: 2.0
                                 )
                                 HStack(alignment: .firstTextBaseline, spacing: 0.5) {
                                     Text(verbatim: comps.value)
-                                        .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
+                                        .font(.system(size: comps.value.count >= 2 ? 7.4 : 8.2, weight: .bold, design: .rounded))
                                         .foregroundStyle(.white.opacity(timer.isPaused ? 0.65 : 0.96))
                                         .appleNumericRoll(value: Double(comps.value) ?? 0)
                                     Text(verbatim: comps.unit)
-                                        .font(.system(size: 5.8, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 5.5, weight: .semibold, design: .rounded))
                                         .foregroundStyle(.white.opacity(timer.isPaused ? 0.45 : 0.68))
                                 }
                                 .lineLimit(1)
                                 .fixedSize()
                             }
-                            .frame(width: 24, height: 24)
+                            .frame(width: ringSize, height: ringSize)
                             .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
                             .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
-                            let artSize: CGFloat = min(22, max(18, round(min(layout.wingWidth, model.notchHeight) - 12)))
+                            let artSize: CGFloat = min(20, max(16, floor(min(baseWing - 14, model.notchHeight - 12))))
+                            let verticalInset = max(5, (model.notchHeight - artSize) * 0.5)
+                            let concentricRadius = max(4.0, min(6.0, bottomRadius - verticalInset))
                             NotchRestingArtworkBadge(
                                 artwork: model.nowPlayingArtwork,
                                 accentColor: Color(nsColor: model.nowPlayingAccentColor),
                                 sourceSymbol: track.source.symbolName,
-                                size: artSize
+                                size: artSize,
+                                cornerRadius: concentricRadius
                             )
                             .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.92)
                             .opacity(track.isPlaying ? 1.0 : 0.64)
@@ -5240,7 +5246,7 @@ private struct NotchIslandSurfaceView: View {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         }
                     }
-                    .scaleEffect(isHovering ? 1.10 : 1.0)
+                    .scaleEffect((isHovering && !reduceMotion) ? 1.10 : 1.0)
                     .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
 
                     if !layout.showsBadgesBelowNotch {
@@ -5293,7 +5299,7 @@ private struct NotchIslandSurfaceView: View {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         }
                     }
-                    .scaleEffect(isHovering ? 1.10 : 1.0)
+                    .scaleEffect((isHovering && !reduceMotion) ? 1.10 : 1.0)
                     .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
                 }
                 .frame(height: layout.showsBadgesBelowNotch ? 29 : model.notchHeight)
@@ -5323,7 +5329,9 @@ private struct NotchIslandSurfaceView: View {
                     accentNSColor: model.nowPlayingAccentColor,
                     reduceMotion: reduceMotion
                 )
-                .padding(.horizontal, max(12, earRadius + 10))
+                .scaleEffect((isHovering && !reduceMotion) ? 1.06 : 1.0, anchor: .center)
+                .offset(y: (isHovering && !reduceMotion) ? 2.0 : 0)
+                .padding(.horizontal, max(14, earRadius + 14))
                 .padding(.top, model.notchHeight + badgeRow)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
             }
@@ -5594,7 +5602,7 @@ private struct NotchIslandSurfaceView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, earRadius + 15)
+                .padding(.leading, earRadius + 14)
 
                 Spacer()
                     .frame(width: model.hasHardwareNotch ? model.notchWidth : 0)
@@ -5620,7 +5628,7 @@ private struct NotchIslandSurfaceView: View {
                     .accessibilityLabel(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, earRadius + 12)
+                .padding(.trailing, earRadius + 11)
             }
             .frame(height: topBarHeight)
 
@@ -5663,8 +5671,8 @@ private struct NotchIslandSurfaceView: View {
                 }
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 8)
-            .padding(.horizontal, earRadius + 12)
-            .padding(.bottom, 12)
+            .padding(.horizontal, earRadius + 6)
+            .padding(.bottom, 10)
         }
     }
 
@@ -6286,7 +6294,7 @@ private struct NotchIslandSurfaceView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder
@@ -6541,7 +6549,7 @@ private struct NotchNotificationRowView: View {
         .accessibilityAction(named: Text(dismissLabel), onDismiss)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.085))
+        .background(HoverHighlightBackdrop(cornerRadius: 11, hoverColor: .white, hoverAlpha: 0.085))
     }
 
     private var notificationContent: some View {
