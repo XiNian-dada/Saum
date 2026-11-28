@@ -221,6 +221,91 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertFalse(sample(7, 5.31, 7.35).shouldSnap)
     }
 
+    func testDesktopClockSurvivesAppNapRepaintLagWithoutRewindingOrSkippingSeconds() {
+        // Replays real macOS App Nap UI repaint behavior captured on background QQ Music:
+        // true audio = 44.31 + t, while the AX label stalls up to ~2.1s, skips +2 seconds,
+        // and occasionally emits a +1 transition nearly 1.0s late (48 -> 49 at true audio 49.98s).
+        var calibrator = DesktopClockCalibrator()
+        var anchorElapsed: TimeInterval = 0
+        var anchorWall: TimeInterval = 0
+        var initialized = false
+
+        func feed(_ raw: Double, at wall: TimeInterval) -> DesktopClockCalibrator.Calibration {
+            let est: TimeInterval? = initialized ? (anchorElapsed + (wall - anchorWall)) : nil
+            let cal = calibrator.evaluate(
+                source: .qqMusic,
+                trackID: "qq-appnap",
+                rawElapsed: raw,
+                duration: 320,
+                isPlaying: true,
+                currentEstimatedElapsed: est,
+                sampledAt: Date(timeIntervalSince1970: wall)
+            )
+            if !initialized || cal.shouldSnap {
+                anchorElapsed = cal.elapsed
+                anchorWall = wall
+                initialized = true
+            }
+            return cal
+        }
+
+        // Initial lock on crisp 44 -> 45 edge at t=0.688s (true audio ≈ 45.00s)
+        XCTAssertTrue(feed(44, at: 0.00).shouldSnap)
+        XCTAssertFalse(feed(44, at: 0.20).shouldSnap)
+        XCTAssertFalse(feed(44, at: 0.40).shouldSnap)
+        XCTAssertFalse(feed(44, at: 0.60).shouldSnap)
+        let lock = feed(45, at: 0.688)
+        XCTAssertTrue(lock.shouldSnap)
+        XCTAssertEqual(lock.elapsed, 45.044, accuracy: 0.01)
+
+        // QQ Music freezes on 45 for 2.16s (App Nap coalescing), then jumps +2 to 47,
+        // crisp 48, freezes on 48 for 1.95s, emits a LATE +1 to 49 at audio 49.98s, then +2 to 51, 52, +2 to 54.
+        let schedule: [(wall: TimeInterval, raw: Double)] = [
+            (0.88, 45), (1.08, 45), (1.28, 45), (1.48, 45), (1.68, 45),
+            (1.88, 45), (2.08, 45), (2.28, 45), (2.48, 45), (2.68, 45),
+            (2.847, 47), (3.05, 47), (3.25, 47), (3.45, 47), (3.65, 47),
+            (3.722, 48), (3.92, 48), (4.12, 48), (4.32, 48), (4.52, 48),
+            (4.72, 48), (4.92, 48), (5.12, 48), (5.32, 48), (5.52, 48),
+            (5.670, 49), // <-- killer late +1 repaint (true audio 49.98s)! Must NOT rewind!
+            (5.87, 49), (6.07, 49), (6.27, 49), (6.47, 49), (6.67, 49),
+            (6.730, 51), (7.53, 51), (7.730, 52), (9.50, 52), (9.674, 54)
+        ]
+
+        var prevElapsed = lock.elapsed
+        for step in schedule {
+            let cal = feed(step.raw, at: step.wall)
+            XCTAssertFalse(cal.shouldSnap, "App Nap lag at t=\(step.wall) raw=\(step.raw) must not snap")
+            XCTAssertGreaterThanOrEqual(cal.elapsed, prevElapsed, "Clock must never jump backwards")
+            prevElapsed = cal.elapsed
+        }
+        // Final clock stays within ~60ms of true audio (44.31 + 9.674 = 53.984s)
+        XCTAssertEqual(prevElapsed, 54.03, accuracy: 0.08)
+
+        // Single-track loop restart (54 -> 0) and genuine forward seek (+60s) still snap immediately.
+        let loopRestart = feed(0, at: 10.0)
+        XCTAssertTrue(loopRestart.shouldSnap)
+        XCTAssertEqual(loopRestart.elapsed, 0, accuracy: 0.001)
+
+        let forwardSeek = feed(65, at: 10.2)
+        XCTAssertTrue(forwardSeek.shouldSnap)
+        XCTAssertEqual(forwardSeek.elapsed, 65.35, accuracy: 0.01)
+
+        // If an initial lock accidentally lands on a late App Nap tick (0.9s behind true audio),
+        // the next on-time tick self-corrects forward without rewinding.
+        var lateCalibrator = DesktopClockCalibrator()
+        _ = lateCalibrator.evaluate(source: .qqMusic, trackID: "late", rawElapsed: 48, duration: 320,
+                                    isPlaying: true, currentEstimatedElapsed: nil, sampledAt: Date(timeIntervalSince1970: 5.50))
+        let lateLock = lateCalibrator.evaluate(source: .qqMusic, trackID: "late", rawElapsed: 49, duration: 320,
+                                               isPlaying: true, currentEstimatedElapsed: 48.52, sampledAt: Date(timeIntervalSince1970: 5.67))
+        XCTAssertTrue(lateLock.shouldSnap)
+        XCTAssertEqual(lateLock.elapsed, 49.085, accuracy: 0.01)
+        // 1.06s later true audio reaches 51.04s while estimate is only 50.145s; QQ ticks 51 -> self-corrects forward!
+        let catchUp = lateCalibrator.evaluate(source: .qqMusic, trackID: "late", rawElapsed: 51, duration: 320,
+                                              isPlaying: true, currentEstimatedElapsed: 50.145, sampledAt: Date(timeIntervalSince1970: 6.73))
+        XCTAssertTrue(catchUp.shouldSnap)
+        XCTAssertEqual(catchUp.elapsed, 51.35, accuracy: 0.35)
+    }
+
     func testWordTimingsPreserveSubsecondStartsSpacesAndPauses() throws {
         let words = "[1000,1500](1010,90,0)红(0,0,0) (1400,800,0)叶\n[5000,300](5000,300,0)落"
         let lyrics = try XCTUnwrap(SongLyrics(wordTimed: words))

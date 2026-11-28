@@ -543,7 +543,7 @@ struct NotchNowPlayingCardView: View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
         let liveFraction = dragScrubFraction ?? track.progressFraction(at: clockTick)
         let displayedElapsed = dragScrubFraction.map { $0 * track.duration } ?? track.estimatedElapsed(at: clockTick)
-        let displayedRemaining = max(0, track.duration - displayedElapsed)
+        let displayedRemaining = max(0, floor(track.duration) - floor(max(0, displayedElapsed)))
         let canSeek = track.canSeek && track.duration > 1.0
         let slideDir: CGFloat = skipDirection >= 0 ? 1 : -1
 

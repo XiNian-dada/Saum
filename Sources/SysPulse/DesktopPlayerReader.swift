@@ -79,6 +79,7 @@ actor DesktopPlayerReader {
         var song: (title: String, artist: String)?
         var controls: [String] = []
         var timing: (elapsed: TimeInterval, duration: TimeInterval)?
+        var timingSampledAt: Date?
         var canSeek = false
         var liveLyric: PlayerLyricCue?
         switch source {
@@ -90,7 +91,8 @@ actor DesktopPlayerReader {
                 song = controls.lazy.compactMap { DesktopPlayerMetadata.song($0, source: .qqMusic) }.first
                 if let song {
                     if includeLyrics { liveLyric = qqLyric(in: window, title: song.title) }
-                    timing = qqClock(in: bar, root: root)
+                    timing = qqClock(in: bar, window: window) ?? qqClock(in: bar, window: root)
+                    timingSampledAt = Date()
                     canSeek = barChildren.contains { string($0, "AXRole") == "AXSlider" && isAttributeSettable($0, kAXValueAttribute) }
                     break
                 }
@@ -101,6 +103,7 @@ actor DesktopPlayerReader {
                 if song != nil {
                     if let progress = netEaseProgress(in: window) {
                         timing = progress.times
+                        timingSampledAt = Date()
                         if let slider = progress.slider {
                             canSeek = isAttributeSettable(slider, kAXValueAttribute)
                         }
@@ -118,7 +121,8 @@ actor DesktopPlayerReader {
         guard hasPause != controls.contains(where: play.contains) else { return nil }
         return NowPlayingTrack(source: source, trackID: "\(source.rawValue):\(song.title.utf8.count):\(song.title)\(song.artist)",
                                title: song.title, artist: song.artist, duration: timing?.duration ?? 0,
-                               elapsedAtSnapshot: timing?.elapsed ?? 0, isPlaying: hasPause, canSeek: canSeek, liveLyric: liveLyric)
+                               elapsedAtSnapshot: timing?.elapsed ?? 0, snapshotDate: timingSampledAt ?? Date(),
+                               isPlaying: hasPause, canSeek: canSeek, liveLyric: liveLyric)
     }
 
     /// QQ's album view hides the transport bar but exposes each visible lyric as styled static text.
@@ -153,14 +157,14 @@ actor DesktopPlayerReader {
     }
 
     /// QQ exposes its two time labels to AX hit testing, but omits them from AXChildren.
-    /// Probe relative to the actual player bar and verify role, parent, and timestamp on both sides.
-    private func qqClock(in bar: AXUIElement, root: AXUIElement) -> (TimeInterval, TimeInterval)? {
+    /// Hit-testing `window` (instead of app `root`) continues reading timestamps even when QQ Music is minimized.
+    private func qqClock(in bar: AXUIElement, window target: AXUIElement) -> (TimeInterval, TimeInterval)? {
         guard let value = attribute(bar, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var frame = CGRect.zero
         guard AXValueGetValue(value as! AXValue, .cgRect, &frame), frame.width > 0 else { return nil }
         func label(at x: CGFloat) -> TimeInterval? {
             var element: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(root, Float(x), Float(frame.maxY - frame.height * 0.26), &element) == .success,
+            guard AXUIElementCopyElementAtPosition(target, Float(x), Float(frame.maxY - frame.height * 0.26), &element) == .success,
                   let element, string(element, "AXRole") == "AXStaticText",
                   let parent = attribute(element, "AXParent"), CFEqual(parent, bar) else { return nil }
             return DesktopPlayerMetadata.clock(string(element, "AXValue"))

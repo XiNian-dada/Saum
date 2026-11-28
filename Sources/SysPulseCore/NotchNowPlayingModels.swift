@@ -148,7 +148,8 @@ public struct NowPlayingTrack: Equatable, Sendable {
     }
 }
 
-/// Bracket an integer-clock edge with two real sample times, preserving fractional position on pause.
+/// Bracket an integer-clock edge with two real sample times, preserving fractional position on pause,
+/// while tolerating one-sided macOS App Nap UI repaint coalescing on background desktop players.
 package struct DesktopClockCalibrator: Sendable {
     package struct Calibration: Equatable, Sendable {
         package let elapsed: TimeInterval
@@ -161,6 +162,7 @@ package struct DesktopClockCalibrator: Sendable {
         let sampledAt: Date
         let playing: Bool
         let locked: Bool
+        let aheadTransitions: Int
     }
     private var states: [NowPlayingSource: State] = [:]
     package init() {}
@@ -176,34 +178,93 @@ package struct DesktopClockCalibrator: Sendable {
         let second = Int(raw)
         let previous = states[source].flatMap { $0.trackID == trackID ? $0 : nil }
         var locked = previous?.locked == true
+        var aheadTransitions = previous?.aheadTransitions ?? 0
         defer {
-            states[source] = State(trackID: trackID, second: second, sampledAt: sampledAt, playing: isPlaying, locked: locked)
+            states[source] = State(
+                trackID: trackID,
+                second: second,
+                sampledAt: sampledAt,
+                playing: isPlaying,
+                locked: locked,
+                aheadTransitions: aheadTransitions
+            )
         }
         let estimated = estimate ?? raw
         let withinSecond = min(duration, min(raw + 0.999, max(raw, estimated)))
         guard isPlaying else {
             locked = false
-            return Calibration(elapsed: withinSecond, shouldSnap: previous?.second != second || previous?.playing == true)
+            aheadTransitions = 0
+            let pauseChanged = previous?.second != second || previous?.playing == true
+            return Calibration(elapsed: pauseChanged ? withinSecond : estimated, shouldSnap: pauseChanged)
         }
         guard let previous else {
             locked = false
+            aheadTransitions = 0
             return Calibration(elapsed: second == 0 ? raw : min(duration, raw + 0.35), shouldSnap: true)
         }
         let step = second - previous.second
         let interval = sampledAt.timeIntervalSince(previous.sampledAt)
-        if previous.playing, step == 1, interval > 0, interval <= 0.45 {
-            let atEdge = min(duration, raw + interval / 2)
-            let snap = !locked || abs(estimated - atEdge) > max(0.055, interval / 2)
-            locked = true
-            return Calibration(elapsed: atEdge, shouldSnap: snap)
-        }
+
+        // Resuming playback on the same displayed second keeps its saved sub-second fraction.
         if step == 0 && !previous.playing {
+            aheadTransitions = 0
             return Calibration(elapsed: withinSecond, shouldSnap: true)
         }
-        if step >= 0 && estimated >= raw - 0.1 && estimated < raw + 1.1 {
+
+        // Any decrease in displayed second is a genuine rewind or single-track loop restart.
+        if step < 0 {
+            locked = false
+            aheadTransitions = 0
+            return Calibration(elapsed: second == 0 ? raw : min(duration, raw + 0.35), shouldSnap: true)
+        }
+
+        // Tightly bracketed positive transition while playing (step 1..3 covers normal ticks and App Nap catch-ups).
+        if previous.playing, step >= 1, step <= 3, interval > 0, interval <= 0.45 {
+            let atEdge = min(duration, raw + interval / 2)
+            if !locked && step == 1 {
+                locked = true
+                aheadTransitions = 0
+                return Calibration(elapsed: atEdge, shouldSnap: true)
+            }
+            if !locked && atEdge > estimated + 0.14 {
+                aheadTransitions = 0
+                return Calibration(elapsed: atEdge, shouldSnap: true)
+            }
+            if locked {
+                // One-sided floor-clock physics: an integer label can lag due to App Nap coalescing,
+                // but cannot legitimately run ahead of true audio.
+                // 1) If raw jumped ahead of our estimate (earlier late lock or small forward seek), tighten forward.
+                if atEdge > estimated + 0.14 {
+                    aheadTransitions = 0
+                    return Calibration(elapsed: atEdge, shouldSnap: true)
+                }
+                // 2) Consistent with floor(trueAudio) == raw (even when App Nap delayed the repaint up to ~1s).
+                if estimated <= raw + 1.25 {
+                    aheadTransitions = 0
+                    return Calibration(elapsed: estimated, shouldSnap: false)
+                }
+                // 3) Require consecutive ahead transitions before rewinding, filtering isolated App Nap bursts.
+                aheadTransitions += 1
+                if aheadTransitions >= 2 {
+                    aheadTransitions = 0
+                    return Calibration(elapsed: atEdge, shouldSnap: true)
+                }
+                return Calibration(elapsed: estimated, shouldSnap: false)
+            }
+        }
+
+        // Stale-label hold (step == 0) or coarse-poll progression (interval > 0.45):
+        // Tolerate up to 3.0s of one-sided App Nap UI freeze while catching genuine forward jumps promptly.
+        if estimated >= raw - 0.14 && estimated < raw + 3.0 {
+            if step >= 1 && estimated <= raw + 1.25 {
+                aheadTransitions = 0
+            }
             return Calibration(elapsed: estimated, shouldSnap: false)
         }
+
+        // Genuine large forward seek or prolonged (>3s) playback stall.
         locked = false
+        aheadTransitions = 0
         return Calibration(elapsed: min(duration, raw + 0.35), shouldSnap: true)
     }
 
