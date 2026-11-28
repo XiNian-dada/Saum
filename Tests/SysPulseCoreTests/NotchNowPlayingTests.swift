@@ -240,6 +240,8 @@ final class NotchNowPlayingTests: XCTestCase {
         let line = try XCTUnwrap(SongLyrics(synced: "[00:01.075]A\n[00:01.275]B", plain: nil))
         XCTAssertEqual(line.frame(at: 1.274)?.activeText, "A")
         XCTAssertEqual(line.frame(at: 1.275)?.activeText, "B")
+        let held = try XCTUnwrap(SongLyrics(synced: "[00:01.00]Hold\n[00:18.00]Next", plain: nil))
+        XCTAssertEqual(held.frame(at: 14)?.activeText, "Hold")
         XCTAssertTrue(line.lines.allSatisfy { $0.words.isEmpty })
     }
 

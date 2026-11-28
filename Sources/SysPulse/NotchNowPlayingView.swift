@@ -173,114 +173,8 @@ private extension AnyTransition {
     }
 }
 
-/// Pure GPU-driven horizontal feathered mask for Apple Music Sing-style left-to-right vocal illumination.
-/// Updates SwiftUI state ONCE per lyric line (zero per-frame body evaluations); CoreAnimation interpolates at 120Hz.
-private struct NotchLyricSweepOverlay: View, Animatable {
-    var progress: CGFloat
-    let featherWidth: CGFloat
-
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(1, geo.size.width)
-            let clamped = min(max(progress, 0), 1)
-            let totalSpan = w + featherWidth
-            let leadX = clamped * totalSpan
-            let solidStop = min(max((leadX - featherWidth) / w, 0), 1)
-            let edgeStop = min(max(leadX / w, solidStop), 1)
-
-            LinearGradient(
-                stops: [
-                    .init(color: .white, location: 0),
-                    .init(color: .white, location: solidStop),
-                    .init(color: .clear, location: edgeStop),
-                    .init(color: .clear, location: 1)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-        }
-    }
-}
-
-/// Active Apple Music line-synced lyric view with crisp optical arrival sheen, subtle album-tinted vocal glow,
-/// and pause relaxation. Avoids mismatched fake linear karaoke wipes on line-timed LRC files so vocal rhythm stays tight.
-private struct NotchLyricActiveLineView: View {
-    let lineKey: String
-    let text: String
-    let isPlaying: Bool
-    let accentColor: Color
-    let reduceMotion: Bool
-
-    @State private var arrivalSheen: CGFloat = 0
-
-    var body: some View {
-        let baseText = Text(verbatim: text)
-            .font(.system(size: 16.5, weight: .bold))
-            .multilineTextAlignment(.center)
-            .lineSpacing(1.0)
-            .lineLimit(2)
-            .minimumScaleFactor(0.86)
-            .fixedSize(horizontal: false, vertical: true)
-
-        Group {
-            if reduceMotion {
-                baseText
-                    .foregroundStyle(.white.opacity(isPlaying ? 0.98 : 0.74))
-            } else {
-                ZStack {
-                    baseText
-                        .foregroundStyle(.white.opacity(0.56))
-
-                    baseText
-                        .foregroundStyle(.white)
-                        .shadow(color: accentColor.opacity(isPlaying ? 0.42 : 0.14), radius: 5, x: 0, y: 0)
-                        .mask(
-                            NotchLyricSweepOverlay(progress: arrivalSheen, featherWidth: 36)
-                        )
-                }
-                .scaleEffect(isPlaying ? 1.0 : 0.97, anchor: .center)
-                .opacity(isPlaying ? 1.0 : 0.78)
-                .animation(.spring(duration: 0.32, bounce: 0.12), value: isPlaying)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .onAppear {
-            triggerArrivalSheen(animate: isPlaying)
-        }
-        .onChange(of: lineKey) { _, _ in
-            triggerArrivalSheen(animate: isPlaying)
-        }
-    }
-
-    private func triggerArrivalSheen(animate: Bool) {
-        guard animate, !reduceMotion else {
-            var snap = Transaction()
-            snap.disablesAnimations = true
-            withTransaction(snap) { arrivalSheen = 1.0 }
-            return
-        }
-        var snap = Transaction()
-        snap.disablesAnimations = true
-        withTransaction(snap) { arrivalSheen = 0.0 }
-        DispatchQueue.main.async {
-            withAnimation(.easeOut(duration: 0.30)) {
-                arrivalSheen = 1.0
-            }
-        }
-    }
-}
-
-/// Apple Music-inspired multi-line depth-of-field synchronized lyrics stage with exact-millisecond
-/// zero-polling transition wakes, anticipatory downbeat lead, instrumental breathing dots, and click-to-seek preview.
+/// The stage wakes at line boundaries. The active line follows its own word timestamps.
 private struct NotchAppleMusicLyricsStage: View {
-    /// Anticipate the visual spring lift by 140ms so the incoming line lands in sharp focus right on the vocal downbeat.
-    private static let visualAnticipationLead: TimeInterval = 0.14
-
     let track: NowPlayingTrack
     let lyrics: SongLyrics
     let externalScrubElapsed: TimeInterval?
@@ -297,16 +191,16 @@ private struct NotchAppleMusicLyricsStage: View {
 
     private struct SyncTaskKey: Equatable {
         let trackID: String
-        let elapsedMs: Int
-        let snapshotMs: Int
+        let snapshot: Date
+        let elapsed: TimeInterval
         let isPlaying: Bool
+        let duration: TimeInterval
+        let hasWords: Bool
         let lineCount: Int
     }
 
     private var currentElapsed: TimeInterval {
-        if let scrub = externalScrubElapsed { return scrub }
-        let base = track.estimatedElapsed(at: syncNow)
-        return track.isPlaying ? min(track.duration, base + Self.visualAnticipationLead) : base
+        externalScrubElapsed ?? track.estimatedElapsed(at: syncNow)
     }
 
     var body: some View {
@@ -345,33 +239,20 @@ private struct NotchAppleMusicLyricsStage: View {
         )
         .task(id: SyncTaskKey(
             trackID: track.trackID,
-            elapsedMs: Int((track.elapsedAtSnapshot * 20).rounded()),
-            snapshotMs: Int((track.snapshotDate.timeIntervalSince1970 * 10).rounded()),
-            isPlaying: track.isPlaying,
-            lineCount: lyrics.lines.count
+            snapshot: track.snapshotDate, elapsed: track.elapsedAtSnapshot, isPlaying: track.isPlaying,
+            duration: track.duration, hasWords: lyrics.lines.first?.words.isEmpty == false, lineCount: lyrics.lines.count
         )) {
             syncNow = Date()
-            guard track.isPlaying, track.duration > 1.0, !lyrics.lines.isEmpty else { return }
+            guard track.isPlaying, track.duration > 1, !lyrics.lines.isEmpty else { return }
             while !Task.isCancelled {
-                let now = Date()
-                let effective = min(track.duration, track.estimatedElapsed(at: now) + Self.visualAnticipationLead)
-                guard let currentFrame = lyrics.frame(at: effective, trackDuration: track.duration),
-                      let wake = currentFrame.nextWakeTime else {
-                    return
-                }
-                let delay = max(0.02, wake - effective + 0.01)
+                let elapsed = track.estimatedElapsed(at: Date())
+                guard elapsed < track.duration,
+                      let wake = lyrics.frame(at: elapsed, trackDuration: track.duration)?.nextWakeTime,
+                      wake > elapsed, wake <= track.duration else { return }
+                let delay = wake - elapsed
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
-                let nextNow = Date()
-                if reduceMotion {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        syncNow = nextNow
-                    }
-                } else {
-                    withAnimation(.spring(duration: 0.44, bounce: 0.14)) {
-                        syncNow = nextNow
-                    }
-                }
+                syncNow = Date()
             }
         }
     }
@@ -404,19 +285,27 @@ private struct NotchAppleMusicLyricsStage: View {
                     .id(stageID)
                     .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
                 } else if let activeText = frame.activeText {
-                    NotchLyricActiveLineView(
-                        lineKey: stageID,
-                        text: activeText,
-                        isPlaying: track.isPlaying && externalScrubElapsed == nil,
-                        accentColor: accentColor,
-                        reduceMotion: reduceMotion
-                    )
+                    let words = frame.activeIndex.map { lyrics.lines[$0].words } ?? []
+                    Group {
+                        if !words.isEmpty && !reduceMotion {
+                            NotchTimedLyricLine(words: words, track: track, scrub: externalScrubElapsed)
+                        } else {
+                            Text(verbatim: activeText)
+                                .font(.system(size: 16.5, weight: .bold))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.86)
+                                .foregroundStyle(.white.opacity(0.96))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
                     .id(stageID)
                     .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
                 }
             }
             .animation(
-                reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.44, bounce: 0.14),
+                reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.16),
                 value: stageID
             )
 
@@ -450,7 +339,7 @@ private struct NotchAppleMusicLyricsStage: View {
                     removal: .opacity.combined(with: .offset(y: -7))
                 ))
                 .animation(
-                    reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.48, bounce: 0.10),
+                    reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.20),
                     value: nextKey
                 )
             }
@@ -843,16 +732,40 @@ struct NotchNowPlayingCardView: View {
                 loadedLyrics = (id, Self.previewSyncedLyrics(for: track, language: language))
                 return
             }
-            do {
-                let lyrics = try await NotchLyrics.shared.lookup(track)
-                if !Task.isCancelled { loadedLyrics = (id, lyrics) }
-            } catch {
-                if !Task.isCancelled {
-                    lyricsFailed = true
+            // A slow or missing word-timing file must never delay the player's line lyrics.
+            await withTaskGroup(of: LyricLookupResult.self) { group in
+                group.addTask {
+                    do { return .line(try await NotchLyrics.shared.lookup(track)) }
+                    catch { return .failed }
+                }
+                if track.source.usesAccessibility && track.duration > 0 {
+                    group.addTask { .words(try? await NotchLyrics.shared.wordTiming(track)) }
+                }
+                var failed = false
+                for await result in group {
+                    guard !Task.isCancelled else { group.cancelAll(); return }
+                    switch result {
+                    case .words(let lyrics?):
+                        loadedLyrics = (id, lyrics)
+                        group.cancelAll()
+                        return
+                    case .line(let lyrics?):
+                        loadedLyrics = (id, lyrics)
+                    case .failed:
+                        failed = true
+                    default: break
+                    }
+                }
+                if !Task.isCancelled && loadedLyrics == nil {
+                    lyricsFailed = failed
                     loadedLyrics = (id, nil)
                 }
             }
         }
+    }
+
+    private enum LyricLookupResult: Sendable {
+        case line(SongLyrics?), words(SongLyrics?), failed
     }
 
     private static func previewSyncedLyrics(for track: NowPlayingTrack, language: AppLanguage) -> SongLyrics? {

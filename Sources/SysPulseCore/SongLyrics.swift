@@ -207,19 +207,12 @@ public struct SongLyrics: Sendable, Equatable {
         let lineEnd = current.vocalEnd ?? (current.time + clampedSweep)
         let progress = min(max((safeElapsed - current.time) / clampedSweep, 0), 1)
 
-        // If a song has no explicit empty LRC marker but a huge >12s gap after the current vocal line finishes,
-        // gracefully transition into interlude dots once the vocal sweep settles + 2.5s hold.
-        let syntheticInterludeAt: TimeInterval? = {
-            if let end = current.vocalEnd {
-                let next = nextRawTime ?? trackDuration
-                return next - end > 1.5 ? end : nil
-            }
-            guard let nextRawTime, nextRawTime - current.time >= 13.0, upcoming != nil else { return nil }
-            let cutoff = current.time + min(7.5, clampedSweep)
-            return cutoff < nextRawTime - 2.0 ? cutoff : nil
-        }()
+        // Only word timing identifies an actual vocal end. LRC stays active until its next stamped line.
+        let interludeAt = current.vocalEnd.flatMap { end in
+            (nextRawTime ?? trackDuration) - end > 1.5 ? end : nil
+        }
 
-        if let cutoff = syntheticInterludeAt, safeElapsed >= cutoff {
+        if let cutoff = interludeAt, safeElapsed >= cutoff {
             return Frame(
                 activeIndex: nil,
                 previousText: current.text,
@@ -235,7 +228,7 @@ public struct SongLyrics: Sendable, Equatable {
         }
 
         let wake: TimeInterval? = {
-            if let cutoff = syntheticInterludeAt, cutoff > safeElapsed {
+            if let cutoff = interludeAt, cutoff > safeElapsed {
                 return cutoff
             }
             return nextRawTime
