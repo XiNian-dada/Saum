@@ -74,7 +74,8 @@ enum NotchPreviewEffect: String, CaseIterable {
     case usbDrive, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
     case headphonesConnect, airPodsConnect
     case bluetoothKeyboard, bluetoothMouse
-    case volumeUp, volumeMute
+    case volumeUp, volumeMute, brightnessDisplay
+    case privacyCamera, privacyMic
     case networkHotspot, networkOffline
     case weatherSunny, weatherRainCold
     case timerComplete
@@ -114,6 +115,7 @@ final class NotchIslandModel {
     var phase: NotchIslandPhase = .collapsed
     var focusState: FocusModeState = .inactive
     var isCapsLockActive: Bool = false
+    var privacySensorSnapshot: PrivacySensorSnapshot = PrivacySensorSnapshot()
     var scheduleDigest: NotchScheduleDigest = .empty
     /// Complete 7-day recent agendas (`-1...5`: yesterday through +5 days) for vertical & horizontal browsing.
     var dayAgendas: [NotchDayAgenda] = []
@@ -179,12 +181,16 @@ final class NotchIslandModel {
         return !activeTimer.isFinished(at: clockTick)
     }
 
+    var showsPrivacyDotOnRightEar: Bool {
+        privacySensorSnapshot.cameraActive || privacySensorSnapshot.microphoneActive
+    }
+
     var showsCapsLockOnRightEar: Bool {
-        isCapsLockActive
+        isCapsLockActive && !showsPrivacyDotOnRightEar
     }
 
     var showsFocusOnRightEar: Bool {
-        focusState.isActive && !isCapsLockActive
+        focusState.isActive && !isCapsLockActive && !showsPrivacyDotOnRightEar
     }
 
     var hasLeftEarContent: Bool {
@@ -192,7 +198,7 @@ final class NotchIslandModel {
     }
 
     var hasRightEarContent: Bool {
-        showsCapsLockOnRightEar || showsFocusOnRightEar
+        showsPrivacyDotOnRightEar || showsCapsLockOnRightEar || showsFocusOnRightEar
     }
 
     func restingLayout(isHovering: Bool) -> NotchRestingLayout {
@@ -361,6 +367,8 @@ final class NotchIslandController {
     private let audioMonitor = NotchAudioMonitor()
     private let weatherMonitor: NotchWeatherMonitor
     private let volumeMonitor = NotchVolumeMonitor()
+    private let brightnessMonitor = NotchBrightnessMonitor()
+    private let privacySensorMonitor = NotchPrivacySensorMonitor()
     private let networkMonitor = NotchNetworkMonitor()
     private let bluetoothHIDMonitor = NotchBluetoothHIDMonitor()
     private var batteryMilestoneTracker = BatteryMilestoneTracker()
@@ -484,6 +492,12 @@ final class NotchIslandController {
         }
         volumeMonitor.onVolumeChanged = { [weak self] state in
             self?.presentVolumeHUD(state)
+        }
+        brightnessMonitor.onBrightnessChanged = { [weak self] state in
+            self?.presentVolumeHUD(state)
+        }
+        privacySensorMonitor.onSnapshotChanged = { [weak self] snapshot, notices in
+            self?.handlePrivacySensorUpdate(snapshot: snapshot, notices: notices)
         }
         networkMonitor.onTransition = { [weak self] notice in
             self?.receiveSystemEvent(.network(notice))
@@ -774,8 +788,8 @@ final class NotchIslandController {
         case .collapse: .zero
         case .expand, .schedule, .countdown, .alert: .seconds(5)
         case .weatherSunny, .weatherRainCold: .milliseconds(4200)
-        case .volumeUp, .volumeMute: .milliseconds(2400)
-        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline:
+        case .volumeUp, .volumeMute, .brightnessDisplay: .milliseconds(2400)
+        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic:
             .milliseconds(3600)
         case .timerComplete: .milliseconds(4200)
         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
@@ -1006,6 +1020,24 @@ final class NotchIslandController {
                 guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
                 self.presentVolumeHUD(NotchVolumeState(level: 0.48, isMuted: true))
             }
+        case .brightnessDisplay:
+            presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.42, isMuted: false))
+            volumePreviewTask?.cancel()
+            volumePreviewTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(260))
+                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
+                self.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.78, isMuted: false))
+            }
+        case .privacyCamera:
+            receiveSystemEvent(
+                .privacy(PrivacySensorNotice(kind: .camera, isActive: true, deviceName: "FaceTime HD")),
+                forceImmediate: true
+            )
+        case .privacyMic:
+            receiveSystemEvent(
+                .privacy(PrivacySensorNotice(kind: .microphone, isActive: true, deviceName: "MacBook Pro")),
+                forceImmediate: true
+            )
         case .networkHotspot:
             receiveSystemEvent(
                 .network(NetworkTransitionNotice(kind: .connectedHotspot)),
@@ -1341,6 +1373,8 @@ final class NotchIslandController {
         audioMonitor.stop()
         weatherMonitor.stop()
         volumeMonitor.stop()
+        brightnessMonitor.stop()
+        privacySensorMonitor.stop()
         networkMonitor.stop()
         bluetoothHIDMonitor.stop()
         batteryMilestoneTracker.reset()
@@ -1379,6 +1413,7 @@ final class NotchIslandController {
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
         model.isCapsLockActive = false
+        model.privacySensorSnapshot = PrivacySensorSnapshot()
         model.visibleNotifications = []
         model.notificationOverflowCount = 0
         notificationIcons.removeAll(keepingCapacity: false)
@@ -2246,8 +2281,33 @@ final class NotchIslandController {
             volumeMonitor.start()
         } else {
             volumeMonitor.stop()
-            if !appState.prefs.notchShowVolumeHUD, model.phase == .volumeHUD {
+            if !appState.prefs.notchShowVolumeHUD, model.phase == .volumeHUD, model.volumeState?.kind == .volume {
                 collapse()
+            }
+        }
+
+        if appState.prefs.notchShowBrightnessHUD && allowLiveMonitors {
+            brightnessMonitor.start()
+        } else {
+            brightnessMonitor.stop()
+            if !appState.prefs.notchShowBrightnessHUD,
+               model.phase == .volumeHUD,
+               model.volumeState?.kind == .displayBrightness || model.volumeState?.kind == .keyboardBacklight {
+                collapse()
+            }
+        }
+
+        if appState.prefs.notchShowPrivacyIndicators && allowLiveMonitors {
+            privacySensorMonitor.start()
+        } else {
+            privacySensorMonitor.stop()
+            if model.privacySensorSnapshot != PrivacySensorSnapshot() {
+                model.privacySensorSnapshot = PrivacySensorSnapshot()
+                syncPanelMousePassThrough()
+            }
+            if !appState.prefs.notchShowPrivacyIndicators {
+                if case .privacy = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                if model.phase == .systemEvent, case .privacy = model.systemEvent { collapse() }
             }
         }
 
@@ -2279,7 +2339,11 @@ final class NotchIslandController {
     }
 
     func presentVolumeHUD(_ next: NotchVolumeState) {
-        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowVolumeHUD else { return }
+        let allowed = switch next.kind {
+        case .volume: isPreviewSurface || appState.prefs.notchShowVolumeHUD
+        case .displayBrightness, .keyboardBacklight: isPreviewSurface || appState.prefs.notchShowBrightnessHUD
+        }
+        guard isSurfaceActive, allowed else { return }
         guard [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase) else { return }
         hudDismissTask?.cancel()
 
@@ -2313,6 +2377,24 @@ final class NotchIslandController {
             try? await Task.sleep(for: .milliseconds(1450))
             guard !Task.isCancelled, let self, self.model.phase == .volumeHUD else { return }
             self.collapse()
+        }
+    }
+
+    private func handlePrivacySensorUpdate(snapshot: PrivacySensorSnapshot, notices: [PrivacySensorNotice]) {
+        guard isSurfaceActive, appState.prefs.notchShowPrivacyIndicators else { return }
+        let changedRestingDot = (model.showsPrivacyDotOnRightEar != (snapshot.cameraActive || snapshot.microphoneActive))
+            || (model.privacySensorSnapshot.cameraActive != snapshot.cameraActive)
+        if changedRestingDot {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+                model.privacySensorSnapshot = snapshot
+            }
+        } else {
+            model.privacySensorSnapshot = snapshot
+        }
+        syncPanelMousePassThrough()
+        if let primary = notices.first(where: { $0.kind == .camera }) ?? notices.first {
+            receiveSystemEvent(.privacy(primary))
         }
     }
 
@@ -3812,7 +3894,17 @@ private struct NotchIslandSurfaceView: View {
 
                 ZStack {
                     Color.clear
-                    if model.showsCapsLockOnRightEar {
+                    if model.showsPrivacyDotOnRightEar {
+                        let isCam = model.privacySensorSnapshot.cameraActive
+                        let dotColor = isCam
+                            ? Color(red: 0.22, green: 0.86, blue: 0.44)
+                            : Color(red: 1.0, green: 0.62, blue: 0.14)
+                        Circle()
+                            .fill(dotColor)
+                            .frame(width: 6.5, height: 6.5)
+                            .shadow(color: dotColor.opacity(0.65), radius: 3, x: 0, y: 0)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.72)))
+                    } else if model.showsCapsLockOnRightEar {
                         Image(systemName: "capslock.fill")
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 10.5, weight: .semibold))

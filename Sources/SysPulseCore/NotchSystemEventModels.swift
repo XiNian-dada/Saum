@@ -122,17 +122,31 @@ public struct BatteryMilestoneTracker: Sendable {
     }
 }
 
-// MARK: - CoreAudio Volume / Mute Liquid HUD
+// MARK: - CoreAudio Volume / Display Brightness / Keyboard Backlight Liquid HUD
 
-/// Read-only snapshot of the default macOS output volume & mute state.
+/// Kind of hardware control surfaced in the Notch liquid HUD strip.
+public enum NotchControlHUDKind: String, Equatable, Sendable {
+    case volume
+    case displayBrightness
+    case keyboardBacklight
+}
+
+/// Read-only snapshot of output volume/mute or display/keyboard brightness for the Notch liquid HUD.
 public struct NotchVolumeState: Equatable, Sendable {
+    public let kind: NotchControlHUDKind
     public let level: Double // 0.0 ... 1.0
     public let isMuted: Bool
     public let deviceName: String?
 
-    public init(level: Double, isMuted: Bool, deviceName: String? = nil) {
+    public init(
+        kind: NotchControlHUDKind = .volume,
+        level: Double,
+        isMuted: Bool,
+        deviceName: String? = nil
+    ) {
+        self.kind = kind
         self.level = min(max(level.isFinite ? level : 0, 0), 1)
-        self.isMuted = isMuted
+        self.isMuted = (kind == .volume) ? isMuted : false
         self.deviceName = deviceName
     }
 
@@ -145,20 +159,148 @@ public struct NotchVolumeState: Equatable, Sendable {
     }
 
     public var symbolName: String {
-        if isMuted || level <= 0.005 {
-            return "speaker.slash.fill"
+        switch kind {
+        case .volume:
+            if isMuted || level <= 0.005 {
+                return "speaker.slash.fill"
+            }
+            if level < 0.34 {
+                return "speaker.wave.1.fill"
+            }
+            if level < 0.68 {
+                return "speaker.wave.2.fill"
+            }
+            return "speaker.wave.3.fill"
+        case .displayBrightness:
+            if level <= 0.005 {
+                return "sun.min"
+            }
+            if level < 0.50 {
+                return "sun.min.fill"
+            }
+            return "sun.max.fill"
+        case .keyboardBacklight:
+            return level < 0.50 ? "light.min" : "light.max"
         }
-        if level < 0.34 {
-            return "speaker.wave.1.fill"
-        }
-        if level < 0.68 {
-            return "speaker.wave.2.fill"
-        }
-        return "speaker.wave.3.fill"
     }
 
     public func hasMeaningfulChange(from previous: NotchVolumeState) -> Bool {
-        isMuted != previous.isMuted || abs(level - previous.level) >= 0.008
+        if kind != previous.kind { return true }
+        let threshold = (kind == .volume) ? 0.008 : 0.014
+        return isMuted != previous.isMuted || abs(level - previous.level) >= threshold
+    }
+}
+
+/// Pure ambient-light-sensor drift filter for Display/Keyboard brightness callbacks.
+/// macOS Auto-Brightness emits continuous micro-steps (`0.002–0.006`); updating the baseline silently on
+/// sub-threshold callbacks prevents cumulative ambient drift from flashing the HUD while still responding
+/// instantaneously to user brightness keys (`1/16 = 0.0625`, fine `1/64 = 0.0156`) and slider drags.
+public struct BrightnessChangeFilter: Sendable {
+    private var lastLevel: Double?
+    private let minStep: Double
+
+    public init(minStep: Double = 0.013) {
+        self.minStep = minStep
+    }
+
+    public mutating func reset(baseline: Double? = nil) {
+        lastLevel = baseline.map { min(max($0.isFinite ? $0 : 0, 0), 1) }
+    }
+
+    /// Returns a clamped brightness level when the step represents an intentional user change, or `nil`
+    /// when absorbing startup baseline or ambient auto-brightness drift.
+    public mutating func accept(_ rawLevel: Double) -> Double? {
+        guard rawLevel.isFinite else { return nil }
+        let clamped = min(max(rawLevel, 0), 1)
+        guard let previous = lastLevel else {
+            lastLevel = clamped
+            return nil
+        }
+        let delta = abs(clamped - previous)
+        lastLevel = clamped
+        guard delta >= minStep else { return nil }
+        return clamped
+    }
+}
+
+// MARK: - Camera & Microphone Privacy Sensor Indicators
+
+public enum PrivacySensorKind: String, Equatable, Sendable {
+    case camera
+    case microphone
+}
+
+public struct PrivacySensorSnapshot: Equatable, Sendable {
+    public let cameraActive: Bool
+    public let cameraDeviceName: String?
+    public let microphoneActive: Bool
+    public let microphoneDeviceName: String?
+
+    public init(
+        cameraActive: Bool = false,
+        cameraDeviceName: String? = nil,
+        microphoneActive: Bool = false,
+        microphoneDeviceName: String? = nil
+    ) {
+        self.cameraActive = cameraActive
+        self.cameraDeviceName = cameraDeviceName
+        self.microphoneActive = microphoneActive
+        self.microphoneDeviceName = microphoneDeviceName
+    }
+}
+
+public struct PrivacySensorNotice: Equatable, Sendable {
+    public let id: UUID
+    public let kind: PrivacySensorKind
+    public let isActive: Bool
+    public let deviceName: String?
+
+    public init(
+        id: UUID = UUID(),
+        kind: PrivacySensorKind,
+        isActive: Bool,
+        deviceName: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.isActive = isActive
+        self.deviceName = deviceName
+    }
+}
+
+/// Pure transition tracker for camera and microphone active states.
+/// Absorbs startup state silently (never spamming on launch) and emits deduplicated activation/deactivation notices.
+public struct PrivacySensorTracker: Sendable {
+    private var lastSnapshot: PrivacySensorSnapshot?
+
+    public init() {}
+
+    public mutating func reset() {
+        lastSnapshot = nil
+    }
+
+    public mutating func update(_ snapshot: PrivacySensorSnapshot) -> [PrivacySensorNotice] {
+        guard let previous = lastSnapshot else {
+            lastSnapshot = snapshot
+            return []
+        }
+        lastSnapshot = snapshot
+        var notices: [PrivacySensorNotice] = []
+        if snapshot.cameraActive != previous.cameraActive {
+            notices.append(PrivacySensorNotice(
+                kind: .camera,
+                isActive: snapshot.cameraActive,
+                deviceName: snapshot.cameraActive ? snapshot.cameraDeviceName : previous.cameraDeviceName
+            ))
+        }
+        if snapshot.microphoneActive != previous.microphoneActive {
+            notices.append(PrivacySensorNotice(
+                kind: .microphone,
+                isActive: snapshot.microphoneActive,
+                deviceName: snapshot.microphoneActive ? snapshot.microphoneDeviceName : previous.microphoneDeviceName
+            ))
+        }
+        return notices
     }
 }
 

@@ -591,8 +591,8 @@ final class UIBenchmarkRunner {
                         case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
                         case .headphonesConnect, .airPodsConnect: .audioConnection
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
-                        case .volumeUp, .volumeMute: .volumeHUD
-                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .timerComplete: .systemEvent
+                        case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
+                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete: .systemEvent
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }

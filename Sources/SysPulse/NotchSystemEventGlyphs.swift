@@ -1,12 +1,13 @@
 import SwiftUI
 import SysPulseCore
 
-// MARK: - Unified System Event Payload (Battery / Bluetooth HID / Network / Focus Timer)
+// MARK: - Unified System Event Payload (Battery / Bluetooth HID / Network / Privacy / Focus Timer)
 
 enum NotchSystemEventPayload: Equatable {
     case battery(BatteryMilestoneNotice)
     case bluetooth(BluetoothPeripheralNotice)
     case network(NetworkTransitionNotice)
+    case privacy(PrivacySensorNotice)
     case timerComplete(id: UUID, duration: TimeInterval)
 
     var stableID: String {
@@ -14,12 +15,13 @@ enum NotchSystemEventPayload: Equatable {
         case .battery(let n): return "battery-\(n.id.uuidString)"
         case .bluetooth(let n): return "bt-\(n.id)-\(n.event)"
         case .network(let n): return "net-\(n.id.uuidString)"
+        case .privacy(let n): return "privacy-\(n.kind.rawValue)-\(n.isActive)-\(n.id.uuidString)"
         case .timerComplete(let id, _): return "timer-\(id.uuidString)"
         }
     }
 }
 
-// MARK: - Apple Liquid Volume / Mute HUD Strip (Concentric 14pt Bottom Radius)
+// MARK: - Apple Liquid Volume / Display Brightness / Keyboard Backlight HUD Strip (Concentric 14pt Bottom Radius)
 
 struct NotchVolumeHUDStrip: View {
     let state: NotchVolumeState
@@ -37,10 +39,23 @@ struct NotchVolumeHUDStrip: View {
     private static let outerInset: CGFloat = 22
     private static let cutoutInset: CGFloat = 10
 
+    private var titleText: String {
+        switch state.kind {
+        case .volume:
+            let muted = state.isMuted || state.level <= 0.005
+            return L10n.string(muted ? "notch.volume.muted" : "notch.volume.title", language: language)
+        case .displayBrightness:
+            return L10n.string("notch.brightness.display_title", language: language)
+        case .keyboardBacklight:
+            return L10n.string("notch.brightness.keyboard_title", language: language)
+        }
+    }
+
     var body: some View {
         let cutout = hasHardwareNotch ? notchWidth : 0
         let wing = max(64, (totalWidth - cutout) / 2)
-        let isMuted = state.isMuted || state.level <= 0.005
+        let isMuted = state.kind == .volume && (state.isMuted || state.level <= 0.005)
+        let isWarmSun = state.kind == .displayBrightness
 
         HStack(alignment: .center, spacing: 0) {
             HStack(spacing: 6.5) {
@@ -49,6 +64,10 @@ struct NotchVolumeHUDStrip: View {
                         Image(systemName: state.symbolName)
                             .symbolRenderingMode(.monochrome)
                             .foregroundStyle(Color.white.opacity(0.72))
+                    } else if isWarmSun {
+                        Image(systemName: state.symbolName)
+                            .symbolRenderingMode(.monochrome)
+                            .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.48))
                     } else {
                         Image(systemName: state.symbolName)
                             .symbolRenderingMode(.palette)
@@ -59,7 +78,7 @@ struct NotchVolumeHUDStrip: View {
                 .frame(width: 21, alignment: .center)
                 .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : muteShake, amplitude: 2.8))
 
-                Text(verbatim: L10n.string(isMuted ? "notch.volume.muted" : "notch.volume.title", language: language))
+                Text(verbatim: titleText)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
                     .lineLimit(1)
@@ -71,14 +90,24 @@ struct NotchVolumeHUDStrip: View {
             Color.clear.frame(width: cutout)
 
             HStack(spacing: 7) {
-                // Sleek Apple-style liquid volume capsule bar with subtle elastic boundary stretch.
+                // Sleek Apple-style liquid capsule bar with subtle elastic boundary stretch.
                 GeometryReader { geo in
                     let fillWidth = max(0, geo.size.width * CGFloat(state.effectiveLevel))
                     ZStack(alignment: .leading) {
                         Capsule(style: .continuous)
                             .fill(Color.white.opacity(0.18))
                         Capsule(style: .continuous)
-                            .fill(isMuted ? Color.white.opacity(0.32) : Color.white.opacity(0.95))
+                            .fill(
+                                isMuted
+                                    ? AnyShapeStyle(Color.white.opacity(0.32))
+                                    : (isWarmSun
+                                        ? AnyShapeStyle(LinearGradient(
+                                            colors: [Color(red: 1.0, green: 0.86, blue: 0.44), Color.white.opacity(0.98)],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        ))
+                                        : AnyShapeStyle(Color.white.opacity(0.95)))
+                            )
                             .frame(width: max(state.effectiveLevel > 0.005 ? 4 : 0, fillWidth))
                             .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: state.effectiveLevel)
                     }
@@ -103,7 +132,7 @@ struct NotchVolumeHUDStrip: View {
         }
         .frame(height: totalHeight)
         .onChange(of: state.isMuted) { _, muted in
-            guard muted, !reduceMotion else { return }
+            guard muted, state.kind == .volume, !reduceMotion else { return }
             muteShake = 0
             withAnimation(.linear(duration: 0.34)) {
                 muteShake = 1
@@ -123,7 +152,7 @@ struct NotchVolumeHUDStrip: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("notch.volume.hud")
-        .accessibilityLabel(Text(verbatim: "\(L10n.string("notch.volume.title", language: language)) \(state.percent)%"))
+        .accessibilityLabel(Text(verbatim: "\(titleText) \(state.percent)%"))
     }
 }
 
@@ -211,6 +240,8 @@ struct NotchSystemEventCard: View {
             .scaleEffect(compact ? 0.80 : 1.0)
         case .network(let notice):
             NotchNetworkGlyph(kind: notice.kind, compact: compact, reduceMotion: reduceMotion)
+        case .privacy(let notice):
+            NotchPrivacySensorGlyph(notice: notice, compact: compact, reduceMotion: reduceMotion)
         case .timerComplete(let id, _):
             NotchBellGlyph(
                 symbolName: "timer",
@@ -274,6 +305,21 @@ struct NotchSystemEventCard: View {
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
+
+        case .privacy(let notice):
+            let activeTint: Color = notice.kind == .camera
+                ? Color(red: 0.22, green: 0.86, blue: 0.44)
+                : Color(red: 1.0, green: 0.62, blue: 0.14)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(notice.isActive ? activeTint : Color.white.opacity(0.32))
+                    .frame(width: 6, height: 6)
+                Text(verbatim: L10n.string(notice.isActive ? "notch.privacy.state.active" : "notch.privacy.state.off", language: language))
+                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .foregroundStyle(notice.isActive ? activeTint : .white.opacity(0.58))
+                    .lineLimit(1)
+            }
+            .fixedSize()
 
         case .timerComplete:
             Text(verbatim: L10n.string("notch.timer.complete_badge", language: language))
@@ -354,6 +400,18 @@ struct NotchSystemEventCard: View {
             case .wentOffline: return L10n.string("notch.network.offline_title", language: language)
             case .restoredOnline: return L10n.string("notch.network.online_title", language: language)
             }
+        case .privacy(let notice):
+            let stateKey: String = switch (notice.kind, notice.isActive) {
+            case (.camera, true): "notch.privacy.camera_active"
+            case (.camera, false): "notch.privacy.camera_off"
+            case (.microphone, true): "notch.privacy.mic_active"
+            case (.microphone, false): "notch.privacy.mic_off"
+            }
+            let base = L10n.string(stateKey, language: language)
+            if notice.isActive, let dev = notice.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines), !dev.isEmpty {
+                return "\(base) · \(dev)"
+            }
+            return base
         case .timerComplete:
             return L10n.string("notch.timer.complete_title", language: language)
         }
@@ -582,6 +640,55 @@ private struct NotchNetworkGlyph: View {
                 withAnimation(.linear(duration: 0.36).delay(0.12)) {
                     shake = 1
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Camera & Microphone Privacy Sensor Glyph (42x22 Stage)
+
+private struct NotchPrivacySensorGlyph: View {
+    let notice: PrivacySensorNotice
+    let compact: Bool
+    let reduceMotion: Bool
+    @State private var settled = false
+
+    private var activeTint: Color {
+        notice.kind == .camera
+            ? Color(red: 0.22, green: 0.86, blue: 0.44)
+            : Color(red: 1.0, green: 0.62, blue: 0.14)
+    }
+
+    var body: some View {
+        let active = settled || reduceMotion
+        let symbol: String = switch (notice.kind, notice.isActive) {
+        case (.camera, true): "video.fill"
+        case (.camera, false): "video.slash.fill"
+        case (.microphone, true): "mic.fill"
+        case (.microphone, false): "mic.slash.fill"
+        }
+
+        ZStack {
+            if notice.isActive && !reduceMotion {
+                Circle()
+                    .stroke(activeTint.opacity(active ? 0.0 : 0.62), lineWidth: 1.2)
+                    .frame(width: active ? 25 : 11, height: active ? 25 : 11)
+            }
+            Image(systemName: symbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: compact ? 13.0 : 14.5, weight: .semibold))
+                .foregroundStyle(notice.isActive ? activeTint : Color.white.opacity(0.46))
+        }
+        .frame(width: compact ? 24 : 42, height: 22)
+        .scaleEffect(active ? 1.0 : 0.90)
+        .opacity(active ? 1.0 : 0.52)
+        .onAppear {
+            guard !reduceMotion else {
+                settled = true
+                return
+            }
+            withAnimation(.spring(duration: 0.38, bounce: 0.16).delay(0.08)) {
+                settled = true
             }
         }
     }

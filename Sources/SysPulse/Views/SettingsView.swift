@@ -328,7 +328,8 @@ struct SettingsView: View {
                 previewRow("settings.notch.displays", [.displayConnect, .displayDisconnect])
                 previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect])
                 previewRow("settings.notch.preview.bluetooth", [.bluetoothKeyboard, .bluetoothMouse])
-                previewRow("settings.notch.preview.volume", [.volumeUp, .volumeMute])
+                previewRow("settings.notch.preview.volume", [.volumeUp, .volumeMute, .brightnessDisplay])
+                previewRow("settings.notch.preview.privacy", [.privacyCamera, .privacyMic])
                 previewRow("settings.notch.preview.network", [.networkHotspot, .networkOffline])
                 previewRow("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold])
                 previewRow("settings.notch.preview.timer", [.timerComplete])
@@ -438,6 +439,8 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.notch.battery_milestones"), isOn: $state.prefs.notchShowBatteryMilestones)
                             alignedColumnToggle(state.t("settings.notch.bluetooth_hid"), isOn: $state.prefs.notchShowBluetoothPeripherals)
                             alignedColumnToggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
+                            alignedColumnToggle(state.t("settings.notch.brightness_hud"), isOn: $state.prefs.notchShowBrightnessHUD)
+                            alignedColumnToggle(state.t("settings.notch.privacy_indicators"), isOn: $state.prefs.notchShowPrivacyIndicators)
                             alignedColumnToggle(state.t("settings.notch.network_status"), isOn: $state.prefs.notchShowNetworkStatus)
                             alignedColumnToggle(
                                 state.t("settings.notch.weather"),

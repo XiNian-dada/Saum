@@ -163,12 +163,60 @@ final class NotchSystemEventTests: XCTestCase {
         XCTAssertEqual(timer.compactRingComponents(at: final45s, language: .en).unit, "s")
     }
 
+    func testBrightnessStateFilterIgnoresALSDriftAndDetectsUserSteps() {
+        let lowBright = NotchVolumeState(kind: .displayBrightness, level: 0.25, isMuted: true)
+        XCTAssertFalse(lowBright.isMuted)
+        XCTAssertEqual(lowBright.symbolName, "sun.min.fill")
+        XCTAssertEqual(lowBright.percent, 25)
+
+        let highBright = NotchVolumeState(kind: .displayBrightness, level: 0.80, isMuted: false)
+        XCTAssertEqual(highBright.symbolName, "sun.max.fill")
+
+        let kbLight = NotchVolumeState(kind: .keyboardBacklight, level: 0.70, isMuted: false)
+        XCTAssertEqual(kbLight.symbolName, "light.max")
+
+        var filter = BrightnessChangeFilter()
+        // Baseline absorbed silently
+        XCTAssertNil(filter.accept(0.50))
+        // Gradual ambient auto-brightness drift (0.004 per tick) must NEVER flash the HUD even across 10 ticks
+        for step in 1...10 {
+            XCTAssertNil(filter.accept(0.50 + Double(step) * 0.004))
+        }
+        // User brightness key step (+0.0625) fires immediately
+        let stepped = filter.accept(0.54 + 0.0625)
+        XCTAssertNotNil(stepped)
+        XCTAssertEqual(stepped ?? 0, 0.6025, accuracy: 0.001)
+    }
+
+    func testPrivacySensorTrackerAbsorbsBaselineAndDeduplicatesTransitions() {
+        var tracker = PrivacySensorTracker()
+        // Baseline already active at launch -> absorbed silently
+        XCTAssertTrue(tracker.update(PrivacySensorSnapshot(cameraActive: false, microphoneActive: true, microphoneDeviceName: "MacBook Pro")).isEmpty)
+        // Repeat identical snapshot -> no spam
+        XCTAssertTrue(tracker.update(PrivacySensorSnapshot(cameraActive: false, microphoneActive: true, microphoneDeviceName: "MacBook Pro")).isEmpty)
+
+        // Camera turns on
+        let camOn = tracker.update(PrivacySensorSnapshot(cameraActive: true, cameraDeviceName: "FaceTime HD", microphoneActive: true, microphoneDeviceName: "MacBook Pro"))
+        XCTAssertEqual(camOn.count, 1)
+        XCTAssertEqual(camOn[0].kind, .camera)
+        XCTAssertTrue(camOn[0].isActive)
+        XCTAssertEqual(camOn[0].deviceName, "FaceTime HD")
+
+        // Both turn off simultaneously -> remembers previous device names cleanly
+        let bothOff = tracker.update(PrivacySensorSnapshot(cameraActive: false, microphoneActive: false))
+        XCTAssertEqual(bothOff.count, 2)
+        XCTAssertFalse(bothOff[0].isActive)
+        XCTAssertFalse(bothOff[1].isActive)
+    }
+
     func testNewNotchPreferencesDecodeBackwardCompatibly() throws {
         let legacyJSON = #"{"notchIslandEnabled":true}"#
         let prefs = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
         XCTAssertTrue(prefs.notchShowBatteryMilestones)
         XCTAssertTrue(prefs.notchShowBluetoothPeripherals)
         XCTAssertFalse(prefs.notchShowVolumeHUD)
+        XCTAssertFalse(prefs.notchShowBrightnessHUD)
+        XCTAssertFalse(prefs.notchShowPrivacyIndicators)
         XCTAssertFalse(prefs.notchShowNetworkStatus)
     }
 }

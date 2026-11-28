@@ -82,6 +82,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowBatteryMilestones: Bool = true
     public var notchShowBluetoothPeripherals: Bool = true
     public var notchShowVolumeHUD: Bool = false
+    public var notchShowBrightnessHUD: Bool = false
+    public var notchShowPrivacyIndicators: Bool = false
     public var notchShowNetworkStatus: Bool = false
     public var notchShowWeatherGreeting: Bool = false
     public var weatherLocationMode: WeatherLocationMode = .manual
@@ -166,6 +168,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowBatteryMilestones = try c.decodeIfPresent(Bool.self, forKey: .notchShowBatteryMilestones) ?? d.notchShowBatteryMilestones
         self.notchShowBluetoothPeripherals = try c.decodeIfPresent(Bool.self, forKey: .notchShowBluetoothPeripherals) ?? d.notchShowBluetoothPeripherals
         self.notchShowVolumeHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowVolumeHUD) ?? d.notchShowVolumeHUD
+        self.notchShowBrightnessHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowBrightnessHUD) ?? d.notchShowBrightnessHUD
+        self.notchShowPrivacyIndicators = try c.decodeIfPresent(Bool.self, forKey: .notchShowPrivacyIndicators) ?? d.notchShowPrivacyIndicators
         self.notchShowNetworkStatus = try c.decodeIfPresent(Bool.self, forKey: .notchShowNetworkStatus) ?? d.notchShowNetworkStatus
         self.notchShowWeatherGreeting = try c.decodeIfPresent(Bool.self, forKey: .notchShowWeatherGreeting) ?? d.notchShowWeatherGreeting
         self.weatherLocationMode = try c.decodeIfPresent(WeatherLocationMode.self, forKey: .weatherLocationMode) ?? d.weatherLocationMode

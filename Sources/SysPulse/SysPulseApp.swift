@@ -1036,6 +1036,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchShowBatteryMilestones
         _ = state.prefs.notchShowBluetoothPeripherals
         _ = state.prefs.notchShowVolumeHUD
+        _ = state.prefs.notchShowBrightnessHUD
+        _ = state.prefs.notchShowPrivacyIndicators
         _ = state.prefs.notchShowNetworkStatus
         _ = state.prefs.weatherLocationMode
         _ = (state.prefs.weatherManualCity?.id.isEmpty == false)

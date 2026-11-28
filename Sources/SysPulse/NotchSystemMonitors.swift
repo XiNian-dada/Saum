@@ -1,5 +1,8 @@
+import AppKit
 import AudioToolbox
 import CoreAudio
+import CoreGraphics
+import CoreMediaIO
 import Foundation
 import IOKit.hid
 import Network
@@ -447,5 +450,432 @@ final class NotchBluetoothHIDMonitor {
             if (0...100).contains(value) { return value }
         }
         return nil
+    }
+}
+
+// MARK: - DisplayServices Zero-Polling Display Brightness Monitor
+
+/// Event-driven display brightness observer using macOS `DisplayServices` change callbacks.
+/// Requires zero system permissions and zero background polling; filters ambient auto-brightness drift.
+@MainActor
+final class NotchBrightnessMonitor {
+    var onBrightnessChanged: ((NotchVolumeState) -> Void)?
+
+    private enum DisplayServicesAPI {
+        typealias GetBrightnessFn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+        typealias CallbackFn = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
+        typealias RegisterFn = @convention(c) (CGDirectDisplayID, UnsafeMutableRawPointer?, CallbackFn) -> Int32
+        typealias UnregisterFn = @convention(c) (CGDirectDisplayID, UnsafeMutableRawPointer?) -> Int32
+
+        private nonisolated(unsafe) static let handle: UnsafeMutableRawPointer? = dlopen(
+            "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
+            RTLD_LAZY
+        )
+
+        nonisolated static let getBrightness: GetBrightnessFn? = {
+            guard let h = handle, let sym = dlsym(h, "DisplayServicesGetBrightness") else { return nil }
+            return unsafeBitCast(sym, to: GetBrightnessFn.self)
+        }()
+
+        nonisolated static let registerNotifications: RegisterFn? = {
+            guard let h = handle, let sym = dlsym(h, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return nil }
+            return unsafeBitCast(sym, to: RegisterFn.self)
+        }()
+
+        nonisolated static let unregisterNotifications: UnregisterFn? = {
+            guard let h = handle, let sym = dlsym(h, "DisplayServicesUnregisterForBrightnessChangeNotifications") else { return nil }
+            return unsafeBitCast(sym, to: UnregisterFn.self)
+        }()
+
+        nonisolated static func read(displayID: CGDirectDisplayID) -> Double? {
+            guard let fn = getBrightness else { return nil }
+            var value: Float = -1
+            guard fn(displayID, &value) == 0, value.isFinite, value >= 0 else { return nil }
+            return Double(min(max(value, 0), 1))
+        }
+    }
+
+    private var isRunning = false
+    private var watchedDisplayID: CGDirectDisplayID?
+    private var filter = BrightnessChangeFilter()
+    private var screenObserver: NSObjectProtocol?
+
+    func start() {
+        guard !isRunning else { return }
+        guard DisplayServicesAPI.registerNotifications != nil, DisplayServicesAPI.getBrightness != nil else { return }
+        isRunning = true
+        rebindToBuiltInOrMainDisplay()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.rebindToBuiltInOrMainDisplay()
+            }
+        }
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        if let obs = screenObserver {
+            NotificationCenter.default.removeObserver(obs)
+            screenObserver = nil
+        }
+        unregisterCurrentDisplay()
+        filter.reset()
+    }
+
+    private func targetDisplayID() -> CGDirectDisplayID {
+        if let builtIn = NSScreen.screens.first(where: { screen in
+            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayIsBuiltin(CGDirectDisplayID(num.uint32Value)) != 0
+        }), let num = builtIn.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+            return CGDirectDisplayID(num.uint32Value)
+        }
+        return CGMainDisplayID()
+    }
+
+    private func rebindToBuiltInOrMainDisplay() {
+        guard isRunning else { return }
+        let nextID = targetDisplayID()
+        if watchedDisplayID == nextID { return }
+        unregisterCurrentDisplay()
+        filter.reset(baseline: DisplayServicesAPI.read(displayID: nextID))
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        if DisplayServicesAPI.registerNotifications?(nextID, observer, Self.brightnessCallback) == 0 {
+            watchedDisplayID = nextID
+        }
+    }
+
+    private func unregisterCurrentDisplay() {
+        guard let id = watchedDisplayID else { return }
+        watchedDisplayID = nil
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        _ = DisplayServicesAPI.unregisterNotifications?(id, observer)
+    }
+
+    private static let brightnessCallback: DisplayServicesAPI.CallbackFn = { observer, _ in
+        guard let observer else { return }
+        let monitor = Unmanaged<NotchBrightnessMonitor>.fromOpaque(observer).takeUnretainedValue()
+        DispatchQueue.main.async { [weak monitor] in
+            monitor?.handleBrightnessEvent()
+        }
+    }
+
+    private func handleBrightnessEvent() {
+        guard isRunning, let displayID = watchedDisplayID else { return }
+        guard let rawLevel = DisplayServicesAPI.read(displayID: displayID) else { return }
+        guard let accepted = filter.accept(rawLevel) else { return }
+        onBrightnessChanged?(NotchVolumeState(kind: .displayBrightness, level: accepted, isMuted: false))
+    }
+}
+
+// MARK: - CoreAudio + CoreMediaIO Zero-Polling Camera & Microphone Privacy Monitor
+
+/// Pure event-driven observer for active camera (CoreMediaIO) and microphone (CoreAudio) usage.
+/// Requires zero system permissions and zero background polling; debounces brief enumeration blips.
+@MainActor
+final class NotchPrivacySensorMonitor {
+    var onSnapshotChanged: ((PrivacySensorSnapshot, [PrivacySensorNotice]) -> Void)?
+
+    private var isRunning = false
+    private var generation = 0
+    private var tracker = PrivacySensorTracker()
+    private var debounceTask: Task<Void, Never>?
+
+    private var audioDevicesBlock: AudioObjectPropertyListenerBlock?
+    private var audioRunningBlock: AudioObjectPropertyListenerBlock?
+    private var watchedAudioInputs: Set<AudioObjectID> = []
+
+    private var cmioDevicesBlock: CMIOObjectPropertyListenerBlock?
+    private var cmioRunningBlock: CMIOObjectPropertyListenerBlock?
+    private var watchedCameras: Set<CMIODeviceID> = []
+
+    private static let audioSystemObj = AudioObjectID(kAudioObjectSystemObject)
+    private static let cmioSystemObj = CMIOObjectID(kCMIOObjectSystemObject)
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        generation &+= 1
+        let gen = generation
+        tracker.reset()
+
+        audioDevicesBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, self.generation == gen else { return }
+                self.rebindAudioInputListeners()
+                self.scheduleEvaluation()
+            }
+        }
+        audioRunningBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, self.generation == gen else { return }
+                self.scheduleEvaluation()
+            }
+        }
+        cmioDevicesBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, self.generation == gen else { return }
+                self.rebindCameraListeners()
+                self.scheduleEvaluation()
+            }
+        }
+        cmioRunningBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, self.generation == gen else { return }
+                self.scheduleEvaluation()
+            }
+        }
+
+        if let block = audioDevicesBlock {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDevices,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectAddPropertyListenerBlock(Self.audioSystemObj, &addr, DispatchQueue.main, block)
+        }
+        if let block = cmioDevicesBlock {
+            var addr = CMIOObjectPropertyAddress(
+                mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+            )
+            CMIOObjectAddPropertyListenerBlock(Self.cmioSystemObj, &addr, DispatchQueue.main, block)
+        }
+
+        rebindAudioInputListeners()
+        rebindCameraListeners()
+
+        // Seed initial state silently (still informs resting dot if a call is already active on start).
+        let baseline = Self.readSnapshot()
+        _ = tracker.update(baseline)
+        onSnapshotChanged?(baseline, [])
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        generation &+= 1
+        debounceTask?.cancel()
+        debounceTask = nil
+
+        if let block = audioDevicesBlock {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDevices,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(Self.audioSystemObj, &addr, DispatchQueue.main, block)
+        }
+        if let block = audioRunningBlock {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            for id in watchedAudioInputs {
+                AudioObjectRemovePropertyListenerBlock(id, &addr, DispatchQueue.main, block)
+            }
+        }
+        watchedAudioInputs.removeAll()
+        audioDevicesBlock = nil
+        audioRunningBlock = nil
+
+        if let block = cmioDevicesBlock {
+            var addr = CMIOObjectPropertyAddress(
+                mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+            )
+            CMIOObjectRemovePropertyListenerBlock(Self.cmioSystemObj, &addr, DispatchQueue.main, block)
+        }
+        if let block = cmioRunningBlock {
+            var addr = CMIOObjectPropertyAddress(
+                mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
+                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeWildcard),
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementWildcard)
+            )
+            for id in watchedCameras {
+                CMIOObjectRemovePropertyListenerBlock(id, &addr, DispatchQueue.main, block)
+            }
+        }
+        watchedCameras.removeAll()
+        cmioDevicesBlock = nil
+        cmioRunningBlock = nil
+        tracker.reset()
+    }
+
+    private func scheduleEvaluation() {
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            // Debounce brief camera/mic probe blips on app launch.
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            let snap = Self.readSnapshot()
+            let notices = self.tracker.update(snap)
+            self.onSnapshotChanged?(snap, notices)
+        }
+    }
+
+    private func rebindAudioInputListeners() {
+        guard let block = audioRunningBlock else { return }
+        let desired = Set(Self.audioInputDeviceIDs())
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        for old in watchedAudioInputs.subtracting(desired) {
+            AudioObjectRemovePropertyListenerBlock(old, &addr, DispatchQueue.main, block)
+        }
+        var active = watchedAudioInputs.intersection(desired)
+        for added in desired.subtracting(watchedAudioInputs) {
+            if AudioObjectHasProperty(added, &addr),
+               AudioObjectAddPropertyListenerBlock(added, &addr, DispatchQueue.main, block) == noErr {
+                active.insert(added)
+            }
+        }
+        watchedAudioInputs = active
+    }
+
+    private func rebindCameraListeners() {
+        guard let block = cmioRunningBlock else { return }
+        let desired = Set(Self.cameraDeviceIDs())
+        var addr = CMIOObjectPropertyAddress(
+            mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
+            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeWildcard),
+            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementWildcard)
+        )
+        for old in watchedCameras.subtracting(desired) {
+            CMIOObjectRemovePropertyListenerBlock(old, &addr, DispatchQueue.main, block)
+        }
+        var active = watchedCameras.intersection(desired)
+        for added in desired.subtracting(watchedCameras) {
+            if CMIOObjectHasProperty(added, &addr),
+               CMIOObjectAddPropertyListenerBlock(added, &addr, DispatchQueue.main, block) == noErr {
+                active.insert(added)
+            }
+        }
+        watchedCameras = active
+    }
+
+    private static func readSnapshot() -> PrivacySensorSnapshot {
+        var activeMicName: String?
+        var micRunning = false
+        for id in audioInputDeviceIDs() {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var running: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            if AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &running) == noErr, running != 0 {
+                micRunning = true
+                activeMicName = audioDeviceName(id)
+                break
+            }
+        }
+
+        var activeCamName: String?
+        var camRunning = false
+        for id in cameraDeviceIDs() {
+            var addr = CMIOObjectPropertyAddress(
+                mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
+                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeWildcard),
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementWildcard)
+            )
+            var running: UInt32 = 0
+            var used: UInt32 = 0
+            let size = UInt32(MemoryLayout<UInt32>.size)
+            if CMIOObjectGetPropertyData(id, &addr, 0, nil, size, &used, &running) == noErr, running != 0 {
+                camRunning = true
+                activeCamName = cameraDeviceName(id)
+                break
+            }
+        }
+
+        return PrivacySensorSnapshot(
+            cameraActive: camRunning,
+            cameraDeviceName: activeCamName,
+            microphoneActive: micRunning,
+            microphoneDeviceName: activeMicName
+        )
+    }
+
+    private static func audioInputDeviceIDs() -> [AudioObjectID] {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(audioSystemObj, &addr, 0, nil, &size) == noErr, size > 0 else {
+            return []
+        }
+        let count = Int(size) / MemoryLayout<AudioObjectID>.size
+        var devices = [AudioObjectID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(audioSystemObj, &addr, 0, nil, &size, &devices) == noErr else {
+            return []
+        }
+        return devices.filter { id in
+            var streamAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreams,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var streamSize: UInt32 = 0
+            return AudioObjectGetPropertyDataSize(id, &streamAddr, 0, nil, &streamSize) == noErr && streamSize > 0
+        }
+    }
+
+    private static func audioDeviceName(_ id: AudioObjectID) -> String? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &name) == noErr,
+              let cf = name?.takeRetainedValue() else { return nil }
+        return (cf as String).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func cameraDeviceIDs() -> [CMIODeviceID] {
+        var addr = CMIOObjectPropertyAddress(
+            mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+        )
+        var size: UInt32 = 0
+        guard CMIOObjectGetPropertyDataSize(cmioSystemObj, &addr, 0, nil, &size) == noErr, size > 0 else {
+            return []
+        }
+        let count = Int(size) / MemoryLayout<CMIODeviceID>.size
+        var devices = [CMIODeviceID](repeating: 0, count: count)
+        var used: UInt32 = 0
+        guard CMIOObjectGetPropertyData(cmioSystemObj, &addr, 0, nil, size, &used, &devices) == noErr else {
+            return []
+        }
+        return devices
+    }
+
+    private static func cameraDeviceName(_ id: CMIODeviceID) -> String? {
+        var addr = CMIOObjectPropertyAddress(
+            mSelector: CMIOObjectPropertySelector(kCMIOObjectPropertyName),
+            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+        )
+        var name: Unmanaged<CFString>?
+        var used: UInt32 = 0
+        let size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard CMIOObjectGetPropertyData(id, &addr, 0, nil, size, &used, &name) == noErr,
+              let cf = name?.takeRetainedValue() else { return nil }
+        return (cf as String).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
