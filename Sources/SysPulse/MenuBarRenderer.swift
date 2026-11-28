@@ -54,7 +54,7 @@ enum MenuBarRenderer {
     }
 
     enum ValueFormat: Hashable, Sendable {
-        case percent, watts, degrees, rpm
+        case percent, watts, degrees, rpm, networkRate
     }
 
     struct MetricItem: Equatable, Hashable, Sendable {
@@ -113,10 +113,15 @@ enum MenuBarRenderer {
 
     /// Matches macOS `NSFont.menuBarFont(ofSize: 0)` (`13pt`, `capHeight = 9.16`) with tabular digits.
     private static let textFont = NSFont.monospacedDigitSystemFont(ofSize: 13.0, weight: .medium)
+    private static let stackedRateFont = NSFont.monospacedDigitSystemFont(ofSize: 9.0, weight: .semibold)
     private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-    private static let valueWidths: [ValueFormat: CGFloat] = [
-        .percent: "100%", .watts: "888W", .degrees: "888°", .rpm: "88888"
-    ].mapValues { ceil(($0 as NSString).size(withAttributes: [.font: textFont]).width) }
+    private static let valueWidths: [ValueFormat: CGFloat] = {
+        var map: [ValueFormat: CGFloat] = [
+            .percent: "100%", .watts: "888W", .degrees: "888°", .rpm: "88888"
+        ].mapValues { ceil(($0 as NSString).size(withAttributes: [.font: textFont]).width) }
+        map[.networkRate] = ceil(("↓888M" as NSString).size(withAttributes: [.font: stackedRateFont]).width)
+        return map
+    }()
     private static let badgeCountWidth = ceil(("88" as NSString).size(withAttributes: [.font: badgeFont]).width)
     private static let colorSpace = CGColorSpaceCreateDeviceRGB()
     private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
@@ -193,6 +198,10 @@ enum MenuBarRenderer {
             .font: textFont,
             .foregroundColor: primaryColor
         ]
+        let stackedAttrs: [NSAttributedString.Key: Any] = [
+            .font: stackedRateFont,
+            .foregroundColor: primaryColor
+        ]
 
         struct PreparedAlertSegment {
             let symbol: CachedSymbol?
@@ -257,6 +266,7 @@ enum MenuBarRenderer {
             let overlay: CachedSymbol?
             let slotWidth: CGFloat
             let line: CTLine
+            let secondaryLine: CTLine?
             let valueWidth: CGFloat
         }
 
@@ -275,17 +285,38 @@ enum MenuBarRenderer {
                 cachedSymbol(.symbol($0), role: 2, colorKey: itemTint.key, color: itemTint.color, scale: scale)
             }
 
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: item.text, attributes: textAttrs))
-            let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-            preparedItems.append(
-                PreparedMetric(
-                    symbol: sym,
-                    overlay: ov,
-                    slotWidth: slotW,
-                    line: line,
-                    valueWidth: max(valueWidths[item.format] ?? 0, w)
+            if item.format == .networkRate {
+                let parts = item.text.split(separator: "\n", maxSplits: 1).map(String.init)
+                let topText = parts.first ?? item.text
+                let bottomText = parts.count > 1 ? parts[1] : ""
+                let topLine = CTLineCreateWithAttributedString(NSAttributedString(string: topText, attributes: stackedAttrs))
+                let bottomLine = CTLineCreateWithAttributedString(NSAttributedString(string: bottomText, attributes: stackedAttrs))
+                let wTop = CGFloat(CTLineGetTypographicBounds(topLine, nil, nil, nil))
+                let wBot = CGFloat(CTLineGetTypographicBounds(bottomLine, nil, nil, nil))
+                preparedItems.append(
+                    PreparedMetric(
+                        symbol: sym,
+                        overlay: ov,
+                        slotWidth: slotW,
+                        line: topLine,
+                        secondaryLine: bottomLine,
+                        valueWidth: max(valueWidths[.networkRate] ?? 0, max(wTop, wBot))
+                    )
                 )
-            )
+            } else {
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: item.text, attributes: textAttrs))
+                let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                preparedItems.append(
+                    PreparedMetric(
+                        symbol: sym,
+                        overlay: ov,
+                        slotWidth: slotW,
+                        line: line,
+                        secondaryLine: nil,
+                        valueWidth: max(valueWidths[item.format] ?? 0, w)
+                    )
+                )
+            }
         }
 
         let hasLeadingChrome = alertPillWidth > 0 || resolvedStatus != nil
@@ -394,8 +425,15 @@ enum MenuBarRenderer {
             x += metric.slotWidth + symbolToTextGap
 
             // Keep the mark and its value together. Spare digit space separates the next metric.
-            ctx.textPosition = CGPoint(x: x, y: digitBaselineY)
-            CTLineDraw(metric.line, ctx)
+            if let bottomLine = metric.secondaryLine {
+                ctx.textPosition = CGPoint(x: x, y: 12.2)
+                CTLineDraw(metric.line, ctx)
+                ctx.textPosition = CGPoint(x: x, y: 2.6)
+                CTLineDraw(bottomLine, ctx)
+            } else {
+                ctx.textPosition = CGPoint(x: x, y: digitBaselineY)
+                CTLineDraw(metric.line, ctx)
+            }
             x += metric.valueWidth
 
             if idx < preparedItems.count - 1 {

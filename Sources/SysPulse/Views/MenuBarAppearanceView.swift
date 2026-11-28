@@ -23,8 +23,8 @@ struct MenuBarAppearanceView: View {
                     ViewThatFits(in: .horizontal) {
                         previewStrip(samples)
                         VStack(spacing: 3) {
-                            previewStrip(Array(samples.prefix(3)))
-                            previewStrip(Array(samples.dropFirst(3)))
+                            previewStrip(Array(samples.prefix(4)))
+                            previewStrip(Array(samples.dropFirst(4)))
                         }
                     }
                     .padding(.vertical, 5)
@@ -51,7 +51,7 @@ struct MenuBarAppearanceView: View {
                             iconPicker(for: metric)
                         }
                         .padding(.vertical, 7)
-                        if metric != .fan { Divider() }
+                        if metric != MenuBarMetric.allCases.last { Divider() }
                     }
                 }
             }

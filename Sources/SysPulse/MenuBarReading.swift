@@ -30,6 +30,7 @@ enum MenuBarReading {
     case power(Double)
     case temperature(Double)
     case fan(rpm: Double, maximum: Double, manual: Bool)
+    case network(rxBytesPerSec: Double, txBytesPerSec: Double)
 
     var metric: MenuBarMetric {
         switch self {
@@ -40,6 +41,7 @@ enum MenuBarReading {
         case .power: .power
         case .temperature: .temp
         case .fan: .fan
+        case .network: .network
         }
     }
 
@@ -52,6 +54,7 @@ enum MenuBarReading {
         case .power: .power(18)
         case .temp: .temperature(62)
         case .fan: .fan(rpm: 2450, maximum: 5300, manual: false)
+        case .network: .network(rxBytesPerSec: 4_404_019, txBytesPerSec: 131_072)
         }
     }
 
@@ -133,6 +136,10 @@ enum MenuBarReading {
             tone = manual ? .orange : .monochrome
             format = .rpm
             text = String(format: "%.0f", rpm)
+        case let .network(rx, tx):
+            mark = .symbol(icon == .netSpeed ? "network" : "arrow.up.arrow.down")
+            format = .networkRate
+            text = "↑\(SysPulseFormat.compactMenuBarRate(tx))\n↓\(SysPulseFormat.compactMenuBarRate(rx))"
         }
         return .init(metric: metric, mark: mark, format: format, overlaySymbol: overlay, symbolTone: tone, text: text)
     }

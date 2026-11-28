@@ -58,7 +58,8 @@ public actor VitalsSampler {
         preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
         includeThermalPower: Bool = true,
         lightweightClosedMode: Bool = false,
-        includeGPU: Bool = false
+        includeGPU: Bool = false,
+        includeNetwork: Bool = false
     ) -> SystemVitals {
         let now = Date()
 
@@ -76,7 +77,7 @@ public actor VitalsSampler {
         if lightweightClosedMode {
             closedTickCounter &+= 1
             loads = (0, 0, 0)
-            // Check swap & disk I/O only every 3rd closed tick (~12s) for anomaly alerts; skip getifaddrs entirely.
+            // Check swap & disk I/O only every 3rd closed tick (~12s) for anomaly alerts; skip getifaddrs unless menu bar net is active.
             if closedTickCounter % 3 == 1 {
                 swap = Self.readSwapUsage()
                 lastClosedSwap = swap
@@ -86,8 +87,12 @@ public actor VitalsSampler {
                 swap = lastClosedSwap
                 diskIO = lastClosedDiskIO
             }
-            previousNet = nil
-            net = (0, 0)
+            if includeNetwork {
+                net = sampleNetwork(now: now)
+            } else {
+                previousNet = nil
+                net = (0, 0)
+            }
         } else {
             loads = Self.readLoadAverages()
             swap = Self.readSwapUsage()

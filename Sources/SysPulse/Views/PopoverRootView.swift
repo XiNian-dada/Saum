@@ -115,6 +115,31 @@ private struct PopoverHeaderBar: View {
 
             LiquidGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
+                    Menu {
+                        ForEach(SystemProfile.allCases) { profile in
+                            Button {
+                                state.applySystemProfile(profile)
+                            } label: {
+                                Label {
+                                    Text(state.t(profile.titleKey))
+                                } icon: {
+                                    Image(systemName: state.activeSystemProfile == profile ? "checkmark" : profile.symbolName)
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .frame(width: 24, height: 24)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .help(state.t("settings.section.profiles"))
+                    .accessibilityLabel(state.t("settings.section.profiles"))
+
                     Button {
                         if !reduceMotion {
                             withAnimation(.spring(duration: 0.50, bounce: 0.16)) {

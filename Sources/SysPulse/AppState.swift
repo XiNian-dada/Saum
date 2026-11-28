@@ -864,6 +864,27 @@ public final class AppState {
         }
     }
 
+    public var activeSystemProfile: SystemProfile? {
+        SystemProfilePlanner.detect(from: prefs)
+    }
+
+    public func applySystemProfile(_ profile: SystemProfile) {
+        let spec = SystemProfilePlanner.spec(for: profile)
+        let canToggleHardware = hardwareControlEnabled && helperIsReady
+        SystemProfilePlanner.apply(profile, to: &prefs, includeHardwareToggles: !canToggleHardware)
+        if canToggleHardware {
+            if prefs.chargeLimitEnabled != spec.chargeLimitEnabled {
+                setChargeLimitEnabled(spec.chargeLimitEnabled)
+            }
+            if prefs.fanAutoCurveEnabled != spec.fanAutoCurveEnabled {
+                setFanCurveEnabled(spec.fanAutoCurveEnabled)
+            } else if spec.fanAutoCurveEnabled {
+                lastFanCurveCheckAt = nil
+                lastCurveAppliedPercent = nil
+            }
+        }
+    }
+
     public func setFanCurveEnabled(_ enabled: Bool) {
         guard hardwareControlEnabled, !isApplyingFan, !isManagingHelper,
               prefs.fanAutoCurveEnabled != enabled else { return }
@@ -1429,7 +1450,8 @@ public final class AppState {
                 preloadedThermalPower: mergedThermal,
                 includeThermalPower: true,
                 lightweightClosedMode: closedLightweight,
-                includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly
+                includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
+                includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
             )
             lastHardwareSMCSampleAt = now
 
@@ -1456,7 +1478,8 @@ public final class AppState {
                 preloadedThermalPower: preservedThermal,
                 includeThermalPower: false,
                 lightweightClosedMode: closedLightweight,
-                includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly
+                includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
+                includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
             )
         }
 
@@ -2047,6 +2070,12 @@ public final class AppState {
             let t0 = prev.socPeakTempC.map { Int($0.rounded()) }
             let t1 = next.socPeakTempC.map { Int($0.rounded()) }
             if t0 != t1 { return true }
+        }
+        if prefs.showMenuBarNetwork {
+            if SysPulseFormat.compactMenuBarRate(prev.netRxBytesPerSec) != SysPulseFormat.compactMenuBarRate(next.netRxBytesPerSec)
+                || SysPulseFormat.compactMenuBarRate(prev.netTxBytesPerSec) != SysPulseFormat.compactMenuBarRate(next.netTxBytesPerSec) {
+                return true
+            }
         }
         return false
     }

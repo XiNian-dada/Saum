@@ -57,6 +57,8 @@ struct SettingsView: View {
                     switch state.selectedSettingsSection {
                     case .general:
                         generalCard
+                        profilesCard
+                        hotkeysCard
                     case .monitoring:
                         alertsCard
                         if state.totalSavedSuppressionRulesCount > 0 {
@@ -123,6 +125,107 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Power & Thermal Profiles
+
+    private var profilesCard: some View {
+        let active = state.activeSystemProfile
+        return SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(state.t("settings.section.profiles"))
+                Text(state.t("settings.profiles.subtitle"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(SystemProfile.allCases) { profile in
+                        let isSelected = (active == profile)
+                        Button {
+                            state.applySystemProfile(profile)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: profile.symbolName)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Color.accentColor : Color.readableSecondary)
+                                    .frame(width: 18)
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text(state.t(profile.titleKey))
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(state.t(profile.subtitleKey))
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(Color.readableSecondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(isSelected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.04))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.06), lineWidth: 0.8)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Zero-Permission Global Hotkeys
+
+    private var hotkeysCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(state.t("settings.section.hotkeys"))
+
+                alignedSwitchRow(
+                    state.t("settings.hotkeys.enable"),
+                    subtitle: state.t("settings.hotkeys.subtitle"),
+                    isOn: reduceMotion
+                        ? $state.prefs.globalHotkeysEnabled
+                        : $state.prefs.globalHotkeysEnabled.animation(SysPulseMotion.smooth)
+                )
+
+                if state.prefs.globalHotkeysEnabled {
+                    VStack(alignment: .leading, spacing: 8) {
+                        rowDivider
+                        hotkeyRow(.togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
+                        hotkeyRow(.toggleOverflowShelf, isOn: $state.prefs.hotkeyToggleShelf)
+                        hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
+                    }
+                    .transition(reduceMotion ? .opacity : .appleReveal)
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : SysPulseMotion.smooth, value: state.prefs.globalHotkeysEnabled)
+    }
+
+    private func hotkeyRow(_ action: GlobalHotkeyAction, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            HStack(spacing: 8) {
+                Text(state.t(action.titleKey))
+                    .font(.system(size: 12))
+                Spacer(minLength: 8)
+                Text(verbatim: action.shortcutBadge)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.readableSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 
     // MARK: - Alerts & Notifications
@@ -788,6 +891,7 @@ struct SettingsView: View {
                             alignedColumnToggle(state.t("settings.menubar.power"), icon: metricIcon(.power), isOn: $state.prefs.showMenuBarPowerWatts)
                             alignedColumnToggle(state.t("settings.menubar.temp"), icon: metricIcon(.temp), isOn: $state.prefs.showMenuBarTemp)
                             alignedColumnToggle(state.t("settings.menubar.fan"), icon: metricIcon(.fan), isOn: $state.prefs.showMenuBarFanRPM)
+                            alignedColumnToggle(state.t("settings.menubar.network"), icon: metricIcon(.network), isOn: $state.prefs.showMenuBarNetwork)
                         }
                     }
                     .transition(reduceMotion ? .opacity : .appleReveal)

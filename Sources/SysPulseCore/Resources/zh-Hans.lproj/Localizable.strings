@@ -303,6 +303,7 @@
 "settings.menubar.power" = "整机功耗";
 "settings.menubar.temp" = "芯片温度";
 "settings.menubar.fan" = "风扇转速";
+"settings.menubar.network" = "实时网速";
 
 "settings.tabs.processes" = "进程";
 "settings.tabs.battery" = "电池";
@@ -747,6 +748,8 @@
 "settings.icon.fan" = "风扇";
 "settings.icon.blades" = "扇叶";
 "settings.icon.speedRing" = "转速环";
+"settings.icon.netArrows" = "上下行箭头";
+"settings.icon.netSpeed" = "网络图标";
 "report.redacted_path" = "[路径已隐藏]";
 "report.redacted_summary_fmt" = "启动项异常：%d · 非回环监听：%d · 大日志：%d";
 "report.unknown_summary_fmt" = "状态未知的启动项：%d · 范围未知的 TCP 绑定：%d";
@@ -884,3 +887,19 @@
 "notch.drop.remove_item" = "移出托盘";
 "notch.drop.airdrop_help" = "通过隔空投送分享暂存文件";
 "notch.drop.open_help" = "打开暂存托盘";
+"settings.section.profiles" = "电源与温控情景";
+"settings.profiles.subtitle" = "一键联动切换电池限充、风扇曲线与灵动半岛静音隐私策略。";
+"profile.balanced.title" = "日常均衡";
+"profile.balanced.subtitle" = "80% 限充 · 系统风扇";
+"profile.quietMeeting.title" = "安静会议";
+"profile.quietMeeting.subtitle" = "静音曲线 · 隐私屏蔽";
+"profile.performance.title" = "性能散热";
+"profile.performance.subtitle" = "提前强冷 · 最高 95%";
+"profile.travel.title" = "外出满电";
+"profile.travel.subtitle" = "解除限充 · 自动风扇";
+"settings.section.hotkeys" = "全局快捷键";
+"settings.hotkeys.enable" = "启用全局快捷键";
+"settings.hotkeys.subtitle" = "走原生系统接口，无需辅助功能权限，空闲零占用。";
+"settings.hotkeys.toggle_popover" = "呼出 / 收起主面板";
+"settings.hotkeys.toggle_shelf" = "展开 / 收起扩展顶栏";
+"settings.hotkeys.toggle_timer" = "开始 / 暂停 25 分钟专注";

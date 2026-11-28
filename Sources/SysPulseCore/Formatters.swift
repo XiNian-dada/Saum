@@ -58,6 +58,24 @@ public enum SysPulseFormat {
         return String(format: "%.0f B/s", val)
     }
 
+    /// Ultra-compact fixed-unit throughput readout (`0K`, `24K`, `4.2M`, `148M`, `1.5G`) tailored for
+    /// stacked two-row menu bar display with zero horizontal width jitter.
+    public static func compactMenuBarRate(_ bytesPerSec: Double) -> String {
+        let val = bytesPerSec.isFinite ? max(0, bytesPerSec) : 0
+        let kb = 1024.0
+        let mb = kb * 1024.0
+        let gb = mb * 1024.0
+        if val >= gb {
+            return String(format: "%.1fG", val / gb)
+        } else if val >= mb {
+            let m = val / mb
+            return m >= 100 ? String(format: "%.0fM", m) : String(format: "%.1fM", m)
+        } else if val >= kb {
+            return String(format: "%.0fK", val / kb)
+        }
+        return "0K"
+    }
+
     /// Returns a monotonic numeric value quantized to the exact display precision of `rate(_:)`.
     public static func rateDisplayValue(_ bytesPerSec: Double) -> Double {
         let val = max(0, bytesPerSec)

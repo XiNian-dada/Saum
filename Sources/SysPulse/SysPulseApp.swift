@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var mainStatusMoveObserver: NSObjectProtocol?
     private var overflowController: MenuBarOverflowController?
     private var notchIslandController: NotchIslandController?
+    private let hotkeyManager = GlobalHotkeyManager()
     private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
     private static let benchmarkBundleID = "com.bernard.SysPulse.Benchmark"
@@ -212,6 +213,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         observeAppearance(for: item)
 
+        hotkeyManager.onAction = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .togglePopover:
+                self.togglePopover(nil)
+            case .toggleOverflowShelf:
+                self.handleSecondaryStatusBarClick(takingKeyboardFocus: true)
+            case .toggleFocusTimer:
+                self.notchIslandController?.toggleDefaultFocusTimer()
+            }
+        }
+        hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
+
         startStatusBarObservation()
 
         if let benchArg {
@@ -333,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController = nil
         notchIslandController?.stop()
         notchIslandController = nil
+        hotkeyManager.stop()
         // Collapse length on exit without mutating `isVisible = false` (which persists `VisibleCC = 0`),
         // without stripping `autosaveName`, and without calling `removeStatusItem` so ControlCenter tears
         // down `SysPulse.Barrier` cleanly while keeping `Preferred Position SysPulse.Barrier`.
@@ -1049,6 +1064,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchNotificationMuteInFocus
         _ = state.prefs.notchNotificationIncludeMirroredDevices
         _ = state.language
+        _ = state.prefs.globalHotkeysEnabled
+        _ = state.prefs.hotkeyTogglePopover
+        _ = state.prefs.hotkeyToggleShelf
+        _ = state.prefs.hotkeyToggleFocusTimer
+        hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
         notchIslandController?.syncEnabledState()
         notchIslandController?.syncDynamicTelemetryHints()
 
@@ -1108,6 +1128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             if state.prefs.showMenuBarFanRPM, let fan = state.fans.first {
                 append(.fan(rpm: fan.actualRPM, maximum: fan.maxRPM, manual: state.hasManualFans))
+            }
+            if state.prefs.showMenuBarNetwork, let v = state.vitals {
+                append(.network(rxBytesPerSec: v.netRxBytesPerSec, txBytesPerSec: v.netTxBytesPerSec))
             }
         }
 

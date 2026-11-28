@@ -2739,6 +2739,15 @@ final class NotchIslandController {
         }
     }
 
+    func toggleDefaultFocusTimer() {
+        guard isSurfaceActive else { return }
+        if model.activeTimer != nil {
+            toggleTimerPause()
+        } else {
+            startTimer(duration: 25 * 60)
+        }
+    }
+
     func startTimer(duration: TimeInterval) {
         guard isSurfaceActive else { return }
         let now = Date()

@@ -62,6 +62,13 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var showMenuBarPowerWatts: Bool = false
     public var showMenuBarTemp: Bool = false
     public var showMenuBarFanRPM: Bool = false
+    public var showMenuBarNetwork: Bool = false
+
+    // Zero-Permission Global Hotkeys (Carbon RegisterEventHotKey, OFF by default)
+    public var globalHotkeysEnabled: Bool = false
+    public var hotkeyTogglePopover: Bool = true
+    public var hotkeyToggleShelf: Bool = true
+    public var hotkeyToggleFocusTimer: Bool = true
 
     // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
     public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
@@ -151,6 +158,12 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.showMenuBarPowerWatts = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarPowerWatts) ?? d.showMenuBarPowerWatts
         self.showMenuBarTemp = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarTemp) ?? d.showMenuBarTemp
         self.showMenuBarFanRPM = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarFanRPM) ?? d.showMenuBarFanRPM
+        self.showMenuBarNetwork = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarNetwork) ?? d.showMenuBarNetwork
+
+        self.globalHotkeysEnabled = try c.decodeIfPresent(Bool.self, forKey: .globalHotkeysEnabled) ?? d.globalHotkeysEnabled
+        self.hotkeyTogglePopover = try c.decodeIfPresent(Bool.self, forKey: .hotkeyTogglePopover) ?? d.hotkeyTogglePopover
+        self.hotkeyToggleShelf = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleShelf) ?? d.hotkeyToggleShelf
+        self.hotkeyToggleFocusTimer = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleFocusTimer) ?? d.hotkeyToggleFocusTimer
 
         self.menuBarShelfMode = try c.decodeIfPresent(MenuBarShelfMode.self, forKey: .menuBarShelfMode) ?? d.menuBarShelfMode
         self.menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? d.menuBarLayoutStyle

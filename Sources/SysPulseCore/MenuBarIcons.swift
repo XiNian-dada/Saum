@@ -1,6 +1,6 @@
 /// The readings that can occupy a slot in the macOS menu bar.
 public enum MenuBarMetric: String, CaseIterable, Sendable {
-    case cpu, memory, gpu, battery, power, temp, fan
+    case cpu, memory, gpu, battery, power, temp, fan, network
 
     public var titleKey: String { "settings.menubar." + rawValue }
 
@@ -14,6 +14,7 @@ public enum MenuBarMetric: String, CaseIterable, Sendable {
         case .power: [.bolt, .horizontalBolt, .circledBolt]
         case .temp: [.thermometer, .graduated, .sun]
         case .fan: [.fan, .blades, .speedRing]
+        case .network: [.netArrows, .netSpeed]
         }
     }
 }
@@ -21,6 +22,7 @@ public enum MenuBarMetric: String, CaseIterable, Sendable {
 public enum MenuBarIcon: String, Sendable {
     case chip, dial, cores, module, pie, banks, battery, cells, upright
     case bolt, horizontalBolt, circledBolt, thermometer, graduated, sun, fan, blades, speedRing
+    case netArrows, netSpeed
 
     case cpuLabel, ramLabel, gpuLabel, cpuBadge, ramBadge, gpuBadge, notchedDIMM, sodimm, layers
 

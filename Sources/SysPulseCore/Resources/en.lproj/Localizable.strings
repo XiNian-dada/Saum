@@ -303,6 +303,7 @@
 "settings.menubar.power" = "System Power";
 "settings.menubar.temp" = "Chip Temp";
 "settings.menubar.fan" = "Fan Speed";
+"settings.menubar.network" = "Network Speed";
 
 "settings.tabs.processes" = "Processes";
 "settings.tabs.battery" = "Battery";
@@ -747,6 +748,8 @@
 "settings.icon.fan" = "Fan";
 "settings.icon.blades" = "Blades";
 "settings.icon.speedRing" = "Speed Ring";
+"settings.icon.netArrows" = "Up / Down";
+"settings.icon.netSpeed" = "Globe";
 "report.redacted_path" = "[Path hidden]";
 "report.redacted_summary_fmt" = "Startup issues: %d · Non-loopback listeners: %d · Large logs: %d";
 "report.unknown_summary_fmt" = "Unknown startup states: %d · Unknown TCP bindings: %d";
@@ -884,3 +887,19 @@
 "notch.drop.remove_item" = "Remove from Drop Shelf";
 "notch.drop.airdrop_help" = "Share stowed files via AirDrop";
 "notch.drop.open_help" = "Open Drop Shelf";
+"settings.section.profiles" = "Power & Thermal Profiles";
+"settings.profiles.subtitle" = "Switch charge limit, fan curve, and Notch privacy together in one click.";
+"profile.balanced.title" = "Balanced";
+"profile.balanced.subtitle" = "80% limit · Auto fan";
+"profile.quietMeeting.title" = "Quiet Meeting";
+"profile.quietMeeting.subtitle" = "Quiet fan · Private Notch";
+"profile.performance.title" = "Performance";
+"profile.performance.subtitle" = "Early cool curve · 95% max";
+"profile.travel.title" = "Travel 100%";
+"profile.travel.subtitle" = "Full charge · Auto fan";
+"settings.section.hotkeys" = "Global Shortcuts";
+"settings.hotkeys.enable" = "Enable Global Shortcuts";
+"settings.hotkeys.subtitle" = "Zero Accessibility permissions required (native Carbon shortcuts).";
+"settings.hotkeys.toggle_popover" = "Toggle SysPulse Panel";
+"settings.hotkeys.toggle_shelf" = "Toggle Overflow Bar";
+"settings.hotkeys.toggle_timer" = "Start / Pause 25m Focus Timer";
