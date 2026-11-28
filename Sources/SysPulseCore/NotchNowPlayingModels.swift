@@ -47,6 +47,8 @@ public struct NowPlayingTrack: Equatable, Sendable {
     public let snapshotDate: Date
     public let isPlaying: Bool
     public let artworkURL: URL?
+    public let liveLyric: PlayerLyricCue?
+    public let usesLyricClock: Bool
     public let canSeek: Bool
 
     public init(
@@ -60,7 +62,9 @@ public struct NowPlayingTrack: Equatable, Sendable {
         snapshotDate: Date = Date(),
         isPlaying: Bool,
         artworkURL: URL? = nil,
-        canSeek: Bool? = nil
+        canSeek: Bool? = nil,
+        liveLyric: PlayerLyricCue? = nil,
+        usesLyricClock: Bool = false
     ) {
         self.source = source
         self.trackID = trackID
@@ -73,6 +77,8 @@ public struct NowPlayingTrack: Equatable, Sendable {
         self.snapshotDate = snapshotDate
         self.isPlaying = isPlaying
         self.artworkURL = artworkURL
+        self.liveLyric = liveLyric
+        self.usesLyricClock = usesLyricClock
         self.canSeek = canSeek ?? !source.usesAccessibility
     }
 
@@ -107,7 +113,10 @@ public struct NowPlayingTrack: Equatable, Sendable {
         snapshotDate: Date = Date(),
         artworkURL: URL?? = nil,
         album: String? = nil,
-        canSeek: Bool? = nil
+        canSeek: Bool? = nil,
+        duration: TimeInterval? = nil,
+        liveLyric: PlayerLyricCue?? = nil,
+        usesLyricClock: Bool? = nil
     ) -> NowPlayingTrack {
         NowPlayingTrack(
             source: source,
@@ -115,12 +124,14 @@ public struct NowPlayingTrack: Equatable, Sendable {
             title: title,
             artist: artist,
             album: album ?? self.album,
-            duration: duration,
+            duration: duration ?? self.duration,
             elapsedAtSnapshot: elapsed ?? estimatedElapsed(at: snapshotDate),
             snapshotDate: snapshotDate,
             isPlaying: isPlaying ?? self.isPlaying,
             artworkURL: artworkURL ?? self.artworkURL,
-            canSeek: canSeek ?? self.canSeek
+            canSeek: canSeek ?? self.canSeek,
+            liveLyric: liveLyric ?? self.liveLyric,
+            usesLyricClock: usesLyricClock ?? self.usesLyricClock
         )
     }
 

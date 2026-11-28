@@ -98,6 +98,40 @@ public struct SongLyrics: Sendable, Equatable {
         plain = lines.map(\.text).joined(separator: "\n")
     }
 
+    /// QRC puts absolute millisecond timestamps *after* each sung token in a multiline XML attribute.
+    package init?(qqXML xml: String) {
+        guard let start = xml.range(of: "LyricContent=\""),
+              let end = xml.range(of: "\"/>", range: start.upperBound..<xml.endIndex) else { return nil }
+        let body = xml[start.upperBound..<end.lowerBound]
+        let timing = /\((\d{1,8}),(\d{1,8})\)/
+        var parsed: [Line] = []
+        for row in body.split(whereSeparator: \.isNewline).prefix(2000) where row.first == "[" && row.utf8.count <= 16_384 {
+            guard let bracket = row.firstIndex(of: "]") else { continue }
+            let header = row.dropFirst()[..<bracket].split(separator: ",")
+            guard header.count == 2, let ms = Int(header[0]), (0...86_400_000).contains(ms) else { continue }
+            let content = row[row.index(after: bracket)...]
+            var cursor = content.startIndex
+            var words: [Word] = []
+            for match in content.matches(of: timing).prefix(512) {
+                guard let onset = Int(match.1), let length = Int(match.2), onset >= ms, onset + length <= 86_400_000,
+                      Double(onset) / 1000 >= (words.last?.start ?? 0) else { break }
+                let token = String(content[cursor..<match.range.lowerBound])
+                    .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+                    .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&apos;", with: "'")
+                    .replacingOccurrences(of: "&amp;", with: "&")
+                if !token.isEmpty {
+                    words.append(Word(text: token, start: Double(onset) / 1000, end: Double(onset + length) / 1000))
+                }
+                cursor = match.range.upperBound
+            }
+            guard cursor == content.endIndex, !words.isEmpty else { continue }
+            parsed.append(Line(time: Double(ms) / 1000, text: words.map(\.text).joined(), words: words))
+        }
+        guard !parsed.isEmpty else { return nil }
+        lines = parsed.sorted { $0.time < $1.time }
+        plain = lines.map(\.text).joined(separator: "\n")
+    }
+
     public struct Frame: Sendable, Equatable {
         public let activeIndex: Int?
         public let previousText: String?
