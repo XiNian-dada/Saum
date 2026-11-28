@@ -93,13 +93,155 @@ final class MenuBarOverflowTests: XCTestCase {
         let boundary = MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: suites)
         XCTAssertEqual(boundary, 428.0, accuracy: 0.01)
 
+        // Anchors must clear the leftmost system item's midpoint (default +24pt / +26pt) so Control Center
+        // never snaps SysPulse to the right of Wi-Fi or Input Source.
         let anchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(systemLeftBoundary: boundary)
-        XCTAssertEqual(anchors.primary, 431.0, accuracy: 0.01)
-        XCTAssertEqual(anchors.barrier, 433.0, accuracy: 0.01)
+        XCTAssertEqual(anchors.primary, 452.0, accuracy: 0.01)
+        XCTAssertEqual(anchors.barrier, 454.0, accuracy: 0.01)
         XCTAssertGreaterThan(anchors.barrier, anchors.primary)
 
         // Empty suites gracefully fall back to 360pt
         XCTAssertEqual(MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: []), 360.0, accuracy: 0.01)
+    }
+
+    func testCleanMinimalKeepsBarrierDisplacedWiFiAndInputSourceVisible() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let ccPID: Int32 = 68880
+
+        // Real macOS 26 multi-display state after a 5,016pt barrier previously pushed WiFi (5324) and
+        // TextInputMenuAgent (5362) offscreen while Clash sat directly left of TextInputMenuAgent at 5406.
+        let suites: [(domain: String, values: [String: Any])] = [
+            (
+                domain: "com.apple.controlcenter",
+                values: [
+                    "NSStatusItem Preferred Position BentoBox-0": 159.0,
+                    "NSStatusItem VisibleCC BentoBox-0": 1,
+                    "NSStatusItem Preferred Position WiFi": 5324.0,
+                    "NSStatusItem VisibleCC WiFi": 1
+                ]
+            ),
+            (
+                domain: "com.apple.TextInputMenuAgent",
+                values: [
+                    "NSStatusItem Preferred Position Item-0": 5362.0,
+                    "NSStatusItem VisibleCC Item-0": 1
+                ]
+            )
+        ]
+
+        // After barrier removal, icons slide back onscreen on Display 0; Display 1 exposes peer bundle IDs.
+        let liveWindows: [StatusBarWindowSnapshot] = [
+            // Primary display (y = 0)
+            StatusBarWindowSnapshot(windowID: 15187, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Clock", bounds: CGRect(x: 1571, y: 0, width: 159, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 15190, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "BentoBox-0", bounds: CGRect(x: 1529, y: 0, width: 42, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 15189, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "WiFi", bounds: CGRect(x: 1491, y: 0, width: 38, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 15200, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Item-0", bounds: CGRect(x: 1447, y: 0, width: 44, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 15210, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Item-0", bounds: CGRect(x: 1413, y: 0, width: 34, height: 33), isOnscreen: true),
+            // Secondary display (y = -1152)
+            StatusBarWindowSnapshot(windowID: 23571, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "", bounds: CGRect(x: 1729, y: -1152, width: 159, height: 30), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 23596, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "", bounds: CGRect(x: 1687, y: -1152, width: 42, height: 30), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 23585, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "", bounds: CGRect(x: 1649, y: -1152, width: 38, height: 30), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 23620, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "com.apple.TextInputMenuAgent", bounds: CGRect(x: 1605, y: -1152, width: 44, height: 30), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 23634, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "io.github.clash-verge-rev.clash-verge-rev", bounds: CGRect(x: 1571, y: -1152, width: 34, height: 30), isOnscreen: true)
+        ]
+
+        let anchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(
+            fromSuites: suites,
+            liveWindows: liveWindows,
+            primaryDisplayBounds: display
+        )
+        // TextInputMenuAgent spans [5362, 5406] (midpoint 5384), Clash starts at 5406.
+        // Anchors must land strictly past TextInputMenuAgent's midpoint AND strictly before Clash!
+        XCTAssertGreaterThan(anchors.primary, 5384.0)
+        XCTAssertLessThan(anchors.barrier, 5406.0)
+        XCTAssertEqual(anchors.barrier - anchors.primary, 2.0, accuracy: 0.01)
+
+        // Fresh Mac case: WiFi and wide Battery+percentage have no plist key yet, only BentoBox-0 = 159.
+        let freshSuites: [(domain: String, values: [String: Any])] = [
+            (
+                domain: "com.apple.controlcenter",
+                values: [
+                    "NSStatusItem Preferred Position BentoBox-0": 159.0,
+                    "NSStatusItem VisibleCC BentoBox-0": 1
+                ]
+            )
+        ]
+        let freshWindows: [StatusBarWindowSnapshot] = [
+            StatusBarWindowSnapshot(windowID: 1, ownerPID: ccPID, ownerName: "Control Center", windowTitle: "Clock", bounds: CGRect(x: 1571, y: 0, width: 159, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 2, ownerPID: ccPID, ownerName: "Control Center", windowTitle: "BentoBox-0", bounds: CGRect(x: 1529, y: 0, width: 42, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 3, ownerPID: ccPID, ownerName: "Control Center", windowTitle: "WiFi", bounds: CGRect(x: 1491, y: 0, width: 38, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 4, ownerPID: ccPID, ownerName: "Control Center", windowTitle: "Battery", bounds: CGRect(x: 1419, y: 0, width: 72, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 5, ownerPID: ccPID, ownerName: "Control Center", windowTitle: "Item-0", bounds: CGRect(x: 1385, y: 0, width: 34, height: 33), isOnscreen: true)
+        ]
+        let freshAnchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(
+            fromSuites: freshSuites,
+            liveWindows: freshWindows,
+            primaryDisplayBounds: display
+        )
+        // Battery occupies right-distance [239, 311] (midpoint 275); first 3rd-party Item-0 starts at 311.
+        XCTAssertGreaterThan(freshAnchors.primary, 275.0)
+        XCTAssertLessThan(freshAnchors.barrier, 311.0)
+    }
+
+    func testBuiltInSystemStatusItemClassificationAndHiddenDetection() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let ccPID: Int32 = 68880
+
+        let wifi = StatusBarWindowSnapshot(windowID: 15189, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "WiFi", bounds: CGRect(x: -3811, y: 0, width: 38, height: 33), isOnscreen: false)
+        let inputPrimary = StatusBarWindowSnapshot(windowID: 15200, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Item-0", bounds: CGRect(x: -3855, y: 0, width: 44, height: 33), isOnscreen: false)
+        let clashPrimary = StatusBarWindowSnapshot(windowID: 15210, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Item-0", bounds: CGRect(x: -3889, y: 0, width: 34, height: 33), isOnscreen: false)
+        let primary = StatusBarWindowSnapshot(windowID: 23480, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "SysPulse.Primary", bounds: CGRect(x: 1243, y: 0, width: 286, height: 33), isOnscreen: true)
+        let barrier = StatusBarWindowSnapshot(windowID: 23482, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "SysPulse.Barrier", bounds: CGRect(x: -3773, y: 0, width: 5016, height: 33), isOnscreen: false)
+        let clock = StatusBarWindowSnapshot(windowID: 15187, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Clock", bounds: CGRect(x: 1571, y: 0, width: 159, height: 33), isOnscreen: true)
+        let bento = StatusBarWindowSnapshot(windowID: 15190, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "BentoBox-0", bounds: CGRect(x: 1529, y: 0, width: 42, height: 33), isOnscreen: true)
+
+        let secClock = StatusBarWindowSnapshot(windowID: 23571, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "", bounds: CGRect(x: 1729, y: -1152, width: 159, height: 30), isOnscreen: true)
+        let secInput = StatusBarWindowSnapshot(windowID: 23620, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "com.apple.TextInputMenuAgent", bounds: CGRect(x: -3697, y: -1152, width: 44, height: 30), isOnscreen: false)
+        let secClash = StatusBarWindowSnapshot(windowID: 23634, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "io.github.clash-verge-rev.clash-verge-rev", bounds: CGRect(x: -3731, y: -1152, width: 34, height: 30), isOnscreen: false)
+
+        XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(wifi))
+        XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(clock))
+        XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(bento))
+        XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(inputPrimary, resolvedBundleID: "com.apple.TextInputMenuAgent"))
+        XCTAssertFalse(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(clashPrimary, resolvedBundleID: "io.github.clash-verge-rev.clash-verge-rev"))
+        XCTAssertFalse(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(primary))
+        XCTAssertFalse(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(barrier))
+
+        let hidden = MenuBarOverflowPlanner.hiddenBuiltInSystemItems(
+            in: [clock, bento, primary, barrier, wifi, inputPrimary, clashPrimary, secClock, secInput, secClash],
+            displayBounds: display,
+            barrierBounds: barrier.bounds,
+            primaryBounds: primary.bounds
+        )
+        XCTAssertEqual(Set(hidden.map(\.windowID)), Set([15189, 15200]))
+
+        // Barrier adjustment when Control Center normalizes Primary AND system suites together
+        let normalizedBarrier = MenuBarOverflowPlanner.barrierPreferredPositionAfterPrimaryPlaced(
+            seededPrimary: 5400.0,
+            currentPrimaryPreferredPosition: 283.0,
+            primaryWidth: 28.0,
+            freshSystemPrimaryBoundary: 277.0
+        )
+        XCTAssertGreaterThan(normalizedBarrier, 283.0 + 14.0)
+        XCTAssertLessThan(normalizedBarrier, 283.0 + 28.0)
+
+        // If Control Center normalized Primary (283) while Wi-Fi/Input suites are still at 5400,
+        // Barrier MUST NOT drop to 305 (which would jump right of Wi-Fi)!
+        let guardedBarrier = MenuBarOverflowPlanner.barrierPreferredPositionAfterPrimaryPlaced(
+            seededPrimary: 5400.0,
+            currentPrimaryPreferredPosition: 283.0,
+            primaryWidth: 28.0,
+            freshSystemPrimaryBoundary: 5400.0
+        )
+        XCTAssertEqual(guardedBarrier, 5402.0, accuracy: 0.01)
+
+        let unnormalizedBarrier = MenuBarOverflowPlanner.barrierPreferredPositionAfterPrimaryPlaced(
+            seededPrimary: 5400.0,
+            currentPrimaryPreferredPosition: 5400.0,
+            primaryWidth: 28.0,
+            freshSystemPrimaryBoundary: 5400.0
+        )
+        XCTAssertEqual(unnormalizedBarrier, 5402.0, accuracy: 0.01)
     }
 
     func testAccessibilityMatchAcceptsHiddenItemsOnASecondaryDisplay() {

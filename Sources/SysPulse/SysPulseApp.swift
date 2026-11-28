@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItemAXEnabled: Bool?
     private var isAligningCleanMinimal = false
     private var cleanMinimalAlignTask: Task<Void, Never>?
+    private var cleanMinimalAutoRealignAttempts = 0
     private var reopenAfterMenuBarLayout = false
     private var barrierMoveObserver: NSObjectProtocol?
     private var mainStatusMoveObserver: NSObjectProtocol?
@@ -79,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let initialCleanMinimal = (state.prefs.menuBarShelfMode != .off) && (state.prefs.menuBarLayoutStyle == .cleanMinimal)
         lastAppliedCleanMinimalActive = initialCleanMinimal
         if initialCleanMinimal && !isBenchMode {
-            seedCleanMinimalPreferredPositions(saveExistingPrimary: false)
+            let seededPrimary = seedCleanMinimalPreferredPositions(saveExistingPrimary: false)
             isAligningCleanMinimal = true
             cleanMinimalAlignTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(220))
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 if let st = self.appState,
                    st.prefs.menuBarShelfMode != .off,
                    st.prefs.menuBarLayoutStyle == .cleanMinimal {
+                    self.refreshBarrierPreferredPositionNearPrimary(seededPrimary: seededPrimary)
                     self.syncHideBarrier(enabled: true)
                     try? await Task.sleep(for: .milliseconds(160))
                     guard !Task.isCancelled else { return }
@@ -96,6 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 self.isAligningCleanMinimal = false
                 self.refreshStatusBarImageNow()
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { return }
+                self.verifyCleanMinimalSystemIconsVisible(allowAutoRetry: true)
             }
         }
 
@@ -530,7 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refreshStatusBarImageNow()
     }
 
-    private func readSystemMenuBarSuites() -> [[String: Any]] {
+    private func readSystemMenuBarSuites() -> [(domain: String, values: [String: Any])] {
         let suiteNames = [
             "com.apple.controlcenter",
             "com.apple.TextInputMenuAgent",
@@ -538,10 +543,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             "com.apple.Spotlight",
             "com.apple.Siri"
         ]
-        return suiteNames.compactMap { UserDefaults(suiteName: $0)?.dictionaryRepresentation() }
+        return suiteNames.compactMap { name in
+            guard let dict = UserDefaults(suiteName: name)?.dictionaryRepresentation() else { return nil }
+            return (domain: name, values: dict)
+        }
     }
 
-    private func seedCleanMinimalPreferredPositions(saveExistingPrimary: Bool) {
+    private func primaryDisplayQuartzBounds() -> CGRect {
+        let size = NSScreen.screens.first?.frame.size ?? NSScreen.main?.frame.size ?? CGSize(width: 1728, height: 1117)
+        return CGRect(origin: .zero, size: size)
+    }
+
+    private func cocoaToQuartz(_ rect: CGRect) -> CGRect {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? rect.maxY
+        return CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    @discardableResult
+    private func seedCleanMinimalPreferredPositions(saveExistingPrimary: Bool) -> Double {
         let defaults = UserDefaults.standard
         let primaryPosKey = "NSStatusItem Preferred Position \(Self.primaryAutosaveName)"
         let barrierPosKey = "NSStatusItem Preferred Position \(Self.barrierAutosaveName)"
@@ -551,15 +570,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             defaults.set(existing, forKey: Self.savedAppendPrimaryPosKey)
         }
 
-        let boundary = MenuBarOverflowPlanner.systemLeftBoundaryPreferredPosition(fromSuites: readSystemMenuBarSuites())
-        let anchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(systemLeftBoundary: boundary)
+        let liveWindows = MenuBarOverflowController.scanRawStatusWindows()
+        let anchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(
+            fromSuites: readSystemMenuBarSuites(),
+            liveWindows: liveWindows,
+            primaryDisplayBounds: primaryDisplayQuartzBounds()
+        )
         defaults.set(anchors.primary, forKey: primaryPosKey)
         defaults.set(anchors.barrier, forKey: barrierPosKey)
+        return anchors.primary
     }
 
-    private func applyCleanMinimalLayout(reopenPopoverIfWasOpen: Bool) {
+    private func refreshBarrierPreferredPositionNearPrimary(seededPrimary: Double) {
+        let defaults = UserDefaults.standard
+        let primaryPosKey = "NSStatusItem Preferred Position \(Self.primaryAutosaveName)"
+        let barrierPosKey = "NSStatusItem Preferred Position \(Self.barrierAutosaveName)"
+        let currentPrimary = (defaults.object(forKey: primaryPosKey) as? NSNumber)?.doubleValue
+        let primaryWidth = Double(statusItem?.button?.window?.frame.width ?? 24.0)
+        let freshAnchors = MenuBarOverflowPlanner.cleanMinimalAnchorPositions(
+            fromSuites: readSystemMenuBarSuites(),
+            liveWindows: MenuBarOverflowController.scanRawStatusWindows(),
+            primaryDisplayBounds: primaryDisplayQuartzBounds()
+        )
+        let nextBarrier = MenuBarOverflowPlanner.barrierPreferredPositionAfterPrimaryPlaced(
+            seededPrimary: seededPrimary,
+            currentPrimaryPreferredPosition: currentPrimary,
+            primaryWidth: primaryWidth,
+            freshSystemPrimaryBoundary: freshAnchors.primary
+        )
+        defaults.set(nextBarrier, forKey: barrierPosKey)
+    }
+
+    private func verifyCleanMinimalSystemIconsVisible(allowAutoRetry: Bool) {
+        guard !isBenchMode,
+              let state = appState,
+              state.prefs.menuBarShelfMode != .off,
+              state.prefs.menuBarLayoutStyle == .cleanMinimal,
+              !state.isYieldingMenuBarSpace,
+              !isBarrierTemporarilyUnfolded,
+              let primaryFrame = statusItem?.button?.window?.frame else {
+            return
+        }
+        let displayBounds = primaryDisplayQuartzBounds()
+        let primaryQuartz = cocoaToQuartz(primaryFrame)
+        let barrierQuartz = barrierStatusItem?.button?.window.map { cocoaToQuartz($0.frame) }
+        let hiddenSystem = MenuBarOverflowPlanner.hiddenBuiltInSystemItems(
+            in: MenuBarOverflowController.scanRawStatusWindows(),
+            displayBounds: displayBounds,
+            barrierBounds: barrierQuartz,
+            primaryBounds: primaryQuartz
+        )
+        guard !hiddenSystem.isEmpty else {
+            cleanMinimalAutoRealignAttempts = 0
+            return
+        }
+        if allowAutoRetry && cleanMinimalAutoRealignAttempts < 1 {
+            cleanMinimalAutoRealignAttempts += 1
+            applyCleanMinimalLayout(reopenPopoverIfWasOpen: false, isAutoRetry: true)
+        } else if state.hideBarrierPlacedSafely {
+            state.hideBarrierPlacedSafely = false
+        }
+    }
+
+    private func applyCleanMinimalLayout(reopenPopoverIfWasOpen: Bool, isAutoRetry: Bool = false) {
         cleanMinimalAlignTask?.cancel()
         cleanMinimalAlignTask = nil
+        if !isAutoRetry {
+            cleanMinimalAutoRealignAttempts = 0
+        }
 
         guard !isBenchMode else {
             syncHideBarrier(enabled: true)
@@ -570,17 +648,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController?.close(animated: false)
 
         isAligningCleanMinimal = true
-        // Tear down BOTH old items (with `autosaveName = nil`) BEFORE writing Preferred Positions,
-        // otherwise `removeStatusItem` wipes the newly written keys from `UserDefaults`.
+        // Tear down BOTH old items (with `autosaveName = nil`) BEFORE waiting for Control Center
+        // to slide any barrier-hidden system icons (Wi-Fi, Input Source) back onscreen, then measure
+        // live geometry + system suites and seed Primary & Barrier strictly to their left.
         removeHideBarrier()
         removePrimaryStatusItem()
-        seedCleanMinimalPreferredPositions(saveExistingPrimary: true)
-        installFreshPrimaryStatusItem()
 
         cleanMinimalAlignTask = Task { [weak self] in
+            // Give Control Center time to clear the old 5,000pt barrier and slide system icons back onscreen.
+            try? await Task.sleep(for: .milliseconds(240))
+            guard !Task.isCancelled, let self else { return }
+            let seededPrimary = self.seedCleanMinimalPreferredPositions(saveExistingPrimary: true)
+            self.installFreshPrimaryStatusItem()
+
             // Keep Primary compact while ControlCenter places it beside system icons and snaps the barrier left of it.
             try? await Task.sleep(for: .milliseconds(220))
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled else { return }
+            self.refreshBarrierPreferredPositionNearPrimary(seededPrimary: seededPrimary)
             self.syncHideBarrier(enabled: true)
 
             // Re-verify barrier geometry after ControlCenter settles its frame so the 10,000pt barrier engages immediately.
@@ -592,6 +676,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard !Task.isCancelled else { return }
             self.isAligningCleanMinimal = false
             self.refreshStatusBarImageNow()
+
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            self.verifyCleanMinimalSystemIconsVisible(allowAutoRetry: !isAutoRetry)
 
             if self.reopenAfterMenuBarLayout {
                 try? await Task.sleep(for: .milliseconds(100))

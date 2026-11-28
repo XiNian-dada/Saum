@@ -410,7 +410,7 @@ final class MenuBarOverflowController {
         scanRawStatusWindows(options: [.optionOnScreenOnly, .excludeDesktopElements]).map(\.bounds)
     }
 
-    nonisolated private static func scanRawStatusWindows(windowID: CGWindowID? = nil, options: CGWindowListOption = .optionAll) -> [StatusBarWindowSnapshot] {
+    nonisolated static func scanRawStatusWindows(windowID: CGWindowID? = nil, options: CGWindowListOption = .optionAll) -> [StatusBarWindowSnapshot] {
         let options: CGWindowListOption = windowID == nil ? options : .optionIncludingWindow
         guard let rawList = CGWindowListCopyWindowInfo(options, windowID ?? kCGNullWindowID) as? [[String: Any]] else {
             return []
