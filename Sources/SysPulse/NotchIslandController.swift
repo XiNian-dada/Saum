@@ -391,8 +391,16 @@ final class NotchIslandController {
     private var volumePreviewTask: Task<Void, Never>?
     private var volumeBoundaryStep = 0
     private var dropShelfQueue = NotchDropShelfQueue()
+    private var dropSensorPanel: NotchDropSensorPanel?
+    private var sensorDropTargeted = false
+    private var panelDropTargeted = false
+    private var dropUntargetTask: Task<Void, Never>?
+    private var dragPasteboardChangeCountAtMouseDown: Int = -1
     private var cachedDragPasteboardChangeCount: Int = -1
     private var cachedDragHasFileURL: Bool = false
+    private var globalMouseUpMonitor: Any?
+    private var localMouseUpMonitor: Any?
+    private var dropReleaseCleanupTask: Task<Void, Never>?
     private var pendingUSB = PendingUSBNotices()
     private var usbShownAt: ContinuousClock.Instant?
     private(set) var audioShownAt: ContinuousClock.Instant?
@@ -877,9 +885,11 @@ final class NotchIslandController {
         if let preview = settingsPreview {
             if panel?.isVisible == true { panel?.orderOut(nil) }
             panel?.ignoresMouseEvents = true
+            if dropSensorPanel?.isVisible == true { dropSensorPanel?.orderOut(nil) }
             preview.showPanelIfNeeded()
         } else if isSurfaceActive {
             showPanelIfNeeded()
+            syncDropSensorPanel()
             syncPanelMousePassThrough()
         }
     }
@@ -1431,6 +1441,12 @@ final class NotchIslandController {
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
 
+        tearDownDropSensorPanel()
+        dropUntargetTask?.cancel()
+        dropUntargetTask = nil
+        sensorDropTargeted = false
+        panelDropTargeted = false
+
         panel?.orderOut(nil)
         panel?.contentViewController = nil
         panel?.contentView = nil
@@ -1616,10 +1632,13 @@ final class NotchIslandController {
         dropContainer.autoresizingMask = [.width, .height]
         dropContainer.isDropEnabled = { [weak self] in
             guard let self else { return false }
-            return self.isSurfaceActive && !self.isPreviewSurface && self.appState.prefs.notchDropShelfEnabled
+            return self.isSurfaceActive
+                && !self.isPreviewSurface
+                && self.appState.prefs.notchDropShelfEnabled
+                && !NotchDropShelfOutgoingDragState.isDraggingOut
         }
         dropContainer.onDragHoverChanged = { [weak self] targeted in
-            self?.handleDropShelfHoverChanged(targeted)
+            self?.handleDropShelfHoverChanged(targeted, fromSensor: false)
         }
         dropContainer.onFilesDropped = { [weak self] urls in
             self?.handleDroppedFiles(urls)
@@ -1681,6 +1700,103 @@ final class NotchIslandController {
         cachedPanelMidX = p.frame.midX
         cachedPanelTopY = p.frame.maxY
         model.hardwareNotchCenterOffset = trueNotchCenterX - cachedPanelMidX
+        positionDropSensorPanel(on: screen)
+    }
+
+    /// Maintains a tiny native `NSDraggingDestination` sensor panel strictly inside the physical
+    /// camera notch cutout (1 level below `panel`) so Finder/Desktop CoreDrag sessions always hit-test
+    /// immediately even when the main panel is collapsed (`ignoresMouseEvents = true`) or CoreDrag
+    /// suppresses global `.leftMouseDragged` events. Destroyed completely when disabled.
+    private func syncDropSensorPanel() {
+        let shouldExist = isSurfaceActive
+            && !isPreviewSurface
+            && !appState.suppressPreferencesPersistence
+            && settingsPreview == nil
+            && appState.prefs.notchDropShelfEnabled
+            && model.hasHardwareNotch
+        guard shouldExist, let screen = targetNotchScreen() ?? panel?.screen else {
+            tearDownDropSensorPanel()
+            return
+        }
+
+        if dropSensorPanel == nil {
+            let sensor = NotchDropSensorPanel(
+                contentRect: NSRect(x: 0, y: 0, width: max(model.notchWidth, 160), height: max(model.notchHeight, 28)),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            sensor.isOpaque = false
+            // 2% black alpha is invisible behind the black hardware camera bezel while guaranteeing
+            // WindowServer / CoreDrag hit-tests the entire notch cutout across SDR & EDR displays.
+            sensor.backgroundColor = NSColor.black.withAlphaComponent(0.02)
+            sensor.hasShadow = false
+            sensor.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 2)
+            sensor.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+            sensor.hidesOnDeactivate = false
+            sensor.isMovable = false
+            sensor.ignoresMouseEvents = false
+            sensor.onDirectNotchClick = { [weak self] in
+                guard let self, self.isSurfaceActive else { return }
+                switch self.model.phase {
+                case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    self.expand()
+                case .weatherGreeting:
+                    self.collapse(userInitiated: true)
+                case .systemEvent:
+                    if case .timerComplete = self.model.systemEvent { break }
+                    self.collapse(userInitiated: true)
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .usbConnection, .audioConnection:
+                    break
+                }
+            }
+
+            let container = NotchDropHostingContainerView(frame: NSRect(origin: .zero, size: sensor.frame.size))
+            container.autoresizingMask = [.width, .height]
+            container.isDropEnabled = { [weak self] in
+                guard let self else { return false }
+                return self.isSurfaceActive
+                    && !self.isPreviewSurface
+                    && self.settingsPreview == nil
+                    && self.appState.prefs.notchDropShelfEnabled
+                    && !NotchDropShelfOutgoingDragState.isDraggingOut
+            }
+            container.onDragHoverChanged = { [weak self] targeted in
+                self?.handleDropShelfHoverChanged(targeted, fromSensor: true)
+            }
+            container.onFilesDropped = { [weak self] urls in
+                self?.handleDroppedFiles(urls)
+            }
+            sensor.contentView = container
+            dropSensorPanel = sensor
+        }
+
+        positionDropSensorPanel(on: screen)
+        if let sensor = dropSensorPanel, !sensor.isVisible {
+            sensor.orderFrontRegardless()
+        }
+    }
+
+    private func positionDropSensorPanel(on screen: NSScreen) {
+        guard let sensor = dropSensorPanel else { return }
+        let trueNotchCenterX = NotchSchedulePlanner.notchCenterX(
+            screenFrame: screen.frame,
+            auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
+            auxiliaryTopRight: screen.auxiliaryTopRightArea
+        )
+        let width = round(max(model.notchWidth, 160))
+        let height = round(max(model.notchHeight, 28))
+        let originX = round(trueNotchCenterX - width * 0.5)
+        let originY = round(screen.frame.maxY - height)
+        sensor.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: false)
+    }
+
+    private func tearDownDropSensorPanel() {
+        sensorDropTargeted = false
+        dropSensorPanel?.orderOut(nil)
+        dropSensorPanel?.contentView = nil
+        dropSensorPanel = nil
     }
 
     private func targetNotchScreen() -> NSScreen? {
@@ -1722,6 +1838,7 @@ final class NotchIslandController {
 
     private func installPointerMonitors() {
         removePointerMonitors()
+        dragPasteboardChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
         // NSEvent global monitors always invoke on the main thread; assumeIsolated avoids 120Hz Task heap churn.
         globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
             MainActor.assumeIsolated {
@@ -1736,6 +1853,7 @@ final class NotchIslandController {
         globalNotchClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isSurfaceActive else { return }
+                self.dragPasteboardChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
                 switch self.model.phase {
                 case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
                     let mouse = NSEvent.mouseLocation
@@ -1748,6 +1866,15 @@ final class NotchIslandController {
                     break
                 }
             }
+        }
+        globalMouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleGlobalDragReleased()
+            }
+        }
+        localMouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] event in
+            self?.handleGlobalDragReleased()
+            return event
         }
         // Zero-permission Caps Lock modifier flag observer (instant ear HUD + green left-ear glyph matching keyboard LED).
         globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -1774,6 +1901,16 @@ final class NotchIslandController {
             NSEvent.removeMonitor(c)
             globalNotchClickMonitor = nil
         }
+        if let gUp = globalMouseUpMonitor {
+            NSEvent.removeMonitor(gUp)
+            globalMouseUpMonitor = nil
+        }
+        if let lUp = localMouseUpMonitor {
+            NSEvent.removeMonitor(lUp)
+            localMouseUpMonitor = nil
+        }
+        dropReleaseCleanupTask?.cancel()
+        dropReleaseCleanupTask = nil
         if let gf = globalFlagsMonitor {
             NSEvent.removeMonitor(gf)
             globalFlagsMonitor = nil
@@ -1853,9 +1990,13 @@ final class NotchIslandController {
         )
     }
 
-    private func dragPasteboardContainsFiles() -> Bool {
+    private func isLiveExternalFileDrag() -> Bool {
+        guard !NotchDropShelfOutgoingDragState.isDraggingOut else { return false }
         let pb = NSPasteboard(name: .drag)
         let cc = pb.changeCount
+        // A real OS file drag always mutates `NSPasteboard(name: .drag)` after mouse-down;
+        // moving a window title bar or selecting text leaves `changeCount` unchanged and never false-triggers.
+        guard cc != dragPasteboardChangeCountAtMouseDown else { return false }
         if cc == cachedDragPasteboardChangeCount {
             return cachedDragHasFileURL
         }
@@ -1867,24 +2008,74 @@ final class NotchIslandController {
         return cachedDragHasFileURL
     }
 
+    private func handleGlobalDragReleased() {
+        dragPasteboardChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
+        guard isSurfaceActive, model.phase == .dropShelf else { return }
+        // Give AppKit's `performDragOperation` a brief beat to deliver dropped files before cleaning up an empty shelf.
+        dropReleaseCleanupTask?.cancel()
+        dropReleaseCleanupTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .dropShelf else { return }
+            self.sensorDropTargeted = false
+            self.panelDropTargeted = false
+            if self.model.isDropTargeted {
+                self.model.isDropTargeted = false
+            }
+            if self.model.dropShelfItems.isEmpty && !self.isPointerInsideIsland {
+                self.collapse()
+            } else {
+                self.syncPanelMousePassThrough()
+            }
+        }
+    }
+
     private func evaluatePointerLocation(isDragging: Bool = false) {
         guard isSurfaceActive, settingsPreview == nil, let p = panel, p.isVisible else { return }
+        if sensorDropTargeted || panelDropTargeted {
+            if p.ignoresMouseEvents { p.ignoresMouseEvents = false }
+            return
+        }
         let mouse = NSEvent.mouseLocation
 
-        // Zero-polling magnetic approach: when the user drags files near the hardware notch,
-        // flip mouse transparency off and bloom straight into the Drop Shelf to receive the drop.
-        if isDragging && appState.prefs.notchDropShelfEnabled && !isPreviewSurface {
+        // Zero-polling magnetic approach: when a live external file drag approaches the top of the notched display,
+        // arm mouse hit-testing early so CoreDrag routes `draggingEntered`/`performDragOperation` on the first pixel,
+        // and bloom cleanly into `.dropShelf` as the pointer enters the notch capture band.
+        if isDragging && appState.prefs.notchDropShelfEnabled && !isPreviewSurface && isLiveExternalFileDrag() {
             let centerX = cachedPanelMidX + model.currentHorizontalOffset
-            let nearDropZone = mouse.y >= cachedPanelTopY - 88
+            let dx = abs(mouse.x - centerX)
+            let inBloomBand = mouse.y >= cachedPanelTopY - 140
                 && mouse.y <= cachedPanelTopY + 18
-                && abs(mouse.x - centerX) <= max(model.notchWidth * 0.5 + 115, 210)
-            if nearDropZone && dragPasteboardContainsFiles() {
+                && dx <= max(model.notchWidth * 0.5 + 145, 240)
+            let inApproachBand = mouse.y >= cachedPanelTopY - 240
+                && mouse.y <= cachedPanelTopY + 18
+                && dx <= Self.canvasWidth * 0.5 + 40
+
+            if inBloomBand {
+                dropReleaseCleanupTask?.cancel()
                 if p.ignoresMouseEvents { p.ignoresMouseEvents = false }
                 if model.phase != .dropShelf {
                     openDropShelf(targeted: true)
+                } else if !model.isDropTargeted {
+                    let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                        model.isDropTargeted = true
+                    }
                 }
                 isPointerInsideIsland = true
                 return
+            } else if inApproachBand {
+                // Pre-arm WindowServer hit-testing before the cursor crosses the peninsula boundary.
+                if p.ignoresMouseEvents { p.ignoresMouseEvents = false }
+                if model.phase == .dropShelf && model.isDropTargeted {
+                    model.isDropTargeted = false
+                }
+                return
+            } else if model.phase == .dropShelf {
+                model.isDropTargeted = false
+                if model.dropShelfItems.isEmpty {
+                    isPointerInsideIsland = false
+                    collapse()
+                }
             }
         }
 
@@ -1926,6 +2117,10 @@ final class NotchIslandController {
         guard let p = panel else { return }
         if !isSurfaceActive || isPreviewSurface || settingsPreview != nil {
             p.ignoresMouseEvents = true
+            return
+        }
+        if sensorDropTargeted || panelDropTargeted {
+            if p.ignoresMouseEvents { p.ignoresMouseEvents = false }
             return
         }
         let mouse = NSEvent.mouseLocation
@@ -2167,6 +2362,10 @@ final class NotchIslandController {
         } else {
             // Keep all payload clears inside the single collapse transaction so SwiftUI drives smooth
             // exit transitions instead of stripping the outgoing view to blank black on frame 0.
+            dropUntargetTask?.cancel()
+            dropUntargetTask = nil
+            sensorDropTargeted = false
+            panelDropTargeted = false
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
                 model.visibleNotifications = []
                 model.notificationOverflowCount = 0
@@ -2183,6 +2382,7 @@ final class NotchIslandController {
                 model.volumeState = nil
                 model.systemEvent = nil
                 model.showTimerPresetBar = false
+                model.isDropTargeted = false
                 model.phase = .collapsed
             }
             onPeripheralPreviewCollapsed?()
@@ -2447,11 +2647,16 @@ final class NotchIslandController {
             dropShelfQueue.clear()
             model.dropShelfItems = []
             model.dropShelfIcons.removeAll(keepingCapacity: false)
+            sensorDropTargeted = false
+            panelDropTargeted = false
+            dropUntargetTask?.cancel()
+            dropUntargetTask = nil
             model.isDropTargeted = false
             if model.phase == .dropShelf {
                 collapse()
             }
         }
+        syncDropSensorPanel()
     }
 
     // MARK: - Notch Drop Shelf (Zero-Overhead File Drop Tray)
@@ -2483,29 +2688,67 @@ final class NotchIslandController {
         if !isPreviewSurface { installDismissMonitors() }
     }
 
-    private func handleDropShelfHoverChanged(_ targeted: Bool) {
+    private func handleDropShelfHoverChanged(_ targeted: Bool, fromSensor: Bool) {
         guard isSurfaceActive, appState.prefs.notchDropShelfEnabled else { return }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
-            model.isDropTargeted = targeted
+        if fromSensor {
+            sensorDropTargeted = targeted
+        } else {
+            panelDropTargeted = targeted
         }
-        if targeted {
+        let combined = sensorDropTargeted || panelDropTargeted
+        if combined {
+            dropUntargetTask?.cancel()
+            dropUntargetTask = nil
+            dropReleaseCleanupTask?.cancel()
             hoverLeaveTask?.cancel()
+            panel?.ignoresMouseEvents = false
+            isPointerInsideIsland = true
             if model.phase != .dropShelf {
                 openDropShelf(targeted: true)
+            } else if !model.isDropTargeted {
+                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                    model.isDropTargeted = true
+                }
             }
-        } else if model.phase == .dropShelf && model.dropShelfItems.isEmpty {
-            hoverLeaveTask?.cancel()
-            hoverLeaveTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(320))
-                guard !Task.isCancelled, let self, self.model.phase == .dropShelf, !self.model.isDropTargeted, self.model.dropShelfItems.isEmpty else { return }
-                self.collapse()
+        } else {
+            // Brief 80ms handoff grace so moving a drag from `dropSensorPanel` onto the newly bloomed
+            // main `panel` never flickers `isDropTargeted` off between `draggingExited` and `draggingEntered`.
+            dropUntargetTask?.cancel()
+            dropUntargetTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled, let self, self.isSurfaceActive, !self.sensorDropTargeted, !self.panelDropTargeted else { return }
+                self.isPointerInsideIsland = self.isPointInsideIsland(NSEvent.mouseLocation, currentlyInside: false)
+                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                    self.model.isDropTargeted = false
+                }
+                self.syncPanelMousePassThrough()
+                if self.model.phase == .dropShelf && self.model.dropShelfItems.isEmpty {
+                    self.hoverLeaveTask?.cancel()
+                    self.hoverLeaveTask = Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(260))
+                        guard !Task.isCancelled, let self,
+                              self.model.phase == .dropShelf,
+                              !self.model.isDropTargeted,
+                              !self.sensorDropTargeted,
+                              !self.panelDropTargeted,
+                              self.model.dropShelfItems.isEmpty else { return }
+                        self.collapse()
+                    }
+                }
             }
         }
     }
 
     private func handleDroppedFiles(_ urls: [URL]) {
         guard isSurfaceActive, appState.prefs.notchDropShelfEnabled else { return }
+        dropUntargetTask?.cancel()
+        dropUntargetTask = nil
+        dropReleaseCleanupTask?.cancel()
+        dropReleaseCleanupTask = nil
+        sensorDropTargeted = false
+        panelDropTargeted = false
         let incoming: [NotchDropItem] = urls.map { url in
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .localizedNameKey])
             return NotchDropItem(
@@ -2521,6 +2764,11 @@ final class NotchIslandController {
         syncDropShelfModel()
         if model.phase != .dropShelf {
             openDropShelf(targeted: false)
+        } else {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                model.isDropTargeted = false
+            }
         }
     }
 
@@ -3629,6 +3877,25 @@ private final class NotchGesturePanel: NSPanel {
         if !isExpanded && abs(dy) > abs(dx) {
             onVerticalSwipeDelta?(dy)
         }
+    }
+}
+
+/// Lightweight borderless sensor panel strictly sized to the physical hardware camera cutout.
+/// Always accepts native CoreDrag hit-testing without obstructing any menu bar or app pixels.
+@MainActor
+private final class NotchDropSensorPanel: NSPanel {
+    var onDirectNotchClick: (() -> Void)?
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onDirectNotchClick?()
+        super.mouseDown(with: event)
     }
 }
 

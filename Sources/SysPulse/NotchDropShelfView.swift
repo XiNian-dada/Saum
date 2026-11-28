@@ -11,10 +11,18 @@ final class NotchDropHostingContainerView: NSView {
     var onFilesDropped: (([URL]) -> Void)?
 
     private var isDropActive = false
+    private var cachedDragSequence: Int = -1
+    private var cachedDragAccepted = false
+
+    static let acceptedDraggedTypes: [NSPasteboard.PasteboardType] = [
+        .fileURL,
+        NSPasteboard.PasteboardType("public.file-url"),
+        NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    ]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(Self.acceptedDraggedTypes)
     }
 
     @available(*, unavailable)
@@ -22,8 +30,17 @@ final class NotchDropHostingContainerView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func wantsPeriodicDraggingUpdates() -> Bool {
+        false
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard isDropEnabled(), !extractFileURLs(from: sender).isEmpty else {
+        let accepted = canAccept(sender)
+        guard isDropEnabled(), accepted else {
+            if isDropActive {
+                isDropActive = false
+                onDragHoverChanged?(false)
+            }
             return []
         }
         if !isDropActive {
@@ -34,8 +51,17 @@ final class NotchDropHostingContainerView: NSView {
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard isDropEnabled(), !extractFileURLs(from: sender).isEmpty else {
+        let accepted = canAccept(sender)
+        guard isDropEnabled(), accepted else {
+            if isDropActive {
+                isDropActive = false
+                onDragHoverChanged?(false)
+            }
             return []
+        }
+        if !isDropActive {
+            isDropActive = true
+            onDragHoverChanged?(true)
         }
         return .copy
     }
@@ -48,6 +74,8 @@ final class NotchDropHostingContainerView: NSView {
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
+        cachedDragSequence = -1
+        cachedDragAccepted = false
         if isDropActive {
             isDropActive = false
             onDragHoverChanged?(false)
@@ -56,6 +84,8 @@ final class NotchDropHostingContainerView: NSView {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         defer {
+            cachedDragSequence = -1
+            cachedDragAccepted = false
             if isDropActive {
                 isDropActive = false
                 onDragHoverChanged?(false)
@@ -68,16 +98,42 @@ final class NotchDropHostingContainerView: NSView {
         return true
     }
 
-    private func extractFileURLs(from info: any NSDraggingInfo) -> [URL] {
+    private func canAccept(_ info: any NSDraggingInfo) -> Bool {
+        let seq = info.draggingSequenceNumber
+        if seq == cachedDragSequence {
+            return cachedDragAccepted
+        }
         let pb = info.draggingPasteboard
-        guard let objects = pb.readObjects(
+        let accepted = pb.canReadObject(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL] else {
-            return []
-        }
-        return objects.filter(\.isFileURL)
+        ) || (pb.types?.contains(NSPasteboard.PasteboardType("NSFilenamesPboardType")) == true)
+        cachedDragSequence = seq
+        cachedDragAccepted = accepted
+        return accepted
     }
+
+    private func extractFileURLs(from info: any NSDraggingInfo) -> [URL] {
+        let pb = info.draggingPasteboard
+        if let objects = pb.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !objects.isEmpty {
+            return objects.filter(\.isFileURL)
+        }
+        if let paths = pb.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String],
+           !paths.isEmpty {
+            return paths.map { URL(fileURLWithPath: $0) }
+        }
+        return []
+    }
+}
+
+/// Tracks whether an outgoing drag session originated from inside the Drop Shelf so the shelf
+/// never re-targets or swallows its own dragged-out files.
+@MainActor
+enum NotchDropShelfOutgoingDragState {
+    static var isDraggingOut = false
 }
 
 /// Native AppKit multi-file drag handle so dragging a file chip or the "Drag All" pill
@@ -120,6 +176,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
             guard dist >= 4.0 else { return }
 
             didStartDrag = true
+            NotchDropShelfOutgoingDragState.isDraggingOut = true
             let dragItems: [NSDraggingItem] = urls.enumerated().map { idx, url in
                 let item = NSDraggingItem(pasteboardWriter: url as NSURL)
                 let icon = (idx == 0 ? previewIcon : nil) ?? NSWorkspace.shared.icon(forFile: url.path)
@@ -146,6 +203,10 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
             sourceOperationMaskFor context: NSDraggingContext
         ) -> NSDragOperation {
             context == .outsideApplication ? [.copy, .link] : .copy
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            NotchDropShelfOutgoingDragState.isDraggingOut = false
         }
     }
 }
