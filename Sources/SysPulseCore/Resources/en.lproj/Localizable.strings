@@ -912,6 +912,7 @@
 "notch.music.open_player" = "Open Player";
 "notch.music.open_card" = "Show Now Playing";
 "notch.music.open_agenda" = "Back to Agenda";
+"notch.music.toggle_lyrics" = "Show / Hide Lyrics";
 "notch.music.paused" = "Paused";
 "settings.section.profiles" = "Power & Thermal Profiles";
 "settings.profiles.subtitle" = "Switch charge limit, fan curve, and Notch privacy together in one click.";

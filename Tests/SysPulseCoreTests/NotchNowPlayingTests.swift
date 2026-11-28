@@ -139,6 +139,46 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertNil(SongLyrics(synced: "[ar:Artist]", plain: ""))
     }
 
+    func testTimedLyricsFrameComputesInterludesNeighborsSweepAndWakeTimestamps() throws {
+        let lrc = """
+        [00:08.00]Waiting in a car
+        [00:12.00]Waiting for a ride in the dark
+        [00:16.50]
+        [00:24.00]The night city grows
+        """
+        let lyrics = try XCTUnwrap(SongLyrics(synced: lrc, plain: nil))
+
+        // Before first vocal line -> intro interlude with preview of line 0 and exact wake time
+        let intro = try XCTUnwrap(lyrics.frame(at: 3.0, trackDuration: 243))
+        XCTAssertTrue(intro.isInterlude)
+        XCTAssertNil(intro.activeIndex)
+        XCTAssertEqual(intro.nextText, "Waiting in a car")
+        XCTAssertEqual(intro.nextWakeTime ?? -1, 8.0, accuracy: 0.001)
+
+        // Mid-way through line 0 -> active progress = 0.5, nextText = line 1, wake = 12.0
+        let mid0 = try XCTUnwrap(lyrics.frame(at: 10.0, trackDuration: 243))
+        XCTAssertFalse(mid0.isInterlude)
+        XCTAssertEqual(mid0.activeIndex, 0)
+        XCTAssertEqual(mid0.activeText, "Waiting in a car")
+        XCTAssertEqual(mid0.nextText, "Waiting for a ride in the dark")
+        XCTAssertEqual(mid0.activeProgress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(mid0.nextWakeTime ?? -1, 12.0, accuracy: 0.001)
+
+        // Explicit blank timestamp at 16.50 -> instrumental break with nextText skipping blank to 24.0
+        let gap = try XCTUnwrap(lyrics.frame(at: 18.0, trackDuration: 243))
+        XCTAssertTrue(gap.isInterlude)
+        XCTAssertEqual(gap.previousText, "Waiting for a ride in the dark")
+        XCTAssertEqual(gap.nextText, "The night city grows")
+        XCTAssertEqual(gap.nextWakeTime ?? -1, 24.0, accuracy: 0.001)
+
+        // Final line -> active with nil nextWakeTime and clamped sweep
+        let final = try XCTUnwrap(lyrics.frame(at: 29.0, trackDuration: 243))
+        XCTAssertFalse(final.isInterlude)
+        XCTAssertEqual(final.activeText, "The night city grows")
+        XCTAssertNil(final.nextText)
+        XCTAssertEqual(final.activeProgress, 0.5, accuracy: 0.01)
+    }
+
     func testLyricsRequireExactRecordingAndPreferTheMatchingAlbum() throws {
         let json = #"[{"trackName":"Track (Live)","artistName":"Artist","plainLyrics":"wrong"},{"trackName":"Track","artistName":"Other","plainLyrics":"wrong"},{"trackName":"Track","artistName":"Artist","albumName":"Old","duration":110,"plainLyrics":"old"},{"trackName":"Track","artistName":"Artist","albumName":"Album","duration":100,"plainLyrics":"wanted"}]"#
         let records = try JSONDecoder().decode([LyricsRecording].self, from: Data(json.utf8))

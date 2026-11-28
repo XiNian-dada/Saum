@@ -537,10 +537,11 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    /// Lightweight average vibrant-pixel sampler on an 8x8 downsampled bitmap so the spectrum and glow harmonize with the cover.
+    /// Lightweight vibrant-pixel sampler on a 16x16 downsampled bitmap with dark-surface vibrancy boost
+    /// so even mostly-white covers extract a rich, crisp accent for spectrum bars, scrubber, and lyric glow.
     nonisolated static func extractAccentColor(from image: NSImage) -> NSColor? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let dim = 8
+        let dim = 16
         var pixels = [UInt8](repeating: 0, count: dim * dim * 4)
         guard let ctx = CGContext(
             data: &pixels,
@@ -565,15 +566,19 @@ final class NotchNowPlayingMonitor {
             let minC = min(r, min(g, b))
             let sat = maxC > 0.01 ? (maxC - minC) / maxC : 0
             let lum = 0.299 * r + 0.587 * g + 0.114 * b
-            let score = sat * 1.4 + (1.0 - abs(lum - 0.58)) * 0.6
-            if lum > 0.24 && score > bestScore {
+            guard lum > 0.14 && lum < 0.92 else { continue }
+            let score = sat * 2.4 + (1.0 - abs(lum - 0.52)) * 0.55
+            if sat >= 0.18 && score > bestScore {
                 bestScore = score
                 bestR = r; bestG = g; bestB = b
             }
         }
         guard bestScore > 0 else { return nil }
-        // Lift brightness slightly so it stays legible against pure black Notch surfaces.
-        let lifted = NSColor(red: min(1, bestR * 1.15 + 0.08), green: min(1, bestG * 1.15 + 0.08), blue: min(1, bestB * 1.15 + 0.08), alpha: 1.0)
-        return lifted
+        let rawColor = NSColor(srgbRed: bestR, green: bestG, blue: bestB, alpha: 1.0)
+        var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 1
+        rawColor.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+        let boostedSat = min(0.88, max(0.56, s * 1.25))
+        let boostedBri = min(0.96, max(0.78, v * 1.15 + 0.10))
+        return NSColor(hue: h, saturation: boostedSat, brightness: boostedBri, alpha: 1.0)
     }
 }

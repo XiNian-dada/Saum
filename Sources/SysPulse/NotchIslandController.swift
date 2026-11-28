@@ -158,6 +158,7 @@ final class NotchIslandModel {
     var nowPlayingTrack: NowPlayingTrack?
     var nowPlayingArtwork: NSImage?
     var nowPlayingAccentColor: NSColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
+    var nowPlayingSkipDirection: Int = 1
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
     /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
@@ -333,7 +334,7 @@ final class NotchIslandModel {
         case .nowPlaying:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 142 : 118
-            return topBarHeight + bodyHeight + (showLyrics ? 49 : 0)
+            return topBarHeight + bodyHeight + (showLyrics ? 74 : 0)
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
@@ -1678,6 +1679,9 @@ final class NotchIslandController {
             onSeekNowPlaying: { [weak self] fraction in
                 self?.seekNowPlaying(to: fraction)
             },
+            onToggleNowPlayingLyrics: { [weak self] in
+                self?.toggleNowPlayingLyrics()
+            },
             onOpenNowPlayingApp: { [weak self] in
                 self?.openNowPlayingApp()
             },
@@ -2422,6 +2426,9 @@ final class NotchIslandController {
             dropUntargetTask = nil
             sensorDropTargeted = false
             panelDropTargeted = false
+            if previousPhase == .nowPlaying && model.nowPlayingTrack?.isPlaying == true {
+                refreshRestingSideClearance()
+            }
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
                 model.visibleNotifications = []
                 model.notificationOverflowCount = 0
@@ -2772,6 +2779,10 @@ final class NotchIslandController {
         let shouldAnimate = (wasPlaying != nextPlaying) || (model.phase == .nowPlaying && (changedTrack || track == nil))
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
+        if !wasPlaying && nextPlaying {
+            refreshRestingSideClearance()
+        }
+
         let apply = {
             self.model.nowPlayingTrack = track
             self.model.nowPlayingArtwork = artwork
@@ -2875,6 +2886,7 @@ final class NotchIslandController {
 
     private func nextNowPlayingTrack() {
         guard isSurfaceActive else { return }
+        model.nowPlayingSkipDirection = 1
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         if isPreviewSurface {
             cyclePreviewMusicTrack()
@@ -2885,12 +2897,40 @@ final class NotchIslandController {
 
     private func previousNowPlayingTrack() {
         guard isSurfaceActive else { return }
+        model.nowPlayingSkipDirection = -1
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         if isPreviewSurface {
             cyclePreviewMusicTrack()
         } else {
             nowPlayingMonitor.previousTrack()
         }
+    }
+
+    private func toggleNowPlayingLyrics() {
+        guard isSurfaceActive else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if isPreviewSurface {
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.showLyrics.toggle()
+            }
+        } else {
+            let next = !appState.prefs.notchShowLyrics
+            appState.prefs.notchShowLyrics = next
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.showLyrics = next
+            }
+        }
+        syncPanelMousePassThrough()
+    }
+
+    private func refreshRestingSideClearance() {
+        guard let screen = panel?.screen ?? targetNotchScreen(),
+              let coordinates = notchMenuBarCoordinates(on: screen) else { return }
+        model.restingSideClearance = NotchRestingLayout.sideClearance(
+            cutout: coordinates.cutout, menuBar: coordinates.bar,
+            statusFrames: MenuBarOverflowController.visibleStatusFrames()
+        )
     }
 
     private func cyclePreviewMusicTrack() {
@@ -4342,6 +4382,7 @@ private struct NotchIslandSurfaceView: View {
     let onPreviousNowPlayingTrack: () -> Void
     let onNextNowPlayingTrack: () -> Void
     let onSeekNowPlaying: (Double) -> Void
+    let onToggleNowPlayingLyrics: () -> Void
     let onOpenNowPlayingApp: () -> Void
     let onOpenAgendaFromMusic: () -> Void
     let onCollapse: () -> Void
@@ -4514,6 +4555,7 @@ private struct NotchIslandSurfaceView: View {
                             language: appState.language,
                             showLyrics: model.showLyrics,
                             previewLyrics: previewMusic,
+                            skipDirection: model.nowPlayingSkipDirection,
                             notchWidth: model.notchWidth,
                             notchHeight: model.notchHeight,
                             hasHardwareNotch: model.hasHardwareNotch,
@@ -4523,6 +4565,7 @@ private struct NotchIslandSurfaceView: View {
                             onPreviousTrack: onPreviousNowPlayingTrack,
                             onNextTrack: onNextNowPlayingTrack,
                             onSeek: onSeekNowPlaying,
+                            onToggleLyrics: onToggleNowPlayingLyrics,
                             onOpenPlayer: onOpenNowPlayingApp,
                             onOpenAgenda: onOpenAgendaFromMusic,
                             onCollapse: onCollapse
@@ -4702,151 +4745,188 @@ private struct NotchIslandSurfaceView: View {
         let layout = model.restingLayout(isHovering: isHovering)
 
         if model.hasLeftEarContent || model.hasRightEarContent {
-            HStack(spacing: 0) {
-                // Keep schedule and system badges on their original sides, including in the crowded layout.
-                ZStack {
-                    Color.clear
-                    if let urgent = model.scheduleDigest.urgentEvent {
-                        let now = model.clockTick
-                        let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
-                        let inProgress = urgent.isInProgress(at: now)
-                        let comps = inProgress
-                            ? urgent.ringInsideRemainingComponents(at: now, language: appState.language)
-                            : urgent.ringInsideUpcomingComponents(at: now, language: appState.language)
-                        let tooltipText: String = {
-                            if inProgress {
-                                let rem = SysPulseFormat.remainingMinutes(urgent.remainingSeconds(at: now), language: appState.language)
-                                return "\(urgent.title) · \(appState.f("notch.calendar.ends_in_fmt", rem))"
-                            }
-                            let lead = SysPulseFormat.remainingMinutes(max(0, urgent.startDate.timeIntervalSince(now)), language: appState.language)
-                            return "\(urgent.title) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
-                        }()
+            if layout.showsBadgesBelowNotch,
+               model.showsNowPlayingArtworkOnLeftEar,
+               model.showsNowPlayingSpectrumOnRightEar,
+               let track = model.nowPlayingTrack {
+                // Crowded menu bar fallback: render a cohesive compact Apple mini-player pill beneath the notch
+                // instead of splitting two tiny icons across an empty black slab.
+                HStack(spacing: 7) {
+                    NotchRestingArtworkBadge(
+                        artwork: model.nowPlayingArtwork,
+                        accentColor: Color(nsColor: model.nowPlayingAccentColor),
+                        sourceSymbol: track.source.symbolName,
+                        size: 18
+                    )
+                    Text(verbatim: track.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.90))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    NotchMiniSpectrumView(
+                        tint: model.nowPlayingAccentColor,
+                        isPlaying: track.isPlaying,
+                        reduceMotion: reduceMotion,
+                        barWidth: 1.9,
+                        spacing: 1.7,
+                        maxHeight: 11
+                    )
+                    .frame(width: 15, height: 13)
+                }
+                .padding(.horizontal, 10)
+                .scaleEffect(isHovering ? 1.04 : 1.0)
+                .frame(width: model.notchWidth, height: 29)
+                .padding(.top, model.notchHeight)
+                .frame(height: model.currentHeight, alignment: .top)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            } else {
+                HStack(spacing: 0) {
+                    // Keep schedule and system badges on their original sides, including in the crowded layout.
+                    ZStack {
+                        Color.clear
+                        if let urgent = model.scheduleDigest.urgentEvent {
+                            let now = model.clockTick
+                            let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
+                            let inProgress = urgent.isInProgress(at: now)
+                            let comps = inProgress
+                                ? urgent.ringInsideRemainingComponents(at: now, language: appState.language)
+                                : urgent.ringInsideUpcomingComponents(at: now, language: appState.language)
+                            let tooltipText: String = {
+                                if inProgress {
+                                    let rem = SysPulseFormat.remainingMinutes(urgent.remainingSeconds(at: now), language: appState.language)
+                                    return "\(urgent.title) · \(appState.f("notch.calendar.ends_in_fmt", rem))"
+                                }
+                                let lead = SysPulseFormat.remainingMinutes(max(0, urgent.startDate.timeIntervalSince(now)), language: appState.language)
+                                return "\(urgent.title) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
+                            }()
 
-                        ZStack {
-                            if inProgress {
-                                // Solid progress countdown ring for in-progress events
+                            ZStack {
+                                if inProgress {
+                                    // Solid progress countdown ring for in-progress events
+                                    ScheduleCountdownRing(
+                                        remainingFraction: urgent.remainingFraction(at: now),
+                                        color: color,
+                                        size: 24,
+                                        lineWidth: 2.1
+                                    )
+                                } else {
+                                    // Subtle dashed ring for imminent upcoming events (distinct from in-progress arc)
+                                    Circle()
+                                        .fill(color.opacity(0.14))
+                                        .overlay(
+                                            Circle()
+                                                .stroke(
+                                                    color.opacity(0.82),
+                                                    style: StrokeStyle(lineWidth: 1.7, lineCap: .round, dash: [3.2, 2.2])
+                                                )
+                                        )
+                                }
+                                HStack(alignment: .firstTextBaseline, spacing: 0.5) {
+                                    Text(verbatim: comps.value)
+                                        .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.96))
+                                        .appleNumericRoll(value: Double(comps.value) ?? 0)
+                                    Text(verbatim: comps.unit)
+                                        .font(.system(size: 5.8, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.68))
+                                }
+                                .lineLimit(1)
+                                .fixedSize()
+                            }
+                            .frame(width: 24, height: 24)
+                            .help(tooltipText)
+                            .accessibilityLabel(tooltipText)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
+                            let now = model.clockTick
+                            let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
+                            let comps = timer.compactRingComponents(at: now, language: appState.language)
+                            ZStack {
                                 ScheduleCountdownRing(
-                                    remainingFraction: urgent.remainingFraction(at: now),
-                                    color: color,
+                                    remainingFraction: timer.remainingFraction(at: now),
+                                    color: timer.isPaused ? amber.opacity(0.45) : amber,
                                     size: 24,
                                     lineWidth: 2.1
                                 )
-                            } else {
-                                // Subtle dashed ring for imminent upcoming events (distinct from in-progress arc)
-                                Circle()
-                                    .fill(color.opacity(0.14))
-                                    .overlay(
-                                        Circle()
-                                            .stroke(
-                                                color.opacity(0.82),
-                                                style: StrokeStyle(lineWidth: 1.7, lineCap: .round, dash: [3.2, 2.2])
-                                            )
-                                    )
+                                HStack(alignment: .firstTextBaseline, spacing: 0.5) {
+                                    Text(verbatim: comps.value)
+                                        .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white.opacity(timer.isPaused ? 0.65 : 0.96))
+                                        .appleNumericRoll(value: Double(comps.value) ?? 0)
+                                    Text(verbatim: comps.unit)
+                                        .font(.system(size: 5.8, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.white.opacity(timer.isPaused ? 0.45 : 0.68))
+                                }
+                                .lineLimit(1)
+                                .fixedSize()
                             }
-                            HStack(alignment: .firstTextBaseline, spacing: 0.5) {
-                                Text(verbatim: comps.value)
-                                    .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.96))
-                                    .appleNumericRoll(value: Double(comps.value) ?? 0)
-                                Text(verbatim: comps.unit)
-                                    .font(.system(size: 5.8, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.68))
-                            }
-                            .lineLimit(1)
-                            .fixedSize()
-                        }
-                        .frame(width: 24, height: 24)
-                        .help(tooltipText)
-                        .accessibilityLabel(tooltipText)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
-                    } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
-                        let now = model.clockTick
-                        let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
-                        let comps = timer.compactRingComponents(at: now, language: appState.language)
-                        ZStack {
-                            ScheduleCountdownRing(
-                                remainingFraction: timer.remainingFraction(at: now),
-                                color: timer.isPaused ? amber.opacity(0.45) : amber,
-                                size: 24,
-                                lineWidth: 2.1
+                            .frame(width: 24, height: 24)
+                            .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
+                            .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
+                            NotchRestingArtworkBadge(
+                                artwork: model.nowPlayingArtwork,
+                                accentColor: Color(nsColor: model.nowPlayingAccentColor),
+                                sourceSymbol: track.source.symbolName
                             )
-                            HStack(alignment: .firstTextBaseline, spacing: 0.5) {
-                                Text(verbatim: comps.value)
-                                    .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(timer.isPaused ? 0.65 : 0.96))
-                                    .appleNumericRoll(value: Double(comps.value) ?? 0)
-                                Text(verbatim: comps.unit)
-                                    .font(.system(size: 5.8, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(timer.isPaused ? 0.45 : 0.68))
-                            }
-                            .lineLimit(1)
-                            .fixedSize()
+                            .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
+                            .accessibilityLabel("\(track.title) \(track.subtitle)")
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         }
-                        .frame(width: 24, height: 24)
-                        .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
-                        .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
-                    } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
-                        NotchRestingArtworkBadge(
-                            artwork: model.nowPlayingArtwork,
-                            accentColor: Color(nsColor: model.nowPlayingAccentColor),
-                            sourceSymbol: track.source.symbolName
-                        )
-                        .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
-                        .accessibilityLabel("\(track.title) \(track.subtitle)")
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                     }
-                }
-                .scaleEffect(isHovering ? 1.10 : 1.0)
-                .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
+                    .scaleEffect(isHovering ? 1.10 : 1.0)
+                    .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
 
-                if !layout.showsBadgesBelowNotch {
-                    Color.clear.frame(width: model.notchWidth)
-                }
-
-                ZStack {
-                    Color.clear
-                    if model.showsPrivacyDotOnRightEar {
-                        let isCam = model.privacySensorSnapshot.cameraActive
-                        let dotColor = isCam
-                            ? Color(red: 0.22, green: 0.86, blue: 0.44)
-                            : Color(red: 1.0, green: 0.62, blue: 0.14)
-                        Circle()
-                            .fill(dotColor)
-                            .frame(width: 6.5, height: 6.5)
-                            .shadow(color: dotColor.opacity(0.65), radius: 3, x: 0, y: 0)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
-                    } else if model.showsCapsLockOnRightEar {
-                        Image(systemName: "capslock.fill")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.30, green: 0.88, blue: 0.50))
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
-                    } else if model.showsFocusOnRightEar {
-                        Image(systemName: model.focusState.symbolName)
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
-                    } else if model.showsNowPlayingSpectrumOnRightEar {
-                        NotchMiniSpectrumView(
-                            tint: model.nowPlayingAccentColor,
-                            isPlaying: model.nowPlayingTrack?.isPlaying == true,
-                            reduceMotion: reduceMotion,
-                            barWidth: 2.0,
-                            spacing: 1.8,
-                            maxHeight: 12
-                        )
-                        .frame(width: 16, height: 14)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                    if !layout.showsBadgesBelowNotch {
+                        Color.clear.frame(width: model.notchWidth)
                     }
+
+                    ZStack {
+                        Color.clear
+                        if model.showsPrivacyDotOnRightEar {
+                            let isCam = model.privacySensorSnapshot.cameraActive
+                            let dotColor = isCam
+                                ? Color(red: 0.22, green: 0.86, blue: 0.44)
+                                : Color(red: 1.0, green: 0.62, blue: 0.14)
+                            Circle()
+                                .fill(dotColor)
+                                .frame(width: 6.5, height: 6.5)
+                                .shadow(color: dotColor.opacity(0.65), radius: 3, x: 0, y: 0)
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        } else if model.showsCapsLockOnRightEar {
+                            Image(systemName: "capslock.fill")
+                                .symbolRenderingMode(.monochrome)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.30, green: 0.88, blue: 0.50))
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        } else if model.showsFocusOnRightEar {
+                            Image(systemName: model.focusState.symbolName)
+                                .symbolRenderingMode(.monochrome)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        } else if model.showsNowPlayingSpectrumOnRightEar {
+                            NotchMiniSpectrumView(
+                                tint: model.nowPlayingAccentColor,
+                                isPlaying: model.nowPlayingTrack?.isPlaying == true,
+                                reduceMotion: reduceMotion,
+                                barWidth: 2.0,
+                                spacing: 1.8,
+                                maxHeight: 12
+                            )
+                            .frame(width: 16, height: 14)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        }
+                    }
+                    .scaleEffect(isHovering ? 1.10 : 1.0)
+                    .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
                 }
-                .scaleEffect(isHovering ? 1.10 : 1.0)
-                .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
+                .frame(height: layout.showsBadgesBelowNotch ? 29 : model.notchHeight)
+                .padding(.top, layout.showsBadgesBelowNotch ? model.notchHeight : 0)
+                .frame(height: model.currentHeight, alignment: .top)
             }
-            .frame(height: layout.showsBadgesBelowNotch ? 29 : model.notchHeight)
-            .padding(.top, layout.showsBadgesBelowNotch ? model.notchHeight : 0)
-            .frame(height: model.currentHeight, alignment: .top)
         } else {
             Color.clear
                 .frame(height: model.currentHeight)

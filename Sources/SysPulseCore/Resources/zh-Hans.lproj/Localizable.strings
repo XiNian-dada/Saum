@@ -912,6 +912,7 @@
 "notch.music.open_player" = "打开播放器";
 "notch.music.open_card" = "查看正在播放";
 "notch.music.open_agenda" = "返回日程面板";
+"notch.music.toggle_lyrics" = "显示 / 隐藏歌词";
 "notch.music.paused" = "已暂停";
 "settings.section.profiles" = "电源与温控情景";
 "settings.profiles.subtitle" = "一键联动切换电池限充、风扇曲线与灵动半岛静音隐私策略。";

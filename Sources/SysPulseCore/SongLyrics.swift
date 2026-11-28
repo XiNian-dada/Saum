@@ -35,6 +35,23 @@ public struct SongLyrics: Sendable, Equatable {
         if self.plain.isEmpty { return nil }
     }
 
+    public struct Frame: Sendable, Equatable {
+        public let activeIndex: Int?
+        public let previousText: String?
+        public let activeText: String?
+        public let nextText: String?
+        public let nextTime: TimeInterval?
+        public let lineStart: TimeInterval
+        public let lineEnd: TimeInterval
+        public let isInterlude: Bool
+        public let activeProgress: Double
+        public let nextWakeTime: TimeInterval?
+
+        public var sweepDuration: TimeInterval {
+            max(0.5, lineEnd - lineStart)
+        }
+    }
+
     public func line(at elapsed: TimeInterval) -> String? {
         var lower = 0, upper = lines.count
         while lower < upper {
@@ -42,6 +59,133 @@ public struct SongLyrics: Sendable, Equatable {
             if lines[middle].time <= elapsed { lower = middle + 1 } else { upper = middle }
         }
         return lower > 0 ? lines[lower - 1].text : nil
+    }
+
+    /// Computes the rich Apple Music lyric stage frame (active line, depth-of-field neighbor previews,
+    /// interlude detection, normalized sweep progress, and exact next transition wake timestamp).
+    public func frame(at elapsed: TimeInterval, trackDuration: TimeInterval = 0) -> Frame? {
+        guard !lines.isEmpty else { return nil }
+        let safeElapsed = elapsed.isFinite ? max(0, elapsed) : 0
+
+        var lower = 0, upper = lines.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if lines[middle].time <= safeElapsed { lower = middle + 1 } else { upper = middle }
+        }
+        let rawIndex = lower - 1
+
+        func nextNonEmpty(after idx: Int) -> (index: Int, line: Line)? {
+            var i = max(0, idx + 1)
+            while i < lines.count {
+                if !lines[i].text.isEmpty { return (i, lines[i]) }
+                i += 1
+            }
+            return nil
+        }
+
+        func prevNonEmpty(before idx: Int) -> String? {
+            var i = min(lines.count - 1, idx - 1)
+            while i >= 0 {
+                if !lines[i].text.isEmpty { return lines[i].text }
+                i -= 1
+            }
+            return nil
+        }
+
+        // Before the first timed line: instrumental intro
+        if rawIndex < 0 {
+            let upcoming = nextNonEmpty(after: -1)
+            let wake = upcoming?.line.time ?? lines.first?.time
+            return Frame(
+                activeIndex: nil,
+                previousText: nil,
+                activeText: nil,
+                nextText: upcoming?.line.text,
+                nextTime: upcoming?.line.time,
+                lineStart: 0,
+                lineEnd: wake ?? 0,
+                isInterlude: true,
+                activeProgress: 0,
+                nextWakeTime: wake
+            )
+        }
+
+        let current = lines[rawIndex]
+        let upcoming = nextNonEmpty(after: rawIndex)
+
+        // Explicit blank timestamp marker in LRC indicates an instrumental interlude
+        if current.text.isEmpty {
+            return Frame(
+                activeIndex: nil,
+                previousText: prevNonEmpty(before: rawIndex),
+                activeText: nil,
+                nextText: upcoming?.line.text,
+                nextTime: upcoming?.line.time,
+                lineStart: current.time,
+                lineEnd: upcoming?.line.time ?? current.time,
+                isInterlude: true,
+                activeProgress: 0,
+                nextWakeTime: upcoming?.line.time
+            )
+        }
+
+        let nextRawTime: TimeInterval? = (rawIndex + 1 < lines.count) ? lines[rawIndex + 1].time : nil
+        let fallbackDuration: TimeInterval = {
+            if let nextRawTime, nextRawTime > current.time {
+                return nextRawTime - current.time
+            }
+            if trackDuration > current.time + 0.5 {
+                return trackDuration - current.time
+            }
+            return 4.5
+        }()
+        // Clamp visual sweep length so long instrumental tails never drag a short lyric for 30s+.
+        let clampedSweep = min(max(fallbackDuration, 0.9), 10.0)
+        let lineEnd = current.time + clampedSweep
+        let progress = min(max((safeElapsed - current.time) / clampedSweep, 0), 1)
+
+        // If a song has no explicit empty LRC marker but a huge >12s gap after the current vocal line finishes,
+        // gracefully transition into interlude dots once the vocal sweep settles + 2.5s hold.
+        let syntheticInterludeAt: TimeInterval? = {
+            guard let nextRawTime, nextRawTime - current.time >= 13.0, upcoming != nil else { return nil }
+            let cutoff = current.time + min(7.5, clampedSweep)
+            return cutoff < nextRawTime - 2.0 ? cutoff : nil
+        }()
+
+        if let cutoff = syntheticInterludeAt, safeElapsed >= cutoff {
+            return Frame(
+                activeIndex: nil,
+                previousText: current.text,
+                activeText: nil,
+                nextText: upcoming?.line.text,
+                nextTime: upcoming?.line.time,
+                lineStart: cutoff,
+                lineEnd: upcoming?.line.time ?? cutoff,
+                isInterlude: true,
+                activeProgress: 0,
+                nextWakeTime: upcoming?.line.time
+            )
+        }
+
+        let wake: TimeInterval? = {
+            if let cutoff = syntheticInterludeAt, cutoff > safeElapsed {
+                return cutoff
+            }
+            return nextRawTime
+        }()
+
+        return Frame(
+            activeIndex: rawIndex,
+            previousText: prevNonEmpty(before: rawIndex),
+            activeText: current.text,
+            nextText: upcoming?.line.text,
+            nextTime: upcoming?.line.time,
+            lineStart: current.time,
+            lineEnd: lineEnd,
+            isInterlude: false,
+            activeProgress: progress,
+            nextWakeTime: wake
+        )
     }
 }
 
