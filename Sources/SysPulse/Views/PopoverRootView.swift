@@ -91,6 +91,7 @@ private struct PopoverHeaderBar: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var refreshSpinCount = 0
+    @State private var showProfilesPopover = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -115,30 +116,64 @@ private struct PopoverHeaderBar: View {
 
             LiquidGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
-                    Menu {
-                        ForEach(SystemProfile.allCases) { profile in
-                            Button {
-                                state.applySystemProfile(profile)
-                            } label: {
-                                Label {
-                                    Text(state.t(profile.titleKey))
-                                } icon: {
-                                    Image(systemName: state.activeSystemProfile == profile ? "checkmark" : profile.symbolName)
-                                }
-                            }
-                        }
+                    Button {
+                        showProfilesPopover.toggle()
                     } label: {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.primary)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .frame(width: 24, height: 24)
-                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.regular)
                     .help(state.t("settings.section.profiles"))
                     .accessibilityLabel(state.t("settings.section.profiles"))
+                    .popover(isPresented: $showProfilesPopover, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(state.t("settings.section.profiles"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.readableSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 2)
+                                .padding(.bottom, 4)
+                            ForEach(SystemProfile.allCases) { profile in
+                                let selected = state.activeSystemProfile == profile
+                                Button {
+                                    state.applySystemProfile(profile)
+                                    showProfilesPopover = false
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: profile.symbolName)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(selected ? Color.accentColor : Color.readableSecondary)
+                                            .frame(width: 16)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(state.t(profile.titleKey))
+                                                .font(.system(size: 12, weight: .medium))
+                                                .foregroundStyle(.primary)
+                                            Text(state.t(profile.subtitleKey))
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(Color.readableSecondary)
+                                        }
+                                        Spacer(minLength: 8)
+                                        if selected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(8)
+                        .frame(width: 224)
+                    }
 
                     Button {
                         if !reduceMotion {

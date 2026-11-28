@@ -611,16 +611,22 @@ final class UIBenchmarkRunner {
                                 captureViewSnapshot(view, filename: "02_weather_\(effect.rawValue).png")
                             }
                         }
-                        if [.volumeUp, .volumeMute].contains(effect), let preview = hooks.settingsPreviewController() {
+                        if [.volumeUp, .volumeMute, .brightnessDisplay].contains(effect), let preview = hooks.settingsPreviewController() {
                             try? await Task.sleep(for: .milliseconds(680))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_vol_\(effect.rawValue).png")
                             }
                         }
-                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .timerComplete].contains(effect), let preview = hooks.settingsPreviewController() {
+                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete].contains(effect), let preview = hooks.settingsPreviewController() {
                             try? await Task.sleep(for: .milliseconds(380))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_sys_\(effect.rawValue).png")
+                            }
+                        }
+                        if effect == .dropShelf, let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(360))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_drop_\(effect.rawValue).png")
                             }
                         }
                         if [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
@@ -653,7 +659,7 @@ final class UIBenchmarkRunner {
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                     while let phase = hooks.settingsPreviewPhase(),
-                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent,
+                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent || phase == .dropShelf,
                           ContinuousClock.now < dismissDeadline {
                         try? await Task.sleep(for: .milliseconds(80))
                     }

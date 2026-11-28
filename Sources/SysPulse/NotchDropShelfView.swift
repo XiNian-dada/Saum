@@ -202,32 +202,14 @@ struct NotchDropShelfContentView: View {
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
                     if !items.isEmpty {
-                        Button(action: onAirDropAll) {
-                            HStack(spacing: 3.5) {
-                                Image(systemName: "airplayaudio")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .hidden()
-                                    .overlay(
-                                        Image(systemName: "dot.radiowaves.left.and.right")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                    )
-                                Text(verbatim: "AirDrop")
-                                    .font(.system(size: 10.5, weight: .medium))
-                            }
-                            .foregroundStyle(Self.accentBlue)
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 3)
-                            .background(Self.accentBlue.opacity(0.16), in: Capsule())
-                        }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
-                        .help(L10n.string("notch.drop.airdrop_help", language: language))
-
                         Button(action: onClearAll) {
                             Text(verbatim: L10n.string("notch.drop.clear", language: language))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.76))
-                                .padding(.horizontal, 7.5)
-                                .padding(.vertical, 3)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
                                 .background(Color.white.opacity(0.10), in: Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
@@ -297,12 +279,30 @@ struct NotchDropShelfContentView: View {
                         )
                 )
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Text(verbatim: L10n.string("notch.drop.drag_out_hint", language: language))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.54))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     Spacer(minLength: 4)
+                    Button(action: onAirDropAll) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(verbatim: "AirDrop")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Self.accentBlue)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Self.accentBlue.opacity(0.16), in: Capsule())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .help(L10n.string("notch.drop.airdrop_help", language: language))
+
                     if items.count >= 2 {
                         ZStack {
                             HStack(spacing: 4.5) {
@@ -312,7 +312,9 @@ struct NotchDropShelfContentView: View {
                                     .font(.system(size: 10.5, weight: .semibold))
                             }
                             .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 10)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 9.5)
                             .padding(.vertical, 4)
                             .background(Color.white.opacity(0.13), in: Capsule())
                             .overlay(
@@ -356,9 +358,9 @@ struct NotchDropShelfContentView: View {
                     .foregroundStyle(.white.opacity(0.88))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(width: 68)
+                    .frame(width: 84)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .padding(.vertical, 7)
             .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(
