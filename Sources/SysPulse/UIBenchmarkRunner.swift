@@ -3475,6 +3475,7 @@ final class UIBenchmarkRunner {
         appState.prefs.notchShowAudioConnections = true
         appState.prefs.notchShowNowPlaying = true
         appState.prefs.notchShowLyrics = true
+        appState.prefs.notchShowCollapsedLyrics = true
         appState.prefs.notchOnlineArtwork = true
         hooks.syncNotchState()
         try? await Task.sleep(for: .milliseconds(300))
@@ -3488,6 +3489,7 @@ final class UIBenchmarkRunner {
             return
         }
         controller.model.showLyrics = true
+        controller.model.showCollapsedLyrics = true
 
         func captureSequence(
             subdir: String,
@@ -3535,7 +3537,14 @@ final class UIBenchmarkRunner {
                 let rec = try? await catalog.recording(for: sampled)
                 let qrc = try? await catalog.wordTimedLyrics(for: sampled)
                 let fallbackLrc = (qrc == nil) ? (try? await catalog.lyrics(for: sampled)) : nil
-                liveLyrics = qrc ?? fallbackLrc
+                let rawLoaded = qrc ?? fallbackLrc
+                if let loaded = rawLoaded,
+                   let cue = sampled.liveLyric,
+                   loaded.lines.contains(where: { SongLyrics.detectsTraditionalPreference(displayed: cue.text, source: $0.text) == true }) {
+                    liveLyrics = loaded.convertingToTraditionalChinese()
+                } else {
+                    liveLyrics = rawLoaded
+                }
 
                 if let artURL = rec?.artwork {
                     let cfg = URLSessionConfiguration.ephemeral
@@ -3559,14 +3568,22 @@ final class UIBenchmarkRunner {
                        !frame.isInterlude, let activeText = frame.activeText, !isCreditLine(activeText) {
                         return max(0, frame.lineStart - 0.12)
                     }
-                    // Prefer real vocal verse/chorus phrases (>15s) with back-to-back QRC word timings.
-                    for minTime in [15.0, 0.0] {
-                        for i in 0..<max(0, lines.count - 2) {
-                            let a = lines[i], b = lines[i + 1]
-                            if a.time >= minTime && !a.words.isEmpty && !b.words.isEmpty
-                                && !isCreditLine(a.text) && !isCreditLine(b.text)
-                                && a.text.count >= 6 && (b.time - a.time) >= 1.8 && (b.time - a.time) <= 5.8 {
-                                return max(0, a.time - 0.10)
+                    // Prefer 3 consecutive back-to-back vocal verse/chorus phrases (>15s) with QRC word timings
+                    // and no interlude gap so collapsed chin -> hover -> expanded card flows without dots.
+                    for maxSpan in [3.8, 5.8] {
+                        for minTime in [15.0, 0.0] {
+                            for i in 0..<max(0, lines.count - 3) {
+                                let a = lines[i], b = lines[i + 1], c = lines[i + 2]
+                                let aEnd = a.words.last?.end ?? (a.time + 2.5)
+                                let bEnd = b.words.last?.end ?? (b.time + 2.5)
+                                if a.time >= minTime && !a.words.isEmpty && !b.words.isEmpty && !c.words.isEmpty
+                                    && !isCreditLine(a.text) && !isCreditLine(b.text) && !isCreditLine(c.text)
+                                    && a.text.count >= 5 && b.text.count >= 5
+                                    && (b.time - a.time) >= 1.8 && (b.time - a.time) <= maxSpan
+                                    && (c.time - b.time) >= 1.8 && (c.time - b.time) <= maxSpan
+                                    && (b.time - aEnd) <= 1.2 && (c.time - bEnd) <= 1.2 {
+                                    return max(0, a.time - 0.08)
+                                }
                             }
                         }
                     }
@@ -3602,6 +3619,7 @@ final class UIBenchmarkRunner {
         )
         let art = liveArt ?? fallbackCover.image
         let tint = liveTint ?? fallbackCover.accent
+        let showcaseLyrics = liveLyrics ?? NotchNowPlayingCardView.previewSyncedLyrics(for: baseTrack, language: .zhHans)
 
         controller.injectBenchSampleData(focusActive: false, sampleEvents: [])
         controller.previewCollapse()
@@ -3609,20 +3627,16 @@ final class UIBenchmarkRunner {
 
         await captureSequence(
             subdir: "seq_now_playing_live",
-            totalFrames: 240,
+            totalFrames: 256,
             events: [
                 4: {
-                    let anchored = baseTrack.updating(elapsed: max(0, baseTrack.elapsedAtSnapshot - 1.3), snapshotDate: Date())
-                    controller.injectBenchNowPlaying(track: anchored, artwork: art, accent: tint, lyrics: liveLyrics)
-                },
-                24: { controller.previewHoverPeek() },
-                38: {
                     let anchored = baseTrack.updating(elapsed: baseTrack.elapsedAtSnapshot, snapshotDate: Date())
-                    controller.injectBenchNowPlaying(track: anchored, artwork: art, accent: tint, lyrics: liveLyrics)
-                    controller.openNowPlayingForBench()
+                    controller.injectBenchNowPlaying(track: anchored, artwork: art, accent: tint, lyrics: showcaseLyrics)
                 },
-                206: { controller.previewCollapse() },
-                228: { controller.injectBenchNowPlaying(track: nil, artwork: nil, accent: nil, lyrics: nil) }
+                48: { controller.previewHoverPeek() },
+                70: { controller.openNowPlayingForBench() },
+                214: { controller.previewCollapse() },
+                244: { controller.injectBenchNowPlaying(track: nil, artwork: nil, accent: nil, lyrics: nil) }
             ]
         )
 

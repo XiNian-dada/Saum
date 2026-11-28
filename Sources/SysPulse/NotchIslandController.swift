@@ -2329,6 +2329,7 @@ final class NotchIslandController {
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
         case .expanded, .dropShelf, .nowPlaying:
+            if appState.suppressPreferencesPersistence { return }
             if model.phase == .dropShelf && model.isDropTargeted { return }
             let targetPhase = model.phase
             hoverLeaveTask?.cancel()
@@ -2971,7 +2972,7 @@ final class NotchIslandController {
         panel?.ignoresMouseEvents = false
         syncNowPlayingLyricsIfNeeded()
         syncNowPlayingTick()
-        if !isPreviewSurface { installDismissMonitors() }
+        if !isPreviewSurface && !appState.suppressPreferencesPersistence { installDismissMonitors() }
     }
 
     private func syncNowPlayingTick() {

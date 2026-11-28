@@ -8,7 +8,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
 ![Version](https://img.shields.io/badge/version-0.6.0-0f766e?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-191_passing-15803d?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-193_passing-15803d?style=flat-square)
 
 [灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
 
@@ -35,10 +35,10 @@
 | <img src="docs/assets/notch-airpods.gif" alt="AirPods sequential wear, case return, listening mode switch, and wired headphones" width="440"/> | <img src="docs/assets/notch-usb-display.gif" alt="USB drive mount morph, safe eject, and external display connection" width="440"/> |
 | AirPods 依次戴上/回盒、降噪·通透·自适应模式原地切换与有线耳机接入 | U 盘接入→挂载就绪绿勾与容量条、安全推出与外接屏玻璃扫光 |
 
-| 正在播放音乐卡片（逐字流光歌词） | 隐私占用脉冲与刘海文件暂存托盘 |
+| 正在播放音乐卡片（下巴单行歌词 & 逐字流光） | 隐私占用脉冲与刘海文件暂存托盘 |
 |:---:|:---:|
-| <img src="docs/assets/notch-now-playing.gif" alt="Now Playing music card with album art, GPU audio spectrum, and Apple Music Sing style word-timed lyrics" width="440"/> | <img src="docs/assets/notch-privacy-drop.gif" alt="Camera sonar, microphone vocal bars, and Notch Drop Shelf with file tiles" width="440"/> |
-| 收起态同心左耳封面与右耳 GPU 频谱，展开实时逐字流光歌词、双层光晕与苹果风播控 | 摄像头绿灯声呐、麦克风 4 柱声波与磁吸刘海文件暂存托盘（支持 AirDrop 与一键拖出） |
+| <img src="docs/assets/notch-now-playing.gif" alt="Now Playing music card with concentric resting artwork, organic GPU spectrum, collapsed single-line chin lyrics with synced hover breath, and expanded Apple Music Sing word-timed lyrics" width="440"/> | <img src="docs/assets/notch-privacy-drop.gif" alt="Camera sonar, microphone vocal bars, and Notch Drop Shelf with file tiles" width="440"/> |
+| 收起态同心左耳封面、多谐波有机 GPU 频谱与可选下巴单行逐字歌词（`⌥⌘L`，悬停联动呼吸与轻触觉反馈），展开实时逐字流光、专辑主题色与苹果风播控 | 摄像头绿灯声呐、麦克风 4 柱声波与磁吸刘海文件暂存托盘（支持 AirDrop 与一键拖出） |
 
 | 液态音量、静音与旋转亮度 HUD | 专注模式、Caps Lock 与网络 / 热点 |
 |:---:|:---:|
@@ -57,6 +57,8 @@
 
 </div>
 
+- **同心圆角几何与悬停联动呼吸**：收起态左右翼（封面、有机频谱、日程/计时环与专注图标）与全部展开/提示卡片遵循 Apple 同心圆角留白并动态适配菜单栏安全余量；指针悬停刘海时触发轻微触觉反馈，并同步带动顶部双翼与下巴歌词向外弹性呼吸。
+- **收起态下巴单行歌词与平滑切歌**：支持通过设置或 `⌥⌘L` 全局快捷键开关刘海下沿单行逐字歌词，切歌时保持下巴不收回、专辑封面就绪后再平滑过渡主题配色（黑白/浅色封面自动回落铂金中性色）；QQ 音乐最小化后保持进度与繁/简体字形一致。
 - **连续状态贯穿同一外设身份**：U 盘插入先展示硬件型号，挂载完成后在同一卡片淡入绿勾、Finder 卷名与容量进度条；AirPods 快速依次放回左右耳走有序队列状态机，连续衔接不闪断。
 - **展开态与顶栏图标视觉统一**：展开灵动半岛后的顶部电池胶囊与底部 CPU / 内存微缩图标直接复用 `MenuBarRenderer`，与用户在「外观」中自定义的顶栏仪表盘样式、实时填充进度及限充暂停/快充语义徽标保持完全一致。
 - **极简内置专注计时器与磁吸暂存托盘**：展开底部一键开启 `5 / 15 / 25 分钟` 倒计时，收起时自动共享左翼琥珀色环形进度；拖曳文件至物理刘海切口即磁吸展开文件暂存托盘，支持 QuickLook 缩略图预览、AirDrop 与单/多文件扇形拖出。
@@ -70,9 +72,9 @@
   - 提供「关闭 / 顶栏让位 / 扩展顶栏」三种模式与「追加 / 极简留白」布局风格，配合隐形推杆（Hide Barrier）收纳溢出菜单栏图标；支持 Force Touch、中键、右键或全局快捷键唤出独立二级扩展栏并按设定时长自动收回。
 - **极简灵动半岛 (`Notch Island`)**
   - 仅在活跃硬件刘海屏上启用（外接单屏或合盖自动销毁释放面板），指针离开刘海轮廓时强制 `ignoresMouseEvents = true` 零拦截顶部菜单操作。
-  - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、Apple Music、Spotify、QQ 音乐与网易云音乐卡片（按播放器能力显示封面、进度和可选歌词）、原生刘海切口磁吸文件暂存托盘（Drop Shelf）、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机与 AirPods、蓝牙键鼠/触控板/手柄、液态音量/静音与旋转太阳亮度 HUD、摄像头/麦克风隐私指示、个人热点与断网提示、每日三时段天气问候及多源通知堆叠。
+  - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、Apple Music、Spotify、QQ 音乐与网易云音乐卡片（收起态同心封面、多谐波有机频谱与可选 `⌥⌘L` 下巴单行逐字歌词，展开态逐字流光歌词与专辑动态配色）、原生刘海切口磁吸文件暂存托盘（Drop Shelf）、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机与 AirPods、蓝牙键鼠/触控板/手柄、液态音量/静音与旋转太阳亮度 HUD、摄像头/麦克风隐私指示、个人热点与断网提示、每日三时段天气问候及多源通知堆叠。
 - **全局快捷键与一键能效场景 (`Hotkeys` & `Power Profiles`)**
-  - 基于 Carbon `RegisterEventHotKey` 提供零辅助功能权限的全局热键（可自定义快捷键呼出主面板、开关扩展顶栏或启停专注计时器）。
+  - 基于 Carbon `RegisterEventHotKey` 提供零辅助功能权限的全局热键（可自定义快捷键呼出主面板、开关扩展顶栏、启停专注计时器，以及 `⌥⌘L` 一键切换灵动半岛收起态单行歌词）。
   - 内置「静音节能 / 均衡日常 / 高性能编译」一键场景，联动协调电池限充保护与双风扇温控曲线。
 - **应用归组进程树与精确能耗评估 (`Processes`)**
   - 按所属 `.app` 包聚合父子进程树，提取渲染器/脚本上下文并提供祖先链路、Finder 定位、从告警/端口跳转时的定位高光脉动与安全 `SIGTERM`。
@@ -217,7 +219,7 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 | Apple Music / Spotify 播放卡片 | 默认开启 | 获取封面、进度与播放控制可触发自动化授权 | 监听播放器通知 |
 | QQ 音乐 / 网易云音乐播放卡片 | 随音乐卡片启用 | 辅助功能 | 从运行中的客户端窗口读取歌曲和歌手，通过该客户端菜单控制播放；请保留可读取的播放器窗口 |
 | 在线专辑封面 | 默认关闭 | 无需额外系统权限 | QQ 音乐和网易云音乐换歌时，按歌名和歌手从当前平台匹配专辑封面 |
-| 音乐卡片歌词 | 默认关闭 | 无需额外系统权限 | QQ 音乐可直接显示客户端正在唱的行，逐字歌词先读本地 QRC 缓存，再查 QQ 曲库。其他逐行来源包括平台曲库和 LRCLIB，逐字时间也可按曲目 ID 从 [AMLL 逐词歌词库](https://github.com/amll-dev/amll-ttml-db) 查找逐字时间。结果在内存中缓存 |
+| 音乐卡片与收起态歌词 | 默认关闭 | 无需额外系统权限 | 支持展开态多行与收起态下巴单行逐字歌词（`⌥⌘L` 开关）。QQ 音乐优先复用客户端当前行并记忆繁/简体字形（最小化不回退简体），逐字歌词先读本地 QRC 缓存再查曲库；其他来源涵盖平台曲库、LRCLIB 与 [AMLL 逐词歌词库](https://github.com/amll-dev/amll-ttml-db)，结果仅在内存中缓存 |
 | 每日天气问候 | 可选关闭 | 手动选城无需定位；自动模式按需单次城市级定位 | 仅使用 Open-Meteo HTTPS 公共接口，早/中/晚时段缓存不轮询 |
 | 灵动半岛 7 日日程与倒计时 | 可选开启 | 日历（EventKit） | 仅在系统事件变更或临界唤醒点读取 |
 | 仿 Bartender 扩展顶栏 | 可选关闭 | 屏幕录制 + 辅助功能 | 仅在用户主动唤出扩展栏时按需截取被收纳顶栏图标 |
@@ -247,7 +249,7 @@ SysPulse/
 │   ├── SysPulseCore/             # 零子进程采样器、SMC/电池/风扇控制器、状态机与双语资源
 │   └── syspulse-smc/             # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
 └── Tests/
-    └── SysPulseCoreTests/        # 177 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
+    └── SysPulseCoreTests/        # 193 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
 ```
 
 ## 仓库与许可说明
