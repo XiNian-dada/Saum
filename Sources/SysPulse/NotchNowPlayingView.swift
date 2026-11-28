@@ -205,7 +205,7 @@ struct NotchNowPlayingCardView: View {
     let onCollapse: () -> Void
 
     @State private var dragScrubFraction: Double?
-    @State private var loadedLyrics: (id: String, lyrics: SongLyrics?)?
+    @State private var loadedLyrics: (id: MusicRecordingKey, lyrics: SongLyrics?)?
     @State private var lyricsFailed = false
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
@@ -285,14 +285,16 @@ struct NotchNowPlayingCardView: View {
                             .fill(accentColor.opacity(track.isPlaying ? 0.34 : 0.14))
                             .frame(width: 48, height: 48)
                             .blur(radius: 10)
-                            .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.12), value: track.isPlaying)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: track.isPlaying)
 
-                        Group {
+                        ZStack {
                             if let artwork {
                                 Image(nsImage: artwork)
                                     .resizable()
                                     .interpolation(.high)
                                     .aspectRatio(contentMode: .fill)
+                                    .id(ObjectIdentifier(artwork))
+                                    .transition(.opacity)
                             } else {
                                 LinearGradient(
                                     colors: [accentColor.opacity(0.95), accentColor.opacity(0.42)],
@@ -304,6 +306,7 @@ struct NotchNowPlayingCardView: View {
                                     .foregroundStyle(.white.opacity(0.95))
                             }
                         }
+                        .animation(.easeOut(duration: 0.18), value: artwork.map(ObjectIdentifier.init))
                         .frame(width: 50, height: 50)
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay(
@@ -312,7 +315,7 @@ struct NotchNowPlayingCardView: View {
                         )
                         .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.88)
                         .opacity(track.isPlaying ? 1.0 : 0.82)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.22), value: track.isPlaying)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12), value: track.isPlaying)
                     }
                     .frame(width: 52, height: 52)
                 }
@@ -398,6 +401,7 @@ struct NotchNowPlayingCardView: View {
                         )
                     }
                     .frame(height: 14)
+                    .allowsHitTesting(!track.source.usesAccessibility)
 
                     Text(verbatim: "-\(NowPlayingTrack.formatClock(displayedRemaining))")
                         .font(.system(size: 10, weight: .medium, design: .rounded))
@@ -409,10 +413,11 @@ struct NotchNowPlayingCardView: View {
 
             if showLyrics {
                 Group {
-                    if let loadedLyrics, loadedLyrics.id == track.trackID {
+                    if let loadedLyrics, loadedLyrics.id == MusicRecordingKey(track) {
                         if let lyrics = loadedLyrics.lyrics {
                             if track.duration > 1, !lyrics.lines.isEmpty {
-                                Text(verbatim: lyrics.line(at: displayedElapsed) ?? "♪")
+                                let line = lyrics.line(at: displayedElapsed)
+                                Text(verbatim: line ?? L10n.string("notch.lyrics.intro", language: language))
                                     .lineLimit(2)
                             } else {
                                 ScrollView(.vertical) {
@@ -437,37 +442,18 @@ struct NotchNowPlayingCardView: View {
             // Centered Tactile Apple Transport Controls
             HStack(spacing: 22) {
                 Spacer(minLength: 0)
-                transportButton(
-                    symbol: "backward.fill",
-                    size: 13.5,
-                    boxSize: 30,
-                    help: L10n.string("notch.music.previous", language: language),
-                    action: onPreviousTrack
+                NotchTransportButton(
+                    symbol: "backward.fill", direction: -1, reduceMotion: reduceMotion,
+                    label: L10n.string("notch.music.previous", language: language), action: onPreviousTrack
                 )
-                Button(action: onTogglePlayPause) {
-                    Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 34, height: 34)
-                        .background(
-                            ZStack {
-                                Circle().fill(Color.white.opacity(0.14))
-                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
-                            }
-                        )
-                        .clipShape(Circle())
-                }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.86))
-                .help(L10n.string(track.isPlaying ? "notch.music.pause" : "notch.music.play", language: language))
-                .accessibilityLabel(L10n.string(track.isPlaying ? "notch.music.pause" : "notch.music.play", language: language))
-
-                transportButton(
-                    symbol: "forward.fill",
-                    size: 13.5,
-                    boxSize: 30,
-                    help: L10n.string("notch.music.next", language: language),
-                    action: onNextTrack
+                NotchTransportButton(
+                    symbol: track.isPlaying ? "pause.fill" : "play.fill", direction: 0, reduceMotion: reduceMotion,
+                    label: L10n.string(track.isPlaying ? "notch.music.pause" : "notch.music.play", language: language),
+                    action: onTogglePlayPause
+                )
+                NotchTransportButton(
+                    symbol: "forward.fill", direction: 1, reduceMotion: reduceMotion,
+                    label: L10n.string("notch.music.next", language: language), action: onNextTrack
                 )
                 Spacer(minLength: 0)
             }
@@ -476,11 +462,11 @@ struct NotchNowPlayingCardView: View {
         .padding(.horizontal, earRadius + 15)
         .padding(.bottom, 12)
         .accessibilityIdentifier("notch.now_playing.card")
-        .task(id: showLyrics ? track.trackID : nil) {
+        .task(id: showLyrics ? MusicRecordingKey(track) : nil) {
             loadedLyrics = nil
             lyricsFailed = false
             guard showLyrics else { return }
-            let id = track.trackID
+            let id = MusicRecordingKey(track)
             if previewLyrics {
                 loadedLyrics = (id, SongLyrics(synced: nil, plain: L10n.string("notch.lyrics.preview", language: language)))
                 return
@@ -497,18 +483,44 @@ struct NotchNowPlayingCardView: View {
         }
     }
 
-    private func transportButton(symbol: String, size: CGFloat, boxSize: CGFloat, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+}
+
+/// The tap acknowledges immediately. The play/pause glyph follows the player's confirmed state.
+private struct NotchTransportButton: View {
+    let symbol: String
+    let direction: CGFloat
+    let reduceMotion: Bool
+    let label: String
+    let action: () -> Void
+    @State private var taps = 0
+
+    var body: some View {
+        let primary = direction == 0
+        Button {
+            taps &+= 1
+            action()
+        } label: {
             Image(systemName: symbol)
-                .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.86))
-                .frame(width: boxSize, height: boxSize)
-                .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
+                .font(.system(size: primary ? 16 : 13.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(primary ? 1 : 0.86))
+                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                .frame(width: primary ? 34 : 30, height: primary ? 34 : 30)
+                .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
+                    glyph
+                        .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.16)
+                        .offset(x: reduceMotion ? 0 : direction * 3 * pulse)
+                        .background(Circle().fill(.white.opacity((primary ? 0.14 : 0) + 0.23 * pulse)))
+                } keyframes: { _ in
+                    CubicKeyframe(1, duration: 0.07)
+                    CubicKeyframe(0, duration: 0.16)
+                }
+                .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
                 .clipShape(Circle())
+                .contentShape(Circle())
         }
-        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.86))
-        .help(help)
-        .accessibilityLabel(help)
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 

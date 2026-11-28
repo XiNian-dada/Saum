@@ -824,7 +824,10 @@
 "settings.notch.desktop_music" = "QQ 音乐与网易云音乐";
 "settings.notch.desktop_music.help" = "允许辅助功能后，可识别桌面播放器并控制播放。请保留播放器窗口。";
 "settings.notch.lyrics" = "显示歌词";
-"settings.notch.lyrics.help" = "打开音乐卡片时，向 LRCLIB 发送歌名和歌手以查询歌词。";
+"settings.notch.artwork" = "在线专辑封面";
+"settings.notch.artwork.help" = "按歌名和歌手从 QQ 音乐或网易云音乐获取专辑封面。";
+"settings.notch.lyrics.help" = "打开音乐卡片时，按歌名和歌手查询歌词。QQ 音乐、网易云优先使用各自曲库，也会查询 LRCLIB。";
+"notch.lyrics.intro" = "前奏";
 "notch.lyrics.loading" = "正在查找歌词…";
 "notch.lyrics.empty" = "未找到匹配的歌词";
 "notch.lyrics.failed" = "暂时无法连接歌词服务";

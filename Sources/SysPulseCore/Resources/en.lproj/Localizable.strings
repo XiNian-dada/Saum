@@ -824,7 +824,10 @@
 "settings.notch.desktop_music" = "QQ Music and NetEase Cloud Music";
 "settings.notch.desktop_music.help" = "Allow Accessibility to read the desktop player and use its playback menu. Keep the player window open.";
 "settings.notch.lyrics" = "Show lyrics";
-"settings.notch.lyrics.help" = "Opening the music card sends the song title and artist to LRCLIB.";
+"settings.notch.artwork" = "Online album artwork";
+"settings.notch.artwork.help" = "Look up covers by song and artist in the QQ Music or NetEase catalog.";
+"settings.notch.lyrics.help" = "Opening the music card looks up lyrics by title and artist, using the player’s catalog when available and LRCLIB.";
+"notch.lyrics.intro" = "Instrumental intro";
 "notch.lyrics.loading" = "Finding lyrics…";
 "notch.lyrics.empty" = "No matching lyrics";
 "notch.lyrics.failed" = "Lyrics service unavailable";

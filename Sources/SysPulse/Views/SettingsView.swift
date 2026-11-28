@@ -591,6 +591,7 @@ struct SettingsView: View {
 
                         if state.prefs.notchShowNowPlaying {
                             rowDivider
+                            alignedSwitchRow(state.t("settings.notch.artwork"), subtitle: state.t("settings.notch.artwork.help"), isOn: $state.prefs.notchOnlineArtwork)
                             alignedSwitchRow(state.t("settings.notch.lyrics"), subtitle: state.t("settings.notch.lyrics.help"), isOn: $state.prefs.notchShowLyrics)
                             capabilityPermissionRow(
                                 title: state.t("settings.notch.desktop_music"), subtitle: state.t("settings.notch.desktop_music.help"),
