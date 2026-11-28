@@ -84,6 +84,55 @@ struct NotchTierReveal: ViewModifier {
     }
 }
 
+/// Notch-anchored horizontal wing unfold: left wing emerges leftward (`offsetX: +6 -> 0`)
+/// and right wing emerges rightward (`offsetX: -6 -> 0`) out of the physical camera bezel.
+struct NotchWingUnfold: ViewModifier {
+    let edge: HorizontalEdge
+    let delay: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var unfolded = false
+
+    func body(content: Content) -> some View {
+        let active = unfolded || reduceMotion
+        let initialOffset: CGFloat = edge == .leading ? 6.5 : -6.5
+        content
+            .opacity(active ? 1.0 : 0.22)
+            .offset(x: active ? 0 : initialOffset)
+            .scaleEffect(active ? 1.0 : 0.95, anchor: edge == .leading ? .trailing : .leading)
+            .onAppear {
+                guard !reduceMotion else {
+                    unfolded = true
+                    return
+                }
+                withAnimation(.spring(duration: 0.36, bounce: 0.16).delay(delay)) {
+                    unfolded = true
+                }
+            }
+    }
+}
+
+/// Subtle liquid bezel handle pill that breathes gently outward when hovering the collapsed notch.
+struct NotchHoverHandlePill: View {
+    let reduceMotion: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        let active = expanded || reduceMotion
+        Capsule(style: .continuous)
+            .fill(Color.white.opacity(active ? 0.34 : 0.14))
+            .frame(width: active ? 28 : 16, height: 2.5)
+            .onAppear {
+                guard !reduceMotion else {
+                    expanded = true
+                    return
+                }
+                withAnimation(.spring(duration: 0.34, bounce: 0.22).delay(0.02)) {
+                    expanded = true
+                }
+            }
+    }
+}
+
 /// Restrained, post-open choreographed semantic glyph for Focus, Power, and Caps Lock HUD banners.
 /// Delays ~0.10s so the motion plays clearly AFTER the Notch Island unfurls out of the camera housing.
 struct NotchHUDGlyph: View {

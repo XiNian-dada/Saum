@@ -43,6 +43,7 @@ let package = Package(
                 .linkedFramework("EventKit"),
                 .linkedFramework("CoreLocation"),
                 .linkedFramework("Network"),
+                .linkedFramework("QuickLookThumbnailing"),
                 .linkedLibrary("sqlite3")
             ]
         ),

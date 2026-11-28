@@ -137,36 +137,42 @@ enum NotchDropShelfOutgoingDragState {
 }
 
 /// Native AppKit multi-file drag handle so dragging a file chip or the "Drag All" pill
-/// delivers real `NSURL` drag items to Finder, Mail, Telegram, Slack, browsers, or any macOS target.
+/// delivers real `NSURL` drag items to Finder, Mail, Telegram, Slack, browsers, or any macOS target,
+/// with tactile press callbacks and Apple Finder-style fanned multi-item drag previews.
 private struct NotchNativeFileDragOverlay: NSViewRepresentable {
     let urls: [URL]
-    let previewIcon: NSImage?
+    let previewIcons: [NSImage?]
     let onTap: (() -> Void)?
+    var onPressChanged: ((Bool) -> Void)? = nil
 
     func makeNSView(context: Context) -> DragSourceNSView {
         let view = DragSourceNSView()
         view.urls = urls
-        view.previewIcon = previewIcon
+        view.previewIcons = previewIcons
         view.onTap = onTap
+        view.onPressChanged = onPressChanged
         return view
     }
 
     func updateNSView(_ nsView: DragSourceNSView, context: Context) {
         nsView.urls = urls
-        nsView.previewIcon = previewIcon
+        nsView.previewIcons = previewIcons
         nsView.onTap = onTap
+        nsView.onPressChanged = onPressChanged
     }
 
     final class DragSourceNSView: NSView, NSDraggingSource {
         var urls: [URL] = []
-        var previewIcon: NSImage?
+        var previewIcons: [NSImage?] = []
         var onTap: (() -> Void)?
+        var onPressChanged: ((Bool) -> Void)?
         private var mouseDownPoint: NSPoint?
         private var didStartDrag = false
 
         override func mouseDown(with event: NSEvent) {
             mouseDownPoint = convert(event.locationInWindow, from: nil)
             didStartDrag = false
+            onPressChanged?(true)
         }
 
         override func mouseDragged(with event: NSEvent) {
@@ -176,14 +182,20 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
             guard dist >= 4.0 else { return }
 
             didStartDrag = true
+            onPressChanged?(false)
             NotchDropShelfOutgoingDragState.isDraggingOut = true
+            let visualCount = min(urls.count, 4)
+            let centerIndex = Double(visualCount - 1) * 0.5
             let dragItems: [NSDraggingItem] = urls.enumerated().map { idx, url in
                 let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-                let icon = (idx == 0 ? previewIcon : nil) ?? NSWorkspace.shared.icon(forFile: url.path)
+                let provided = idx < previewIcons.count ? previewIcons[idx] : nil
+                let icon = provided ?? NSWorkspace.shared.icon(forFile: url.path)
                 let img = (icon.copy() as? NSImage) ?? icon
-                img.size = NSSize(width: 34, height: 34)
-                let offset = CGFloat(min(idx, 3)) * 3.0
-                let frame = NSRect(x: current.x - 17 + offset, y: current.y - 17 - offset, width: 34, height: 34)
+                img.size = NSSize(width: 36, height: 36)
+                let stackSlot = Double(min(idx, visualCount - 1)) - centerIndex
+                let xSpread = urls.count > 1 ? CGFloat(stackSlot * 6.5) : 0
+                let yArc = urls.count > 1 ? CGFloat(-abs(stackSlot) * 2.4) : 0
+                let frame = NSRect(x: current.x - 18 + xSpread, y: current.y - 18 + yArc, width: 36, height: 36)
                 item.setDraggingFrame(frame, contents: img)
                 return item
             }
@@ -191,6 +203,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
+            onPressChanged?(false)
             if !didStartDrag {
                 onTap?()
             }
@@ -207,6 +220,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
             NotchDropShelfOutgoingDragState.isDraggingOut = false
+            onPressChanged?(false)
         }
     }
 }
@@ -215,6 +229,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
 struct NotchDropShelfContentView: View {
     let items: [NotchDropItem]
     let iconsByID: [UUID: NSImage]
+    let thumbnailIDs: Set<UUID>
     let isDropTargeted: Bool
     let language: AppLanguage
     let notchWidth: CGFloat
@@ -229,6 +244,8 @@ struct NotchDropShelfContentView: View {
     let onAirDropAll: () -> Void
     let onCollapse: () -> Void
 
+    @State private var isDragAllPressed = false
+
     private static let accentBlue = Color(red: 0.30, green: 0.64, blue: 1.0)
 
     var body: some View {
@@ -241,6 +258,7 @@ struct NotchDropShelfContentView: View {
                     Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "tray.full.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(isDropTargeted ? Self.accentBlue : .white.opacity(0.86))
+                        .contentTransition(.symbolEffect(.replace))
                     Text(verbatim: L10n.string("notch.drop.title", language: language))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
@@ -249,10 +267,11 @@ struct NotchDropShelfContentView: View {
                         Text(verbatim: "\(items.count)")
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.86))
-                            .monospacedDigit()
+                            .appleNumericRoll(value: Double(items.count))
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
                             .background(Color.white.opacity(0.14), in: Capsule())
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -271,9 +290,16 @@ struct NotchDropShelfContentView: View {
                                 .fixedSize()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
-                                .background(Color.white.opacity(0.10), in: Capsule())
+                                .background(
+                                    ZStack {
+                                        Capsule().fill(Color.white.opacity(0.10))
+                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    }
+                                )
+                                .clipShape(Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
                     }
 
                     Button(action: onCollapse) {
@@ -281,7 +307,13 @@ struct NotchDropShelfContentView: View {
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.70))
                             .frame(width: 22, height: 22)
-                            .background(Color.white.opacity(0.10), in: Circle())
+                            .background(
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.10))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
+                            .clipShape(Circle())
                     }
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
                     .help(L10n.string("notch.action.collapse", language: language))
@@ -291,37 +323,71 @@ struct NotchDropShelfContentView: View {
             .frame(height: topBarHeight)
 
             if items.isEmpty {
-                // Clean Apple dashed drop well
+                // Clean Apple magnetic dashed drop well
                 VStack(spacing: 6) {
                     Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down")
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(isDropTargeted ? Self.accentBlue : .white.opacity(0.62))
-                        .scaleEffect(isDropTargeted ? 1.08 : 1.0)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.22), value: isDropTargeted)
+                        .contentTransition(.symbolEffect(.replace))
+                        .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1.0)
+                        .offset(y: isDropTargeted && !reduceMotion ? 2.5 : 0)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.24), value: isDropTargeted)
                     Text(verbatim: L10n.string(isDropTargeted ? "notch.drop.release_hint" : "notch.drop.empty_hint", language: language))
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isDropTargeted ? .white.opacity(0.95) : .white.opacity(0.64))
+                        .foregroundStyle(isDropTargeted ? .white.opacity(0.96) : .white.opacity(0.64))
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 82)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isDropTargeted ? Self.accentBlue.opacity(0.13) : Color.white.opacity(0.05))
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(isDropTargeted ? Self.accentBlue.opacity(0.12) : Color.white.opacity(0.05))
+                        if isDropTargeted {
+                            LinearGradient(
+                                colors: [Self.accentBlue.opacity(0.18), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                    }
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(
-                            isDropTargeted ? Self.accentBlue.opacity(0.72) : Color.white.opacity(0.16),
-                            style: StrokeStyle(lineWidth: 1.1, dash: [5, 4])
+                            isDropTargeted ? Self.accentBlue.opacity(0.76) : Color.white.opacity(0.16),
+                            style: StrokeStyle(lineWidth: isDropTargeted ? 1.25 : 1.05, dash: [5, 4])
                         )
                 )
+                .scaleEffect(isDropTargeted && !reduceMotion ? 1.015 : 1.0)
+                .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.18), value: isDropTargeted)
             } else {
                 // Horizontal scrollable file chips + bottom drag-all strip
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(items) { item in
-                            dropItemTile(item)
+                            DropShelfItemTile(
+                                item: item,
+                                icon: iconsByID[item.id],
+                                isThumbnail: thumbnailIDs.contains(item.id),
+                                language: language,
+                                reduceMotion: reduceMotion,
+                                onReveal: { onRevealItem(item) },
+                                onRemove: { onRemoveItem(item.id) }
+                            )
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .asymmetric(
+                                        insertion: .opacity
+                                            .combined(with: .scale(scale: 0.94, anchor: .top))
+                                            .combined(with: .offset(y: -6)),
+                                        removal: .opacity
+                                            .combined(with: .scale(scale: 0.94))
+                                            .animation(.easeOut(duration: 0.14))
+                                    )
+                            )
                         }
                     }
                     .padding(.horizontal, 2)
@@ -329,16 +395,27 @@ struct NotchDropShelfContentView: View {
                 }
                 .frame(height: 80)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isDropTargeted ? Self.accentBlue.opacity(0.12) : Color.white.opacity(0.045))
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(isDropTargeted ? Self.accentBlue.opacity(0.12) : Color.white.opacity(0.045))
+                        if isDropTargeted {
+                            LinearGradient(
+                                colors: [Self.accentBlue.opacity(0.14), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                    }
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(
-                            isDropTargeted ? Self.accentBlue.opacity(0.68) : Color.white.opacity(0.10),
-                            lineWidth: isDropTargeted ? 1.1 : 0.6
+                            isDropTargeted ? Self.accentBlue.opacity(0.72) : Color.white.opacity(0.10),
+                            lineWidth: isDropTargeted ? 1.15 : 0.6
                         )
                 )
+                .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.14), value: isDropTargeted)
 
                 HStack(spacing: 6) {
                     Text(verbatim: L10n.string("notch.drop.drag_out_hint", language: language))
@@ -359,7 +436,13 @@ struct NotchDropShelfContentView: View {
                         .fixedSize()
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Self.accentBlue.opacity(0.16), in: Capsule())
+                        .background(
+                            ZStack {
+                                Capsule().fill(Self.accentBlue.opacity(0.16))
+                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                            }
+                        )
+                        .clipShape(Capsule())
                     }
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
                     .help(L10n.string("notch.drop.airdrop_help", language: language))
@@ -377,16 +460,27 @@ struct NotchDropShelfContentView: View {
                             .fixedSize()
                             .padding(.horizontal, 9.5)
                             .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.13), in: Capsule())
+                            .background(
+                                ZStack {
+                                    Capsule().fill(Color.white.opacity(0.13))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
+                            .clipShape(Capsule())
                             .overlay(
                                 NotchNativeFileDragOverlay(
                                     urls: items.map(\.url),
-                                    previewIcon: items.first.flatMap { iconsByID[$0.id] },
-                                    onTap: nil
+                                    previewIcons: items.map { iconsByID[$0.id] },
+                                    onTap: nil,
+                                    onPressChanged: { pressed in
+                                        if isDragAllPressed != pressed { isDragAllPressed = pressed }
+                                    }
                                 )
                             )
                         }
                         .fixedSize()
+                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.93 : 1.0)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.24), value: isDragAllPressed)
                     }
                 }
             }
@@ -395,21 +489,47 @@ struct NotchDropShelfContentView: View {
         .padding(.bottom, 12)
         .accessibilityIdentifier("notch.drop.shelf")
     }
+}
 
-    private func dropItemTile(_ item: NotchDropItem) -> some View {
-        let icon = iconsByID[item.id]
-        return ZStack(alignment: .topTrailing) {
+/// Individual stowed file tile with QuickLook thumbnail framing, single-shot arrival sheen,
+/// pure-CALayer hover highlight, and tactile press compression.
+private struct DropShelfItemTile: View {
+    let item: NotchDropItem
+    let icon: NSImage?
+    let isThumbnail: Bool
+    let language: AppLanguage
+    let reduceMotion: Bool
+    let onReveal: () -> Void
+    let onRemove: () -> Void
+
+    @State private var isPressed = false
+    @State private var sheenProgress: CGFloat = 0
+
+    private static let accentBlue = Color(red: 0.30, green: 0.64, blue: 1.0)
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
             VStack(spacing: 4) {
                 Group {
                     if let icon {
                         Image(nsImage: icon)
                             .resizable()
                             .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
+                            .aspectRatio(contentMode: isThumbnail ? .fill : .fit)
+                            .frame(width: 34, height: 34)
+                            .clipShape(RoundedRectangle(cornerRadius: isThumbnail ? 7 : 4, style: .continuous))
+                            .overlay {
+                                if isThumbnail {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
+                                }
+                            }
+                            .transition(.opacity.animation(.easeOut(duration: 0.20)))
                     } else {
                         Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
                             .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(item.isDirectory ? Self.accentBlue : .white.opacity(0.84))
+                            .frame(width: 34, height: 34)
                     }
                 }
                 .frame(width: 34, height: 34)
@@ -423,30 +543,87 @@ struct NotchDropShelfContentView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
-            .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.white.opacity(0.075))
+                    HoverHighlightBackdrop(cornerRadius: 11, hoverColor: .white, hoverAlpha: 0.085)
+                    if !reduceMotion {
+                        DropTileArrivalSheen(progress: sheenProgress)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+            )
             .overlay(
                 NotchNativeFileDragOverlay(
                     urls: [item.url],
-                    previewIcon: icon,
-                    onTap: { onRevealItem(item) }
+                    previewIcons: [icon],
+                    onTap: onReveal,
+                    onPressChanged: { pressed in
+                        if isPressed != pressed { isPressed = pressed }
+                    }
                 )
             )
+            .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
+            .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.26), value: isPressed)
 
-            Button {
-                onRemoveItem(item.id)
-            } label: {
+            Button(action: onRemove) {
                 Image(systemName: "xmark")
                     .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(.white.opacity(0.84))
                     .frame(width: 15, height: 15)
-                    .background(Color.black.opacity(0.76), in: Circle())
+                    .background(Color.black.opacity(0.78), in: Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.86))
             .offset(x: 3, y: -3)
             .help(L10n.string("notch.drop.remove_item", language: language))
         }
         .padding(.top, 3)
         .padding(.trailing, 3)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.40).delay(0.05)) {
+                sheenProgress = 1.0
+            }
+        }
+    }
+}
+
+/// Strictly clipped single-shot specular sweep across a newly absorbed drop shelf tile.
+private struct DropTileArrivalSheen: View, Animatable {
+    var progress: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        let alpha = sin(Double(p) * .pi) * 0.11
+        GeometryReader { geo in
+            let w = geo.size.width
+            let bandW: CGFloat = 24
+            LinearGradient(
+                colors: [
+                    .clear,
+                    Color.white.opacity(alpha * 0.45),
+                    Color.white.opacity(alpha),
+                    Color.white.opacity(alpha * 0.45),
+                    .clear
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: bandW)
+            .rotationEffect(.degrees(16))
+            .offset(x: -bandW + (w + bandW * 2) * p)
+        }
+        .allowsHitTesting(false)
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import OSLog
+import QuickLookThumbnailing
 import SwiftUI
 import SysPulseCore
 import UniformTypeIdentifiers
@@ -148,6 +149,7 @@ final class NotchIslandModel {
     var showTimerPresetBar: Bool = false
     var dropShelfItems: [NotchDropItem] = []
     var dropShelfIcons: [UUID: NSImage] = [:]
+    var dropShelfThumbnailIDs: Set<UUID> = []
     var isDropTargeted: Bool = false
     var focusHUD: NotchFocusHUD?
     var previewEvent: CalendarEventSummary?
@@ -391,6 +393,7 @@ final class NotchIslandController {
     private var volumePreviewTask: Task<Void, Never>?
     private var volumeBoundaryStep = 0
     private var dropShelfQueue = NotchDropShelfQueue()
+    private var dropShelfThumbnailTasks: [UUID: Task<Void, Never>] = [:]
     private var dropSensorPanel: NotchDropSensorPanel?
     private var sensorDropTargeted = false
     private var panelDropTargeted = false
@@ -789,6 +792,7 @@ final class NotchIslandController {
         preview.model.showTimerPresetBar = false
         preview.model.dropShelfItems = []
         preview.model.dropShelfIcons = [:]
+        preview.model.dropShelfThumbnailIDs = []
         preview.model.isDropTargeted = false
         preview.model.visibleNotifications = []
         preview.model.notificationOverflowCount = 0
@@ -1464,9 +1468,11 @@ final class NotchIslandController {
         model.systemEventDetailsRevealed = false
         model.activeTimer = nil
         model.showTimerPresetBar = false
+        cancelDropShelfThumbnailTasks()
         dropShelfQueue.clear()
         model.dropShelfItems = []
         model.dropShelfIcons.removeAll(keepingCapacity: false)
+        model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
         model.isDropTargeted = false
         model.focusHUD = nil
         model.previewEvent = nil
@@ -2644,9 +2650,11 @@ final class NotchIslandController {
         }
 
         if !appState.prefs.notchDropShelfEnabled {
+            cancelDropShelfThumbnailTasks()
             dropShelfQueue.clear()
             model.dropShelfItems = []
             model.dropShelfIcons.removeAll(keepingCapacity: false)
+            model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
             sensorDropTargeted = false
             panelDropTargeted = false
             dropUntargetTask?.cancel()
@@ -2777,17 +2785,61 @@ final class NotchIslandController {
         var icons = model.dropShelfIcons
         let validIDs = Set(items.map(\.id))
         icons = icons.filter { validIDs.contains($0.key) }
+        let thumbIDs = model.dropShelfThumbnailIDs.intersection(validIDs)
+
+        for (id, task) in dropShelfThumbnailTasks where !validIDs.contains(id) {
+            task.cancel()
+            dropShelfThumbnailTasks.removeValue(forKey: id)
+        }
+
         for item in items where icons[item.id] == nil {
             let icon = NSWorkspace.shared.icon(forFile: item.url.path)
             let sized = (icon.copy() as? NSImage) ?? icon
             sized.size = NSSize(width: 34, height: 34)
             icons[item.id] = sized
         }
+
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
             model.dropShelfItems = items
             model.dropShelfIcons = icons
+            model.dropShelfThumbnailIDs = thumbIDs
         }
+
+        // On-demand native QuickLook thumbnail upgrade for stowed images/PDFs/videos (zero polling, auto-cancelled on removal).
+        guard !isPreviewSurface, !appState.suppressPreferencesPersistence else { return }
+        let scale = max(1.0, panel?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+        for item in items where !item.isDirectory && !thumbIDs.contains(item.id) && dropShelfThumbnailTasks[item.id] == nil {
+            guard FileManager.default.fileExists(atPath: item.url.path) else { continue }
+            let itemID = item.id
+            let fileURL = item.url
+            dropShelfThumbnailTasks[itemID] = Task { [weak self] in
+                let request = QLThumbnailGenerator.Request(
+                    fileAt: fileURL,
+                    size: CGSize(width: 68, height: 68),
+                    scale: scale,
+                    representationTypes: .thumbnail
+                )
+                let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+                guard !Task.isCancelled, let self else { return }
+                self.dropShelfThumbnailTasks.removeValue(forKey: itemID)
+                guard let rep, rep.type == .thumbnail,
+                      self.dropShelfQueue.items.contains(where: { $0.id == itemID }) else { return }
+                let img = rep.nsImage
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                    self.model.dropShelfIcons[itemID] = img
+                    self.model.dropShelfThumbnailIDs.insert(itemID)
+                }
+            }
+        }
+    }
+
+    private func cancelDropShelfThumbnailTasks() {
+        for task in dropShelfThumbnailTasks.values {
+            task.cancel()
+        }
+        dropShelfThumbnailTasks.removeAll(keepingCapacity: false)
     }
 
     private func revealDropShelfItem(_ item: NotchDropItem) {
@@ -2796,6 +2848,7 @@ final class NotchIslandController {
     }
 
     private func removeDropShelfItem(id: UUID) {
+        dropShelfThumbnailTasks.removeValue(forKey: id)?.cancel()
         dropShelfQueue.remove(id: id)
         syncDropShelfModel()
         if dropShelfQueue.isEmpty && model.phase == .dropShelf {
@@ -2804,9 +2857,11 @@ final class NotchIslandController {
     }
 
     private func clearDropShelf() {
+        cancelDropShelfThumbnailTasks()
         dropShelfQueue.clear()
         model.dropShelfItems = []
         model.dropShelfIcons.removeAll(keepingCapacity: false)
+        model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
         model.isDropTargeted = false
         if model.phase == .dropShelf {
             collapse(userInitiated: true)
@@ -3906,18 +3961,21 @@ private struct ScheduleCountdownRing: View {
     let color: Color
     let size: CGFloat
     let lineWidth: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let clamped = CGFloat(min(max(remainingFraction, 0.04), 1.0))
         ZStack {
             Circle()
                 .stroke(color.opacity(0.24), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: CGFloat(min(max(remainingFraction, 0.04), 1.0)))
+                .trim(from: 0, to: clamped)
                 .stroke(
                     color,
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.06), value: clamped)
         }
         .frame(width: size, height: size)
     }
@@ -4149,6 +4207,7 @@ private struct NotchIslandSurfaceView: View {
                     NotchDropShelfContentView(
                         items: model.dropShelfItems,
                         iconsByID: model.dropShelfIcons,
+                        thumbnailIDs: model.dropShelfThumbnailIDs,
                         isDropTargeted: model.isDropTargeted,
                         language: appState.language,
                         notchWidth: model.notchWidth,
@@ -4381,7 +4440,7 @@ private struct NotchIslandSurfaceView: View {
                                 Text(verbatim: comps.value)
                                     .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.96))
-                                    .monospacedDigit()
+                                    .appleNumericRoll(value: Double(comps.value) ?? 0)
                                 Text(verbatim: comps.unit)
                                     .font(.system(size: 5.8, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.68))
@@ -4392,7 +4451,7 @@ private struct NotchIslandSurfaceView: View {
                         .frame(width: 24, height: 24)
                         .help(tooltipText)
                         .accessibilityLabel(tooltipText)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                     } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
                         let now = model.clockTick
                         let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
@@ -4408,7 +4467,7 @@ private struct NotchIslandSurfaceView: View {
                                 Text(verbatim: comps.value)
                                     .font(.system(size: comps.value.count >= 2 ? 7.8 : 8.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white.opacity(timer.isPaused ? 0.65 : 0.96))
-                                    .monospacedDigit()
+                                    .appleNumericRoll(value: Double(comps.value) ?? 0)
                                 Text(verbatim: comps.unit)
                                     .font(.system(size: 5.8, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.white.opacity(timer.isPaused ? 0.45 : 0.68))
@@ -4419,7 +4478,7 @@ private struct NotchIslandSurfaceView: View {
                         .frame(width: 24, height: 24)
                         .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
                         .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
@@ -4440,19 +4499,19 @@ private struct NotchIslandSurfaceView: View {
                             .fill(dotColor)
                             .frame(width: 6.5, height: 6.5)
                             .shadow(color: dotColor.opacity(0.65), radius: 3, x: 0, y: 0)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.72)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                     } else if model.showsCapsLockOnRightEar {
                         Image(systemName: "capslock.fill")
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color(red: 0.30, green: 0.88, blue: 0.50))
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                     } else if model.showsFocusOnRightEar {
                         Image(systemName: model.focusState.symbolName)
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.86)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                     }
                 }
                 .scaleEffect(isHovering ? 1.10 : 1.0)
@@ -4475,9 +4534,7 @@ private struct NotchIslandSurfaceView: View {
             if model.phase == .hoverPeek {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    Capsule()
-                        .fill(Color.white.opacity(0.32))
-                        .frame(width: 28, height: 2.5)
+                    NotchHoverHandlePill(reduceMotion: reduceMotion)
                         .padding(.bottom, 4.5)
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)).combined(with: .offset(y: -3)))
@@ -4504,6 +4561,7 @@ private struct NotchIslandSurfaceView: View {
             .padding(.trailing, NotchFocusHUD.cutoutInset)
             .frame(width: wing, alignment: .leading)
             .clipped()
+            .modifier(NotchWingUnfold(edge: .leading, delay: 0.04))
 
             Color.clear.frame(width: cutout)
 
@@ -4515,6 +4573,7 @@ private struct NotchIslandSurfaceView: View {
                 .padding(.leading, NotchFocusHUD.cutoutInset)
                 .padding(.trailing, NotchFocusHUD.outerInset)
                 .frame(width: wing, alignment: .trailing)
+                .modifier(NotchWingUnfold(edge: .trailing, delay: 0.055))
         }
         .frame(height: model.currentHeight)
     }
@@ -5091,6 +5150,7 @@ private struct NotchIslandSurfaceView: View {
                     Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(.white.opacity(0.82))
+                        .contentTransition(.symbolEffect(.replace))
                         .frame(width: 16, height: 16)
                         .background(Color.white.opacity(0.12), in: Circle())
                 }
@@ -5112,6 +5172,7 @@ private struct NotchIslandSurfaceView: View {
             .background(amber.opacity(0.16), in: Capsule())
             .overlay(Capsule().strokeBorder(amber.opacity(0.32), lineWidth: 0.6))
             .fixedSize()
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
         } else if model.showTimerPresetBar {
             HStack(spacing: 4) {
                 ForEach([5, 15, 25], id: \.self) { mins in
@@ -5448,9 +5509,14 @@ private struct NotchIslandSurfaceView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4.5)
-                .background(Color.accentColor.opacity(0.92))
+                .background(
+                    ZStack {
+                        Capsule().fill(Color.accentColor.opacity(0.92))
+                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
+                    }
+                )
                 .clipShape(Capsule())
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
             } else if inProgress {
                 ZStack {
                     ScheduleCountdownRing(
@@ -5744,19 +5810,24 @@ private struct NotchNotificationRowView: View {
                     }
                 }
 
-                if hidePreview {
-                    Text(hiddenPreviewLabel)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .lineLimit(1)
-                } else if !item.displayBody.isEmpty {
-                    Text(item.displayBody)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.76))
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if hidePreview {
+                        Text(hiddenPreviewLabel)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
+                    } else if !item.displayBody.isEmpty {
+                        Text(item.displayBody)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.76))
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
+                    }
                 }
+                .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08), value: hidePreview)
             }
         }
     }
