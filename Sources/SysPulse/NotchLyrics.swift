@@ -29,6 +29,11 @@ actor NotchLyrics {
         return words
     }
 
+    func timeline(_ lyrics: SongLyrics, for track: NowPlayingTrack) async -> PlayerLyricTimeline? {
+        guard let recording = try? await DesktopMusicCatalog.shared.recording(for: track), recording.duration > 0 else { return nil }
+        return PlayerLyricTimeline(lyrics: lyrics, duration: recording.duration)
+    }
+
     func lookup(_ track: NowPlayingTrack) async throws -> SongLyrics? {
         let key = MusicRecordingKey(track)
         if let hit = cache.get(key) { return hit }

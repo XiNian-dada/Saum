@@ -176,7 +176,7 @@ private extension AnyTransition {
 /// The stage wakes at line boundaries. The active line follows its own word timestamps.
 private struct NotchAppleMusicLyricsStage: View {
     let track: NowPlayingTrack
-    let lyrics: SongLyrics
+    let lyrics: SongLyrics?
     let externalScrubElapsed: TimeInterval?
     let accentNSColor: NSColor
     let language: AppLanguage
@@ -204,12 +204,37 @@ private struct NotchAppleMusicLyricsStage: View {
     }
 
     var body: some View {
-        let frame = track.duration > 1.0 ? lyrics.frame(at: currentElapsed, trackDuration: track.duration) : nil
+        let frame = track.duration > 1.0 ? lyrics?.frame(at: currentElapsed, trackDuration: track.duration) : nil
 
         Group {
-            if let frame {
+            if let cue = track.liveLyric, externalScrubElapsed == nil {
+                let words = frame?.activeIndex.flatMap { lyrics?.lines[$0].words(displaying: cue.text) } ?? []
+                VStack(spacing: 3.5) {
+                    Group {
+                        if !reduceMotion, !words.isEmpty {
+                            NotchTimedLyricLine(words: words, track: track, scrub: nil)
+                        } else {
+                            Text(verbatim: cue.text)
+                                .font(.system(size: 16.5, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.96))
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.86)
+                        }
+                    }
+                    .id(cue.index)
+                    .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
+                    if let next = cue.next {
+                        Text(verbatim: next)
+                            .font(.system(size: 12.8, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .lineLimit(1)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .animation(.easeOut(duration: 0.16), value: cue.index)
+            } else if let frame {
                 syncedStage(frame)
-            } else {
+            } else if let lyrics {
                 ScrollView(.vertical, showsIndicators: false) {
                     Text(verbatim: lyrics.plain)
                         .font(.system(size: 13.5, weight: .medium))
@@ -240,10 +265,10 @@ private struct NotchAppleMusicLyricsStage: View {
         .task(id: SyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate, elapsed: track.elapsedAtSnapshot, isPlaying: track.isPlaying,
-            duration: track.duration, hasWords: lyrics.lines.first?.words.isEmpty == false, lineCount: lyrics.lines.count
+            duration: track.duration, hasWords: lyrics?.lines.first?.words.isEmpty == false, lineCount: lyrics?.lines.count ?? 0
         )) {
             syncNow = Date()
-            guard track.isPlaying, track.duration > 1, !lyrics.lines.isEmpty else { return }
+            guard track.isPlaying, track.duration > 1, let lyrics, !lyrics.lines.isEmpty else { return }
             while !Task.isCancelled {
                 let elapsed = track.estimatedElapsed(at: Date())
                 guard elapsed < track.duration,
@@ -285,7 +310,7 @@ private struct NotchAppleMusicLyricsStage: View {
                     .id(stageID)
                     .transition(reduceMotion ? .opacity : .appleMusicLyricLine)
                 } else if let activeText = frame.activeText {
-                    let words = frame.activeIndex.map { lyrics.lines[$0].words } ?? []
+                    let words = frame.activeIndex.flatMap { lyrics?.lines[$0].words } ?? []
                     Group {
                         if !words.isEmpty && !reduceMotion {
                             NotchTimedLyricLine(words: words, track: track, scrub: externalScrubElapsed)
@@ -370,6 +395,7 @@ struct NotchNowPlayingCardView: View {
     let onPreviousTrack: () -> Void
     let onNextTrack: () -> Void
     let onSeek: (Double) -> Void
+    let onLyricTimeline: (PlayerLyricTimeline, String) -> Void
     let onToggleLyrics: () -> Void
     let onOpenPlayer: () -> Void
     let onOpenAgenda: () -> Void
@@ -557,7 +583,7 @@ struct NotchNowPlayingCardView: View {
             if track.duration > 1.0 {
                 let isEngaged = canSeek && (dragScrubFraction != nil || isScrubberHovered)
                 HStack(spacing: 8) {
-                    Text(verbatim: NowPlayingTrack.formatClock(displayedElapsed))
+                    Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(displayedElapsed))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
                         .appleNumericRoll(value: floor(displayedElapsed))
@@ -630,28 +656,24 @@ struct NotchNowPlayingCardView: View {
             // Apple Music Synchronized Multi-Line Lyrics Stage (centered to balance card symmetry)
             if showLyrics {
                 Group {
-                    if let loadedLyrics, loadedLyrics.id == MusicRecordingKey(track) {
-                        if let lyrics = loadedLyrics.lyrics {
-                            NotchAppleMusicLyricsStage(
-                                track: track,
-                                lyrics: lyrics,
-                                externalScrubElapsed: dragScrubFraction.map { $0 * track.duration },
-                                accentNSColor: accentNSColor,
-                                language: language,
-                                canSeek: canSeek,
-                                reduceMotion: reduceMotion,
-                                onSeekToTime: { targetSeconds in
-                                    guard track.duration > 1.0 else { return }
-                                    onSeek(min(max(targetSeconds / track.duration, 0), 1))
-                                }
-                            )
-                        } else {
-                            Text(verbatim: L10n.string(lyricsFailed ? "notch.lyrics.failed" : "notch.lyrics.empty", language: language))
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.48))
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .frame(height: 50)
-                        }
+                    let recording = MusicRecordingKey(track)
+                    let lyrics = loadedLyrics?.id == recording ? loadedLyrics?.lyrics : nil
+                    if lyrics != nil || track.liveLyric != nil {
+                        NotchAppleMusicLyricsStage(
+                            track: track, lyrics: lyrics,
+                            externalScrubElapsed: dragScrubFraction.map { $0 * track.duration },
+                            accentNSColor: accentNSColor, language: language, canSeek: canSeek, reduceMotion: reduceMotion,
+                            onSeekToTime: { seconds in
+                                guard track.duration > 1 else { return }
+                                onSeek(min(max(seconds / track.duration, 0), 1))
+                            }
+                        )
+                    } else if loadedLyrics?.id == recording {
+                        Text(verbatim: L10n.string(lyricsFailed ? "notch.lyrics.failed" : "notch.lyrics.empty", language: language))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .frame(height: 50)
                     } else {
                         HStack(spacing: 8) {
                             NotchLyricInterludeDots(
@@ -738,7 +760,7 @@ struct NotchNowPlayingCardView: View {
                     do { return .line(try await NotchLyrics.shared.lookup(track)) }
                     catch { return .failed }
                 }
-                if track.source.usesAccessibility && track.duration > 0 {
+                if track.source.usesAccessibility {
                     group.addTask { .words(try? await NotchLyrics.shared.wordTiming(track)) }
                 }
                 var failed = false
@@ -747,10 +769,12 @@ struct NotchNowPlayingCardView: View {
                     switch result {
                     case .words(let lyrics?):
                         loadedLyrics = (id, lyrics)
+                        await supplyLyricTimeline(lyrics, for: track)
                         group.cancelAll()
                         return
                     case .line(let lyrics?):
                         loadedLyrics = (id, lyrics)
+                        await supplyLyricTimeline(lyrics, for: track)
                     case .failed:
                         failed = true
                     default: break
@@ -762,6 +786,12 @@ struct NotchNowPlayingCardView: View {
                 }
             }
         }
+    }
+
+    private func supplyLyricTimeline(_ lyrics: SongLyrics, for track: NowPlayingTrack) async {
+        guard track.source == .qqMusic, track.duration == 0 || track.usesLyricClock, !lyrics.lines.isEmpty,
+              let timeline = await NotchLyrics.shared.timeline(lyrics, for: track), !Task.isCancelled else { return }
+        onLyricTimeline(timeline, track.trackID)
     }
 
     private enum LyricLookupResult: Sendable {

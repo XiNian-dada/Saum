@@ -9,11 +9,11 @@ actor DesktopPlayerReader {
     private let play = ["播放", "继续播放", "开始播放", "Play", "Resume"]
     private let pause = ["暂停", "暂停播放", "Pause"]
 
-    func read(_ sessions: [NowPlayingSource: pid_t]) -> [NowPlayingSource: NowPlayingTrack] {
+    func read(_ sessions: [NowPlayingSource: pid_t], includeLyrics: Bool = false) -> [NowPlayingSource: NowPlayingTrack] {
         guard AXIsProcessTrusted() else { return [:] }
         var results: [NowPlayingSource: NowPlayingTrack] = [:]
         for (source, pid) in sessions {
-            guard let root = application(source, pid), let track = snapshot(root, source) else { continue }
+            guard let root = application(source, pid), let track = snapshot(root, source, includeLyrics: includeLyrics) else { continue }
             results[source] = track
         }
         return results
@@ -74,12 +74,13 @@ actor DesktopPlayerReader {
         return root
     }
 
-    private func snapshot(_ root: AXUIElement, _ source: NowPlayingSource) -> NowPlayingTrack? {
+    private func snapshot(_ root: AXUIElement, _ source: NowPlayingSource, includeLyrics: Bool) -> NowPlayingTrack? {
         let windows = attribute(root, "AXWindows") as? [AXUIElement] ?? []
         var song: (title: String, artist: String)?
         var controls: [String] = []
         var timing: (elapsed: TimeInterval, duration: TimeInterval)?
         var canSeek = false
+        var liveLyric: PlayerLyricCue?
         switch source {
         case .qqMusic:
             for window in windows {
@@ -87,7 +88,8 @@ actor DesktopPlayerReader {
                 let barChildren = children(bar)
                 controls = barChildren.map { string($0, "AXDescription") }
                 song = controls.lazy.compactMap { DesktopPlayerMetadata.song($0, source: .qqMusic) }.first
-                if song != nil {
+                if let song {
+                    if includeLyrics { liveLyric = qqLyric(in: window, title: song.title) }
                     timing = qqClock(in: bar, root: root)
                     canSeek = barChildren.contains { string($0, "AXRole") == "AXSlider" && isAttributeSettable($0, kAXValueAttribute) }
                     break
@@ -116,7 +118,38 @@ actor DesktopPlayerReader {
         guard hasPause != controls.contains(where: play.contains) else { return nil }
         return NowPlayingTrack(source: source, trackID: "\(source.rawValue):\(song.title.utf8.count):\(song.title)\(song.artist)",
                                title: song.title, artist: song.artist, duration: timing?.duration ?? 0,
-                               elapsedAtSnapshot: timing?.elapsed ?? 0, isPlaying: hasPause, canSeek: canSeek)
+                               elapsedAtSnapshot: timing?.elapsed ?? 0, isPlaying: hasPause, canSeek: canSeek, liveLyric: liveLyric)
+    }
+
+    /// QQ's album view hides the transport bar but exposes each visible lyric as styled static text.
+    private func qqLyric(in window: AXUIElement, title: String) -> PlayerLyricCue? {
+        let content = children(window)
+        guard content.contains(where: { string($0, "AXRole") == "AXStaticText" && string($0, "AXValue") == title }),
+              let scroll = content.first(where: { string($0, "AXRole") == "AXScrollArea" }),
+              let table = children(scroll).first(where: { string($0, "AXRole") == "AXTable" }),
+              let rows = attribute(table, "AXVisibleRows") as? [AXUIElement], rows.count <= 24 else { return nil }
+        var range = CFRange(location: 0, length: 1)
+        guard let firstCharacter = AXValueCreate(.cfRange, &range) else { return nil }
+        var texts: [Int: String] = [:]
+        var active: Int?
+        for row in rows {
+            guard let index = attribute(row, "AXIndex") as? Int,
+                  let cell = children(row).first, let wrapper = children(cell).first, let label = children(wrapper).first,
+                  string(label, "AXRole") == "AXStaticText" else { continue }
+            let text = string(label, "AXValue")
+            guard !text.isEmpty, text.utf8.count <= 2048 else { continue }
+            texts[index] = text
+            var value: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(label, kAXAttributedStringForRangeParameterizedAttribute as CFString,
+                                                             firstCharacter, &value) == .success,
+                  let styled = value as? NSAttributedString, styled.length > 0,
+                  let font = styled.attribute(.init("AXFont"), at: 0, effectiveRange: nil) as? [String: Any],
+                  let name = font["AXFontName"] as? String, name.localizedCaseInsensitiveContains("bold") else { continue }
+            guard active == nil else { return nil }
+            active = index
+        }
+        guard let index = active, let text = texts[index] else { return nil }
+        return PlayerLyricCue(index: index, text: text, previous: texts[index - 1], next: texts[index + 1])
     }
 
     /// QQ exposes its two time labels to AX hit testing, but omits them from AXChildren.

@@ -23,6 +23,11 @@ final class QQLyricSyncTests: XCTestCase {
         XCTAssertEqual(lyrics.lines.map(\.text), ["海 & 風", "(Oh)!"])
         XCTAssertEqual(lyrics.lines[0].words.map(\.start), [5.04, 5.2, 5.38])
         XCTAssertEqual(lyrics.lines[0].words.last?.end, 5.73)
+        let displayed = lyrics.lines[0].words(displaying: "海 & 风")
+        XCTAssertEqual(displayed.map(\.text).joined(), "海 & 风")
+        XCTAssertEqual(displayed.map(\.start), lyrics.lines[0].words.map(\.start))
+        XCTAssertTrue(lyrics.lines[0].words(displaying: "海 & 月").isEmpty)
+        XCTAssertTrue(lyrics.lines[0].words(displaying: "海和风").isEmpty)
         XCTAssertNil(SongLyrics(qqXML: "[00:12.00]line"))
     }
 

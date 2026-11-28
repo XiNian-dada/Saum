@@ -9,6 +9,14 @@ final class NotchNowPlayingMonitor {
     var onTrackChanged: ((NowPlayingTrack?, NSImage?, NSColor?) -> Void)?
     var isCardExpanded: (() -> Bool)?
 
+    var shouldReadDesktopLyrics: (() -> Bool)?
+    private var lyricTimeline: (id: String, timeline: PlayerLyricTimeline)?
+
+    func setLyricTimeline(_ timeline: PlayerLyricTimeline, for id: String) {
+        guard currentTrack?.trackID == id, shouldReadDesktopLyrics?() == true else { return }
+        lyricTimeline = (id, timeline)
+    }
+
     private var isRunning = false
     private var musicObserver: NSObjectProtocol?
     private var spotifyObserver: NSObjectProtocol?
@@ -176,8 +184,9 @@ final class NotchNowPlayingMonitor {
         guard isRunning, desktopRead == nil, !desktopSessions.isEmpty else { return }
         let sessions = desktopSessions
         for pid in sessions.values { observeDesktopPlayer(pid) }
+        let includeLyrics = shouldReadDesktopLyrics?() == true
         desktopRead = Task { [weak self, desktopReader] in
-            let readings = await desktopReader.read(sessions)
+            let readings = await desktopReader.read(sessions, includeLyrics: includeLyrics)
             guard !Task.isCancelled, let self, isRunning else { return }
             desktopRead = nil
             for source in [NowPlayingSource.qqMusic, .netEase] where sessions[source] != nil && sessions[source] == desktopSessions[source] {
@@ -199,6 +208,7 @@ final class NotchNowPlayingMonitor {
                 let changed = previous?.trackID != reading.trackID
                     || previous?.isPlaying != reading.isPlaying
                     || previous?.canSeek != reading.canSeek
+                    || previous?.liveLyric != reading.liveLyric
                 let active = currentTrack
                 let isSameActive = active?.trackID == reading.trackID
                 let calibration = desktopClockCalibrator.evaluate(
@@ -210,12 +220,20 @@ final class NotchNowPlayingMonitor {
                     currentEstimatedElapsed: isSameActive ? active?.estimatedElapsed(at: reading.snapshotDate) : nil,
                     sampledAt: reading.snapshotDate
                 )
+                let cueElapsed: TimeInterval? = if reading.duration == 0, let lyricTimeline, lyricTimeline.id == reading.trackID {
+                    lyricTimeline.timeline.elapsed(previous: previous, current: reading)
+                } else { nil }
                 let correctedClock = isSameActive && reading.duration > 0
-                    && (active?.duration != reading.duration || calibration.shouldSnap)
+                    && (active?.duration != reading.duration || active?.usesLyricClock == true || calibration.shouldSnap)
                 guard changed || correctedClock || (active == nil && reading.isPlaying) else { continue }
                 guard reading.isPlaying || currentTrack?.source == source else { continue }
-                if reading.duration == 0, let active, active.trackID == reading.trackID, active.duration > 0 {
-                    accept(active.updating(isPlaying: reading.isPlaying, canSeek: reading.canSeek))
+                if let cueElapsed, let lyricTimeline, isSameActive, active?.duration == 0 || active?.usesLyricClock == true {
+                    accept(reading.updating(elapsed: cueElapsed, snapshotDate: reading.snapshotDate, album: active?.album,
+                                            duration: lyricTimeline.timeline.duration, usesLyricClock: true))
+                } else if reading.duration == 0, let active, isSameActive, active.duration > 0,
+                          !active.usesLyricClock || (reading.liveLyric != nil && previous?.liveLyric?.index == reading.liveLyric?.index) {
+                    accept(active.updating(isPlaying: reading.isPlaying, snapshotDate: reading.snapshotDate,
+                                           canSeek: reading.canSeek, liveLyric: .some(reading.liveLyric)))
                 } else {
                     let calibratedElapsed = reading.duration > 0 ? calibration.elapsed : reading.elapsedAtSnapshot
                     let preservedAlbum = (isSameActive && !(active?.album.isEmpty ?? true)) ? active?.album : nil
@@ -384,6 +402,7 @@ final class NotchNowPlayingMonitor {
         let changed = currentTrack?.trackID != track.trackID || currentTrack?.source != track.source
         let receivedDuration = (currentTrack?.duration ?? 0) == 0 && track.duration > 0
         if changed {
+            lyricTimeline = nil
             enrichTask?.cancel()
             currentArtwork = nil
             currentTint = Self.defaultTint(for: track.source)
@@ -422,6 +441,7 @@ final class NotchNowPlayingMonitor {
         pauseTuckTask?.cancel()
         pauseTuckTask = nil
         currentTrack = nil
+        lyricTimeline = nil
         currentArtwork = nil
         currentTint = nil
         if notify {

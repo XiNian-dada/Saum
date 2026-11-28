@@ -562,6 +562,9 @@ final class NotchIslandController {
         nowPlayingMonitor.onTrackChanged = { [weak self] track, artwork, tint in
             self?.handleNowPlayingUpdate(track: track, artwork: artwork, tint: tint)
         }
+        nowPlayingMonitor.shouldReadDesktopLyrics = { [weak self] in
+            self?.model.phase == .nowPlaying && self?.model.showLyrics == true
+        }
         nowPlayingMonitor.isCardExpanded = { [weak self] in
             self?.model.phase == .nowPlaying
         }
@@ -1708,6 +1711,7 @@ final class NotchIslandController {
             onSeekNowPlaying: { [weak self] fraction in
                 self?.seekNowPlaying(to: fraction)
             },
+            onLyricTimeline: { [weak self] timeline, id in self?.nowPlayingMonitor.setLyricTimeline(timeline, for: id) },
             onToggleNowPlayingLyrics: { [weak self] in
                 self?.toggleNowPlayingLyrics()
             },
@@ -4431,6 +4435,7 @@ private struct NotchIslandSurfaceView: View {
     let onPreviousNowPlayingTrack: () -> Void
     let onNextNowPlayingTrack: () -> Void
     let onSeekNowPlaying: (Double) -> Void
+    let onLyricTimeline: (PlayerLyricTimeline, String) -> Void
     let onToggleNowPlayingLyrics: () -> Void
     let onOpenNowPlayingApp: () -> Void
     let onOpenAgendaFromMusic: () -> Void
@@ -4614,6 +4619,7 @@ private struct NotchIslandSurfaceView: View {
                             onPreviousTrack: onPreviousNowPlayingTrack,
                             onNextTrack: onNextNowPlayingTrack,
                             onSeek: onSeekNowPlaying,
+                            onLyricTimeline: onLyricTimeline,
                             onToggleLyrics: onToggleNowPlayingLyrics,
                             onOpenPlayer: onOpenNowPlayingApp,
                             onOpenAgenda: onOpenAgendaFromMusic,

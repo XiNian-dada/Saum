@@ -831,7 +831,7 @@
 "settings.notch.lyrics" = "显示歌词";
 "settings.notch.artwork" = "在线专辑封面";
 "settings.notch.artwork.help" = "按歌名和歌手从 QQ 音乐或网易云音乐获取专辑封面。";
-"settings.notch.lyrics.help" = "打开卡片时向播放器曲库或 LRCLIB 查询歌词。QQ 音乐、网易云还会用曲目 ID 从 GitHub 上的 AMLL 歌词库查找逐字时间。";
+"settings.notch.lyrics.help" = "QQ 音乐优先使用客户端歌词与逐字缓存。缺少歌词时，按曲目信息查询播放器曲库、LRCLIB 或 GitHub 上的 AMLL 歌词库。";
 "notch.lyrics.intro" = "前奏";
 "notch.lyrics.loading" = "正在查找歌词…";
 "notch.lyrics.empty" = "未找到匹配的歌词";

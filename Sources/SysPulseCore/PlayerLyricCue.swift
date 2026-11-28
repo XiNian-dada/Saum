@@ -27,7 +27,7 @@ package struct PlayerLyricTimeline: Sendable {
         normalized = lyrics.lines.map { Self.key($0.text) }
     }
 
-    package static func key(_ text: String) -> String {
+    private static func key(_ text: String) -> String {
         let folded = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
         return String(folded.lowercased().filter { $0.isLetter || $0.isNumber })
     }

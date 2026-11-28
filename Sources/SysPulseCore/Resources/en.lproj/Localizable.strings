@@ -831,7 +831,7 @@
 "settings.notch.lyrics" = "Show lyrics";
 "settings.notch.artwork" = "Online album artwork";
 "settings.notch.artwork.help" = "Look up covers by song and artist in the QQ Music or NetEase catalog.";
-"settings.notch.lyrics.help" = "Opening the card looks up lyrics in the player’s catalog or LRCLIB. For QQ Music and NetEase, the track ID is also used to look up word timing in the AMLL lyrics database on GitHub.";
+"settings.notch.lyrics.help" = "QQ Music uses the player’s highlighted line and cached word timings when available. Missing lyrics are looked up in the player’s catalog, LRCLIB, or the AMLL database on GitHub.";
 "notch.lyrics.intro" = "Instrumental intro";
 "notch.lyrics.loading" = "Finding lyrics…";
 "notch.lyrics.empty" = "No matching lyrics";

@@ -27,6 +27,24 @@ public struct SongLyrics: Sendable, Equatable {
         public let text: String
         public var words: [Word] = []
         public var vocalEnd: TimeInterval? { words.last?.end }
+
+        /// Keep the player's displayed script while applying word boundaries from its QRC recording.
+        package func words(displaying displayed: String) -> [Word] {
+            guard !words.isEmpty, !displayed.isEmpty else { return [] }
+            if text == displayed { return words }
+            let script = StringTransform("Traditional-Simplified")
+            guard text.count == displayed.count,
+                  let source = text.applyingTransform(script, reverse: false),
+                  let target = displayed.applyingTransform(script, reverse: false), source == target else { return [] }
+            var remaining = displayed[...]
+            var result: [Word] = []
+            for word in words {
+                guard let end = remaining.index(remaining.startIndex, offsetBy: word.text.count, limitedBy: remaining.endIndex) else { return [] }
+                result.append(Word(text: String(remaining[..<end]), start: word.start, end: word.end))
+                remaining = remaining[end...]
+            }
+            return remaining.isEmpty ? result : []
+        }
     }
 
     public let lines: [Line]
