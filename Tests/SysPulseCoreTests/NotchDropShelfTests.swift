@@ -32,9 +32,13 @@ final class NotchDropShelfTests: XCTestCase {
         XCTAssertTrue(queue.isEmpty)
     }
 
-    func testDropShelfPreferenceDefaultsOffForBackwardCompatibility() throws {
+    func testDropShelfPreferenceDefaultsOnAndRespectsExplicitOff() throws {
         let legacyJSON = #"{"notchIslandEnabled":true}"#
         let prefs = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
-        XCTAssertFalse(prefs.notchDropShelfEnabled)
+        XCTAssertTrue(prefs.notchDropShelfEnabled)
+
+        let offJSON = #"{"notchDropShelfEnabled":false}"#
+        let offPrefs = try JSONDecoder().decode(UserPreferences.self, from: Data(offJSON.utf8))
+        XCTAssertFalse(offPrefs.notchDropShelfEnabled)
     }
 }
