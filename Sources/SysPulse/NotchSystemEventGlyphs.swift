@@ -35,6 +35,8 @@ struct NotchVolumeHUDStrip: View {
 
     @State private var muteShake: CGFloat = 0
     @State private var rubberStretch: CGFloat = 1.0
+    @State private var barThicknessBoost: CGFloat = 0.0
+    @State private var boundaryTask: Task<Void, Never>?
 
     private static let outerInset: CGFloat = 22
     private static let cutoutInset: CGFloat = 10
@@ -60,23 +62,30 @@ struct NotchVolumeHUDStrip: View {
         HStack(alignment: .center, spacing: 0) {
             HStack(spacing: 6.5) {
                 Group {
-                    if isMuted {
-                        Image(systemName: state.symbolName)
-                            .symbolRenderingMode(.monochrome)
-                            .foregroundStyle(Color.white.opacity(0.72))
-                    } else if isWarmSun {
-                        Image(systemName: state.symbolName)
-                            .symbolRenderingMode(.monochrome)
-                            .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.48))
-                    } else {
+                    switch state.kind {
+                    case .displayBrightness:
+                        NotchBrightnessSunGlyph(
+                            level: state.effectiveLevel,
+                            reduceMotion: reduceMotion
+                        )
+                    case .volume:
+                        NotchVolumeSpeakerGlyph(
+                            level: state.effectiveLevel,
+                            isMuted: isMuted,
+                            reduceMotion: reduceMotion
+                        )
+                        .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : muteShake, amplitude: 2.6))
+                    case .keyboardBacklight:
                         Image(systemName: state.symbolName)
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(Color.white.opacity(0.96), Color.white.opacity(0.72))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .frame(width: 21, height: 21)
+                            .scaleEffect(reduceMotion ? 1.0 : (0.93 + 0.10 * CGFloat(state.effectiveLevel)))
+                            .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: state.effectiveLevel)
                     }
                 }
-                .font(.system(size: 13.5, weight: .semibold))
-                .frame(width: 21, alignment: .center)
-                .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : muteShake, amplitude: 2.8))
+                .frame(width: 21, height: 21, alignment: .center)
 
                 Text(verbatim: titleText)
                     .font(.system(size: 11.5, weight: .semibold))
@@ -90,9 +99,11 @@ struct NotchVolumeHUDStrip: View {
             Color.clear.frame(width: cutout)
 
             HStack(spacing: 7) {
-                // Sleek Apple-style liquid capsule bar with subtle elastic boundary stretch.
+                // Sleek Apple Control Center liquid capsule bar with clipped leading-edge sheen
+                // and volume-preserving elastic boundary stretch.
                 GeometryReader { geo in
                     let fillWidth = max(0, geo.size.width * CGFloat(state.effectiveLevel))
+                    let activeWidth = max(state.effectiveLevel > 0.005 ? 4.5 : 0, fillWidth)
                     ZStack(alignment: .leading) {
                         Capsule(style: .continuous)
                             .fill(Color.white.opacity(0.18))
@@ -102,20 +113,32 @@ struct NotchVolumeHUDStrip: View {
                                     ? AnyShapeStyle(Color.white.opacity(0.32))
                                     : (isWarmSun
                                         ? AnyShapeStyle(LinearGradient(
-                                            colors: [Color(red: 1.0, green: 0.86, blue: 0.44), Color.white.opacity(0.98)],
+                                            colors: [Color(red: 1.0, green: 0.85, blue: 0.42), Color(red: 1.0, green: 0.96, blue: 0.82)],
                                             startPoint: .leading,
                                             endPoint: .trailing
                                         ))
                                         : AnyShapeStyle(Color.white.opacity(0.95)))
                             )
-                            .frame(width: max(state.effectiveLevel > 0.005 ? 4 : 0, fillWidth))
+                            .overlay(alignment: .trailing) {
+                                if !isMuted && state.effectiveLevel > 0.06 {
+                                    LinearGradient(
+                                        colors: [.clear, Color.white.opacity(isWarmSun ? 0.58 : 0.44)],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                    .frame(width: min(14, activeWidth * 0.45))
+                                }
+                            }
+                            .clipShape(Capsule(style: .continuous))
+                            .frame(width: activeWidth)
                             .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: state.effectiveLevel)
                     }
+                    .clipShape(Capsule(style: .continuous))
                 }
-                .frame(height: 5.5)
+                .frame(height: 5.5 + (reduceMotion ? 0 : barThicknessBoost))
                 .scaleEffect(
                     x: reduceMotion ? 1.0 : rubberStretch,
-                    y: reduceMotion ? 1.0 : (1.0 - (rubberStretch - 1.0) * 0.45),
+                    y: reduceMotion ? 1.0 : (1.0 - (rubberStretch - 1.0) * 0.48),
                     anchor: boundaryImpulse >= 0 ? .leading : .trailing
                 )
 
@@ -138,21 +161,216 @@ struct NotchVolumeHUDStrip: View {
                 muteShake = 1
             }
         }
-        .onChange(of: boundaryImpulse) { _, impulse in
-            guard impulse != 0, !reduceMotion else { return }
-            withAnimation(.spring(duration: 0.16, bounce: 0.25)) {
-                rubberStretch = 1.06
+        .onChange(of: state.effectiveLevel) { _, _ in
+            guard !reduceMotion else { return }
+            withAnimation(.spring(duration: 0.16, bounce: 0.18)) {
+                barThicknessBoost = 0.85
             }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(110))
-                withAnimation(.spring(duration: 0.26, bounce: 0.18)) {
+            boundaryTask?.cancel()
+            boundaryTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(140))
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(duration: 0.28, bounce: 0.10)) {
+                    barThicknessBoost = 0.0
                     rubberStretch = 1.0
                 }
             }
         }
+        .onChange(of: boundaryImpulse) { _, impulse in
+            guard impulse != 0, !reduceMotion else { return }
+            boundaryTask?.cancel()
+            withAnimation(.spring(duration: 0.15, bounce: 0.24)) {
+                rubberStretch = 1.065
+                barThicknessBoost = 0.9
+            }
+            boundaryTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(115))
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(duration: 0.28, bounce: 0.18)) {
+                    rubberStretch = 1.0
+                    barThicknessBoost = 0.0
+                }
+            }
+        }
+        .onDisappear {
+            boundaryTask?.cancel()
+            boundaryTask = nil
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("notch.volume.hud")
         .accessibilityLabel(Text(verbatim: "\(titleText) \(state.percent)%"))
+    }
+}
+
+/// Apple Control Center inspired brightness sun: core radius, ray reach, warm ambient halo,
+/// and 180-degree rotation track the live display brightness with zero timers.
+private struct NotchBrightnessSunGlyph: View {
+    let level: Double
+    let reduceMotion: Bool
+
+    var body: some View {
+        let clamped = min(max(level, 0.0), 1.0)
+        BrightnessSunCanvas(progress: CGFloat(clamped), reduceMotion: reduceMotion)
+            .frame(width: 21, height: 21)
+            .animation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.14), value: clamped)
+    }
+}
+
+private struct BrightnessSunCanvas: View, Animatable {
+    var progress: CGFloat
+    let reduceMotion: Bool
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let t = min(max(progress, 0.0), 1.0)
+        let warmGold = Color(red: 1.0, green: 0.87 + 0.06 * Double(t), blue: 0.44 + 0.18 * Double(t))
+        let rotationRad = reduceMotion ? 0.0 : Double(t) * .pi
+
+        ZStack {
+            Circle()
+                .fill(Color(red: 1.0, green: 0.84, blue: 0.36).opacity(0.08 + 0.24 * Double(t)))
+                .frame(width: 11 + 4.5 * t, height: 11 + 4.5 * t)
+                .blur(radius: 3.0)
+
+            Canvas { ctx, size in
+                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                let coreRadius = 3.0 + 0.95 * t
+                let innerRayR = coreRadius + 1.55
+                let rayLen = 1.55 + 1.45 * t
+                let rayOpacity = 0.46 + 0.54 * Double(t)
+
+                let coreRect = CGRect(
+                    x: center.x - coreRadius,
+                    y: center.y - coreRadius,
+                    width: coreRadius * 2,
+                    height: coreRadius * 2
+                )
+                ctx.fill(Path(ellipseIn: coreRect), with: .color(warmGold))
+
+                var rays = Path()
+                for i in 0..<8 {
+                    let angle = (Double(i) * .pi / 4.0) + rotationRad
+                    let c = CGFloat(cos(angle))
+                    let s = CGFloat(sin(angle))
+                    rays.move(to: CGPoint(x: center.x + c * innerRayR, y: center.y + s * innerRayR))
+                    rays.addLine(to: CGPoint(x: center.x + c * (innerRayR + rayLen), y: center.y + s * (innerRayR + rayLen)))
+                }
+                ctx.stroke(
+                    rays,
+                    with: .color(warmGold.opacity(rayOpacity)),
+                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
+                )
+            }
+            .frame(width: 21, height: 21)
+        }
+    }
+}
+
+/// Progressive Apple speaker cone with 3 smoothly blooming acoustic wave arcs
+/// and an animated dual-layer knockout mute slash (zero timers, 100% vector).
+private struct NotchVolumeSpeakerGlyph: View {
+    let level: Double
+    let isMuted: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        let effectiveLevel = isMuted ? 0.0 : min(max(level, 0.0), 1.0)
+        let muteValue: CGFloat = isMuted ? 1.0 : 0.0
+        VolumeSpeakerCanvas(level: CGFloat(effectiveLevel), muteProgress: muteValue)
+            .frame(width: 21, height: 21)
+            .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: effectiveLevel)
+            .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08), value: muteValue)
+    }
+}
+
+private struct VolumeSpeakerCanvas: View, Animatable {
+    var level: CGFloat
+    var muteProgress: CGFloat
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(level, muteProgress) }
+        set {
+            level = newValue.first
+            muteProgress = newValue.second
+        }
+    }
+
+    private func bandVisibility(_ v: CGFloat, start: CGFloat, end: CGFloat) -> CGFloat {
+        min(max((v - start) / max(0.001, end - start), 0), 1)
+    }
+
+    var body: some View {
+        let lvl = min(max(level, 0), 1)
+        let mute = min(max(muteProgress, 0), 1)
+
+        Canvas { ctx, size in
+            let cy = size.height * 0.5
+            let bodyAlpha = 0.96 - 0.30 * Double(mute)
+
+            // Precision Apple speaker body silhouette (left-aligned for optical balance with waves)
+            var cone = Path()
+            cone.move(to: CGPoint(x: 2.3, y: cy - 2.3))
+            cone.addLine(to: CGPoint(x: 5.2, y: cy - 2.3))
+            cone.addLine(to: CGPoint(x: 8.8, y: cy - 5.3))
+            cone.addQuadCurve(to: CGPoint(x: 9.7, y: cy - 4.7), control: CGPoint(x: 9.7, y: cy - 5.6))
+            cone.addLine(to: CGPoint(x: 9.7, y: cy + 4.7))
+            cone.addQuadCurve(to: CGPoint(x: 8.8, y: cy + 5.3), control: CGPoint(x: 9.7, y: cy + 5.6))
+            cone.addLine(to: CGPoint(x: 5.2, y: cy + 2.3))
+            cone.addLine(to: CGPoint(x: 2.3, y: cy + 2.3))
+            cone.addQuadCurve(to: CGPoint(x: 1.5, y: cy + 1.5), control: CGPoint(x: 1.5, y: cy + 2.3))
+            cone.addLine(to: CGPoint(x: 1.5, y: cy - 1.5))
+            cone.addQuadCurve(to: CGPoint(x: 2.3, y: cy - 2.3), control: CGPoint(x: 1.5, y: cy - 2.3))
+            cone.closeSubpath()
+            ctx.fill(cone, with: .color(Color.white.opacity(bodyAlpha)))
+
+            // 3 progressive concentric sound wave arcs blooming outward as level rises
+            let waveOrigin = CGPoint(x: 9.3, y: cy)
+            let waveSpecs: [(r: CGFloat, start: CGFloat, end: CGFloat, angleDeg: Double)] = [
+                (3.1, 0.01, 0.26, 36),
+                (5.7, 0.30, 0.58, 39),
+                (8.3, 0.62, 0.90, 42)
+            ]
+            for spec in waveSpecs {
+                let vis = bandVisibility(lvl, start: spec.start, end: spec.end) * (1.0 - mute)
+                let restingTrackAlpha = (1.0 - mute) * 0.14
+                let alpha = restingTrackAlpha + Double(vis) * 0.78
+                if alpha > 0.02 {
+                    let dynamicR = spec.r - (1.0 - vis) * 0.65
+                    var arc = Path()
+                    arc.addArc(
+                        center: waveOrigin,
+                        radius: dynamicR,
+                        startAngle: .degrees(-spec.angleDeg),
+                        endAngle: .degrees(spec.angleDeg),
+                        clockwise: false
+                    )
+                    ctx.stroke(
+                        arc,
+                        with: .color(Color.white.opacity(alpha)),
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
+                    )
+                }
+            }
+
+            // Crisp animated diagonal mute slash with black knockout seam
+            if mute > 0.02 {
+                let p0 = CGPoint(x: 2.8, y: 3.4)
+                let p1 = CGPoint(x: 17.2, y: 17.6)
+                let cur = CGPoint(
+                    x: p0.x + (p1.x - p0.x) * mute,
+                    y: p0.y + (p1.y - p0.y) * mute
+                )
+                var slash = Path()
+                slash.move(to: p0)
+                slash.addLine(to: cur)
+                ctx.stroke(slash, with: .color(.black), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+                ctx.stroke(slash, with: .color(Color.white.opacity(0.84)), style: StrokeStyle(lineWidth: 1.45, lineCap: .round))
+            }
+        }
     }
 }
 
@@ -265,7 +483,7 @@ struct NotchSystemEventCard: View {
             Text(verbatim: "\(notice.chargePercent)%")
                 .font(.system(size: compact ? 11 : 12.5, weight: .bold, design: .rounded))
                 .foregroundStyle(tint)
-                .monospacedDigit()
+                .appleNumericRoll(value: Double(notice.chargePercent))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
 
@@ -310,10 +528,8 @@ struct NotchSystemEventCard: View {
             let activeTint: Color = notice.kind == .camera
                 ? Color(red: 0.22, green: 0.86, blue: 0.44)
                 : Color(red: 1.0, green: 0.62, blue: 0.14)
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(notice.isActive ? activeTint : Color.white.opacity(0.32))
-                    .frame(width: 6, height: 6)
+            HStack(spacing: 4.5) {
+                PrivacyStatusDot(tint: activeTint, isActive: notice.isActive, reduceMotion: reduceMotion)
                 Text(verbatim: L10n.string(notice.isActive ? "notch.privacy.state.active" : "notch.privacy.state.off", language: language))
                     .font(.system(size: compact ? 10 : 11, weight: .semibold))
                     .foregroundStyle(notice.isActive ? activeTint : .white.opacity(0.58))
@@ -438,6 +654,8 @@ private struct NotchBatteryMilestoneGlyph: View {
     let notice: BatteryMilestoneNotice
     let reduceMotion: Bool
     @State private var settled = false
+    @State private var sheenProgress: CGFloat = 0
+    @State private var shakeProgress: CGFloat = 0
 
     private static let appleGreen = Color(red: 0.22, green: 0.86, blue: 0.44)
     private static let appleAmber = Color(red: 1.0, green: 0.65, blue: 0.16)
@@ -448,6 +666,13 @@ private struct NotchBatteryMilestoneGlyph: View {
         case .critical10: return Self.appleRed
         case .low20: return Self.appleAmber
         case .chargeLimitReached, .fullyCharged: return Self.appleGreen
+        }
+    }
+
+    private var isPositiveMilestone: Bool {
+        switch notice.kind {
+        case .chargeLimitReached, .fullyCharged: return true
+        case .low20, .critical10: return false
         }
     }
 
@@ -468,6 +693,12 @@ private struct NotchBatteryMilestoneGlyph: View {
 
                     RoundedRectangle(cornerRadius: 1.9, style: .continuous)
                         .fill(fillColor)
+                        .overlay {
+                            if isPositiveMilestone && !reduceMotion {
+                                ClippedSpecularSheen(progress: sheenProgress)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 1.9, style: .continuous))
                         .scaleEffect(x: currentFill, y: 1.0, anchor: .leading)
                         .padding(2.3)
 
@@ -476,14 +707,14 @@ private struct NotchBatteryMilestoneGlyph: View {
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(.black.opacity(0.90))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .scaleEffect(active ? 1.0 : 0.72)
+                            .scaleEffect(active ? 1.0 : 0.80)
                             .opacity(active ? 1.0 : 0.0)
                     } else if case .fullyCharged = notice.kind {
                         Image(systemName: "checkmark")
                             .font(.system(size: 8.0, weight: .black))
                             .foregroundStyle(.black.opacity(0.88))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .scaleEffect(active ? 1.0 : 0.72)
+                            .scaleEffect(active ? 1.0 : 0.80)
                             .opacity(active ? 1.0 : 0.0)
                     }
                 }
@@ -497,6 +728,7 @@ private struct NotchBatteryMilestoneGlyph: View {
         .frame(width: 42, height: 22)
         .scaleEffect(active ? 1.0 : 0.94)
         .opacity(active ? 1.0 : 0.72)
+        .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : shakeProgress, amplitude: 2.6))
         .onAppear {
             guard !reduceMotion else {
                 settled = true
@@ -505,6 +737,76 @@ private struct NotchBatteryMilestoneGlyph: View {
             withAnimation(.spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
                 settled = true
             }
+            if isPositiveMilestone {
+                withAnimation(.easeInOut(duration: 0.54).delay(0.24)) {
+                    sheenProgress = 1.0
+                }
+            } else if case .critical10 = notice.kind {
+                withAnimation(.linear(duration: 0.36).delay(0.14)) {
+                    shakeProgress = 1.0
+                }
+            }
+        }
+    }
+}
+
+/// Strictly container-clipped single-shot glass specular sheen band (zero timers).
+private struct ClippedSpecularSheen: View, Animatable {
+    var progress: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        let alpha = sin(Double(p) * .pi) * 0.34
+        GeometryReader { geo in
+            let w = geo.size.width
+            let bandW = max(8, w * 0.45)
+            LinearGradient(
+                colors: [.clear, Color.white.opacity(alpha), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: bandW)
+            .rotationEffect(.degrees(16))
+            .offset(x: -bandW + (w + bandW * 2) * p)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Single-shot twin staggered concentric sonar ripples strictly clipped within the optical stage (zero timers).
+private struct TwinSonarRipples: View, Animatable {
+    var progress: CGFloat
+    let tint: Color
+    let maxDiameter: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        ZStack {
+            ring(localPhase: min(1, p / 0.78))
+            ring(localPhase: min(1, max(0, (p - 0.22) / 0.78)))
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func ring(localPhase t: CGFloat) -> some View {
+        if t > 0.01 && t < 0.99 {
+            let eased = 1.0 - pow(1.0 - Double(t), 2.2)
+            let diameter = 8.0 + (maxDiameter - 8.0) * CGFloat(eased)
+            let opacity = sin(Double(t) * .pi) * 0.55 * (1.0 - Double(t) * 0.35)
+            Circle()
+                .stroke(tint.opacity(opacity), lineWidth: 1.15)
+                .frame(width: diameter, height: diameter)
         }
     }
 }
@@ -517,6 +819,7 @@ private struct NotchBluetoothPeripheralGlyph: View {
     let isLowBattery: Bool
     let reduceMotion: Bool
     @State private var settled = false
+    @State private var rippleProgress: CGFloat = 0
 
     private static let bodyGradient = LinearGradient(
         colors: [Color(white: 0.99), Color(white: 0.85)],
@@ -534,11 +837,12 @@ private struct NotchBluetoothPeripheralGlyph: View {
         }
 
         ZStack {
-            // Subtle single-shot wireless pairing pulse arc expanding gently behind the hardware silhouette.
             if connected && !isLowBattery && !reduceMotion {
-                Circle()
-                    .stroke(Color(red: 0.36, green: 0.72, blue: 1.0).opacity(active ? 0.0 : 0.55), lineWidth: 1.1)
-                    .frame(width: active ? 26 : 12, height: active ? 26 : 12)
+                TwinSonarRipples(
+                    progress: rippleProgress,
+                    tint: Color(red: 0.36, green: 0.72, blue: 1.0),
+                    maxDiameter: 21
+                )
             }
 
             Image(systemName: symbolName)
@@ -551,14 +855,19 @@ private struct NotchBluetoothPeripheralGlyph: View {
                 .opacity(connected ? (active ? 1.0 : 0.72) : (active ? 0.48 : 0.88))
         }
         .frame(width: 42, height: 22)
-        .scaleEffect(connected ? (active ? 1.0 : 0.92) : (active ? 0.94 : 1.0))
+        .scaleEffect(connected ? (active ? 1.0 : 0.94) : (active ? 0.94 : 1.0))
         .onAppear {
             guard !reduceMotion else {
                 settled = true
                 return
             }
-            withAnimation(.spring(duration: 0.40, bounce: 0.14).delay(0.08)) {
+            withAnimation(.spring(duration: 0.40, bounce: 0.16).delay(0.08)) {
                 settled = true
+            }
+            if connected && !isLowBattery {
+                withAnimation(.linear(duration: 0.68).delay(0.10)) {
+                    rippleProgress = 1.0
+                }
             }
         }
     }
@@ -583,15 +892,16 @@ private struct NotchMiniBatteryRing: View {
             Text(verbatim: "\(percent)")
                 .font(.system(size: percent == 100 ? 7.8 : 8.8, weight: .semibold, design: .rounded))
                 .foregroundStyle(percent <= 20 ? ringColor : .white)
-                .monospacedDigit()
+                .appleNumericRoll(value: Double(percent))
         }
         .frame(width: 24, height: 24)
+        .scaleEffect((filled || reduceMotion) ? 1.0 : 0.94)
         .onAppear {
             guard !reduceMotion else {
                 filled = true
                 return
             }
-            withAnimation(.spring(duration: 0.42, bounce: 0.12).delay(0.08)) {
+            withAnimation(.spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
                 filled = true
             }
         }
@@ -604,41 +914,172 @@ private struct NotchNetworkGlyph: View {
     let kind: NetworkTransitionKind
     let compact: Bool
     let reduceMotion: Bool
-    @State private var settled = false
+    @State private var phase: CGFloat = 0
     @State private var shake: CGFloat = 0
 
     var body: some View {
-        let active = settled || reduceMotion
-        let (symbol, tint): (String, Color) = switch kind {
-        case .connectedHotspot:
-            ("personalhotspot", Color(red: 0.24, green: 0.86, blue: 0.44))
-        case .wentOffline:
-            ("wifi.slash", .orange)
-        case .restoredOnline(let iface):
-            (iface == .wiredEthernet ? "cable.connector.horizontal" : "wifi", Color(red: 0.24, green: 0.86, blue: 0.44))
-        }
+        let stageWidth: CGFloat = compact ? 24 : 42
+        let activePhase: CGFloat = reduceMotion ? 1.0 : phase
 
         ZStack {
-            Image(systemName: symbol)
-                .symbolRenderingMode(.hierarchical)
-                .font(.system(size: compact ? 13.5 : 15.0, weight: .semibold))
-                .foregroundStyle(tint)
-                .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : shake, amplitude: 2.8))
+            switch kind {
+            case .connectedHotspot, .restoredOnline(.cellularHotspot):
+                HotspotInterlockCanvas(progress: activePhase)
+                    .frame(width: compact ? 20 : 26, height: 18)
+            case .restoredOnline(.wifi), .restoredOnline(.other):
+                WiFiSignalCanvas(progress: activePhase, isOffline: false)
+                    .frame(width: compact ? 18 : 22, height: 18)
+            case .wentOffline:
+                WiFiSignalCanvas(progress: activePhase, isOffline: true)
+                    .frame(width: compact ? 18 : 22, height: 18)
+                    .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : shake, amplitude: 2.6))
+            case .restoredOnline(.wiredEthernet):
+                Image(systemName: "cable.connector.horizontal")
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: compact ? 13.5 : 15.0, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.24, green: 0.86, blue: 0.44))
+                    .offset(x: (1.0 - activePhase) * -4.0)
+                    .opacity(0.45 + 0.55 * Double(activePhase))
+            }
         }
-        .frame(width: compact ? 24 : 42, height: 22)
-        .scaleEffect(active ? 1.0 : 0.90)
-        .opacity(active ? 1.0 : 0.50)
+        .frame(width: stageWidth, height: 22)
+        .scaleEffect(0.94 + 0.06 * activePhase)
         .onAppear {
             guard !reduceMotion else {
-                settled = true
+                phase = 1.0
                 return
             }
-            withAnimation(.spring(duration: 0.38, bounce: 0.16).delay(0.08)) {
-                settled = true
+            switch kind {
+            case .connectedHotspot, .restoredOnline(.cellularHotspot):
+                withAnimation(.spring(duration: 0.46, bounce: 0.24).delay(0.08)) {
+                    phase = 1.0
+                }
+            case .restoredOnline(.wifi), .restoredOnline(.other):
+                withAnimation(.easeOut(duration: 0.52).delay(0.08)) {
+                    phase = 1.0
+                }
+            case .wentOffline:
+                withAnimation(.easeOut(duration: 0.40).delay(0.08)) {
+                    phase = 1.0
+                }
+                withAnimation(.linear(duration: 0.36).delay(0.14)) {
+                    shake = 1.0
+                }
+            case .restoredOnline(.wiredEthernet):
+                withAnimation(.spring(duration: 0.38, bounce: 0.16).delay(0.08)) {
+                    phase = 1.0
+                }
             }
-            if case .wentOffline = kind {
-                withAnimation(.linear(duration: 0.36).delay(0.12)) {
-                    shake = 1
+        }
+    }
+}
+
+/// Apple Personal Hotspot interlocking twin-chain glyph: two green rings physically converge and interlock.
+private struct HotspotInterlockCanvas: View, Animatable {
+    var progress: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = progress
+        let clamped = min(max(p, 0), 1)
+        let green = Color(red: 0.24, green: 0.86, blue: 0.44)
+        let sep = (1.0 - p) * 3.6
+
+        Canvas { ctx, size in
+            let cy = size.height * 0.5
+            let cx = size.width * 0.5
+            let ringW: CGFloat = 11.8
+            let ringH: CGFloat = 7.8
+            let stroke = StrokeStyle(lineWidth: 1.85, lineCap: .round)
+
+            let leftRect = CGRect(x: cx - ringW + 2.7 - sep, y: cy - ringH * 0.5, width: ringW, height: ringH)
+            let rightRect = CGRect(x: cx - 2.7 + sep, y: cy - ringH * 0.5, width: ringW, height: ringH)
+
+            let leftPath = Path(roundedRect: leftRect, cornerRadius: ringH * 0.5, style: .continuous)
+            let rightPath = Path(roundedRect: rightRect, cornerRadius: ringH * 0.5, style: .continuous)
+
+            let glowAlpha = sin(Double(clamped) * .pi) * 0.36
+            if glowAlpha > 0.02 {
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: cx - 7, y: cy - 5, width: 14, height: 10)),
+                    with: .color(green.opacity(glowAlpha))
+                )
+            }
+
+            let alpha = 0.45 + 0.55 * Double(clamped)
+            ctx.stroke(leftPath, with: .color(green.opacity(alpha)), style: stroke)
+            // Knockout seam at top crossing so the rings visually weave through each other
+            ctx.stroke(
+                rightPath,
+                with: .color(.black.opacity(0.85 * Double(clamped))),
+                style: StrokeStyle(lineWidth: 3.1, lineCap: .round)
+            )
+            ctx.stroke(rightPath, with: .color(green.opacity(alpha)), style: stroke)
+        }
+    }
+}
+
+/// Ascending 3-arc Apple Wi-Fi signal wave (restored) or knockout diagonal slash reveal (offline).
+private struct WiFiSignalCanvas: View, Animatable {
+    var progress: CGFloat
+    let isOffline: Bool
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private func stageAlpha(_ p: CGFloat, start: CGFloat, span: CGFloat) -> Double {
+        let v = min(max((p - start) / span, 0), 1)
+        return Double(v)
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        let green = Color(red: 0.24, green: 0.86, blue: 0.44)
+        let orange = Color(red: 1.0, green: 0.62, blue: 0.16)
+
+        Canvas { ctx, size in
+            let origin = CGPoint(x: size.width * 0.5, y: size.height * 0.78)
+            let radii: [CGFloat] = [4.0, 7.2, 10.4]
+
+            let dotAlpha = isOffline ? (0.85 - 0.35 * Double(p)) : (0.25 + 0.75 * stageAlpha(p, start: 0.0, span: 0.28))
+            let dotR: CGFloat = 1.45
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: origin.x - dotR, y: origin.y - dotR, width: dotR * 2, height: dotR * 2)),
+                with: .color((isOffline ? orange : green).opacity(dotAlpha))
+            )
+
+            for (idx, r) in radii.enumerated() {
+                let start = CGFloat(idx + 1) * 0.18
+                let vis = isOffline ? (0.82 - 0.42 * Double(p)) : (0.14 + 0.86 * stageAlpha(p, start: start, span: 0.34))
+                let tint = isOffline ? orange.opacity(vis) : green.opacity(vis)
+                var arc = Path()
+                arc.addArc(
+                    center: origin,
+                    radius: r,
+                    startAngle: .degrees(-136),
+                    endAngle: .degrees(-44),
+                    clockwise: false
+                )
+                ctx.stroke(arc, with: .color(tint), style: StrokeStyle(lineWidth: 1.55, lineCap: .round))
+            }
+
+            if isOffline {
+                let slashT = min(max((p - 0.12) / 0.68, 0), 1)
+                if slashT > 0.02 {
+                    let p0 = CGPoint(x: size.width * 0.20, y: size.height * 0.16)
+                    let p1 = CGPoint(x: size.width * 0.80, y: size.height * 0.84)
+                    let cur = CGPoint(x: p0.x + (p1.x - p0.x) * slashT, y: p0.y + (p1.y - p0.y) * slashT)
+                    var slash = Path()
+                    slash.move(to: p0)
+                    slash.addLine(to: cur)
+                    ctx.stroke(slash, with: .color(.black), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+                    ctx.stroke(slash, with: .color(orange), style: StrokeStyle(lineWidth: 1.55, lineCap: .round))
                 }
             }
         }
@@ -647,11 +1088,38 @@ private struct NotchNetworkGlyph: View {
 
 // MARK: - Camera & Microphone Privacy Sensor Glyph (42x22 Stage)
 
+private struct PrivacyStatusDot: View {
+    let tint: Color
+    let isActive: Bool
+    let reduceMotion: Bool
+    @State private var pulseProgress: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            if isActive && !reduceMotion {
+                TwinSonarRipples(progress: pulseProgress, tint: tint, maxDiameter: 14)
+            }
+            Circle()
+                .fill(isActive ? tint : Color.white.opacity(0.32))
+                .frame(width: 6, height: 6)
+                .shadow(color: isActive ? tint.opacity(0.55) : .clear, radius: 2.5, x: 0, y: 0)
+        }
+        .frame(width: 12, height: 12)
+        .onAppear {
+            guard isActive, !reduceMotion else { return }
+            withAnimation(.linear(duration: 0.65).delay(0.10)) {
+                pulseProgress = 1.0
+            }
+        }
+    }
+}
+
 private struct NotchPrivacySensorGlyph: View {
     let notice: PrivacySensorNotice
     let compact: Bool
     let reduceMotion: Bool
     @State private var settled = false
+    @State private var cadenceProgress: CGFloat = 0
 
     private var activeTint: Color {
         notice.kind == .camera
@@ -669,27 +1137,79 @@ private struct NotchPrivacySensorGlyph: View {
         }
 
         ZStack {
-            if notice.isActive && !reduceMotion {
-                Circle()
-                    .stroke(activeTint.opacity(active ? 0.0 : 0.62), lineWidth: 1.2)
-                    .frame(width: active ? 25 : 11, height: active ? 25 : 11)
+            if notice.isActive && notice.kind == .camera && !reduceMotion {
+                TwinSonarRipples(progress: cadenceProgress, tint: activeTint, maxDiameter: 21)
             }
+
+            if notice.isActive && notice.kind == .microphone && !compact {
+                PrivacyMicCadenceBars(
+                    progress: reduceMotion ? 1.0 : cadenceProgress,
+                    tint: activeTint
+                )
+            }
+
             Image(systemName: symbol)
                 .symbolRenderingMode(.monochrome)
                 .font(.system(size: compact ? 13.0 : 14.5, weight: .semibold))
                 .foregroundStyle(notice.isActive ? activeTint : Color.white.opacity(0.46))
         }
         .frame(width: compact ? 24 : 42, height: 22)
-        .scaleEffect(active ? 1.0 : 0.90)
-        .opacity(active ? 1.0 : 0.52)
+        .scaleEffect(active ? 1.0 : 0.94)
+        .opacity(active ? 1.0 : 0.56)
         .onAppear {
             guard !reduceMotion else {
                 settled = true
+                cadenceProgress = 1.0
                 return
             }
             withAnimation(.spring(duration: 0.38, bounce: 0.16).delay(0.08)) {
                 settled = true
             }
+            if notice.isActive {
+                withAnimation(.linear(duration: notice.kind == .microphone ? 0.78 : 0.66).delay(0.10)) {
+                    cadenceProgress = 1.0
+                }
+            }
         }
+    }
+}
+
+/// Finite single-shot acoustic vocal bars flanking the live microphone silhouette (zero timers, 0% idle CPU).
+private struct PrivacyMicCadenceBars: View, Animatable {
+    var progress: CGFloat
+    let tint: Color
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private func barHeight(offsetPhase: Double, resting: CGFloat) -> CGFloat {
+        let p = Double(min(max(progress, 0), 1))
+        let envelope = exp(-p * 2.4) * (1.0 - p)
+        let wave = abs(sin((p * 2.5 + offsetPhase) * .pi))
+        return resting + CGFloat(wave * envelope) * 7.5
+    }
+
+    var body: some View {
+        let p = Double(min(max(progress, 0), 1))
+        let alpha = 0.35 + 0.45 * min(1.0, p * 3.0)
+        HStack(spacing: 2.2) {
+            Capsule(style: .continuous)
+                .fill(tint.opacity(alpha * 0.72))
+                .frame(width: 1.8, height: barHeight(offsetPhase: 0.15, resting: 4.5))
+            Capsule(style: .continuous)
+                .fill(tint.opacity(alpha))
+                .frame(width: 1.8, height: barHeight(offsetPhase: 0.45, resting: 7.5))
+            Spacer().frame(width: 16)
+            Capsule(style: .continuous)
+                .fill(tint.opacity(alpha))
+                .frame(width: 1.8, height: barHeight(offsetPhase: 0.70, resting: 7.5))
+            Capsule(style: .continuous)
+                .fill(tint.opacity(alpha * 0.72))
+                .frame(width: 1.8, height: barHeight(offsetPhase: 0.95, resting: 4.5))
+        }
+        .frame(width: 34, height: 18)
+        .allowsHitTesting(false)
     }
 }
