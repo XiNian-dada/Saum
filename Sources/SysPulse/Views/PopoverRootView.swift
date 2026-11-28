@@ -122,6 +122,7 @@ private struct PopoverHeaderBar: View {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.primary)
+                            .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
@@ -164,11 +165,17 @@ private struct PopoverHeaderBar: View {
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 6)
-                                    .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+                                    .background(
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+                                            HoverHighlightBackdrop(cornerRadius: 7, hoverAlpha: 0.075)
+                                        }
+                                    )
                                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
                             }
                         }
                         .padding(8)

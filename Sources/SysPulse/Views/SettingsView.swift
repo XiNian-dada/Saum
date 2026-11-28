@@ -10,6 +10,17 @@ struct SettingsView: View {
     @State private var isSearchingWeatherCity = false
     @State private var weatherSearchNoResults = false
     @State private var weatherSearchTask: Task<Void, Never>?
+    @State private var sectionSlideDirection: CGFloat = 1
+
+    private func sectionOrder(_ section: AppState.SettingsSection) -> Int {
+        switch section {
+        case .general: return 0
+        case .monitoring: return 1
+        case .menuBar: return 2
+        case .appearance: return 3
+        case .notch: return 4
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,6 +63,18 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
 
+            let sectionTransition: AnyTransition = reduceMotion
+                ? .opacity
+                : .asymmetric(
+                    insertion: .opacity
+                        .combined(with: .offset(x: sectionSlideDirection * 14))
+                        .combined(with: .scale(scale: 0.985)),
+                    removal: .opacity
+                        .combined(with: .offset(x: -sectionSlideDirection * 10))
+                        .combined(with: .scale(scale: 0.99))
+                        .animation(.easeOut(duration: 0.14))
+                )
+
             ScrollView {
                 VStack(spacing: 14) {
                     switch state.selectedSettingsSection {
@@ -79,11 +102,14 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .transition(reduceMotion ? .opacity : .appleCardSwap)
             }
             .id(state.selectedSettingsSection)
-            .transition(reduceMotion ? .opacity : .appleCardSwap)
+            .transition(sectionTransition)
+            .clipped()
             .animation(reduceMotion ? nil : SysPulseMotion.panel, value: state.selectedSettingsSection)
+            .onChange(of: state.selectedSettingsSection) { oldVal, newVal in
+                sectionSlideDirection = sectionOrder(newVal) >= sectionOrder(oldVal) ? 1 : -1
+            }
         }
         .onAppear {
             state.onRefreshOverflowPermissions?()
@@ -165,15 +191,22 @@ struct SettingsView: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
-                            .background(isSelected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.04))
+                            .background(
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(isSelected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.04))
+                                    HoverHighlightBackdrop(cornerRadius: 9, hoverAlpha: 0.065)
+                                }
+                            )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                                     .strokeBorder(isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.06), lineWidth: 0.8)
                             )
                             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             .contentShape(Rectangle())
+                            .animation(reduceMotion ? nil : SysPulseMotion.snappy, value: isSelected)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.96))
                     }
                 }
             }

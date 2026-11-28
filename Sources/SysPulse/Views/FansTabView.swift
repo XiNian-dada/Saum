@@ -1,3 +1,5 @@
+import AppKit
+import QuartzCore
 import SwiftUI
 import SysPulseCore
 
@@ -231,9 +233,17 @@ struct FansTabView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             if fan.mode == .manual {
-                Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.readableSecondary)
+                HStack(spacing: 5) {
+                    FanRotorGlyph(
+                        rpm: fan.actualRPM,
+                        tint: NSColor.systemOrange,
+                        isAnimating: state.isPopoverOpen && !reduceMotion && fan.actualRPM >= 100
+                    )
+                    .frame(width: 13, height: 13)
+                    Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.readableSecondary)
+                }
 
                 // Manual active state: place Actual RPM and Target RPM side-by-side unambiguously.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -255,7 +265,7 @@ struct FansTabView: View {
                         Text(String(format: "%.0f RPM", fan.targetRPM))
                             .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.orange)
-                            .monospacedDigit()
+                            .appleNumericRoll(value: fan.targetRPM.rounded())
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
@@ -269,7 +279,13 @@ struct FansTabView: View {
                     .monospacedDigit()
                     .lineLimit(1)
             } else {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .center, spacing: 5) {
+                    FanRotorGlyph(
+                        rpm: fan.actualRPM,
+                        tint: fan.actualRPM >= 100 ? NSColor.controlAccentColor : NSColor.secondaryLabelColor,
+                        isAnimating: state.isPopoverOpen && !reduceMotion && fan.actualRPM >= 100
+                    )
+                    .frame(width: 13, height: 13)
                     Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Color.readableSecondary)
@@ -661,5 +677,125 @@ struct FansTabView: View {
         } else {
             pendingChange = .targets(targets)
         }
+    }
+}
+
+/// Pure GPU CoreAnimation fan rotor (`CABasicAnimation` on `transform.rotation.z`).
+/// Spins strictly proportional to live RPM ONLY while attached to an open popover window;
+/// detaching or disabling immediately strips the animation for 0% background CPU.
+private struct FanRotorGlyph: NSViewRepresentable {
+    let rpm: Double
+    let tint: NSColor
+    let isAnimating: Bool
+
+    func makeNSView(context: Context) -> FanRotorNSView {
+        let view = FanRotorNSView()
+        view.configure(rpm: rpm, tint: tint, isAnimating: isAnimating)
+        return view
+    }
+
+    func updateNSView(_ nsView: FanRotorNSView, context: Context) {
+        nsView.configure(rpm: rpm, tint: tint, isAnimating: isAnimating)
+    }
+}
+
+@MainActor
+private final class FanRotorNSView: NSView {
+    private let rotorLayer = CALayer()
+    private var lastQuantizedDuration: CFTimeInterval = 0
+    private var currentTint: NSColor = .secondaryLabelColor
+    private var shouldAnimate = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        rotorLayer.contentsGravity = .resizeAspect
+        rotorLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        layer?.addSublayer(rotorLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rotorLayer.bounds = bounds
+        rotorLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        renderFanImage()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            rotorLayer.removeAnimation(forKey: "fanSpin")
+            lastQuantizedDuration = 0
+        } else {
+            renderFanImage()
+            syncAnimation()
+        }
+    }
+
+    func configure(rpm: Double, tint: NSColor, isAnimating: Bool) {
+        let tintChanged = (currentTint != tint)
+        currentTint = tint
+        shouldAnimate = isAnimating && rpm >= 100
+
+        if tintChanged || rotorLayer.contents == nil {
+            renderFanImage()
+        }
+
+        // Quantize rev duration to 0.25s buckets so tiny ±40 RPM sensor noise never restarts the GPU spin.
+        let rawDuration = shouldAnimate ? min(2.6, max(0.45, 3200.0 / max(rpm, 100.0))) : 0
+        let quantized = shouldAnimate ? (rawDuration * 4.0).rounded() / 4.0 : 0
+        if quantized != lastQuantizedDuration {
+            lastQuantizedDuration = quantized
+            syncAnimation()
+        }
+    }
+
+    private func renderFanImage() {
+        let scale = max(1.0, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+        rotorLayer.contentsScale = scale
+        var cgImage: CGImage?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let config = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+                .applying(NSImage.SymbolConfiguration(hierarchicalColor: currentTint))
+            if let symbol = NSImage(systemSymbolName: "fan.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) {
+                let ctm = NSAffineTransform()
+                ctm.scale(by: scale)
+                var rect = NSRect(origin: .zero, size: NSSize(width: 13, height: 13))
+                cgImage = symbol.cgImage(forProposedRect: &rect, context: nil, hints: [.ctm: ctm])
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rotorLayer.contents = cgImage
+        CATransaction.commit()
+    }
+
+    private func syncAnimation() {
+        guard window != nil, shouldAnimate, lastQuantizedDuration > 0 else {
+            rotorLayer.removeAnimation(forKey: "fanSpin")
+            return
+        }
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0.0
+        spin.toValue = -Double.pi * 2.0
+        spin.duration = lastQuantizedDuration
+        spin.repeatCount = .infinity
+        spin.isRemovedOnCompletion = false
+        rotorLayer.add(spin, forKey: "fanSpin")
     }
 }

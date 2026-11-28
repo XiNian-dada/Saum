@@ -1890,6 +1890,7 @@ private struct OverflowShelfPanelView: View {
                                         onClickItem(item, isRightClick, view, localX)
                                     }
                                 )
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                             }
                         }
                         .padding(.horizontal, 2)
@@ -1924,7 +1925,7 @@ private struct OverflowShelfPanelView: View {
                             .frame(width: 24, height: 24)
                             .interactiveRow(cornerRadius: 8)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
                     .help(state.t("overflow.action.refresh"))
                     .accessibilityLabel(state.t("overflow.action.refresh"))
                     toolbarIconButton(
@@ -1943,7 +1944,7 @@ private struct OverflowShelfPanelView: View {
                         .frame(width: 28, height: 28)
                         .interactiveRow(cornerRadius: 14)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
                 .help(state.t("overflow.action.close"))
                 .accessibilityLabel(state.t("overflow.action.close"))
                 .accessibilityIdentifier("SysPulseOverflowClose")
@@ -2031,7 +2032,7 @@ private struct OverflowShelfPanelView: View {
                 .frame(width: 24, height: 24)
                 .interactiveRow(cornerRadius: 8)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
         .help(help)
         .accessibilityLabel(help)
     }

@@ -186,6 +186,7 @@ struct HealthPill: View {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.green)
+                        .contentTransition(.symbolEffect(.replace))
                     Text(state.t("health.healthy"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.green)
@@ -198,7 +199,7 @@ struct HealthPill: View {
                     Text(state.f("health.critical_short_fmt", criticalCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.red)
-                        .monospacedDigit()
+                        .appleNumericRoll(value: Double(criticalCount))
                 }
                 Text("·")
                     .font(.system(size: 11.5, weight: .bold))
@@ -210,27 +211,29 @@ struct HealthPill: View {
                     Text(state.f("health.warning_short_fmt", warningCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.orange)
-                        .monospacedDigit()
+                        .appleNumericRoll(value: Double(warningCount))
                 }
             } else if criticalCount > 0 {
                 HStack(spacing: 4.5) {
                     Image(systemName: "exclamationmark.octagon.fill")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.red)
+                        .contentTransition(.symbolEffect(.replace))
                     Text(state.f("health.critical_count", criticalCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.red)
-                        .monospacedDigit()
+                        .appleNumericRoll(value: Double(criticalCount))
                 }
             } else {
                 HStack(spacing: 4.5) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.orange)
+                        .contentTransition(.symbolEffect(.replace))
                     Text(state.f("health.warning_count", warningCount))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.orange)
-                        .monospacedDigit()
+                        .appleNumericRoll(value: Double(warningCount))
                 }
             }
         }
@@ -257,7 +260,7 @@ struct HealthPill: View {
             Button(action: onTap) {
                 content
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
             .help(state.t("header.alerts_pill.help"))
         } else {
             content
@@ -290,6 +293,14 @@ struct AnimatedGaugeBar: View {
                             endPoint: .trailing
                         )
                     )
+                    .overlay(alignment: .trailing) {
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.32)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 12)
+                    }
                     .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
                     .animation(reduceMotion ? nil : SysPulseMotion.metric, value: clampedProgress)
                     .clipShape(Capsule())
