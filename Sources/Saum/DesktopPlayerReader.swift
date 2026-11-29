@@ -1,0 +1,268 @@
+import AppKit
+import ApplicationServices
+import SaumCore
+
+enum DesktopPlayerCommand { case toggle, next, previous }
+
+/// The client owns both the song labels and the menu commands. AX calls run off the UI actor.
+actor DesktopPlayerReader {
+    private let play = ["播放", "继续播放", "开始播放", "Play", "Resume"]
+    private let pause = ["暂停", "暂停播放", "Pause"]
+
+    func read(_ sessions: [NowPlayingSource: pid_t], includeLyrics: Bool = false) -> [NowPlayingSource: NowPlayingTrack] {
+        guard AXIsProcessTrusted() else { return [:] }
+        var results: [NowPlayingSource: NowPlayingTrack] = [:]
+        for (source, pid) in sessions {
+            guard let root = application(source, pid), let track = snapshot(root, source, includeLyrics: includeLyrics) else { continue }
+            results[source] = track
+        }
+        return results
+    }
+
+    func press(_ command: DesktopPlayerCommand, source: NowPlayingSource, pid: pid_t) {
+        guard AXIsProcessTrusted(), let root = application(source, pid) else { return }
+        // Consecutive commands target the same player's queue, even while its song label is changing.
+        // QQ's play and pause menu titles both refer to the same toggle.
+        let titles: [String] = switch command {
+        case .toggle: play + pause
+        case .previous: ["上一个", "上一首", "上一曲", "Previous", "Previous Track"]
+        case .next: ["下一个", "下一首", "下一曲", "Next", "Next Track"]
+        }
+        let matches = playbackMenu(root).filter { titles.contains(string($0, "AXTitle")) }
+        guard matches.count == 1, let item = matches.first, attribute(item, "AXEnabled") as? Bool == true else { return }
+        AXUIElementPerformAction(item, kAXPressAction as CFString)
+    }
+
+    /// Seeks desktop players that expose a settable Accessibility playback `AXSlider` (e.g. NetEase Cloud Music).
+    /// Returns `false` cleanly for clients whose custom playback bar exposes no settable slider (e.g. QQ Music macOS).
+    func seek(to fraction: Double, duration: TimeInterval, source: NowPlayingSource, pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted(), let root = application(source, pid) else { return false }
+        let clamped = min(max(fraction, 0), 1)
+        let windows = attribute(root, "AXWindows") as? [AXUIElement] ?? []
+        var slider: AXUIElement?
+        switch source {
+        case .netEase:
+            for window in windows {
+                if let match = netEaseProgress(in: window)?.slider {
+                    slider = match
+                    break
+                }
+            }
+        case .qqMusic:
+            for window in windows {
+                guard let bar = children(window).first(where: { ["播放控制栏", "Playback controls"].contains(string($0, "AXDescription")) }) else { continue }
+                if let match = children(bar).first(where: { string($0, "AXRole") == "AXSlider" && isAttributeSettable($0, kAXValueAttribute) }) {
+                    slider = match
+                    break
+                }
+            }
+        default:
+            return false
+        }
+        guard let slider, isAttributeSettable(slider, kAXValueAttribute) else { return false }
+        let minVal = numeric(slider, kAXMinValueAttribute) ?? 0
+        let maxVal = numeric(slider, kAXMaxValueAttribute) ?? (duration > 0 ? duration : 1.0)
+        guard maxVal > minVal else { return false }
+        let target = minVal + clamped * (maxVal - minVal)
+        return AXUIElementSetAttributeValue(slider, kAXValueAttribute as CFString, NSNumber(value: target)) == .success
+    }
+
+    private func application(_ source: NowPlayingSource, _ pid: pid_t) -> AXUIElement? {
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == source.bundleIdentifier else { return nil }
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.12)
+        return root
+    }
+
+    private func snapshot(_ root: AXUIElement, _ source: NowPlayingSource, includeLyrics: Bool) -> NowPlayingTrack? {
+        let windows = attribute(root, "AXWindows") as? [AXUIElement] ?? []
+        var song: (title: String, artist: String)?
+        var controls: [String] = []
+        var timing: (elapsed: TimeInterval, duration: TimeInterval)?
+        var timingSampledAt: Date?
+        var canSeek = false
+        var liveLyric: PlayerLyricCue?
+        switch source {
+        case .qqMusic:
+            for window in windows {
+                guard let bar = children(window).first(where: { ["播放控制栏", "Playback controls"].contains(string($0, "AXDescription")) }) else { continue }
+                let barChildren = children(bar)
+                controls = barChildren.map { string($0, "AXDescription") }
+                song = controls.lazy.compactMap { DesktopPlayerMetadata.song($0, source: .qqMusic) }.first
+                if let song {
+                    if includeLyrics { liveLyric = qqLyric(in: window, title: song.title) }
+                    timing = qqClock(in: bar, window: window) ?? qqClock(in: bar, window: root)
+                    timingSampledAt = Date()
+                    canSeek = barChildren.contains { string($0, "AXRole") == "AXSlider" && isAttributeSettable($0, kAXValueAttribute) }
+                    break
+                }
+            }
+        case .netEase:
+            for window in windows {
+                song = DesktopPlayerMetadata.song(string(window, "AXTitle"), source: .netEase) ?? netEaseHeading(window)
+                if song != nil {
+                    if let progress = netEaseProgress(in: window) {
+                        timing = progress.times
+                        timingSampledAt = Date()
+                        if let slider = progress.slider {
+                            canSeek = isAttributeSettable(slider, kAXValueAttribute)
+                        }
+                    }
+                    break
+                }
+            }
+        default: return nil
+        }
+        guard let song else { return nil }
+        if !controls.contains(where: (play + pause).contains) {
+            controls = playbackMenu(root).map { string($0, "AXTitle") }
+        }
+        let hasPause = controls.contains(where: pause.contains)
+        guard hasPause != controls.contains(where: play.contains) else { return nil }
+        return NowPlayingTrack(source: source, trackID: "\(source.rawValue):\(song.title.utf8.count):\(song.title)\(song.artist)",
+                               title: song.title, artist: song.artist, duration: timing?.duration ?? 0,
+                               elapsedAtSnapshot: timing?.elapsed ?? 0, snapshotDate: timingSampledAt ?? Date(),
+                               isPlaying: hasPause, canSeek: canSeek, liveLyric: liveLyric)
+    }
+
+    /// QQ's album view hides the transport bar but exposes each visible lyric as styled static text.
+    private func qqLyric(in window: AXUIElement, title: String) -> PlayerLyricCue? {
+        let content = children(window)
+        guard content.contains(where: { string($0, "AXRole") == "AXStaticText" && string($0, "AXValue") == title }),
+              let scroll = content.first(where: { string($0, "AXRole") == "AXScrollArea" }),
+              let table = children(scroll).first(where: { string($0, "AXRole") == "AXTable" }),
+              let rows = attribute(table, "AXVisibleRows") as? [AXUIElement], rows.count <= 24 else { return nil }
+        var range = CFRange(location: 0, length: 1)
+        guard let firstCharacter = AXValueCreate(.cfRange, &range) else { return nil }
+        var texts: [Int: String] = [:]
+        var active: Int?
+        for row in rows {
+            guard let index = attribute(row, "AXIndex") as? Int,
+                  let cell = children(row).first, let wrapper = children(cell).first, let label = children(wrapper).first,
+                  string(label, "AXRole") == "AXStaticText" else { continue }
+            let text = string(label, "AXValue")
+            guard !text.isEmpty, text.utf8.count <= 2048 else { continue }
+            texts[index] = text
+            var value: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(label, kAXAttributedStringForRangeParameterizedAttribute as CFString,
+                                                             firstCharacter, &value) == .success,
+                  let styled = value as? NSAttributedString, styled.length > 0,
+                  let font = styled.attribute(.init("AXFont"), at: 0, effectiveRange: nil) as? [String: Any],
+                  let name = font["AXFontName"] as? String, name.localizedCaseInsensitiveContains("bold") else { continue }
+            guard active == nil else { return nil }
+            active = index
+        }
+        guard let index = active, let text = texts[index] else { return nil }
+        return PlayerLyricCue(index: index, text: text, previous: texts[index - 1], next: texts[index + 1])
+    }
+
+    /// QQ exposes its two time labels to AX hit testing, but omits them from AXChildren.
+    /// Hit-testing `window` (instead of app `root`) continues reading timestamps even when QQ Music is minimized.
+    private func qqClock(in bar: AXUIElement, window target: AXUIElement) -> (TimeInterval, TimeInterval)? {
+        guard let value = attribute(bar, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var frame = CGRect.zero
+        guard AXValueGetValue(value as! AXValue, .cgRect, &frame), frame.width > 0 else { return nil }
+        func label(at x: CGFloat) -> TimeInterval? {
+            var element: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(target, Float(x), Float(frame.maxY - frame.height * 0.26), &element) == .success,
+                  let element, string(element, "AXRole") == "AXStaticText",
+                  let parent = attribute(element, "AXParent"), CFEqual(parent, bar) else { return nil }
+            return DesktopPlayerMetadata.clock(string(element, "AXValue"))
+        }
+        for inset in [frame.width * 0.17, 138, frame.width * 0.23] {
+            if let elapsed = label(at: frame.midX - inset), let total = label(at: frame.midX + inset),
+               total > 0, elapsed <= total { return (elapsed, total) }
+        }
+        return nil
+    }
+
+    private func netEaseProgress(in window: AXUIElement) -> (times: (TimeInterval, TimeInterval), slider: AXUIElement?)? {
+        // WebKit can expose the time pair as one text value or as siblings of the progress slider.
+        // Skip playlists and never interpret a volume percentage as a position.
+        var pending = [window]
+        let deadline = ContinuousClock.now + .milliseconds(80)
+        var visited = 0
+        while let node = pending.popLast(), visited < 80, ContinuousClock.now < deadline {
+            visited += 1
+            let role = string(node, "AXRole")
+            if ["AXTable", "AXOutline", "AXList", "AXRow"].contains(role) { continue }
+            if role == "AXSlider" {
+                for key in ["AXValueDescription", "AXValue"] {
+                    if let times = DesktopPlayerMetadata.playbackTimes(string(node, key)) { return (times, node) }
+                }
+                if let parent = attribute(node, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID() {
+                    let labels = children(parent as! AXUIElement).filter { string($0, "AXRole") == "AXStaticText" }
+                    let clocks = labels.map { string($0, "AXValue") }.filter { DesktopPlayerMetadata.clock($0) != nil }
+                    if clocks.count == 2, let times = DesktopPlayerMetadata.playbackTimes(clocks.joined(separator: "/")) { return (times, node) }
+                }
+            } else if role == "AXStaticText" {
+                if let times = DesktopPlayerMetadata.playbackTimes(string(node, "AXValue")) { return (times, nil) }
+            } else {
+                pending.append(contentsOf: children(node).suffix(24))
+            }
+        }
+        return nil
+    }
+
+    private func netEaseHeading(_ window: AXUIElement) -> (String, String)? {
+        // Some versions expose the bottom player's heading with its artist as a child link.
+        // Ignore unrelated page headings and keep AX traffic bounded on large playlists.
+        var pending = [window]
+        let deadline = ContinuousClock.now + .milliseconds(180)
+        var visited = 0
+        while let node = pending.popLast(), visited < 180, ContinuousClock.now < deadline {
+            visited += 1
+            let role = string(node, "AXRole")
+            if ["AXTable", "AXOutline", "AXList"].contains(role) { continue }
+            let nested = children(node)
+            if role == "AXHeading" {
+                let title = ["AXTitle", "AXValue", "AXDescription"].lazy.map { self.string(node, $0) }.first { !$0.isEmpty } ?? ""
+                if let song = DesktopPlayerMetadata.song(title, source: .netEase),
+                   nested.contains(where: { child in
+                       let artist = string(child, "AXTitle")
+                       return !artist.isEmpty && song.artist.components(separatedBy: " / ").contains(artist)
+                   }) { return song }
+            }
+            pending.append(contentsOf: nested.suffix(32))
+        }
+        return nil
+    }
+
+    private func playbackMenu(_ root: AXUIElement) -> [AXUIElement] {
+        guard let menuBar = attribute(root, "AXMenuBar"), CFGetTypeID(menuBar) == AXUIElementGetTypeID() else { return [] }
+        let names = ["播放控制", "播放", "控制", "Controls", "Playback", "Player"]
+        guard let item = children(menuBar as! AXUIElement).first(where: { names.contains(string($0, "AXTitle")) }),
+              let menu = children(item).first else { return [] }
+        return children(menu)
+    }
+
+    private func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, "AXChildren") as? [AXUIElement] ?? []
+    }
+
+    private func string(_ element: AXUIElement, _ key: String) -> String {
+        attribute(element, key) as? String ?? ""
+    }
+
+    private func numeric(_ element: AXUIElement, _ key: String) -> Double? {
+        if let num = attribute(element, key) as? NSNumber {
+            let value = num.doubleValue
+            return value.isFinite ? value : nil
+        }
+        if let str = attribute(element, key) as? String, let value = Double(str), value.isFinite {
+            return value
+        }
+        return nil
+    }
+
+    private func isAttributeSettable(_ element: AXUIElement, _ key: String) -> Bool {
+        var settable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(element, key as CFString, &settable) == .success && settable.boolValue
+    }
+
+    private func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+}

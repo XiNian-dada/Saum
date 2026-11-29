@@ -11,8 +11,19 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SMC = ROOT / "Sources/SysPulseSMC"
-IDENTITY = os.environ.get("SYSPULSE_CODESIGN_IDENTITY", "SysPulse Local Signing")
+SMC = ROOT / "Sources/SaumSMC"
+def detect_identity():
+    explicit = os.environ.get("SAUM_CODESIGN_IDENTITY") or os.environ.get("SYSPULSE_CODESIGN_IDENTITY")
+    if explicit:
+        return explicit
+    out = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"], text=True, capture_output=True).stdout
+    for candidate in ("Saum Local Signing", "SysPulse Local Signing"):
+        if f'"{candidate}"' in out:
+            return candidate
+    return "-"
+
+
+IDENTITY = detect_identity()
 
 
 def run(*arguments, **options):
@@ -32,8 +43,8 @@ def check(directory):
     app = directory / "Signed Fixture.app"
     macos = app / "Contents/MacOS"
     macos.mkdir(parents=True)
-    executable = macos / "SysPulse"
-    helper = macos / "syspulse-smc"
+    executable = macos / "Saum"
+    helper = macos / "saum-smc"
     info = app / "Contents/Info.plist"
     main = directory / "main.swift"
     fixture = directory / "fixture.swift"
@@ -65,22 +76,22 @@ print(hash)
     fixture.write_text('print("benign offline test fixture")')
     run("/usr/bin/swiftc", *sources, main, "-o", executable)
     run("/usr/bin/swiftc", fixture, "-o", helper)
-    sign(helper, "syspulse-smc")
+    sign(helper, "saum-smc")
     bundle_info = {
         "CFBundlePackageType": "APPL",
-        "CFBundleIdentifier": "com.bernard.SysPulse",
-        "CFBundleExecutable": "SysPulse",
-        "SysPulseSMCHelperSHA256": sha256(helper),
+        "CFBundleIdentifier": "com.bernard.Saum",
+        "CFBundleExecutable": "Saum",
+        "SaumSMCHelperSHA256": sha256(helper),
     }
     info.write_bytes(plistlib.dumps(bundle_info))
-    run("/usr/bin/codesign", "--force", "--options", "runtime", "--identifier", "com.bernard.SysPulse",
+    run("/usr/bin/codesign", "--force", "--options", "runtime", "--identifier", "com.bernard.Saum",
         "--sign", "-", app, capture_output=True)
     run(executable, "--expect-rejection")
     entitlements = directory / "debug.plist"
     entitlements.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
-    sign(app, "com.bernard.SysPulse", "--entitlements", entitlements)
+    sign(app, "com.bernard.Saum", "--entitlements", entitlements)
     run(executable, "--expect-rejection")
-    sign(app, "com.bernard.SysPulse")
+    sign(app, "com.bernard.Saum")
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
 
     code_hash = run(executable, capture_output=True).stdout.strip()
@@ -94,15 +105,15 @@ print(hash)
     service_dir = directory / "services"
     helper_dir.mkdir()
     service_dir.mkdir()
-    publisher_file = helper_dir / "com.bernard.syspulse.smc-publisher"
+    publisher_file = helper_dir / "com.bernard.saum.smc-publisher"
     publisher_file.write_text(publisher + "\n")
 
     # Use the production renderer and verifier, pointing the protected-path
     # checks at private test directories owned by this unprivileged process.
     # Never emit launchd or one-shot invocation commands.
-    installer = (ROOT / "Sources/SysPulseCore/SMCHelperInstallation.swift").read_text()
+    installer = (ROOT / "Sources/SaumCore/SMCHelperInstallation.swift").read_text()
     installer = installer[:installer.index("    static func verifyVersion(")] + "}\n"
-    installer = (installer.replace("import SysPulseSMC\n", "")
+    installer = (installer.replace("import SaumSMC\n", "")
                   .replace("/Library/PrivilegedHelperTools", str(helper_dir))
                   .replace("/Library/LaunchDaemons", str(service_dir))
                   .replace("for dir in / /Library '", "for dir in '")
@@ -123,11 +134,11 @@ print(SMCHelperInstallation.shellCommand(
     run("/usr/bin/swiftc", *(path for path in sources if path.name != protocol_fixture.name),
         protocol_fixture, renderer_source, main, "-o", renderer)
 
-    def verify(label, requested_hash=code_hash, rejection="SYSPULSE_HELPER_SIGNATURE"):
+    def verify(label, requested_hash=code_hash, rejection="SAUM_HELPER_SIGNATURE"):
         shell = run(renderer, app, requested_hash, capture_output=True).stdout
         run("/bin/sh", "-n", "-c", shell)
         result = subprocess.run(["/bin/sh", "-c", shell], capture_output=True, text=True, timeout=10)
-        assert not list(helper_dir.glob(".syspulse.*")), "Leaked verifier staging directory"
+        assert not list(helper_dir.glob(".saum.*")), "Leaked verifier staging directory"
         if rejection is None:
             assert result.returncode == 0 and result.stdout.strip() == "verified", result.stderr
         else:
@@ -144,20 +155,20 @@ print(SMCHelperInstallation.shellCommand(
     original_helper = helper.read_bytes()
     fixture.write_text('print("second benign offline test fixture")')
     run("/usr/bin/swiftc", fixture, "-o", helper)
-    sign(helper, "syspulse-smc")
+    sign(helper, "saum-smc")
     verify("different helper signed by the same publisher")
     helper.unlink()
     helper.symlink_to(fixture)
-    verify("symlink helper source", rejection="SYSPULSE_HELPER_STAGE")
+    verify("symlink helper source", rejection="SAUM_HELPER_STAGE")
     helper.unlink()
     os.mkfifo(helper)
-    verify("non-regular helper source", rejection="SYSPULSE_HELPER_STAGE")
+    verify("non-regular helper source", rejection="SAUM_HELPER_STAGE")
     helper.unlink()
     helper.write_bytes(original_helper)
-    bundle_info["SysPulseSMCHelperSHA256"] = "a" * 64
+    bundle_info["SaumSMCHelperSHA256"] = "a" * 64
     info.write_bytes(plistlib.dumps(bundle_info))
     verify("edited sealed Info.plist")
-    bundle_info["SysPulseSMCHelperSHA256"] = sha256(helper)
+    bundle_info["SaumSMCHelperSHA256"] = sha256(helper)
     info.write_bytes(plistlib.dumps(bundle_info))
     verify("restored staged release", rejection=None)
 
@@ -165,5 +176,5 @@ print(SMCHelperInstallation.shellCommand(
 if __name__ == "__main__":
     if os.geteuid() == 0 or IDENTITY == "-":
         raise SystemExit("Run as a regular user with a certificate-backed codesigning identity.")
-    with tempfile.TemporaryDirectory(prefix="syspulse-helper-trust-") as temporary_directory:
+    with tempfile.TemporaryDirectory(prefix="saum-helper-trust-") as temporary_directory:
         check(Path(temporary_directory))

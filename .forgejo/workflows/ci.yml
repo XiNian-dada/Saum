@@ -46,8 +46,8 @@ jobs:
         run: |
           set -euo pipefail
           plutil -lint \
-            Sources/SysPulseCore/Resources/en.lproj/Localizable.strings \
-            Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings
+            Sources/SaumCore/Resources/en.lproj/Localizable.strings \
+            Sources/SaumCore/Resources/zh-Hans.lproj/Localizable.strings
 
       - name: Run unit and smoke tests
         run: |
@@ -58,13 +58,13 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/build-app.sh
-          file dist/SysPulse.app/Contents/MacOS/SysPulse dist/SysPulse.app/Contents/MacOS/syspulse-smc
+          file dist/Saum.app/Contents/MacOS/Saum dist/Saum.app/Contents/MacOS/saum-smc
           mkdir -p artifacts
-          ditto -c -k --keepParent dist/SysPulse.app artifacts/SysPulse-macos-x64.zip
-          (cd artifacts && shasum -a 256 SysPulse-macos-x64.zip > SHA256SUMS && cat SHA256SUMS)
+          ditto -c -k --keepParent dist/Saum.app artifacts/Saum-macos-x64.zip
+          (cd artifacts && shasum -a 256 Saum-macos-x64.zip > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload packaged x86_64 bundle
         uses: https://data.forgejo.org/actions/upload-artifact@c6a3b2bd78b3985e4b2f15397fec357f0fd808de
         with:
-          name: SysPulse-macos-x64
+          name: Saum-macos-x64
           path: artifacts

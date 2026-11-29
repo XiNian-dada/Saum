@@ -1,6 +1,6 @@
-# AGENTS.md — SysPulse 项目级工程与设计规范
+# AGENTS.md — Saum 项目级工程与设计规范
 
-本文件定义了 SysPulse（原生 macOS 系统脉搏监控、顶栏收纳与灵动半岛工具）的长期架构准则、Apple Design 视觉标准、性能/内存红线及本地交付流程。
+本文件定义了 **Saum**（*The Edge, refined.* — 原生 macOS 灵动半岛、顶栏收纳与系统脉搏监控工具）的长期架构准则、Apple Design 视觉标准、性能/内存红线及本地交付流程。
 
 ---
 
@@ -20,7 +20,7 @@
   - 告警与状态必须分层分色（严重红 / 警告橙 / 正常绿 / 中性灰），绝不把普通警告混报为严重问题。
   - 每条告警或异常都应配套清晰的一句话说明与可执行处理路径（定位、修复、暂缓、信任/忽略与随时恢复）。
 - **完整双语一致**：
-  - 所有用户可见文本必须走 `L10n` 本地化键，严禁硬编码界面文案；`Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings` 与 `en.lproj/Localizable.strings` 必须保持 100% Key 一一对齐（由 `LocalizationTests` 强制门禁校验）。
+  - 所有用户可见文本必须走 `L10n` 本地化键，严禁硬编码界面文案；`Sources/SaumCore/Resources/zh-Hans.lproj/Localizable.strings` 与 `en.lproj/Localizable.strings` 必须保持 100% Key 一一对齐（由 `LocalizationTests` 强制门禁校验）。
 
 ### 用连续的状态变化表达事件
 
@@ -43,8 +43,8 @@
 - **原生零 fork 采样优先**：
   - 遥测与系统状态优先使用 Darwin / Mach / IOKit / EventKit / DistributedNotification 等原生 API，避免高频 `fork`/`exec` 子进程；必须调用外部命令时走带严格超时与输出上限的 `CommandRunner`。
 - **目标模块边界严格隔离**：
-  - `SysPulseSMC` 保持纯底层 SMC/协议代码，严禁引入 `AppKit` / `SwiftUI` / `ServiceManagement` 等 GUI 依赖。
-  - 可测试的纯算法、解析器、策略与状态机优先沉淀到 `SysPulseCore`，并配套 `SysPulseCoreTests` 单元测试。
+  - `SaumSMC` 保持纯底层 SMC/协议代码，严禁引入 `AppKit` / `SwiftUI` / `ServiceManagement` 等 GUI 依赖。
+  - 可测试的纯算法、解析器、策略与状态机优先沉淀到 `SaumCore`，并配套 `SaumCoreTests` 单元测试。
 
 ---
 
@@ -53,7 +53,7 @@
 - **所有可选增强功能均由用户自主开关**（如仿 Bartender 扩展顶栏、防 Atoll 隐藏推杆、灵动半岛、系统通知、SMC 免密助手、电池限充、风扇曲线等）。
 - **权限按需申请、绝不静默强求**：
   - 涉及屏幕录制、辅助功能、日历（EventKit）、定位服务（CoreLocation，仅按需城市级单次定位，不常驻追踪）或完全磁盘访问等系统权限时，默认保持零权限可用；仅在用户主动启用对应能力或点击授权按钮时触发权限引导。
-  - 网络请求型增强功能（如每日天气问候）须遵循事件驱动零轮询、低频缓存上限与超时/字节上限，且基准模式下严禁联网或触发定位。
+  - 网络请求型增强功能（如每日天气提醒与突变预警）须遵循事件驱动零轮询、低频缓存上限与超时/字节上限，且基准模式下严禁联网或触发定位。
   - 缺少权限时必须优雅降级并给出清晰的引导，绝不白屏、崩溃或死路。
 - **破坏性操作必须二次确认**：终止进程、禁用自启项、修改 SMC 硬件状态等操作保持安全确认与可恢复设计。
 
@@ -64,7 +64,7 @@
 - **并发与编译纪律**：项目使用 Swift 6 工具链，严格保持 Sendable / Actor 隔离干净，零编译错误与明显告警。
 - **每次更新必须完成全套测试与 UI 性能回归（强制门禁）**：
   1. **单元测试**：`swift test` 全部通过（含核心纯算法、边界回归与中英双语 Key 对齐测试）。
-  2. **全覆盖实机 UI 性能与内存回收测试**：每次改动 UI、菜单栏、动效、状态流或新增界面模块后，必须通过 `./scripts/build-app.sh --benchmark` 构建独立的 `dist/SysPulseBench.app`（严禁直接对日常包 `dist/SysPulse.app` 跑 `--ui-bench`，避免触发 macOS Control Center 顶栏隐藏保护）并运行 `--ui-bench` 及 `--ui-bench=natural_reclaim`，核验以下全部指标无回归：
+  2. **全覆盖实机 UI 性能与内存回收测试**：每次改动 UI、菜单栏、动效、状态流或新增界面模块后，必须通过 `./scripts/build-app.sh --benchmark` 构建独立的 `dist/SaumBench.app`（严禁直接对日常包 `dist/Saum.app` 跑 `--ui-bench`，避免触发 macOS Control Center 顶栏隐藏保护）并运行 `--ui-bench` 及 `--ui-bench=natural_reclaim`，核验以下全部指标无回归：
      - 概览空闲与高频 Cursor Hover / CALayer / Liquid Glass 扫动 CPU 占比；
      - 全部 6 个标签页切换与 2-Tab LRU 内存上限；
      - 进程树 950+ 进程展开/搜索/平铺切换延迟；
@@ -73,5 +73,5 @@
      - 新增或修改任何视觉界面时，同步产出真实界面截图进行视觉验收，及时修复排版/裁切/对齐或性能隐患。
   3. **发布打包校验**：`./scripts/build-app.sh` 通过 Release 编译、资源嵌入与 `codesign --verify --deep --strict`。
 - **本地运行实例替换约定**：
-  - 本机日常直接运行 `dist/SysPulse.app`。每次完成代码更新并通过全部单元测试 + UI 测试后，应优雅退出当前正在运行的 `dist/SysPulse.app` 进程，运行 `./scripts/build-app.sh` 重新打包签名，并重新启动 `open dist/SysPulse.app` 验证新进程正常拉起。
+  - 本机日常直接运行 `dist/Saum.app`。每次完成代码更新并通过全部单元测试 + UI 测试后，应优雅退出当前正在运行的 `dist/Saum.app` 进程，运行 `./scripts/build-app.sh` 重新打包签名，并重新启动 `open dist/Saum.app` 验证新进程正常拉起。
 - **Git 卫生**：按主题拆分小步提交，提交前核对 `git status` / `git diff --staged`，不提交 `dist/`、`.build/` 或临时调试文件（截图/日志等测试临时产物测完精确清理）；未经明确要求不擅自推送远端。

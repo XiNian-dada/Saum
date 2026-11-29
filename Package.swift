@@ -3,28 +3,28 @@
 import PackageDescription
 
 let package = Package(
-    name: "SysPulse",
+    name: "Saum",
     defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .library(name: "SysPulseSMC", targets: ["SysPulseSMC"]),
-        .library(name: "SysPulseCore", targets: ["SysPulseCore"]),
-        .executable(name: "SysPulse", targets: ["SysPulse"]),
-        .executable(name: "syspulse-smc", targets: ["syspulse-smc"])
+        .library(name: "SaumSMC", targets: ["SaumSMC"]),
+        .library(name: "SaumCore", targets: ["SaumCore"]),
+        .executable(name: "Saum", targets: ["Saum"]),
+        .executable(name: "saum-smc", targets: ["saum-smc"])
     ],
     targets: [
         .target(
-            name: "SysPulseSMC",
+            name: "SaumSMC",
             linkerSettings: [
                 .linkedFramework("IOKit"),
                 .linkedFramework("Security")
             ]
         ),
         .target(
-            name: "SysPulseCore",
-            dependencies: ["SysPulseSMC"],
+            name: "SaumCore",
+            dependencies: ["SaumSMC"],
             resources: [
                 .process("Resources")
             ],
@@ -35,8 +35,8 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "SysPulse",
-            dependencies: ["SysPulseCore"],
+            name: "Saum",
+            dependencies: ["SaumCore"],
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ApplicationServices"),
@@ -48,15 +48,15 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "syspulse-smc",
-            dependencies: ["SysPulseSMC"],
+            name: "saum-smc",
+            dependencies: ["SaumSMC"],
             linkerSettings: [
                 .linkedFramework("IOKit")
             ]
         ),
         .testTarget(
-            name: "SysPulseCoreTests",
-            dependencies: ["SysPulseCore", "SysPulseSMC"]
+            name: "SaumCoreTests",
+            dependencies: ["SaumCore", "SaumSMC"]
         )
     ]
 )

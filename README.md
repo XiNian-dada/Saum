@@ -1,32 +1,34 @@
 <div align="center">
 
-# SysPulse
+# Saum
 
-**面向 macOS 的低开销原生系统脉搏监控、顶栏收纳与极简灵动半岛工具。**  
-*Native Swift 6 menu bar telemetry, overflow shelf, SMC battery/fan control, and zero-polling Notch Island for macOS.*
+### The Edge, refined.
+
+**面向 macOS 的原生极简灵动半岛、顶栏收纳与系统脉搏监控工具。**  
+*From German **Saum** (hem, seam, border) — native Swift 6 Notch Island, menu bar shelf, and zero-polling hardware telemetry for macOS.*
 
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
 ![Version](https://img.shields.io/badge/version-0.6.0-0f766e?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-193_passing-15803d?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-198_passing-15803d?style=flat-square)
 
 [灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
 
 <br/>
 
-<img src="docs/assets/notch-workspace.gif" alt="SysPulse Notch Island hover peek, 7-day calendar, focus timer, and synced menu bar icons" width="640"/>
+<img src="docs/assets/notch-workspace.gif" alt="Saum Notch Island hover peek, 7-day calendar, focus timer, and synced menu bar icons" width="640"/>
 
 </div>
 
 ---
 
-**SysPulse** 定位在系统自带「活动监视器」与重型全功能监控套件之间：以纯 AppKit `CGContext` / `CoreText` 状态项与事件驱动零轮询架构常驻菜单栏（灵动半岛收起空闲仅 **`0.58%` CPU**），展开即可完成硬件状态巡检、父子进程树溯源、AppleSMC 电池限充与风扇曲线控制、能效场景切换、顶栏图标收纳、异常自启项与端口排障，并在配备刘海屏的 MacBook 上无缝呈现贴合硬件刘海的极简灵动半岛。
+**Saum**（德语意为“边缘、缝线”）专注于打磨 macOS 屏幕顶部边缘的每一毫米体验——定位在系统自带「活动监视器」与重型全功能监控套件之间。它以纯 AppKit `CGContext` / `CoreText` 状态项与事件驱动零轮询架构常驻菜单栏（灵动半岛收起空闲低至 **`0.55%` CPU**），在配备刘海屏的 MacBook 上无缝呈现贴合硬件刘海的极简灵动半岛，展开即可完成硬件状态巡检、父子进程树溯源、AppleSMC 电池限充与风扇曲线控制、能效场景切换、顶栏图标收纳以及异常自启项与端口排障。
 
 针对 macOS 26（Tahoe）SDK 原生适配 **Liquid Glass** 材质，高频悬停高亮、导航胶囊滑块、音频频谱波形与功率流向动画全部下沉至 CoreAnimation `CALayer` GPU 合成层，避免 120Hz ProMotion 屏幕下出现 SwiftUI 视图树突发负载。
 
 ## 灵动半岛与交互动效
 
-灵动半岛严格遵循同心圆角几何、可随时打断的物理弹簧与「减少动态效果」适配；所有硬件与系统提示均由原生事件驱动（CoreAudio、IOKit HID、DiskArbitration、`NWPathMonitor`、EventKit、`DistributedNotification`、CoreMediaIO），静态收起时零高频轮询，且每项提示均可在设置中独立开关或离线预览。
+灵动半岛严格遵循同心圆角几何、可随时打断的物理弹簧与「减少动态效果」适配；所有硬件与系统提示均由原生事件驱动（CoreAudio、IOKit HID、DiskArbitration、`NWPathMonitor`、EventKit、`DistributedNotification`、CoreMediaIO），静态收起时零高频轮询，且每项提示均可在模块化的设置面板中独立开关或展开预览。
 
 <div align="center">
 
@@ -50,14 +52,14 @@
 | <img src="docs/assets/notch-bluetooth-hid.gif" alt="Bluetooth Magic Keyboard twin wireless ripple and Magic Mouse low battery alert" width="440"/> | <img src="docs/assets/notch-power-battery.gif" alt="AC power connected, 80% charge limit shield with metallic sheen, and 20% low battery milestone" width="440"/> |
 | IOHIDManager 监听蓝牙键鼠/触控板/手柄双弧无线涟漪与低电量预警 | 接通电源闪电 HUD、80% 限充金属光泽盾与 20% 低电量提醒 |
 
-| 早 / 晚每日天气问候 | 通知堆叠、会议倒计时与计时结束 |
+| 天气提醒与突变预警 | 通知堆叠、会议倒计时与计时结束 |
 |:---:|:---:|
 | <img src="docs/assets/notch-weather.gif" alt="Sunny morning greeting and cold rainy evening umbrella reminder" width="440"/> | <img src="docs/assets/notch-notifications-schedule.gif" alt="Vertical notification stack, 3-minute meeting countdown, and focus timer completion" width="440"/> |
-| 早/中/晚三时段天气与穿衣带伞建议，支持手动选城或单次城市定位 | 多条通知纵向堆叠、临近会议 3 分钟滚动倒计时与专注计时结束操作卡 |
+| 默认早/中/晚三段问候，可选每小时整点提醒与未来 1–2 小时转雨/雷暴/骤降突变加推，息屏锁屏静默 | 多条通知纵向堆叠、临近会议 3 分钟滚动倒计时与专注计时结束操作卡 |
 
 </div>
 
-- **同心圆角几何与悬停联动呼吸**：收起态左右翼（封面、有机频谱、日程/计时环与专注图标）与全部展开/提示卡片遵循 Apple 同心圆角留白并动态适配菜单栏安全余量；指针悬停刘海时触发轻微触觉反馈，并同步带动顶部双翼与下巴歌词向外弹性呼吸。
+- **同心圆角几何与悬停联动呼吸**：收起态左右翼（封面、有机频谱、日程/计时环与专注图标）与全部展开/提示卡片遵循 Apple 同心圆角留白；常驻收起态动态避让菜单栏图标，短驻事件提示浮于顶栏之上对称展开不挤压；指针悬停刘海时触发轻微触觉反馈，并同步带动顶部双翼与下巴歌词向外弹性呼吸。
 - **收起态下巴单行歌词与平滑切歌**：支持通过设置或 `⌥⌘L` 全局快捷键开关刘海下沿单行逐字歌词，切歌时保持下巴不收回、专辑封面就绪后再平滑过渡主题配色（黑白/浅色封面自动回落铂金中性色）；QQ 音乐最小化后保持进度与繁/简体字形一致。
 - **连续状态贯穿同一外设身份**：U 盘插入先展示硬件型号，挂载完成后在同一卡片淡入绿勾、Finder 卷名与容量进度条；AirPods 快速依次放回左右耳走有序队列状态机，连续衔接不闪断。
 - **展开态与顶栏图标视觉统一**：展开灵动半岛后的顶部电池胶囊与底部 CPU / 内存微缩图标直接复用 `MenuBarRenderer`，与用户在「外观」中自定义的顶栏仪表盘样式、实时填充进度及限充暂停/快充语义徽标保持完全一致。
@@ -72,10 +74,10 @@
   - 提供「关闭 / 顶栏让位 / 扩展顶栏」三种模式与「追加 / 极简留白」布局风格，配合隐形推杆（Hide Barrier）收纳溢出菜单栏图标；支持 Force Touch、中键、右键或全局快捷键唤出独立二级扩展栏并按设定时长自动收回。
 - **极简灵动半岛 (`Notch Island`)**
   - 仅在活跃硬件刘海屏上启用（外接单屏或合盖自动销毁释放面板），指针离开刘海轮廓时强制 `ignoresMouseEvents = true` 零拦截顶部菜单操作。
-  - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、Apple Music、Spotify、QQ 音乐与网易云音乐卡片（收起态同心封面、多谐波有机频谱与可选 `⌥⌘L` 下巴单行逐字歌词，展开态逐字流光歌词与专辑动态配色）、原生刘海切口磁吸文件暂存托盘（Drop Shelf）、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机与 AirPods、蓝牙键鼠/触控板/手柄、液态音量/静音与旋转太阳亮度 HUD、摄像头/麦克风隐私指示、个人热点与断网提示、每日三时段天气问候及多源通知堆叠。
+  - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、Apple Music / Spotify / QQ 音乐 / 网易云音乐卡片（收起态同心封面、多谐波有机频谱与 `⌥⌘L` 下巴单行逐字歌词，展开态逐字流光歌词与专辑动态配色）、原生刘海切口磁吸文件暂存托盘（Drop Shelf）、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机与 AirPods（含降噪模式切换）、蓝牙键鼠/触控板/手柄、液态音量/静音与旋转太阳亮度 HUD、摄像头/麦克风隐私指示、个人热点与断网提示、可调频率与突变加推的天气提醒及多源通知堆叠。
 - **全局快捷键与一键能效场景 (`Hotkeys` & `Power Profiles`)**
-  - 基于 Carbon `RegisterEventHotKey` 提供零辅助功能权限的全局热键（可自定义快捷键呼出主面板、开关扩展顶栏、启停专注计时器，以及 `⌥⌘L` 一键切换灵动半岛收起态单行歌词）。
-  - 内置「静音节能 / 均衡日常 / 高性能编译」一键场景，联动协调电池限充保护与双风扇温控曲线。
+  - 基于 Carbon `RegisterEventHotKey` 提供零辅助功能权限的全局热键（呼出主面板、开关扩展顶栏、启停专注计时器，以及 `⌥⌘L` 一键切换灵动半岛收起态单行歌词）。
+  - 内置「日常均衡 / 安静会议 / 性能散热 / 外出满电」一键情景，联动协调电池限充保护、双风扇温控曲线与灵动半岛隐私策略。
 - **应用归组进程树与精确能耗评估 (`Processes`)**
   - 按所属 `.app` 包聚合父子进程树，提取渲染器/脚本上下文并提供祖先链路、Finder 定位、从告警/端口跳转时的定位高光脉动与安全 `SIGTERM`。
   - 当前用户进程统一使用内核 `proc_pid_rusage(RUSAGE_INFO_V6)` 的 `ri_phys_footprint`（与「活动监视器」内存列口径一致）与 Mach timebase 真实周期增量计算 `%CPU`。
@@ -90,14 +92,14 @@
 
 ```mermaid
 flowchart LR
-    subgraph UI["SysPulse App (User Space · LSUIElement)"]
+    subgraph UI["Saum App (User Space · LSUIElement)"]
         MB["NSStatusItem + Shelf<br/>CGContext + CoreText + Overflow Bar"]
         NI["NotchIslandController<br/>Concentric NSPanel · Event Monitors"]
         POP["NSPopover + Liquid Glass<br/>2-Tab LRU AppKitTabDeck"]
         STATE["AppState (@Observable)"]
     end
 
-    subgraph CORE["SysPulseCore (Zero-Fork Samplers & Pure State Machines)"]
+    subgraph CORE["SaumCore (Zero-Fork Samplers & Pure State Machines)"]
         VS["VitalsSampler & ProcessMonitor<br/>Mach VM · sysctl · proc_pid_rusage"]
         SMC["SMCClient & BatteryMonitor<br/>Single-Conn KeyInfo Cache"]
         EVT["Notch Trackers & Planners<br/>USB · Audio · Weather · Battery · BT · Net"]
@@ -105,8 +107,8 @@ flowchart LR
     end
 
     subgraph PRIV["Privileged On-Demand Helper (Optional)"]
-        SOCK["/var/run/syspulse-smc.sock<br/>launchd Socket Activation"]
-        HLP["syspulse-smc daemon<br/>0% CPU / 0 KB RAM when idle"]
+        SOCK["/Library/PrivilegedHelperTools/com.bernard.saum.smc.sock<br/>launchd Socket Activation"]
+        HLP["saum-smc daemon<br/>0% CPU / 0 KB RAM when idle"]
     end
 
     MB --> STATE
@@ -129,28 +131,28 @@ flowchart LR
 
 ### 安装与编译
 
-可直接从 [Forgejo Releases](https://akyuu.leeinx.com/XiNian-dada/SysPulse/releases) 下载对应架构的 `SysPulse-0.6.0-macos-arm64.dmg` 拖入「应用程序」，或从源码编译与打包：
+可直接从 [Forgejo Releases](https://akyuu.leeinx.com/XiNian-dada/Saum/releases) 下载对应架构的 `Saum-0.6.0-macos-arm64.dmg` 拖入「应用程序」，或从源码编译与打包：
 
 ```bash
 # 1. 克隆仓库
-git clone ssh://git@akyuu.leeinx.com:15602/XiNian-dada/SysPulse.git
-cd SysPulse
+git clone ssh://git@akyuu.leeinx.com:15602/XiNian-dada/Saum.git
+cd Saum
 
 # 2. 校验中英双语资源并运行全部单元测试与硬件冒烟测试
-plutil -lint Sources/SysPulseCore/Resources/en.lproj/Localizable.strings \
-             Sources/SysPulseCore/Resources/zh-Hans.lproj/Localizable.strings
+plutil -lint Sources/SaumCore/Resources/en.lproj/Localizable.strings \
+             Sources/SaumCore/Resources/zh-Hans.lproj/Localizable.strings
 swift test
 
-# 3. 构建 Release 应用包并签名输出至 dist/SysPulse.app（或 ./scripts/build-dmg.sh 生成 DMG 与 SHA256SUMS）
+# 3. 构建 Release 应用包并签名输出至 dist/Saum.app（或 ./scripts/build-dmg.sh 生成 DMG 与 SHA256SUMS）
 ./scripts/build-app.sh
-codesign --verify --deep --strict dist/SysPulse.app
-open dist/SysPulse.app
+codesign --verify --deep --strict dist/Saum.app
+open dist/Saum.app
 ```
 
 也可直接调用内置 CLI 免 Root 读取当前设备的 AppleSMC 风扇与温度状态：
 
 ```bash
-swift run -c release syspulse-smc status
+swift run -c release saum-smc status
 ```
 
 ### 启用 AppleSMC 写入（可选）
@@ -159,7 +161,7 @@ swift run -c release syspulse-smc status
 
 ```bash
 # 输入经独立核验的发布者签名证书 SHA-256 指纹（64 位小写十六进制）
-IFS= read -r SYSPULSE_PUBLISHER_SHA256
+IFS= read -r SAUM_PUBLISHER_SHA256
 sudo /bin/sh -eu -c '
     dir=/Library/PrivilegedHelperTools
     [ -d "$dir" ] || /bin/mkdir -m 0755 "$dir"
@@ -167,47 +169,47 @@ sudo /bin/sh -eu -c '
     unsafe=$(/usr/bin/find "$dir" -maxdepth 0 \( -perm +022 -o -acl \) -print)
     [ -z "$unsafe" ]
     printf "%s\n" "$1" | /usr/bin/grep -Eq "^[0-9a-f]{64}$"
-    pin=$(/usr/bin/mktemp "$dir/.syspulse-publisher.XXXXXXXX")
+    pin=$(/usr/bin/mktemp "$dir/.saum-publisher.XXXXXXXX")
     trap '\''/bin/rm -f "$pin"'\'' EXIT
     printf "%s\n" "$1" > "$pin"
     /bin/chmod -N "$pin"
     /bin/chmod 0644 "$pin"
-    /bin/mv -fh "$pin" "$dir/com.bernard.syspulse.smc-publisher"
-' syspulse-enroll "$SYSPULSE_PUBLISHER_SHA256"
+    /bin/mv -fh "$pin" "$dir/com.bernard.saum.smc-publisher"
+' saum-enroll "$SAUM_PUBLISHER_SHA256"
 ```
 
 登记后可在「风扇」或「电池」页一键安装/升级免密助手；运行 `python3 scripts/test-smc-helper-trust.py` 可在临时目录验证签名与 IPC 身份校验。
 
 ## 性能基准
 
-仓库内置基于真实系统负载（非 Mock 数据）的自动化 Release UI 压测器 `UIBenchmarkRunner`，使用独立 Bundle ID（`dist/SysPulseBench.app`）运行，不污染日常偏好或触发 macOS 顶栏隐藏保护：
+仓库内置基于真实系统负载（非 Mock 数据）的自动化 Release UI 压测器 `UIBenchmarkRunner`，使用独立 Bundle ID（`dist/SaumBench.app`）运行，不污染日常偏好或触发 macOS 顶栏隐藏保护：
 
 ```bash
 # 构建独立基准测试包
 ./scripts/build-app.sh --benchmark
 
 # 1. 运行全覆盖 UI 交互、顶栏收纳与灵动半岛动效压测
-bench_log="$(mktemp -t syspulse-ui-bench)"
-open -n -g -W --stdout "$bench_log" dist/SysPulseBench.app --args --ui-bench
+bench_log="$(mktemp -t saum-ui-bench)"
+open -n -g -W --stdout "$bench_log" dist/SaumBench.app --args --ui-bench
 grep -qx 'UI_BENCH_RESULT exitStatus=0' "$bench_log"
 
 # 2. 验证关闭弹窗满 12 秒后的自动内存回收与窗口销毁
-reclaim_log="$(mktemp -t syspulse-reclaim)"
-open -n -g -W --stdout "$reclaim_log" dist/SysPulseBench.app --args --ui-bench=natural_reclaim
+reclaim_log="$(mktemp -t saum-reclaim)"
+open -n -g -W --stdout "$reclaim_log" dist/SaumBench.app --args --ui-bench=natural_reclaim
 grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 ```
 
-以下为 **Apple Silicon MacBook Pro（120Hz ProMotion）· macOS 26 · 实时 ~1020 个活跃进程** 下的 `v0.6.0` Release 实测数据：
+以下为 **Apple Silicon MacBook Pro（120Hz ProMotion）· macOS 26 · 实时 ~900 个活跃进程** 下的 `v0.6.0` Release 实测数据：
 
 | 测试场景 | 实测 CPU | 物理内存 (`phys_footprint`) | 说明 |
 |:---|---:|---:|:---|
-| **灵动半岛收起态静置 (`11b`)** | **`0.58%`** | — | 零高频轮询，`ignoresMouseEvents = true` 全透传 |
-| **概览页开窗静置 (`1`)** | **`3.15%`** | **`54.7 MB`** | 含实时硬件采样、网速与火花线更新 |
-| **概览页 100Hz+ 鼠标扫行 (`2a`)** | **`3.94%`** | **`51.3–56.5 MB`** | `NSTrackingArea` + `CALayer` GPU 悬停，107 Hz / 49 次切换 |
-| **顶部 Liquid Glass 导航栏扫动 (`2c`)** | **`3.19%`** | **`50.5–56.1 MB`** | 原生 `.glassEffect(.interactive())` + `CASpringAnimation`（110 Hz） |
-| **「概览 ↔ 进程」高频往返切页 12× (`3b`)** | **`19.59%`** | **`67.6 MB`** | 2-Tab LRU `NSHostingView` 缓存上限验证通过 |
-| **关窗满 12 秒自然内存回收 (`8`)** | **`0.67%`** | **`64.9 → 55.1 MB`** | 自动清空 845 进程树根节点、销毁弹窗并执行内存压力释放 |
-| **灵动半岛几何对称与全预览验证 (`10d` / `9`)** | — | — | `pixelSymmetry=true`，全部 35 项预览动效、暂存托盘、音乐卡片与扩展顶栏均通过 |
+| **灵动半岛收起态静置 (`11b`)** | **`0.55%`** | — | 零高频轮询，`ignoresMouseEvents = true` 全透传 |
+| **概览页开窗静置 (`1`)** | **`2.24%`** | **`52.7 MB`** | 含实时硬件采样、网速与火花线更新 |
+| **概览页 100Hz+ 鼠标扫行 (`2a`)** | **`2.77%`** | **`49.0–54.2 MB`** | `NSTrackingArea` + `CALayer` GPU 悬停，110 Hz / 44 次切换 |
+| **顶部 Liquid Glass 导航栏扫动 (`2c`)** | **`1.95%`** | **`53.8–54.5 MB`** | 原生 `.glassEffect(.interactive())` + `CASpringAnimation`（110 Hz） |
+| **「概览 ↔ 进程」高频往返切页 12× (`3b`)** | **`12.70%`** | **`59.9–65.9 MB`** | 2-Tab LRU `NSHostingView` 缓存上限验证通过 |
+| **关窗满 12 秒自然内存回收 (`8`)** | **`0.55%`** | **`62.5 → 53.8 MB`** | 自动清空 768 进程树根节点、销毁弹窗并执行内存压力释放 |
+| **灵动半岛几何对称与全预览验证 (`10d` / `9`)** | — | — | `pixelSymmetry=true`，全部 42 项预览动效、暂存托盘、音乐卡片与扩展顶栏均通过 |
 
 ## 权限与设计边界
 
@@ -220,11 +222,11 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 | QQ 音乐 / 网易云音乐播放卡片 | 随音乐卡片启用 | 辅助功能 | 从运行中的客户端窗口读取歌曲和歌手，通过该客户端菜单控制播放；请保留可读取的播放器窗口 |
 | 在线专辑封面 | 默认关闭 | 无需额外系统权限 | QQ 音乐和网易云音乐换歌时，按歌名和歌手从当前平台匹配专辑封面 |
 | 音乐卡片与收起态歌词 | 默认关闭 | 无需额外系统权限 | 支持展开态多行与收起态下巴单行逐字歌词（`⌥⌘L` 开关）。QQ 音乐优先复用客户端当前行并记忆繁/简体字形（最小化不回退简体），逐字歌词先读本地 QRC 缓存再查曲库；其他来源涵盖平台曲库、LRCLIB 与 [AMLL 逐词歌词库](https://github.com/amll-dev/amll-ttml-db)，结果仅在内存中缓存 |
-| 每日天气问候 | 可选关闭 | 手动选城无需定位；自动模式按需单次城市级定位 | 仅使用 Open-Meteo HTTPS 公共接口，早/中/晚时段缓存不轮询 |
+| 天气提醒与突变预警 | 可选关闭 | 手动选城无需定位；自动模式按需单次城市级定位 | 仅使用 Open-Meteo HTTPS 公共接口；支持早/中/晚三段或每小时频率及未来 1–2 小时突变加推（3 小时防刷屏冷却），`23:00–06:00` 及息屏/锁屏/离桌超 2 分钟保持静默 |
 | 灵动半岛 7 日日程与倒计时 | 可选开启 | 日历（EventKit） | 仅在系统事件变更或临界唤醒点读取 |
 | 仿 Bartender 扩展顶栏 | 可选关闭 | 屏幕录制 + 辅助功能 | 仅在用户主动唤出扩展栏时按需截取被收纳顶栏图标 |
 | 灵动半岛系统通知接管 | 可选关闭 | 辅助功能（横幅模式）或完全磁盘访问（数据库模式） | 纯本地解析，支持预览隐藏与隐私防窥模式 |
-| AppleSMC 电池限充与风扇写入 | 默认关闭 | 按次授权或可选 `syspulse-smc` 助手 | `launchd` Socket 按需拉起，空闲 0% CPU / 0 KB RAM |
+| AppleSMC 电池限充与风扇写入 | 默认关闭 | 按次授权或可选 `saum-smc` 助手 | `launchd` Socket 按需拉起，空闲 0% CPU / 0 KB RAM |
 
 ### 已知边界与设计取舍
 
@@ -237,7 +239,7 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 ## 目录结构
 
 ```text
-SysPulse/
+Saum/
 ├── Package.swift                 # SwiftPM 包定义（macOS 14+ / Swift 6 严格并发）
 ├── docs/assets/                  # README 实机录制的 25fps 动效展示 GIF（11 组）
 ├── scripts/
@@ -245,14 +247,15 @@ SysPulse/
 │   ├── build-dmg.sh              # 压缩 DMG 安装镜像封装、hdiutil 校验与 SHA256SUMS 生成
 │   └── test-smc-helper-trust.py  # SMC 免密助手签名与 IPC 身份信任回归脚本
 ├── Sources/
-│   ├── SysPulse/                 # 菜单栏主应用、顶栏收纳、灵动半岛与 UIBenchmarkRunner
-│   ├── SysPulseCore/             # 零子进程采样器、SMC/电池/风扇控制器、状态机与双语资源
-│   └── syspulse-smc/             # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
+│   ├── Saum/                     # 菜单栏主应用、顶栏收纳、灵动半岛与 UIBenchmarkRunner
+│   ├── SaumCore/                 # 零子进程采样器、SMC/电池/风扇控制器、状态机与双语资源
+│   ├── SaumSMC/                  # 纯底层 AppleSMC / IPC 协议与签名身份校验
+│   └── saum-smc/                 # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
 └── Tests/
-    └── SysPulseCoreTests/        # 193 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
+    └── SaumCoreTests/            # 198 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
 ```
 
 ## 仓库与许可说明
 
-- 主仓库托管于私有 Forgejo：[https://akyuu.leeinx.com/XiNian-dada/SysPulse](https://akyuu.leeinx.com/XiNian-dada/SysPulse)
+- 主仓库托管于私有 Forgejo：[https://akyuu.leeinx.com/XiNian-dada/Saum](https://akyuu.leeinx.com/XiNian-dada/Saum)
 - License: Private / All Rights Reserved（未经作者明确书面许可，保留所有权利）。

@@ -1,0 +1,1026 @@
+import SwiftUI
+import SaumCore
+
+struct OverviewTabView: View {
+    @Bindable var state: AppState
+
+    var body: some View {
+        VStack(spacing: 14) {
+            OverviewAnomaliesSection(state: state)
+            OverviewPrimaryVitalsSection(state: state)
+
+            if state.prefs.showOverviewNetFans {
+                OverviewNetAndFansSection(state: state)
+            }
+
+            if state.prefs.showOverviewTopGroups {
+                OverviewTopGroupsSection(state: state)
+            }
+
+            if state.anomalies.isEmpty && !state.suppressedAnomalies.isEmpty {
+                OverviewSuppressedFooter(state: state)
+            }
+        }
+    }
+}
+
+private struct OverviewAnomaliesSection: View {
+    let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expandedAnomalyID: String?
+    @State private var showSuppressed = false
+    @State private var pendingTerminate: SystemActions.ProcessTerminationTarget?
+    @State private var pendingDisableStartup: (id: String, label: String)?
+
+    private var summaryBreakdown: String {
+        var parts: [String] = []
+        if state.criticalAnomalyCount > 0 {
+            parts.append(state.f("health.critical_short_fmt", state.criticalAnomalyCount))
+        }
+        if state.warningAnomalyCount > 0 {
+            parts.append(state.f("health.warning_short_fmt", state.warningAnomalyCount))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        if !state.anomalies.isEmpty || !state.suppressedAnomalies.isEmpty {
+            let currentUser = NSUserName()
+            SurfaceCard(padding: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !state.suppressedAnomalies.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(state.t("overview.alerts"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color.readableSecondary)
+
+                            if !summaryBreakdown.isEmpty {
+                                Text("· \(summaryBreakdown)")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .monospacedDigit()
+                            }
+
+                            Spacer()
+
+                            Button {
+                                withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+                                    showSuppressed.toggle()
+                                }
+                            } label: {
+                                Text(state.f("alerts.muted_badge_fmt", state.suppressedAnomalies.count))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.primary.opacity(0.08))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityValue(state.t(showSuppressed ? "common.expanded" : "common.collapsed"))
+                        }
+                        .padding(.horizontal, 4)
+                    }
+
+                    VStack(spacing: 4) {
+                        ForEach(state.anomalies) { anomaly in
+                            anomalyRow(anomaly, currentUser: currentUser)
+                        }
+                    }
+
+                    if showSuppressed && !state.suppressedAnomalies.isEmpty {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(height: 0.7)
+                            .padding(.top, 2)
+
+                        SuppressedAnomaliesList(state: state)
+                    }
+                }
+            }
+            .confirmationDialog(
+                state.t("processes.confirm_term.title"),
+                isPresented: Binding(
+                    get: { pendingTerminate != nil },
+                    set: { if !$0 { pendingTerminate = nil } }
+                )
+            ) {
+                if let target = pendingTerminate {
+                    Button(state.f("processes.confirm_term.action", target.name, target.pid), role: .destructive) {
+                        state.terminateProcess(target)
+                        pendingTerminate = nil
+                    }
+                }
+                Button(state.t("common.cancel"), role: .cancel) {
+                    pendingTerminate = nil
+                }
+            } message: {
+                if let target = pendingTerminate {
+                    Text(state.f("processes.confirm_term.message", target.name, target.pid))
+                }
+            }
+            .confirmationDialog(
+                state.t("startup.confirm.disable_title"),
+                isPresented: Binding(
+                    get: { pendingDisableStartup != nil },
+                    set: { if !$0 { pendingDisableStartup = nil } }
+                )
+            ) {
+                if let target = pendingDisableStartup {
+                    Button(state.f("startup.confirm.disable_action", target.label), role: .destructive) {
+                        state.disableStartupItemByID(target.id)
+                        pendingDisableStartup = nil
+                    }
+                }
+                Button(state.t("common.cancel"), role: .cancel) {
+                    pendingDisableStartup = nil
+                }
+            } message: {
+                if let target = pendingDisableStartup {
+                    Text(state.f("startup.confirm.disable_msg", target.label))
+                }
+            }
+        }
+    }
+
+    private func anomalyRow(_ anomaly: Anomaly, currentUser: String) -> some View {
+        let isExpanded = expandedAnomalyID == anomaly.id
+        let dotColor: Color = anomaly.severity == .critical ? .red : .orange
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+                    expandedAnomalyID = isExpanded ? nil : anomaly.id
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(dotColor)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(anomaly.title)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(isExpanded ? 2 : 1)
+                        Text(anomaly.detail)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .lineLimit(isExpanded ? 2 : 1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
+                        .padding(.top, 3)
+                }
+                .padding(.vertical, 5)
+                .padding(.horizontal, 6)
+                .interactiveRow(cornerRadius: 10)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !anomaly.advice.isEmpty {
+                        Text(anomaly.advice)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    actionButtons(for: anomaly, currentUser: currentUser)
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.055))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 4)
+                .padding(.bottom, 2)
+                .transition(reduceMotion ? .opacity : .appleReveal)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionButtons(for anomaly: Anomaly, currentUser: String) -> some View {
+        switch anomaly.target {
+        case .startupItem(let id, let label, let plistPath, let canToggle):
+            HStack(spacing: 6) {
+                if canToggle {
+                    Button(state.t("startup.disable"), role: .destructive) {
+                        pendingDisableStartup = (id: id, label: label)
+                    }
+                    .compactPillButton(.destructive)
+                }
+                Button(state.t("startup.reveal_plist")) {
+                    SystemActions.revealInFinder(path: plistPath)
+                }
+                .compactPillButton(.neutral)
+                Button(state.t("alerts.action.inspect")) {
+                    state.inspectStartupItem(id: id)
+                }
+                .compactPillButton(.neutral)
+                Spacer(minLength: 0)
+                Button(state.t("alerts.action.ignore")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+            }
+
+        case .listeningPort(_, let command, let pid, _, _, let user):
+            HStack(spacing: 6) {
+                Button(state.t("alerts.action.view_process")) {
+                    state.inspectProcessTree(pid: pid)
+                }
+                .compactPillButton(.prominent)
+                Button(state.t("alerts.action.trust_port")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+                Spacer(minLength: 0)
+                if user == currentUser {
+                    Button(state.t("alerts.action.terminate"), role: .destructive) {
+                        pendingTerminate = state.prepareProcessTermination(pid: pid, name: command)
+                    }
+                    .compactPillButton(.destructive)
+                }
+            }
+
+        case .memory:
+            HStack(spacing: 6) {
+                Button(state.t("alerts.action.check_memory_procs")) {
+                    state.inspectMemoryConsumers()
+                }
+                .compactPillButton(.prominent)
+                Button(state.t("alerts.action.snooze_1h")) {
+                    expandedAnomalyID = nil
+                    state.snoozeAnomaly(anomaly, duration: 3600)
+                }
+                .compactPillButton(.neutral)
+                Spacer(minLength: 0)
+                Button(state.t("alerts.action.ignore")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+            }
+
+        case .diskSpace:
+            HStack(spacing: 6) {
+                Button(state.t("alerts.action.scan_caches")) {
+                    state.inspectDiskCaches()
+                }
+                .compactPillButton(.prominent)
+                Button(state.t("alerts.action.storage_settings")) {
+                    SystemActions.openStorageSettings()
+                }
+                .compactPillButton(.neutral)
+                Spacer(minLength: 0)
+                Button(state.t("alerts.action.snooze_1h")) {
+                    expandedAnomalyID = nil
+                    state.snoozeAnomaly(anomaly, duration: 3600)
+                }
+                .compactPillButton(.neutral)
+            }
+
+        case .diskWrite:
+            HStack(spacing: 6) {
+                Button(state.t("alerts.action.view_processes")) {
+                    state.routeToAnomaly(anomaly)
+                }
+                .compactPillButton(.prominent)
+                Button(state.t("alerts.action.snooze_1h")) {
+                    expandedAnomalyID = nil
+                    state.snoozeAnomaly(anomaly, duration: 3600)
+                }
+                .compactPillButton(.neutral)
+                Spacer(minLength: 0)
+                Button(state.t("alerts.action.ignore")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+            }
+
+        case .process(let pid, let name, let canTerminate):
+            HStack(spacing: 6) {
+                Button(state.t("alerts.action.view_process")) {
+                    state.inspectProcessTree(pid: pid)
+                }
+                .compactPillButton(.prominent)
+                if canTerminate {
+                    Button(state.t("alerts.action.terminate"), role: .destructive) {
+                        pendingTerminate = state.prepareProcessTermination(pid: pid, name: name)
+                    }
+                    .compactPillButton(.destructive)
+                }
+                Spacer(minLength: 0)
+                Button(state.t("alerts.action.snooze_1h")) {
+                    expandedAnomalyID = nil
+                    state.snoozeAnomaly(anomaly, duration: 3600)
+                }
+                .compactPillButton(.neutral)
+                Button(state.t("alerts.action.ignore")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+            }
+
+        case .largeLog(let path, _):
+            HStack(spacing: 6) {
+                Button(state.t("alerts.action.reveal_file")) {
+                    SystemActions.revealInFinder(path: path)
+                }
+                .compactPillButton(.prominent)
+                Button(state.t("alerts.action.inspect")) {
+                    state.routeToAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+                Spacer(minLength: 0)
+                Button(state.t("alerts.action.ignore")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+            }
+
+        case .none:
+            HStack(spacing: 6) {
+                Button(state.t("alerts.action.inspect")) {
+                    state.routeToAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+                Spacer(minLength: 0)
+                Button(state.t("alerts.action.ignore")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomaly(anomaly)
+                }
+                .compactPillButton(.neutral)
+            }
+        }
+    }
+}
+
+private struct OverviewSuppressedFooter: View {
+    let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
+
+    var body: some View {
+        SurfaceCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "bell.slash")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                        Text(state.f("alerts.suppressed_footer_fmt", state.suppressedAnomalies.count))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
+
+                if isExpanded {
+                    SuppressedAnomaliesList(state: state)
+                        .transition(reduceMotion ? .opacity : .appleReveal)
+                }
+            }
+        }
+    }
+}
+
+private struct SuppressedAnomaliesList: View {
+    let state: AppState
+
+    private var deduplicatedSuppressed: [Anomaly] {
+        var seen = Set<String>()
+        return state.suppressedAnomalies.filter { seen.insert($0.muteKey).inserted }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(state.t("alerts.suppressed_header"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.readableSecondary)
+                Spacer()
+                Button(state.t("alerts.restore_all")) {
+                    state.restoreAllSuppressedAnomalies()
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .buttonStyle(.plain)
+            }
+
+            ForEach(deduplicatedSuppressed) { anomaly in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(anomaly.title)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                            .lineLimit(1)
+                        if let remaining = state.snoozeRemaining(for: anomaly.muteKey) {
+                            Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(remaining, language: state.language)))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
+                        } else {
+                            Text(state.t("alerts.muted_permanently"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
+                        }
+                    }
+                    Spacer()
+                    Button(state.t("alerts.restore")) {
+                        state.unmuteAnomalyKey(anomaly.muteKey)
+                    }
+                    .compactPillButton(.neutral)
+                }
+                .padding(.vertical, 3)
+            }
+        }
+    }
+}
+
+private struct OverviewPrimaryVitalsSection: View {
+    let state: AppState
+
+    private enum PrimaryVitalKind: String, Identifiable {
+        case cpu, memory, disk, battery
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        let cards = visiblePrimaryCards
+        if !cards.isEmpty {
+            let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+            if cards.count == 1 {
+                primaryCardView(for: cards[0])
+            } else if cards.count == 3 {
+                VStack(spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        primaryCardView(for: cards[0])
+                        primaryCardView(for: cards[1])
+                    }
+                    primaryCardView(for: cards[2])
+                }
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(cards) { kind in
+                        primaryCardView(for: kind)
+                    }
+                }
+            }
+        }
+    }
+
+    private var visiblePrimaryCards: [PrimaryVitalKind] {
+        var list: [PrimaryVitalKind] = []
+        if state.prefs.showOverviewCPU { list.append(.cpu) }
+        if state.prefs.showOverviewMemory { list.append(.memory) }
+        if state.prefs.showOverviewDisk { list.append(.disk) }
+        if state.prefs.showOverviewBattery, state.battery != nil { list.append(.battery) }
+        return list
+    }
+
+    @ViewBuilder
+    private func primaryCardView(for kind: PrimaryVitalKind) -> some View {
+        switch kind {
+        case .cpu:
+            cpuCard
+        case .memory:
+            memoryCard
+        case .disk:
+            diskCard
+        case .battery:
+            if let bat = state.battery {
+                batteryCard(bat)
+            }
+        }
+    }
+
+    private var cpuCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(state.t("overview.cpu"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                    Spacer()
+                    if let temp = state.vitals?.socPeakTempC {
+                        Text(state.f("overview.soc_temp_fmt", temp))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(temp >= 85 ? .red : (temp >= 70 ? .orange : Color.readableSecondary))
+                            .monospacedDigit()
+                    }
+                }
+                .frame(height: 18)
+
+                Group {
+                    if let v = state.vitals {
+                        Text(String(format: "%.1f%%", v.cpuTotalPercent))
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                    } else {
+                        Text("—")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    }
+                }
+                .frame(height: 24, alignment: .leading)
+
+                Group {
+                    if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
+                        SparklineView(
+                            values: state.cpuHistory,
+                            maxValue: 100,
+                            color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                        )
+                    } else {
+                        AnimatedGaugeBar(
+                            progress: (state.vitals?.cpuTotalPercent ?? 0) / 100.0,
+                            tint: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                        )
+                    }
+                }
+                .frame(height: 28, alignment: .center)
+
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                }
+                .frame(height: 15, alignment: .leading)
+            }
+        }
+    }
+
+    private var memoryCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(state.t("overview.memory"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                    Spacer()
+                    if let v = state.vitals {
+                        Text(v.memoryPressure.localizedLabel(language: state.language))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(v.memoryPressure == .normal ? Color.readableSecondary : pressureColor(v.memoryPressure))
+                    }
+                }
+                .frame(height: 18)
+
+                Group {
+                    if let v = state.vitals {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(SaumFormat.bytes(v.memoryUsedBytes))
+                                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                            Text("/ \(SaumFormat.bytes(v.memoryTotalBytes))")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text("—")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    }
+                }
+                .frame(height: 24, alignment: .leading)
+
+                Group {
+                    if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
+                        SparklineView(
+                            values: state.memoryHistory,
+                            maxValue: 100,
+                            color: pressureColor(state.vitals?.memoryPressure ?? .normal)
+                        )
+                    } else {
+                        AnimatedGaugeBar(
+                            progress: (state.vitals?.memoryUsedPercent ?? 0) / 100.0,
+                            tint: pressureColor(state.vitals?.memoryPressure ?? .normal)
+                        )
+                    }
+                }
+                .frame(height: 28, alignment: .center)
+
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.comp_swap_fmt", SaumFormat.bytes(v.memoryCompressedBytes), SaumFormat.bytes(v.swapUsedBytes)))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                }
+                .frame(height: 15, alignment: .leading)
+            }
+        }
+    }
+
+    private var diskCard: some View {
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(state.t("overview.disk"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                    Spacer()
+                    if let v = state.vitals {
+                        Text(state.f("overview.used_of_fmt", v.diskUsedPercent, SaumFormat.bytes(v.diskTotalBytes)))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                }
+                .frame(height: 18)
+
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.free_fmt", SaumFormat.bytes(v.diskFreeBytes)))
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    }
+                }
+                .frame(height: 24, alignment: .leading)
+
+                AnimatedGaugeBar(
+                    progress: (state.vitals?.diskUsedPercent ?? 0) / 100.0,
+                    tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? .orange : .accentColor
+                )
+                .frame(height: 10, alignment: .center)
+
+                Group {
+                    if let v = state.vitals {
+                        Text(state.f("overview.disk_io_fmt", SaumFormat.rate(v.diskReadBytesPerSec), SaumFormat.rate(v.diskWriteBytesPerSec)))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                }
+                .frame(height: 15, alignment: .leading)
+            }
+        }
+    }
+
+    private func batteryCard(_ bat: BatteryTelemetry) -> some View {
+        let isAtConfiguredLimit = state.prefs.chargeLimitEnabled
+            && bat.chargePercent + state.prefs.chargeHysteresisPercent >= state.prefs.chargeLimitPercent
+        let isInhibitedBelowLimit = bat.isChargingInhibitedSMC && !isAtConfiguredLimit
+        let statusText: String = {
+            if bat.isAdapterInhibitedSMC || state.isDischargeActive {
+                return state.t("overview.battery_discharging")
+            }
+            if !bat.isExternalConnected {
+                return state.t("overview.battery_on_battery")
+            }
+            if bat.isCharging {
+                return state.t("overview.battery_charging")
+            }
+            if bat.isChargingInhibitedSMC {
+                return state.t(isInhibitedBelowLimit ? "overview.battery_inhibited" : "overview.battery_paused")
+            }
+            return state.t("overview.battery_ac")
+        }()
+        let statusTextColor: Color = {
+            if bat.isAdapterInhibitedSMC || state.isDischargeActive || isInhibitedBelowLimit {
+                return .orange
+            }
+            if !bat.isExternalConnected {
+                return bat.chargePercent <= 20 ? .orange : Color.readableSecondary
+            }
+            if bat.isCharging {
+                return .green
+            }
+            return Color.readableSecondary
+        }()
+        let tintColor: Color = (bat.isAdapterInhibitedSMC || state.isDischargeActive || (!bat.isExternalConnected && bat.chargePercent <= 20))
+            ? .orange
+            : (bat.isCharging ? .green : .accentColor)
+
+        return Button {
+            if state.prefs.showBatteryTab {
+                state.selectedTab = .battery
+            }
+        } label: {
+            SurfaceCard(padding: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(state.t("overview.battery"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
+                        Spacer()
+                        Text(statusText)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(statusTextColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(height: 18)
+
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(bat.chargePercent)%")
+                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                        Spacer()
+                        if let sysW = bat.systemPowerW {
+                            Text(state.f("overview.power_fmt", sysW))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .frame(height: 24, alignment: .leading)
+
+                    AnimatedGaugeBar(
+                        progress: Double(bat.chargePercent) / 100.0,
+                        tint: tintColor
+                    )
+                    .frame(height: 10, alignment: .center)
+
+                    Group {
+                        if state.prefs.chargeLimitEnabled {
+                            Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .lineLimit(1)
+                        } else if let temp = bat.batteryTempC {
+                            Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        } else {
+                            Text(verbatim: "\(bat.cycleCount)")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .frame(height: 15, alignment: .leading)
+                }
+            }
+            .interactiveRow(cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pressureColor(_ level: MemoryPressureLevel) -> Color {
+        switch level {
+        case .normal: return .green
+        case .warning: return .orange
+        case .critical: return .red
+        case .unknown: return .gray
+        }
+    }
+}
+
+private struct OverviewNetAndFansSection: View {
+    let state: AppState
+
+    var body: some View {
+        SurfaceCard(padding: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.readableSecondary)
+                        Text(state.t("overview.net_fans"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+
+                    if let v = state.vitals {
+                        HStack(spacing: 4) {
+                            Text("↓ \(SaumFormat.rate(v.netRxBytesPerSec))")
+                                .monospacedDigit()
+                            Text("·")
+                                .foregroundStyle(Color.readableSecondary)
+                            Text("↑ \(SaumFormat.rate(v.netTxBytesPerSec))")
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .lineLimit(1)
+                    } else {
+                        Text("↓ — · ↑ —")
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.09))
+                    .frame(width: 1, height: 30)
+
+                Button {
+                    if state.prefs.showFansTab {
+                        state.selectedTab = .fans
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "fan")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(state.hasManualFans ? .orange : Color.readableSecondary)
+                                if !state.fans.isEmpty {
+                                    Text((state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(state.hasManualFans ? .orange : Color.readableSecondary)
+                                }
+                            }
+                            Text(fanSummaryText)
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(.primary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+
+                        if state.prefs.showFansTab {
+                            Spacer(minLength: 2)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(Color.readableSecondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .interactiveRow(cornerRadius: 10)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var fanSummaryText: String {
+        guard !state.fans.isEmpty else { return state.t("overview.fans_not_present") }
+        if state.fans.count == 2 {
+            return state.f("overview.fans_lr_fmt", state.fans[0].actualRPM, state.fans[1].actualRPM)
+        }
+        return state.fans.map { String(format: "#%d %.0f", $0.index, $0.actualRPM) }.joined(separator: " · ")
+            + " "
+            + state.t("overview.fans_rpm_suffix")
+    }
+}
+
+private struct OverviewTopGroupsSection: View {
+    @Bindable var state: AppState
+
+    var body: some View {
+        let topRoots = Array(state.processTreeRoots.prefix(4))
+
+        SurfaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(state.t("overview.top_groups"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                    Spacer()
+                    Picker("", selection: $state.processSortMode) {
+                        Text(state.t("processes.sort.cpu")).tag(AppState.ProcessSortMode.cpu)
+                        Text(state.t("processes.sort.ram")).tag(AppState.ProcessSortMode.ram)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 104)
+
+                    if state.prefs.showProcessesTab {
+                        Button {
+                            state.selectedTab = .processes
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(state.t("overview.view_all"))
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .interactiveRow(cornerRadius: 8)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if topRoots.isEmpty {
+                    Text(state.t("overview.collecting_processes"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.readableSecondary)
+                        .padding(.vertical, 6)
+                } else {
+                    VStack(spacing: 2) {
+                        ForEach(Array(topRoots.enumerated()), id: \.element.id) { index, node in
+                            groupRow(node)
+                            if index < topRoots.count - 1 {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.06))
+                                    .frame(height: 0.7)
+                                    .padding(.leading, 32)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func groupRow(_ node: ProcessNode) -> some View {
+        let title = node.entry.appGroupName ?? node.entry.name
+        let hottestChildContext = node.children.first?.entry.contextDetail ?? node.children.first?.entry.name
+        let subtitle = node.entry.contextDetail ?? hottestChildContext ?? "PID \(node.entry.pid)"
+
+        return Button {
+            state.inspectProcessTree(pid: node.entry.pid)
+        } label: {
+            HStack(spacing: 8) {
+                Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: node.entry.executablePath))
+                    .resizable()
+                    .frame(width: 18, height: 18)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(title)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if node.totalProcessCount > 1 {
+                            StatusBadge(
+                                text: state.f("overview.process_count_fmt", node.totalProcessCount),
+                                color: .secondary
+                            )
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.readableSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer()
+
+                Text(String(format: "%.1f%%", node.totalCPUPercent))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(node.totalCPUPercent >= 85 ? .orange : .primary)
+                    .frame(width: 48, alignment: .trailing)
+
+                Text(SaumFormat.bytes(node.totalRSSBytes))
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.readableSecondary)
+                    .frame(width: 60, alignment: .trailing)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(Color.readableSecondary)
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 6)
+            .interactiveRow(cornerRadius: 10)
+        }
+        .buttonStyle(.plain)
+    }
+}
