@@ -101,43 +101,18 @@ struct NotchVolumeHUDStrip: View {
             Color.clear.frame(width: cutout)
 
             HStack(spacing: 7) {
-                // Sleek Apple Control Center liquid capsule bar with clipped leading-edge sheen
-                // and volume-preserving elastic boundary stretch.
-                GeometryReader { geo in
-                    let fillWidth = max(0, geo.size.width * CGFloat(state.effectiveLevel))
-                    let activeWidth = max(state.effectiveLevel > 0.005 ? 4.5 : 0, fillWidth)
-                    ZStack(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(Color.white.opacity(0.18))
-                        Capsule(style: .continuous)
-                            .fill(
-                                isMuted
-                                    ? AnyShapeStyle(Color.white.opacity(0.32))
-                                    : (isWarmSun
-                                        ? AnyShapeStyle(LinearGradient(
-                                            colors: [Color(red: 1.0, green: 0.85, blue: 0.42), Color(red: 1.0, green: 0.96, blue: 0.82)],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        ))
-                                        : AnyShapeStyle(Color.white.opacity(0.95)))
-                            )
-                            .overlay(alignment: .trailing) {
-                                if !isMuted && state.effectiveLevel > 0.06 {
-                                    LinearGradient(
-                                        colors: [.clear, Color.white.opacity(isWarmSun ? 0.58 : 0.44)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                    .frame(width: min(14, activeWidth * 0.45))
-                                }
-                            }
-                            .clipShape(Capsule(style: .continuous))
-                            .frame(width: activeWidth)
-                            .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: state.effectiveLevel)
-                    }
-                    .clipShape(Capsule(style: .continuous))
-                }
-                .frame(height: 5.5 + (reduceMotion ? 0 : barThicknessBoost))
+                // Single-pass Animatable Canvas liquid capsule bar: fixed 8pt frame prevents
+                // GeometryReader height relayout and eliminates AnyShapeStyle shader crossfade flashes.
+                LiquidHUDProgressBar(
+                    progress: CGFloat(state.effectiveLevel),
+                    thicknessBoost: reduceMotion ? 0 : barThicknessBoost,
+                    muteFactor: isMuted ? 1 : 0,
+                    warmFactor: isWarmSun ? 1 : 0
+                )
+                .frame(height: 8)
+                .animation(reduceMotion ? nil : .spring(duration: 0.20, bounce: 0.06), value: state.effectiveLevel)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isMuted)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isWarmSun)
                 .scaleEffect(
                     x: reduceMotion ? 1.0 : rubberStretch,
                     y: reduceMotion ? 1.0 : (1.0 - (rubberStretch - 1.0) * 0.48),
@@ -201,6 +176,96 @@ struct NotchVolumeHUDStrip: View {
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("notch.volume.hud")
         .accessibilityLabel(Text(verbatim: "\(titleText) \(state.percent)%"))
+    }
+}
+
+/// Single-pass Animatable liquid progress capsule for Volume / Brightness / Backlight HUDs.
+/// Interpolates width, thickness swell, mute attenuation, and warm sunlight tint continuously
+/// without `AnyShapeStyle` shader resets or layout-height thrashing.
+private struct LiquidHUDProgressBar: View, Animatable {
+    var progress: CGFloat
+    var thicknessBoost: CGFloat
+    var muteFactor: CGFloat
+    var warmFactor: CGFloat
+
+    nonisolated var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(
+                AnimatablePair(progress, thicknessBoost),
+                AnimatablePair(muteFactor, warmFactor)
+            )
+        }
+        set {
+            progress = newValue.first.first
+            thicknessBoost = newValue.first.second
+            muteFactor = newValue.second.first
+            warmFactor = newValue.second.second
+        }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        let boost = min(max(thicknessBoost, 0), 1.5)
+        let mute = min(max(muteFactor, 0), 1)
+        let warm = min(max(warmFactor, 0), 1) * (1 - mute)
+
+        Canvas { ctx, size in
+            guard size.width > 1, size.height > 1 else { return }
+            let barH = min(size.height, 5.5 + boost)
+            let barY = (size.height - barH) * 0.5
+            let trackRect = CGRect(x: 0, y: barY, width: size.width, height: barH)
+            let corner = barH * 0.5
+            let trackPath = Path(roundedRect: trackRect, cornerRadius: corner, style: .continuous)
+
+            ctx.fill(trackPath, with: .color(Color.white.opacity(0.18)))
+
+            let fillWidth = size.width * p
+            let activeWidth = p > 0.005 ? max(min(4.5, size.width), fillWidth) : 0
+            guard activeWidth > 0.5 else { return }
+
+            let fillAlpha = 0.95 * (1 - mute) + 0.32 * mute
+            let startColor = Color(
+                red: 1.0,
+                green: 1.0 - 0.15 * Double(warm),
+                blue: 1.0 - 0.58 * Double(warm)
+            ).opacity(Double(fillAlpha))
+            let endColor = Color(
+                red: 1.0,
+                green: 1.0 - 0.04 * Double(warm),
+                blue: 1.0 - 0.18 * Double(warm)
+            ).opacity(Double(fillAlpha))
+
+            let fillRect = CGRect(x: 0, y: barY, width: activeWidth, height: barH)
+            let fillPath = Path(roundedRect: fillRect, cornerRadius: corner, style: .continuous)
+
+            ctx.drawLayer { layerCtx in
+                layerCtx.clip(to: trackPath)
+                layerCtx.fill(
+                    fillPath,
+                    with: .linearGradient(
+                        Gradient(colors: [startColor, endColor]),
+                        startPoint: CGPoint(x: 0, y: barY),
+                        endPoint: CGPoint(x: activeWidth, y: barY)
+                    )
+                )
+
+                let sheenVis = min(1, max(0, (p - 0.04) / 0.08)) * (1 - mute)
+                if sheenVis > 0.01 {
+                    let sheenW = min(14, activeWidth * 0.45)
+                    let sheenRect = CGRect(x: activeWidth - sheenW, y: barY, width: sheenW, height: barH)
+                    let sheenPeak = (0.44 + 0.14 * Double(warm)) * Double(sheenVis)
+                    layerCtx.clip(to: fillPath)
+                    layerCtx.fill(
+                        Path(sheenRect),
+                        with: .linearGradient(
+                            Gradient(colors: [.clear, Color.white.opacity(sheenPeak)]),
+                            startPoint: CGPoint(x: sheenRect.minX, y: barY),
+                            endPoint: CGPoint(x: sheenRect.maxX, y: barY)
+                        )
+                    )
+                }
+            }
+        }
     }
 }
 

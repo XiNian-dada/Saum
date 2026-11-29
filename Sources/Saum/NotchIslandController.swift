@@ -3748,6 +3748,7 @@ final class NotchIslandController {
         hudDismissTask?.cancel()
 
         let alreadyVisible = (model.phase == .volumeHUD)
+        let sameKind = alreadyVisible && (model.volumeState?.kind == next.kind)
         let hitMax = !next.isMuted && next.level >= 0.995
         let hitMin = next.isMuted || next.level <= 0.005
         var nextImpulse = model.volumeBoundaryImpulse
@@ -3759,16 +3760,23 @@ final class NotchIslandController {
             nextImpulse = -volumeBoundaryStep
         }
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : (alreadyVisible ? Self.morphSpring : Self.hudSpring)) {
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
-            model.weatherNotice = nil
-            model.focusHUD = nil
-            model.systemEvent = nil
+        if sameKind {
+            // Container geometry is unchanged; mutate directly so the single-pass Animatable
+            // liquid bar, speaker/sun glyphs, and numeric roll animate with zero conflicting parent transactions.
             model.volumeState = next
             model.volumeBoundaryImpulse = nextImpulse
-            model.phase = .volumeHUD
+        } else {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.12) : (alreadyVisible ? Self.morphSpring : Self.hudSpring)) {
+                model.previewEvent = nil
+                model.isPersistentSchedulePeek = false
+                model.weatherNotice = nil
+                model.focusHUD = nil
+                model.systemEvent = nil
+                model.volumeState = next
+                model.volumeBoundaryImpulse = nextImpulse
+                model.phase = .volumeHUD
+            }
         }
         syncPanelMousePassThrough()
 
