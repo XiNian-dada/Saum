@@ -6,6 +6,14 @@ import Security
 /// installed build and its owner, using the kernel's connection audit token.
 public struct SMCHelperIdentity {
     public static let appIdentifier = "com.leeinx.saum"
+    /// Exact allowlist of Hardened Runtime privacy entitlements shipped in
+    /// Packaging/Saum.entitlements. Any debugging, DYLD injection, library
+    /// validation bypass, or unexpected entitlement is strictly rejected.
+    public static let allowedEntitlementKeys: Set<String> = [
+        "com.apple.security.personal-information.calendars",
+        "com.apple.security.personal-information.location",
+        "com.apple.security.automation.apple-events"
+    ]
     private let allowedUID: uid_t
     private let requirement: SecRequirement
 
@@ -60,6 +68,16 @@ public struct SMCHelperIdentity {
         return isCodeHash(hex) ? hex : nil
     }
 
+    public static func hasAllowedEntitlements(_ entitlements: [String: Any]) -> Bool {
+        for (key, value) in entitlements {
+            guard allowedEntitlementKeys.contains(key),
+                  CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID(),
+                  (value as? Bool) == true
+            else { return false }
+        }
+        return true
+    }
+
     private static func validateRunningCode(_ code: SecCode, requirement: SecRequirement?) -> Bool {
         guard SecCodeCheckValidity(code, [], requirement) == errSecSuccess,
               let info = signingInformation(code, flags: SecCSFlags(rawValue: kSecCSDynamicInformation | kSecCSSigningInformation)),
@@ -67,10 +85,11 @@ public struct SMCHelperIdentity {
               let flags = info[kSecCodeInfoFlags] as? UInt32,
               status & SecCodeStatus.debugged.rawValue == 0,
               flags & SecCodeSignatureFlags.runtime.rawValue != 0 else { return false }
-        // The shipped app needs no entitlements. Require the same for builds
-        // with hardware access, even when their certificate is enrolled.
+        // Only the exact Hardened Runtime privacy entitlements shipped in
+        // Packaging/Saum.entitlements are allowed for hardware control.
         if let entitlements = info[kSecCodeInfoEntitlementsDict] {
-            return (entitlements as? [String: Any])?.isEmpty == true
+            guard let dict = entitlements as? [String: Any] else { return false }
+            return hasAllowedEntitlements(dict)
         }
         return info[kSecCodeInfoEntitlements] == nil
     }

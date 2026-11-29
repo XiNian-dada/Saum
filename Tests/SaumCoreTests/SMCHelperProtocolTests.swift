@@ -278,6 +278,31 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertFalse(sameUID.allowsConnection(-1))
     }
 
+    func testEntitlementAllowlistAcceptsShippedPrivacyKeysAndRejectsUnsafeKeys() {
+        XCTAssertTrue(SMCHelperIdentity.hasAllowedEntitlements([:]))
+        XCTAssertTrue(SMCHelperIdentity.hasAllowedEntitlements([
+            "com.apple.security.personal-information.calendars": true,
+            "com.apple.security.personal-information.location": true,
+            "com.apple.security.automation.apple-events": true
+        ]))
+        XCTAssertFalse(SMCHelperIdentity.hasAllowedEntitlements([
+            "com.apple.security.get-task-allow": true
+        ]))
+        XCTAssertFalse(SMCHelperIdentity.hasAllowedEntitlements([
+            "com.apple.security.personal-information.calendars": true,
+            "com.apple.security.cs.disable-library-validation": true
+        ]))
+        XCTAssertFalse(SMCHelperIdentity.hasAllowedEntitlements([
+            "com.apple.security.cs.allow-dyld-environment-variables": true
+        ]))
+        XCTAssertFalse(SMCHelperIdentity.hasAllowedEntitlements([
+            "com.apple.security.personal-information.calendars": false
+        ]))
+        XCTAssertFalse(SMCHelperIdentity.hasAllowedEntitlements([
+            "com.apple.security.personal-information.calendars": 1
+        ]))
+    }
+
     func testGeneratedRootShellParsesWithoutRunningAnyCommands() async {
         for part in [SMCHelperInstallation.install, SMCHelperInstallation.uninstall, SMCHelperInstallation.invoke] {
             let shell = SMCHelperInstallation.shellCommand(part, arguments: ["/Test's Bundle.app", String(repeating: "a", count: 40), "501"])

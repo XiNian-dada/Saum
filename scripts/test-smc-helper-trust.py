@@ -88,15 +88,26 @@ print(hash)
         "--sign", "-", app, capture_output=True)
     run(executable, "--expect-rejection")
     entitlements = directory / "debug.plist"
-    entitlements.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
-    sign(app, "com.leeinx.saum", "--entitlements", entitlements)
-    run(executable, "--expect-rejection")
-    sign(app, "com.leeinx.saum")
+    for unsafe_key in (
+        "com.apple.security.get-task-allow",
+        "com.apple.security.cs.disable-library-validation",
+        "com.apple.security.cs.allow-dyld-environment-variables",
+    ):
+        entitlements.write_bytes(plistlib.dumps({
+            "com.apple.security.personal-information.calendars": True,
+            unsafe_key: True,
+        }))
+        sign(app, "com.leeinx.saum", "--entitlements", entitlements)
+        run(executable, "--expect-rejection")
+
+    shipped_entitlements = ROOT / "Packaging/Saum.entitlements"
+    assert shipped_entitlements.is_file(), f"Missing {shipped_entitlements}"
+    sign(app, "com.leeinx.saum", "--entitlements", shipped_entitlements)
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
 
     code_hash = run(executable, capture_output=True).stdout.strip()
     assert re.fullmatch("[0-9a-f]{40}", code_hash)
-    print("PASS  hardened live identity, kernel peer token, wrong UID and hash, missing token, ad hoc, debug entitlement")
+    print("PASS  hardened live identity (with shipped privacy entitlements), kernel peer token, wrong UID and hash, missing token, ad hoc, unsafe entitlements")
 
     run("/usr/bin/codesign", "--display", "--extract-certificates=leaf", app,
         cwd=directory, capture_output=True)
