@@ -11,7 +11,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.6.0-0f766e?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.7.0-0f766e?style=flat-square)
 ![Tests](https://img.shields.io/badge/tests-198_passing-15803d?style=flat-square)
 
 [灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
@@ -133,7 +133,7 @@ flowchart LR
 
 ### 安装与编译
 
-可直接从 [GitHub Releases](https://github.com/XiNian-dada/Saum/releases) 下载对应架构的 `Saum-0.6.0-macos-arm64.dmg`（Apple Silicon）或 `Saum-0.6.0-macos-x86_64.dmg`（Intel）拖入「应用程序」，或从源码编译与打包：
+可直接从 [GitHub Releases](https://github.com/XiNian-dada/Saum/releases) 下载对应架构的 `Saum-0.7.0-macos-arm64.dmg`（Apple Silicon）或 `Saum-0.7.0-macos-x86_64.dmg`（Intel）拖入「应用程序」，或从源码编译与打包：
 
 ```bash
 # 1. 克隆仓库
