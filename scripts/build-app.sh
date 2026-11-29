@@ -4,15 +4,53 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-case "${1:-}" in
-    "") APP_NAME=Saum; APP_ID=com.leeinx.saum ;;
-    --benchmark) APP_NAME=SaumBench; APP_ID=com.leeinx.saum.benchmark ;;
-    *) echo "Usage: $0 [--benchmark]" >&2; exit 64 ;;
-esac
-echo "Building $APP_NAME and saum-smc in release mode..."
-swift build -c release
+APP_NAME=Saum
+APP_ID=com.leeinx.saum
+TARGET_ARCH=""
 
-BIN_DIR="$(swift build -c release --show-bin-path)"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --benchmark)
+            APP_NAME=SaumBench
+            APP_ID=com.leeinx.saum.benchmark
+            shift
+            ;;
+        --arch)
+            if [ $# -lt 2 ]; then
+                echo "Usage: $0 [--benchmark] [--arch arm64|x86_64]" >&2
+                exit 64
+            fi
+            TARGET_ARCH="$2"
+            shift 2
+            ;;
+        --arch=*)
+            TARGET_ARCH="${1#--arch=}"
+            shift
+            ;;
+        *)
+            echo "Usage: $0 [--benchmark] [--arch arm64|x86_64]" >&2
+            exit 64
+            ;;
+    esac
+done
+
+SWIFT_ARCH_ARGS=()
+if [ -n "$TARGET_ARCH" ]; then
+    case "$TARGET_ARCH" in
+        arm64|x86_64) SWIFT_ARCH_ARGS=(--arch "$TARGET_ARCH") ;;
+        *)
+            echo "Error: unsupported --arch '$TARGET_ARCH' (expected arm64 or x86_64)" >&2
+            exit 64
+            ;;
+    esac
+    echo "Building $APP_NAME and saum-smc in release mode (arch: $TARGET_ARCH)..."
+else
+    echo "Building $APP_NAME and saum-smc in release mode..."
+fi
+
+swift build -c release "${SWIFT_ARCH_ARGS[@]}"
+
+BIN_DIR="$(swift build -c release "${SWIFT_ARCH_ARGS[@]}" --show-bin-path)"
 APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -25,6 +63,17 @@ cp "$BIN_DIR/Saum" "$MACOS_DIR/Saum"
 cp "$BIN_DIR/saum-smc" "$MACOS_DIR/saum-smc"
 xcrun strip -rSTx "$MACOS_DIR/Saum" "$MACOS_DIR/saum-smc"
 chmod +x "$MACOS_DIR/Saum" "$MACOS_DIR/saum-smc"
+
+BUILT_ARCHS="$(lipo -archs "$MACOS_DIR/Saum")"
+HELPER_ARCHS="$(lipo -archs "$MACOS_DIR/saum-smc")"
+if [ "$BUILT_ARCHS" != "$HELPER_ARCHS" ] || [ "$(printf '%s\n' "$BUILT_ARCHS" | wc -w | tr -d ' ')" -ne 1 ]; then
+    echo "Error: expected matching thin single-arch Mach-O binaries, got Saum='$BUILT_ARCHS' saum-smc='$HELPER_ARCHS'" >&2
+    exit 1
+fi
+if [ -n "$TARGET_ARCH" ] && [ "$BUILT_ARCHS" != "$TARGET_ARCH" ]; then
+    echo "Error: requested arch '$TARGET_ARCH' but built '$BUILT_ARCHS'" >&2
+    exit 1
+fi
 
 # Embed SwiftPM resource bundle for Bundle.module and standard .lproj folders for macOS.
 RESOURCE_BUNDLE="$BIN_DIR/Saum_SaumCore.bundle"

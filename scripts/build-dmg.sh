@@ -4,9 +4,41 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+SKIP_BUILD=0
+TARGET_ARCH=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --skip-build)
+            SKIP_BUILD=1
+            shift
+            ;;
+        --arch)
+            if [ $# -lt 2 ]; then
+                echo "Usage: $0 [--skip-build] [--arch arm64|x86_64]" >&2
+                exit 64
+            fi
+            TARGET_ARCH="$2"
+            shift 2
+            ;;
+        --arch=*)
+            TARGET_ARCH="${1#--arch=}"
+            shift
+            ;;
+        *)
+            echo "Usage: $0 [--skip-build] [--arch arm64|x86_64]" >&2
+            exit 64
+            ;;
+    esac
+done
+
 # Build & strictly codesign the Release bundle first unless --skip-build is passed.
-if [ "${1:-}" != "--skip-build" ]; then
-    "$ROOT_DIR/scripts/build-app.sh"
+if [ "$SKIP_BUILD" != "1" ]; then
+    if [ -n "$TARGET_ARCH" ]; then
+        "$ROOT_DIR/scripts/build-app.sh" --arch "$TARGET_ARCH"
+    else
+        "$ROOT_DIR/scripts/build-app.sh"
+    fi
 fi
 
 APP_PATH="$ROOT_DIR/dist/Saum.app"
@@ -16,7 +48,15 @@ if [ ! -d "$APP_PATH" ]; then
 fi
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
-ARCH="$(uname -m)"
+ARCH="$(lipo -archs "$APP_PATH/Contents/MacOS/Saum")"
+if [ "$(printf '%s\n' "$ARCH" | wc -w | tr -d ' ')" -ne 1 ]; then
+    echo "Error: expected thin single-architecture Saum binary, got '$ARCH'" >&2
+    exit 1
+fi
+if [ -n "$TARGET_ARCH" ] && [ "$ARCH" != "$TARGET_ARCH" ]; then
+    echo "Error: requested --arch '$TARGET_ARCH' but $APP_PATH is '$ARCH'" >&2
+    exit 1
+fi
 VOL_NAME="Saum $VERSION"
 DMG_NAME="Saum-${VERSION}-macos-${ARCH}.dmg"
 DMG_PATH="$ROOT_DIR/dist/$DMG_NAME"
@@ -331,7 +371,7 @@ ln -sf "$DMG_NAME" "$ROOT_DIR/dist/Saum.dmg"
 
 (
     cd "$ROOT_DIR/dist"
-    /usr/bin/shasum -a 256 "$DMG_NAME" > "$SHA_PATH"
+    LC_ALL=C /usr/bin/shasum -a 256 Saum-"${VERSION}"-macos-*.dmg > "$SHA_PATH"
 )
 
 echo "Packaged & verified DMG: $DMG_PATH"

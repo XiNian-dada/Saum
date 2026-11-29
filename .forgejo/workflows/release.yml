@@ -1,0 +1,240 @@
+name: Release to GitHub
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish to GitHub (e.g. v0.6.0)'
+        required: true
+        type: string
+
+jobs:
+  build-and-publish-github-release:
+    name: Build arm64 & x86_64 DMGs & Publish GitHub Release
+    runs-on: macos-26-x64
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout exact commit from Forgejo
+        working-directory: .
+        env:
+          SOURCE_SERVER: ${{ forgejo.server_url }}
+          SOURCE_REPOSITORY: ${{ forgejo.repository }}
+          SOURCE_COMMIT: ${{ forgejo.sha }}
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE"
+          printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
+            curl -q --fail --silent --show-error --proto '=https' --connect-timeout 30 --max-time 900 --retry 2 --retry-delay 5 \
+              --config - --output "$RUNNER_TEMP/source.tar.gz" \
+              "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Resolve release tag and toolchain
+        env:
+          EVENT_NAME: ${{ forgejo.event_name }}
+          REF_NAME: ${{ forgejo.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -a
+          xcodebuild -version || true
+          swift --version
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_TAG:-}" ]; then
+            RELEASE_TAG="$INPUT_TAG"
+          else
+            RELEASE_TAG="$REF_NAME"
+          fi
+          case "$RELEASE_TAG" in
+            v*) ;;
+            *)
+              echo "Error: release tag must start with 'v' (got '$RELEASE_TAG')" >&2
+              exit 1
+              ;;
+          esac
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "Resolved release tag: $RELEASE_TAG"
+
+      - name: Lint localization strings
+        run: |
+          set -euo pipefail
+          plutil -lint \
+            Sources/SaumCore/Resources/en.lproj/Localizable.strings \
+            Sources/SaumCore/Resources/zh-Hans.lproj/Localizable.strings
+
+      - name: Run unit, smoke, and SMC trust tests
+        run: |
+          set -euo pipefail
+          swift test
+          python3 scripts/test-smc-helper-trust.py
+
+      - name: Build native x86_64 and cross-compiled arm64 DMGs
+        run: |
+          set -euo pipefail
+          rm -rf dist release-assets
+          mkdir -p release-assets
+
+          SAUM_DMG_HEADLESS=1 ./scripts/build-dmg.sh --arch x86_64
+          file dist/Saum.app/Contents/MacOS/Saum dist/Saum.app/Contents/MacOS/saum-smc
+
+          SAUM_DMG_HEADLESS=1 ./scripts/build-dmg.sh --arch arm64
+          file dist/Saum.app/Contents/MacOS/Saum dist/Saum.app/Contents/MacOS/saum-smc
+
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Saum.app/Contents/Info.plist)"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ "v$VERSION" != "$RELEASE_TAG" ]; then
+            echo "Warning: Info.plist version (v$VERSION) differs from release tag ($RELEASE_TAG)" >&2
+          fi
+
+          cp "dist/Saum-${VERSION}-macos-arm64.dmg" release-assets/
+          cp "dist/Saum-${VERSION}-macos-x86_64.dmg" release-assets/
+          (
+            cd release-assets
+            LC_ALL=C /usr/bin/shasum -a 256 "Saum-${VERSION}-macos-arm64.dmg" "Saum-${VERSION}-macos-x86_64.dmg" > SHA256SUMS
+            cat SHA256SUMS
+          )
+
+      - name: Upload built DMGs as Forgejo CI artifact
+        uses: https://data.forgejo.org/actions/upload-artifact@c6a3b2bd78b3985e4b2f15397fec357f0fd808de
+        with:
+          name: Saum-${{ env.RELEASE_TAG }}-macos-dmgs
+          path: release-assets
+
+      - name: Publish Release to GitHub
+        env:
+          GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          GH_REPO: XiNian-dada/Saum
+          SOURCE_COMMIT: ${{ forgejo.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_RELEASE_TOKEN:-}" ]; then
+            echo "Error: Forgejo Actions secret GH_RELEASE_TOKEN is not configured." >&2
+            echo "Add a fine-grained GitHub PAT with Contents: Read & Write on $GH_REPO at:" >&2
+            echo "  https://akyuu.leeinx.com/XiNian-dada/Saum/settings/actions/secrets" >&2
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ["GH_RELEASE_TOKEN"]
+          repo = os.environ["GH_REPO"]
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["APP_VERSION"]
+          commit = os.environ["SOURCE_COMMIT"]
+          assets_dir = os.path.abspath("release-assets")
+
+          api_base = f"https://api.github.com/repos/{repo}"
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "Saum-Forgejo-Release-Bot",
+          }
+
+          def gh_request(method, url, payload=None, content_type="application/json"):
+              data = None
+              req_headers = dict(headers)
+              if payload is not None:
+                  if content_type == "application/json":
+                      data = json.dumps(payload).encode("utf-8")
+                  else:
+                      data = payload
+                  req_headers["Content-Type"] = content_type
+              req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=180) as resp:
+                      raw = resp.read()
+                      return resp.status, json.loads(raw.decode("utf-8")) if raw else {}
+              except urllib.error.HTTPError as exc:
+                  err_body = exc.read().decode("utf-8", errors="replace")
+                  return exc.code, {"error": err_body}
+
+          with open(os.path.join(assets_dir, "SHA256SUMS"), "r", encoding="utf-8") as f:
+              sha_text = f.read().strip()
+
+          body = (
+              f"## Saum {tag} — *The Edge, refined.*\n\n"
+              f"Native macOS Notch Island, Menu Bar Shelf & System Pulse monitor (Swift 6 / macOS 14+ / macOS 26 Liquid Glass).\n\n"
+              f"### Downloads\n"
+              f"- **Apple Silicon (M1/M2/M3/M4)**: `Saum-{version}-macos-arm64.dmg`\n"
+              f"- **Intel Mac (x86_64)**: `Saum-{version}-macos-x86_64.dmg`\n\n"
+              f"### SHA-256 Checksums\n"
+              f"```text\n{sha_text}\n```\n\n"
+              f"> Built & verified on Forgejo Actions (`macos-26-x64`) from commit `{commit[:12]}`.\n"
+          )
+
+          status, rel = gh_request("GET", f"{api_base}/releases/tags/{urllib.parse.quote(tag)}")
+          if status == 404:
+              status, rel = gh_request(
+                  "POST",
+                  f"{api_base}/releases",
+                  {
+                      "tag_name": tag,
+                      "target_commitish": commit,
+                      "name": f"Saum {tag}",
+                      "body": body,
+                      "draft": False,
+                      "prerelease": "-" in tag,
+                  },
+              )
+              if status not in (200, 201):
+                  print(f"Failed to create GitHub release ({status}): {rel}", file=sys.stderr)
+                  sys.exit(1)
+          elif status == 200:
+              rel_id = rel["id"]
+              status, rel = gh_request(
+                  "PATCH",
+                  f"{api_base}/releases/{rel_id}",
+                  {
+                      "name": f"Saum {tag}",
+                      "body": body,
+                      "draft": False,
+                      "prerelease": "-" in tag,
+                  },
+              )
+              if status != 200:
+                  print(f"Failed to update GitHub release ({status}): {rel}", file=sys.stderr)
+                  sys.exit(1)
+          else:
+              print(f"Failed to query GitHub release ({status}): {rel}", file=sys.stderr)
+              sys.exit(1)
+
+          existing_assets = {a["name"]: a["id"] for a in rel.get("assets", [])}
+          upload_base = rel["upload_url"].split("{", 1)[0]
+
+          asset_files = [
+              (f"Saum-{version}-macos-arm64.dmg", "application/octet-stream"),
+              (f"Saum-{version}-macos-x86_64.dmg", "application/octet-stream"),
+              ("SHA256SUMS", "text/plain; charset=utf-8"),
+          ]
+          for filename, mime in asset_files:
+              if filename in existing_assets:
+                  del_status, del_res = gh_request("DELETE", f"{api_base}/releases/assets/{existing_assets[filename]}")
+                  if del_status not in (200, 204):
+                      print(f"Failed to delete existing asset {filename} ({del_status}): {del_res}", file=sys.stderr)
+                      sys.exit(1)
+              with open(os.path.join(assets_dir, filename), "rb") as f:
+                  blob = f.read()
+              up_url = f"{upload_base}?name={urllib.parse.quote(filename)}"
+              up_status, up_res = gh_request("POST", up_url, payload=blob, content_type=mime)
+              if up_status not in (200, 201):
+                  print(f"Failed to upload {filename} ({up_status}): {up_res}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"Uploaded {filename} ({len(blob)} bytes)")
+
+          print(f"Published GitHub Release: {rel.get('html_url')}")
+          PY
