@@ -48,6 +48,11 @@ public enum MenuBarOverflowPlanner {
     /// Expected macOS status bar window layer (`CGWindowLevelForKey(.statusWindow)`).
     public static let statusWindowLayer = 25
 
+    /// Matches SysPulse's hide-barrier status item title (plus the legacy title retained for compatibility).
+    public static func isHideBarrierWindowTitle(_ title: String) -> Bool {
+        title == "SysPulse.Barrier" || title == "SysPulse.HideBarrier"
+    }
+
     /// Ensures the hide barrier is strictly to the left of the primary SysPulse status item before expanding it to
     /// hide left-side icons, preventing SysPulse from accidentally pushing itself off-screen.
     public static func canSafelyCollapseBarrier(barrierMinX: CGFloat, mainItemMinX: CGFloat) -> Bool {

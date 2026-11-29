@@ -807,4 +807,29 @@ final class NotchIslandTests: XCTestCase {
         let digest = NotchSchedulePlanner.evaluate(events: allEvents, now: now)
         XCTAssertEqual(digest.urgentEvent?.id, "today-active")
     }
+
+    func testHideBarrierWindowTitleFilterMatchesCurrentAndLegacyBarrierNames() {
+        XCTAssertTrue(MenuBarOverflowPlanner.isHideBarrierWindowTitle("SysPulse.Barrier"))
+        XCTAssertTrue(MenuBarOverflowPlanner.isHideBarrierWindowTitle("SysPulse.HideBarrier"))
+        XCTAssertFalse(MenuBarOverflowPlanner.isHideBarrierWindowTitle("SysPulse.Primary"))
+        XCTAssertFalse(MenuBarOverflowPlanner.isHideBarrierWindowTitle("Clock"))
+        XCTAssertFalse(MenuBarOverflowPlanner.isHideBarrierWindowTitle(""))
+    }
+
+    func testTransientOverlayGeometryUsesFullWingsOnMacBookDisplaysAndFallsBackOnNarrowCutouts() {
+        // 16-inch MacBook Pro cutout with empty statusFrames (transient overlay floats on statusWindow + 3)
+        let mbp16Bar = CGRect(x: 0, y: 0, width: 1728, height: 32)
+        let mbp16Cutout = CGRect(x: 771, y: 0, width: 185, height: 32)
+        let mbp16USB = NotchUSBLayout(cutout: mbp16Cutout, menuBar: mbp16Bar, statusFrames: [])
+        XCTAssertTrue(mbp16USB.usesWings)
+        XCTAssertEqual(mbp16USB.wing, 86)
+        XCTAssertEqual(NotchRestingLayout.sideClearance(cutout: mbp16Cutout, menuBar: mbp16Bar, statusFrames: []), 767)
+
+        // Physically constrained virtual display with only 36pt on the right of the cutout still falls back below notch
+        let narrowBar = CGRect(x: 0, y: 0, width: 320, height: 32)
+        let narrowCutout = CGRect(x: 99, y: 0, width: 185, height: 32)
+        let narrowUSB = NotchUSBLayout(cutout: narrowCutout, menuBar: narrowBar, statusFrames: [])
+        XCTAssertFalse(narrowUSB.usesWings)
+        XCTAssertEqual(narrowUSB.wing, 32)
+    }
 }

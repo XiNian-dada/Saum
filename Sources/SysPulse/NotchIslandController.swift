@@ -1806,10 +1806,25 @@ final class NotchIslandController {
         }
     }
 
+    /// Resolves the active hardware-notched screen's top-bar and camera cutout coordinates in Quartz space.
+    /// Always prefers a screen with valid auxiliary cutout areas so a non-notched secondary display can never
+    /// cause transient cards or resting clearance queries to collapse to `nil`.
+    private func resolvedNotchedScreen() -> NSScreen? {
+        if let screen = panel?.screen, screen.auxiliaryTopLeftArea != nil, screen.auxiliaryTopRightArea != nil {
+            return screen
+        }
+        return targetNotchScreen()
+    }
+
+    /// Physical display top-bar geometry for transient 2.6–5.4s floating Notch cards (`.systemEvent`,
+    /// `.audioConnection`, `.weatherGreeting`, `.usbConnection`). Because these cards live on
+    /// `statusWindow + 3` just like Volume/Focus/Notification/Music HUDs, they size their wings against
+    /// the physical display space flanking the camera rather than letting `SysPulse.Primary` or transient
+    /// Control Center icons crush them into the narrow below-notch fallback.
     private func peripheralMenuBarGeometry() -> (cutout: CGRect, bar: CGRect, statusFrames: [CGRect])? {
-        guard let screen = panel?.screen ?? targetNotchScreen(),
+        guard let screen = resolvedNotchedScreen(),
               let coordinates = notchMenuBarCoordinates(on: screen) else { return nil }
-        return (coordinates.cutout, coordinates.bar, MenuBarOverflowController.visibleStatusFrames())
+        return (coordinates.cutout, coordinates.bar, [])
     }
 
     private func notchMenuBarCoordinates(on screen: NSScreen) -> (cutout: CGRect, bar: CGRect)? {
@@ -3267,7 +3282,7 @@ final class NotchIslandController {
     }
 
     private func refreshRestingSideClearance() {
-        guard let screen = panel?.screen ?? targetNotchScreen(),
+        guard let screen = resolvedNotchedScreen(),
               let coordinates = notchMenuBarCoordinates(on: screen) else { return }
         model.restingSideClearance = NotchRestingLayout.sideClearance(
             cutout: coordinates.cutout, menuBar: coordinates.bar,

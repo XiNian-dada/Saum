@@ -407,9 +407,25 @@ final class MenuBarOverflowController {
     }
 
     nonisolated static func visibleStatusFrames() -> [CGRect] {
-        scanRawStatusWindows(options: [.optionOnScreenOnly, .excludeDesktopElements])
-            .filter { $0.windowTitle != "SysPulse.HideBarrier" }
-            .map(\.bounds)
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        var frames: [CGRect] = []
+        frames.reserveCapacity(16)
+        for dict in rawList {
+            guard let layer = dict[kCGWindowLayer as String] as? Int,
+                  layer == MenuBarOverflowPlanner.statusWindowLayer,
+                  let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict) else {
+                continue
+            }
+            let alpha = (dict[kCGWindowAlpha as String] as? Double) ?? 1.0
+            guard alpha > 0.01 else { continue }
+            let windowTitle = (dict[kCGWindowName as String] as? String) ?? ""
+            if MenuBarOverflowPlanner.isHideBarrierWindowTitle(windowTitle) { continue }
+            frames.append(bounds)
+        }
+        return frames
     }
 
     nonisolated static func scanRawStatusWindows(windowID: CGWindowID? = nil, options: CGWindowListOption = .optionAll) -> [StatusBarWindowSnapshot] {

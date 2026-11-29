@@ -608,6 +608,10 @@ final class UIBenchmarkRunner {
                             exitStatus = 2
                         }
                         if [.weatherSunny, .weatherRainCold].contains(effect), let preview = hooks.settingsPreviewController() {
+                            if preview.model.weatherWingWidth == nil {
+                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
+                                exitStatus = 2
+                            }
                             try? await Task.sleep(for: .milliseconds(360))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_weather_\(effect.rawValue).png")
@@ -620,6 +624,10 @@ final class UIBenchmarkRunner {
                             }
                         }
                         if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete, .airPodsListeningMode].contains(effect), let preview = hooks.settingsPreviewController() {
+                            if preview.model.systemEventWingWidth == nil {
+                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
+                                exitStatus = 2
+                            }
                             try? await Task.sleep(for: .milliseconds(380))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_sys_\(effect.rawValue).png")
@@ -642,6 +650,10 @@ final class UIBenchmarkRunner {
                             }
                         }
                         if [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
+                            if preview.model.usbLayout?.usesWings != true {
+                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
+                                exitStatus = 2
+                            }
                             if effect == .usbDrive {
                                 guard preview.model.usbNotice?.kind == .storageConnected else { exitStatus = 2; continue }
                                 let readyDeadline = ContinuousClock.now.advanced(by: .seconds(2))
@@ -953,6 +965,7 @@ final class UIBenchmarkRunner {
                     guard let preview = hooks.settingsPreviewController(),
                           let view = preview.panelContentViewForBench,
                           preview.model.phase == .audioConnection,
+                          preview.model.audioWingWidth != nil,
                           preview.model.audioNotice?.kind == kind,
                           preview.model.reduceAudioPreviewMotion == reducedMotion else {
                         previewVerified = false
