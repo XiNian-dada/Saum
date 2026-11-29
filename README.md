@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/app-icon.png" alt="Saum App Icon" width="96"/>
+
 # Saum
 
 ### The Edge, refined.
@@ -107,7 +109,7 @@ flowchart LR
     end
 
     subgraph PRIV["Privileged On-Demand Helper (Optional)"]
-        SOCK["/Library/PrivilegedHelperTools/com.bernard.saum.smc.sock<br/>launchd Socket Activation"]
+        SOCK["/Library/PrivilegedHelperTools/com.leeinx.saum.smc.sock<br/>launchd Socket Activation"]
         HLP["saum-smc daemon<br/>0% CPU / 0 KB RAM when idle"]
     end
 
@@ -174,7 +176,7 @@ sudo /bin/sh -eu -c '
     printf "%s\n" "$1" > "$pin"
     /bin/chmod -N "$pin"
     /bin/chmod 0644 "$pin"
-    /bin/mv -fh "$pin" "$dir/com.bernard.saum.smc-publisher"
+    /bin/mv -fh "$pin" "$dir/com.leeinx.saum.smc-publisher"
 ' saum-enroll "$SAUM_PUBLISHER_SHA256"
 ```
 
@@ -241,7 +243,8 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 ```text
 Saum/
 ├── Package.swift                 # SwiftPM 包定义（macOS 14+ / Swift 6 严格并发）
-├── docs/assets/                  # README 实机录制的 25fps 动效展示 GIF（11 组）
+├── Assets/                       # Saum 矢量源（AppIcon.svg）与原生多分辨率 AppIcon.icns
+├── docs/assets/                  # README 应用图标与实机录制的 25fps 动效展示 GIF（11 组）
 ├── scripts/
 │   ├── build-app.sh              # Release / --benchmark 应用包编译、资源嵌入与签名校验
 │   ├── build-dmg.sh              # 压缩 DMG 安装镜像封装、hdiutil 校验与 SHA256SUMS 生成

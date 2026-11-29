@@ -441,7 +441,7 @@ private actor CalendarEventStore {
         deinit { NotificationCenter.default.removeObserver(token) }
     }
 
-    private let queue = DispatchSerialQueue(label: "com.saum.notch.calendar", qos: .userInitiated)
+    private let queue = DispatchSerialQueue(label: "com.leeinx.saum.notch.calendar", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private var store: EKEventStore?

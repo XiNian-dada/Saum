@@ -262,7 +262,7 @@ final class NotchNetworkMonitor {
                 self?.handleSnapshot(snapshot)
             }
         }
-        let queue = DispatchQueue(label: "com.bernard.Saum.networkMonitor", qos: .utility)
+        let queue = DispatchQueue(label: "com.leeinx.saum.networkMonitor", qos: .utility)
         pathMonitor.start(queue: queue)
         self.monitor = pathMonitor
     }
@@ -302,7 +302,7 @@ final class NotchNetworkMonitor {
 /// Pure event-driven IOHIDManager monitor for wireless Bluetooth keyboards, mice, trackpads, and controllers.
 @MainActor
 final class NotchBluetoothHIDMonitor {
-    static let log = Logger(subsystem: "com.bernard.Saum", category: "NotchBluetoothHID")
+    static let log = Logger(subsystem: "com.leeinx.saum", category: "NotchBluetoothHID")
 
     var onNotice: ((BluetoothPeripheralNotice) -> Void)?
 

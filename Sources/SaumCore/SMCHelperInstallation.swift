@@ -2,7 +2,7 @@ import Foundation
 import SaumSMC
 
 enum SMCHelperInstallation {
-    static let publisherPath = "/Library/PrivilegedHelperTools/com.bernard.saum.smc-publisher"
+    static let publisherPath = "/Library/PrivilegedHelperTools/com.leeinx.saum.smc-publisher"
     private static let helperDirectory = "/Library/PrivilegedHelperTools"
     private static let serviceDirectory = "/Library/LaunchDaemons"
 

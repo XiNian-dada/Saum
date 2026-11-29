@@ -819,8 +819,8 @@ final class NotchIslandTests: XCTestCase {
     }
 
     func testLegacySysPulsePreferencesDecodeAndMigrateIntoSaumDefaults() throws {
-        let legacySuite = "com.bernard.Saum.test.legacy.\(UUID().uuidString)"
-        let targetSuite = "com.bernard.Saum.test.target.\(UUID().uuidString)"
+        let legacySuite = "com.leeinx.saum.test.legacy.\(UUID().uuidString)"
+        let targetSuite = "com.leeinx.saum.test.target.\(UUID().uuidString)"
         guard let legacy = UserDefaults(suiteName: legacySuite),
               let target = UserDefaults(suiteName: targetSuite) else {
             XCTFail("Failed to allocate isolated UserDefaults suites")
@@ -835,7 +835,7 @@ final class NotchIslandTests: XCTestCase {
         legacy.set(Data(legacyJSON.utf8), forKey: "SysPulse.preferences")
         legacy.set("zh-Hans", forKey: "SysPulse.language")
 
-        XCTAssertTrue(UserPreferences.migrateLegacyDefaultsIfNeeded(target: target, legacySuiteName: legacySuite))
+        XCTAssertTrue(UserPreferences.migrateLegacyDefaultsIfNeeded(target: target, legacySuiteNames: [legacySuite]))
         let migrated = UserPreferences.load(from: target)
         XCTAssertEqual(migrated.notchNotificationMode, .saumOnly)
         XCTAssertTrue(migrated.notchShowWeatherGreeting)
@@ -846,7 +846,7 @@ final class NotchIslandTests: XCTestCase {
         var updated = migrated
         updated.chargeLimitPercent = 90
         updated.save(to: target)
-        XCTAssertFalse(UserPreferences.migrateLegacyDefaultsIfNeeded(target: target, legacySuiteName: legacySuite))
+        XCTAssertFalse(UserPreferences.migrateLegacyDefaultsIfNeeded(target: target, legacySuiteNames: [legacySuite]))
         XCTAssertEqual(UserPreferences.load(from: target).chargeLimitPercent, 90)
     }
 

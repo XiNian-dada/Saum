@@ -273,31 +273,39 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         }
     }
 
-    /// One-time migration from the pre-rebrand `com.bernard.SysPulse` defaults domain into `Saum`,
-    /// preserving saved preferences, language, weather history, and desktop lyrics settings.
+    /// One-time migration from earlier defaults domains (`com.bernard.Saum` / `com.bernard.SysPulse`)
+    /// into `com.leeinx.saum`, preserving saved preferences, language, weather history, and desktop lyrics settings.
     @discardableResult
     public static func migrateLegacyDefaultsIfNeeded(
         target: UserDefaults = .standard,
-        legacySuiteName: String = "com.bernard.SysPulse"
+        legacySuiteNames: [String] = ["com.bernard.Saum", "com.bernard.SysPulse"]
     ) -> Bool {
-        guard target.data(forKey: storageKey) == nil,
-              let legacy = UserDefaults(suiteName: legacySuiteName),
-              let legacyPrefsData = legacy.data(forKey: "SysPulse.preferences"),
-              let decoded = try? JSONDecoder().decode(UserPreferences.self, from: legacyPrefsData) else {
-            return false
-        }
-        decoded.save(to: target)
-        let keyPairs: [(String, String)] = [
-            ("SysPulse.language", "Saum.language"),
-            ("SysPulse.weatherDeliveredSlots", "Saum.weatherDeliveredSlots"),
-            ("SysPulse.qqMusicPrefersTraditionalLyrics", "Saum.qqMusicPrefersTraditionalLyrics"),
-            ("SysPulse.savedAppendPrimaryPosition", "Saum.savedAppendPrimaryPosition")
-        ]
-        for (oldKey, newKey) in keyPairs where target.object(forKey: newKey) == nil {
-            if let value = legacy.object(forKey: oldKey) {
-                target.set(value, forKey: newKey)
+        guard target.data(forKey: storageKey) == nil else { return false }
+        for suite in legacySuiteNames {
+            guard let legacy = UserDefaults(suiteName: suite) else { continue }
+            let rawData = legacy.data(forKey: storageKey) ?? legacy.data(forKey: "SysPulse.preferences")
+            guard let rawData,
+                  let decoded = try? JSONDecoder().decode(UserPreferences.self, from: rawData) else {
+                continue
             }
+            decoded.save(to: target)
+            let keyPairs: [(String, String)] = [
+                ("Saum.language", "Saum.language"),
+                ("SysPulse.language", "Saum.language"),
+                ("Saum.weatherDeliveredSlots", "Saum.weatherDeliveredSlots"),
+                ("SysPulse.weatherDeliveredSlots", "Saum.weatherDeliveredSlots"),
+                ("Saum.qqMusicPrefersTraditionalLyrics", "Saum.qqMusicPrefersTraditionalLyrics"),
+                ("SysPulse.qqMusicPrefersTraditionalLyrics", "Saum.qqMusicPrefersTraditionalLyrics"),
+                ("Saum.savedAppendPrimaryPosition", "Saum.savedAppendPrimaryPosition"),
+                ("SysPulse.savedAppendPrimaryPosition", "Saum.savedAppendPrimaryPosition")
+            ]
+            for (oldKey, newKey) in keyPairs where target.object(forKey: newKey) == nil {
+                if let value = legacy.object(forKey: oldKey) {
+                    target.set(value, forKey: newKey)
+                }
+            }
+            return true
         }
-        return true
+        return false
     }
 }

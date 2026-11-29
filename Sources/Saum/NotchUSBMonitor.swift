@@ -6,7 +6,7 @@ import SaumCore
 
 @MainActor
 final class NotchUSBMonitor {
-    static let log = Logger(subsystem: "com.bernard.Saum", category: "USB")
+    static let log = Logger(subsystem: "com.leeinx.saum", category: "USB")
     var onNotice: ((USBConnectionNotice) -> Void)?
     var shouldSuppressAccessory: ((String) -> Bool?)?
 

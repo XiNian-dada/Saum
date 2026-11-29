@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><title>雾银</title><defs><linearGradient id="base" x2=".9" y2="1">
+      <stop stop-color="#181a1f"/><stop offset=".64" stop-color="#17191e"/><stop offset="1" stop-color="#363a43"/>
+    </linearGradient>
+    <radialGradient id="face" cx=".49" cy="0" r="1.03">
+      <stop stop-color="#40444b"/><stop offset=".48" stop-color="#32353a"/><stop offset="1" stop-color="#171a1d"/>
+    </radialGradient>
+    <linearGradient id="roof" x1=".42" y1="0" x2=".55" y2="1">
+      <stop stop-color="#777e88"/><stop offset=".35" stop-color="#777e88"/><stop offset=".65" stop-color="#9ca3ae"/><stop offset=".86" stop-color="#d2d6dc"/><stop offset="1" stop-color="#787e89"/>
+    </linearGradient>
+    <radialGradient id="brushed" cx=".28" cy=".72" r=".82">
+      <stop stop-color="#e9edf1" stop-opacity=".32"/><stop offset=".65" stop-color="#727681" stop-opacity=".02"/><stop offset="1" stop-color="#20232c" stop-opacity=".36"/>
+    </radialGradient>
+    <linearGradient id="glass" x2="1" y2=".28">
+      <stop stop-color="#090a0c"/><stop offset=".43" stop-color="#17191c"/><stop offset="1" stop-color="#0a0b0d"/>
+    </linearGradient>
+    <linearGradient id="foil" gradientUnits="userSpaceOnUse" x1="235" y1="810" x2="662" y2="334">
+      <stop stop-color="#23262d"/><stop offset=".3" stop-color="#484d59"/><stop offset=".58" stop-color="#9299a5"/><stop offset=".82" stop-color="#c4cad2"/><stop offset="1" stop-color="#9299a4"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2=".99" y2="0">
+      <stop stop-color="#a0a7b1"/><stop offset=".28" stop-color="#dce1e6"/><stop offset=".72" stop-color="#dce1e6"/><stop offset="1" stop-color="#a0a7b1"/>
+    </linearGradient>
+    <linearGradient id="crease" x2="1" y2="0">
+      <stop stop-color="#b9c0cc" stop-opacity=".05"/><stop offset=".64" stop-color="#f4f7fb" stop-opacity=".86"/><stop offset="1" stop-color="#dce0e7"/>
+    </linearGradient>
+    <filter id="soft" x="-.22" y="-.22" width="1.44" height="1.55"><feGaussianBlur stdDeviation="17"/></filter>
+    <filter id="lift" x="-.25" y="-.25" width="1.5" height="1.5"><feGaussianBlur stdDeviation="10"/></filter>
+<path id="shell" d="M200 0 L600.000000 0.000000 A360.000000 360.000000 0 0 1 670.232516 6.917299 A156.358627 156.358627 0 0 1 793.082701 129.767484 A360.000000 360.000000 0 0 1 800.000000 200.000000 L800.000000 600.000000 A360.000000 360.000000 0 0 1 793.082701 670.232516 A156.358627 156.358627 0 0 1 670.232516 793.082701 A360.000000 360.000000 0 0 1 600.000000 800.000000 L200.000000 800.000000 A360.000000 360.000000 0 0 1 129.767484 793.082701 A156.358627 156.358627 0 0 1 6.917299 670.232516 A360.000000 360.000000 0 0 1 -0.000000 600.000000 L0.000000 200.000000 A360.000000 360.000000 0 0 1 6.917299 129.767484 A156.358627 156.358627 0 0 1 129.767484 6.917299 A360.000000 360.000000 0 0 1 200.000000 -0.000000 Z"/><clipPath id="clip"><use href="#shell"/></clipPath><path id="fold" d="M778.871868 298.221418 A72.135955 72.135955 0 0 1 755.469280 313.858528 A3973.492868 3973.492868 0 0 0 0.000000 727.864045 V800 H400 A2274.387059 2274.387059 0 0 1 778.871868 298.221418 Z"/><path id="cap" d="M0.000000 247.213595 A29.955346 29.955346 0 0 1 18.491931 219.538465 A256.678203 256.678203 0 0 1 116.718427 200.000000 L683.281573 200.000000 A256.678203 256.678203 0 0 1 781.508069 219.538465 A29.955346 29.955346 0 0 1 800.000000 247.213595 H800 V0 H0Z"/></defs><g transform="translate(102 98) scale(1.025)">
+    <use href="#shell" transform="translate(0 10)" fill="#181a21" opacity=".25" filter="url(#soft)"/>
+    <g clip-path="url(#clip)"><use href="#shell" fill="url(#base)"/>
+    <use href="#fold" transform="translate(7 5)" fill="#101215" opacity=".55" filter="url(#lift)"/>
+    <path d="M0.000000 247.213595 A29.955346 29.955346 0 0 1 18.491931 219.538465 A256.678203 256.678203 0 0 1 116.718427 200.000000 L683.281573 200.000000 A256.678203 256.678203 0 0 1 781.508069 219.538465 A29.955346 29.955346 0 0 1 800.000000 247.213595 A72.135955 72.135955 0 0 1 755.469280 313.858528 A3973.492868 3973.492868 0 0 0 0.000000 727.864045 Z" fill="url(#face)"/>
+    <use href="#fold" fill="url(#foil)"/>
+    <path d="M800.000000 247.213595 A72.135955 72.135955 0 0 1 755.469280 313.858528 A3973.492868 3973.492868 0 0 0 0.000000 727.864045 " fill="none" stroke="url(#crease)" stroke-width="2.1"/>
+    <path d="M236.106798 200.000000 A46.000000 46.000000 0 0 1 249.459893 201.980745 A25.738340 25.738340 0 0 1 265.767573 216.761164 L274.983855 239.011237 A34 34 0 0 0 306.395759 260.000000 H493.60424087910195 A34 34 0 0 0 525.016145 239.011237 L534.232427 216.761164 A25.738340 25.738340 0 0 1 550.540107 201.980745 A46.000000 46.000000 0 0 1 563.893202 200.000000 Z" fill="url(#glass)"/><path d="M236.106798 200.000000 A46.000000 46.000000 0 0 1 249.459893 201.980745 A25.738340 25.738340 0 0 1 265.767573 216.761164 L274.983855 239.011237 A34 34 0 0 0 306.395759 260.000000 H493.60424087910195 A34 34 0 0 0 525.016145 239.011237 L534.232427 216.761164 A25.738340 25.738340 0 0 1 550.540107 201.980745 A46.000000 46.000000 0 0 1 563.893202 200.000000 " fill="none" stroke="#a2a7ae" opacity=".45" stroke-width="1.6"/>
+    <use href="#cap" fill="url(#roof)"/><use href="#cap" fill="url(#brushed)"/><path d="M0.000000 247.213595 A29.955346 29.955346 0 0 1 18.491931 219.538465 A256.678203 256.678203 0 0 1 116.718427 200.000000 L683.281573 200.000000 A256.678203 256.678203 0 0 1 781.508069 219.538465 A29.955346 29.955346 0 0 1 800.000000 247.213595 " fill="none" stroke="url(#bevel)" stroke-width="2.1"/>
+    <use href="#shell" fill="none" stroke="#bec3ca" opacity=".23" stroke-width="2"/></g></g></svg>

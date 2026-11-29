@@ -787,7 +787,7 @@ final class NotchNotificationMonitor {
 
     private final class DBReader: Sendable {
         let generation = OSAllocatedUnfairLock(initialState: UInt64(0))
-        private let queue = DispatchQueue(label: "com.saum.notch.usernoted", qos: .userInitiated)
+        private let queue = DispatchQueue(label: "com.leeinx.saum.notch.usernoted", qos: .userInitiated)
 
         func read<Result: Sendable>(generation: UInt64, _ read: @escaping @Sendable () -> Result?) async -> Result? {
             await withCheckedContinuation { continuation in

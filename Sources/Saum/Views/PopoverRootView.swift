@@ -96,9 +96,11 @@ private struct PopoverHeaderBar: View {
     var body: some View {
         HStack(spacing: 10) {
             HStack(spacing: 7) {
-                Image(systemName: "menubar.rectangle")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 20, height: 20)
                 Text(state.t("app.title"))
                     .font(.system(size: 14.5, weight: .semibold))
             }

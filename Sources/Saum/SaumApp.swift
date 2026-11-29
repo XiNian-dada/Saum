@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let hotkeyManager = GlobalHotkeyManager()
     private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
-    private static let benchmarkBundleID = "com.bernard.Saum.Benchmark"
+    private static let benchmarkBundleID = "com.leeinx.saum.benchmark"
     private var benchmarkAppsObservation: NSKeyValueObservation?
     private var isBenchMode = false
     private var lastRenderedImage: NSImage?

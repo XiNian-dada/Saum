@@ -4,7 +4,7 @@ import SaumSMC
 
 /// POSIX Unix domain socket client speaking `SMCHelperProtocol` for user-space app actions.
 public enum SMCHelperClient {
-    private static let ipcQueue = DispatchQueue(label: "com.bernard.saum.smc-ipc", qos: .userInitiated)
+    private static let ipcQueue = DispatchQueue(label: "com.leeinx.saum.smc-ipc", qos: .userInitiated)
 
     /// Reads up to `maxBytes` or the first newline (`\n`) from a socket within a strict end-to-end monotonic deadline.
     public static func readLineWithDeadline(

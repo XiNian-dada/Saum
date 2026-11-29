@@ -79,19 +79,19 @@ print(hash)
     sign(helper, "saum-smc")
     bundle_info = {
         "CFBundlePackageType": "APPL",
-        "CFBundleIdentifier": "com.bernard.Saum",
+        "CFBundleIdentifier": "com.leeinx.saum",
         "CFBundleExecutable": "Saum",
         "SaumSMCHelperSHA256": sha256(helper),
     }
     info.write_bytes(plistlib.dumps(bundle_info))
-    run("/usr/bin/codesign", "--force", "--options", "runtime", "--identifier", "com.bernard.Saum",
+    run("/usr/bin/codesign", "--force", "--options", "runtime", "--identifier", "com.leeinx.saum",
         "--sign", "-", app, capture_output=True)
     run(executable, "--expect-rejection")
     entitlements = directory / "debug.plist"
     entitlements.write_bytes(plistlib.dumps({"com.apple.security.get-task-allow": True}))
-    sign(app, "com.bernard.Saum", "--entitlements", entitlements)
+    sign(app, "com.leeinx.saum", "--entitlements", entitlements)
     run(executable, "--expect-rejection")
-    sign(app, "com.bernard.Saum")
+    sign(app, "com.leeinx.saum")
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
 
     code_hash = run(executable, capture_output=True).stdout.strip()
@@ -105,7 +105,7 @@ print(hash)
     service_dir = directory / "services"
     helper_dir.mkdir()
     service_dir.mkdir()
-    publisher_file = helper_dir / "com.bernard.saum.smc-publisher"
+    publisher_file = helper_dir / "com.leeinx.saum.smc-publisher"
     publisher_file.write_text(publisher + "\n")
 
     # Use the production renderer and verifier, pointing the protected-path

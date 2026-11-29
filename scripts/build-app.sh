@@ -5,8 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 case "${1:-}" in
-    "") APP_NAME=Saum; APP_ID=com.bernard.Saum ;;
-    --benchmark) APP_NAME=SaumBench; APP_ID=com.bernard.Saum.Benchmark ;;
+    "") APP_NAME=Saum; APP_ID=com.leeinx.saum ;;
+    --benchmark) APP_NAME=SaumBench; APP_ID=com.leeinx.saum.benchmark ;;
     *) echo "Usage: $0 [--benchmark]" >&2; exit 64 ;;
 esac
 echo "Building $APP_NAME and saum-smc in release mode..."
@@ -53,7 +53,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key>
     <string>Saum</string>
     <key>CFBundleIdentifier</key>
-    <string>com.bernard.Saum</string>
+    <string>com.leeinx.saum</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -92,8 +92,8 @@ PLIST
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_ID" "$CONTENTS_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$CONTENTS_DIR/Info.plist"
-if [ -f "$ROOT_DIR/Sources/Saum/Resources/AppIcon.icns" ]; then
-    cp "$ROOT_DIR/Sources/Saum/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+if [ -f "$ROOT_DIR/Assets/AppIcon.icns" ]; then
+    cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$CONTENTS_DIR/Info.plist"
 fi
 SIGN_IDENTITY="${SAUM_CODESIGN_IDENTITY:-${SYSPULSE_CODESIGN_IDENTITY:-}}"

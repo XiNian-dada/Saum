@@ -17,7 +17,7 @@ public enum WeatherLocationAccessStatus: String, Sendable, Equatable {
 /// HTTPS requests per day max, with zero background timers when disabled or outside slots.
 @MainActor
 final class NotchWeatherMonitor {
-    static let log = Logger(subsystem: "com.bernard.Saum", category: "NotchWeather")
+    static let log = Logger(subsystem: "com.leeinx.saum", category: "NotchWeather")
 
     private static let deliveredSlotsKey = "Saum.weatherDeliveredSlots"
     private static let forecastCacheTTL: TimeInterval = 2 * 3600

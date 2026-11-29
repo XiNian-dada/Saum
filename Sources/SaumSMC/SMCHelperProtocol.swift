@@ -3,12 +3,12 @@ import Foundation
 
 /// Wire protocol and LaunchDaemon generator for the on-demand privileged SMC helper.
 public enum SMCHelperProtocol {
-    public static let helperLabel = "com.bernard.saum.smc-helper"
-    public static let helperBinaryPath = "/Library/PrivilegedHelperTools/com.bernard.saum.smc-helper"
-    public static let helperPlistPath = "/Library/LaunchDaemons/com.bernard.saum.smc-helper.plist"
-    public static let helperLockPath = "/Library/PrivilegedHelperTools/com.bernard.saum.smc-lock"
-    public static let legacySocketPath = "/var/run/com.bernard.saum.smc.sock"
-    public static let helperSocketPath = "/Library/PrivilegedHelperTools/com.bernard.saum.smc.sock"
+    public static let helperLabel = "com.leeinx.saum.smc-helper"
+    public static let helperBinaryPath = "/Library/PrivilegedHelperTools/com.leeinx.saum.smc-helper"
+    public static let helperPlistPath = "/Library/LaunchDaemons/com.leeinx.saum.smc-helper.plist"
+    public static let helperLockPath = "/Library/PrivilegedHelperTools/com.leeinx.saum.smc-lock"
+    public static let legacySocketPath = "/var/run/com.leeinx.saum.smc.sock"
+    public static let helperSocketPath = "/Library/PrivilegedHelperTools/com.leeinx.saum.smc.sock"
     /// Expected reply to an authenticated `PING`.
     public static let currentProtocolVersion = "PONG v4"
 

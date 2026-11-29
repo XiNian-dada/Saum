@@ -111,7 +111,7 @@ private final class ProcessExecution: @unchecked Sendable {
         self.maxOutputBytes = maxOutputBytes
         self.qos = qos
         self.ioQueue = DispatchQueue(
-            label: "com.bernard.saum.cmd",
+            label: "com.leeinx.saum.cmd",
             qos: DispatchQoS(qosClass: qos, relativePriority: 0)
         )
     }

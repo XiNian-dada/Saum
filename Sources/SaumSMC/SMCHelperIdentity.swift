@@ -5,7 +5,7 @@ import Security
 /// The installation's protected LaunchDaemon arguments bind commands to one
 /// installed build and its owner, using the kernel's connection audit token.
 public struct SMCHelperIdentity {
-    public static let appIdentifier = "com.bernard.Saum"
+    public static let appIdentifier = "com.leeinx.saum"
     private let allowedUID: uid_t
     private let requirement: SecRequirement
 
