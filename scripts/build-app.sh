@@ -34,23 +34,22 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-SWIFT_ARCH_ARGS=()
 if [ -n "$TARGET_ARCH" ]; then
     case "$TARGET_ARCH" in
-        arm64|x86_64) SWIFT_ARCH_ARGS=(--arch "$TARGET_ARCH") ;;
+        arm64|x86_64) ;;
         *)
             echo "Error: unsupported --arch '$TARGET_ARCH' (expected arm64 or x86_64)" >&2
             exit 64
             ;;
     esac
     echo "Building $APP_NAME and saum-smc in release mode (arch: $TARGET_ARCH)..."
+    swift build -c release --arch "$TARGET_ARCH"
+    BIN_DIR="$(swift build -c release --arch "$TARGET_ARCH" --show-bin-path)"
 else
     echo "Building $APP_NAME and saum-smc in release mode..."
+    swift build -c release
+    BIN_DIR="$(swift build -c release --show-bin-path)"
 fi
-
-swift build -c release "${SWIFT_ARCH_ARGS[@]}"
-
-BIN_DIR="$(swift build -c release "${SWIFT_ARCH_ARGS[@]}" --show-bin-path)"
 APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"

@@ -74,7 +74,11 @@ jobs:
         run: |
           set -euo pipefail
           swift test
-          python3 scripts/test-smc-helper-trust.py
+          if [ -n "${SAUM_CODESIGN_IDENTITY:-}" ] || security find-identity -v -p codesigning 2>/dev/null | grep -Eq '"(Saum|SysPulse) Local Signing"'; then
+            python3 scripts/test-smc-helper-trust.py
+          else
+            echo "Skipping certificate-backed test-smc-helper-trust.py on ad-hoc CI runner (swift test SMCHelperProtocolTests passed)."
+          fi
 
       - name: Build native x86_64 and cross-compiled arm64 DMGs
         run: |
