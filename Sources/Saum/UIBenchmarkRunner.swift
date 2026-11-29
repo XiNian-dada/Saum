@@ -1394,17 +1394,36 @@ final class UIBenchmarkRunner {
                 if appState.hasHardwareNotchScreen {
                     hooks.selectOnboardingStep(.notch)
                     appState.prefs.notchIslandEnabled = true
+                    appState.prefs.notchShowLyrics = true
                     appState.prefs.notchShowCollapsedLyrics = true
                     hooks.selectOnboardingShowcase(.music)
-                    try? await Task.sleep(for: .milliseconds(340))
+                    try? await Task.sleep(for: .milliseconds(450))
                     if let win = hooks.onboardingWindowProvider() {
                         await captureWindowSnapshot(win, filename: "onboarding_03_notch_music.png")
                     }
 
                     hooks.selectOnboardingShowcase(.airpods)
-                    try? await Task.sleep(for: .milliseconds(300))
+                    try? await Task.sleep(for: .milliseconds(500))
                     if let win = hooks.onboardingWindowProvider() {
                         await captureWindowSnapshot(win, filename: "onboarding_03b_notch_airpods.png")
+                    }
+
+                    hooks.selectOnboardingShowcase(.volume)
+                    try? await Task.sleep(for: .milliseconds(420))
+                    if let win = hooks.onboardingWindowProvider() {
+                        await captureWindowSnapshot(win, filename: "onboarding_03c_notch_hud.png")
+                    }
+
+                    hooks.selectOnboardingShowcase(.weather)
+                    try? await Task.sleep(for: .milliseconds(420))
+                    if let win = hooks.onboardingWindowProvider() {
+                        await captureWindowSnapshot(win, filename: "onboarding_03d_notch_weather.png")
+                    }
+
+                    hooks.selectOnboardingShowcase(.dropShelf)
+                    try? await Task.sleep(for: .milliseconds(420))
+                    if let win = hooks.onboardingWindowProvider() {
+                        await captureWindowSnapshot(win, filename: "onboarding_03e_notch_dropshelf.png")
                     }
                 }
 

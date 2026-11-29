@@ -501,6 +501,7 @@ final class NotchIslandController {
     private(set) var settingsPreview: NotchIslandController?
     private var settingsPreviewTask: Task<Void, Never>?
     private let isPreviewSurface: Bool
+    private let isEmbeddedShowcase: Bool
     private var remindedEventIDs: Set<String> = []
     private var dismissedCountdownEventIDs: Set<String> = []
     /// True while the user has enabled Notch Island (keeps `screenObserver` alive across clamshell / hot-plug).
@@ -546,12 +547,13 @@ final class NotchIslandController {
         model.phase == .usbConnection || model.phase == .audioConnection
     }
 
-    init(appState: AppState, isPreviewSurface: Bool = false) {
+    init(appState: AppState, isPreviewSurface: Bool = false, isEmbeddedShowcase: Bool = false) {
         self.appState = appState
         self.focusMonitor = FocusModeMonitor(language: appState.language)
         self.weatherMonitor = NotchWeatherMonitor(language: appState.language)
-        self.isPreviewSurface = isPreviewSurface
-        guard !isPreviewSurface else { return }
+        self.isPreviewSurface = isPreviewSurface || isEmbeddedShowcase
+        self.isEmbeddedShowcase = isEmbeddedShowcase
+        guard !self.isPreviewSurface else { return }
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
         weatherMonitor.onGreetingReady = { [weak self] notice in
@@ -942,6 +944,154 @@ final class NotchIslandController {
             if model.phase == .expanded { installDismissMonitors() }
         }
         syncPanelVisibility()
+    }
+
+    /// Creates the exact production `NotchIslandSurfaceView` for embedding inside the Onboarding stage
+    /// (zero fake mockups, 100% identical glyphs, layout, typography, and springs to the physical notch).
+    func makeEmbeddedSurfaceView() -> AnyView {
+        AnyView(
+            NotchIslandSurfaceView(
+                previewMusic: true,
+                appState: appState,
+                model: model,
+                onTapNotch: {},
+                onOpenMainPopover: {},
+                onOpenSettings: {},
+                onTriggerMenuBarShelf: {},
+                onRequestCalendarAccess: {},
+                onDismissSchedulePeek: {},
+                onSelectDayOffset: { [weak self] offset in
+                    self?.model.selectedDayOffset = offset
+                },
+                onOpenNotification: { _ in },
+                onDismissNotification: { _ in },
+                onDismissAllNotifications: {},
+                onStartTimer: { _ in },
+                onToggleTimerPause: {},
+                onCancelTimer: {},
+                onToggleTimerPresets: {},
+                onOpenDropShelf: {},
+                onRevealDropItem: { _ in },
+                onRemoveDropItem: { _ in },
+                onClearDropShelf: {},
+                onAirDropShelf: {},
+                onOpenNowPlaying: {},
+                onToggleNowPlayingPlayPause: { [weak self] in
+                    self?.toggleNowPlayingPlayPause()
+                },
+                onPreviousNowPlayingTrack: {},
+                onNextNowPlayingTrack: {},
+                onSeekNowPlaying: { [weak self] fraction in
+                    self?.seekNowPlaying(to: fraction)
+                },
+                onToggleNowPlayingLyrics: { [weak self] in
+                    self?.toggleNowPlayingLyrics()
+                },
+                onOpenNowPlayingApp: {},
+                onOpenAgendaFromMusic: {},
+                onCollapse: {}
+            )
+        )
+    }
+
+    /// Plays the exact production preview choreography on this embedded showcase controller
+    /// (no floating panel created, no system monitors started).
+    func playEmbeddedShowcase(_ effect: NotchPreviewEffect) {
+        guard isEmbeddedShowcase else { return }
+        isSurfaceActive = true
+        onPeripheralPreviewCollapsed = nil
+        clearDeferredEjections()
+        cancelPendingTimers()
+        notificationQueue = NotchNotificationQueue()
+
+        model.hasHardwareNotch = true
+        model.notchWidth = 184
+        model.notchHeight = 32
+        model.restingSideClearance = 160
+        model.hardwareNotchCenterOffset = 0
+        model.clockTick = Date()
+        model.selectedDayOffset = 0
+        model.focusHUD = nil
+        model.previewEvent = nil
+        model.isPersistentSchedulePeek = false
+        model.usbNotice = nil
+        model.audioNotice = nil
+        model.audioInitialPose = nil
+        model.audioPlacementSteps = []
+        model.reduceAudioPreviewMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        model.weatherNotice = nil
+        model.weatherWingWidth = nil
+        model.weatherDetailsRevealed = false
+        model.volumeState = nil
+        model.volumeBoundaryImpulse = 0
+        model.systemEvent = nil
+        model.systemEventWingWidth = nil
+        model.systemEventDetailsRevealed = false
+        model.activeTimer = nil
+        model.showTimerPresetBar = false
+        model.dropShelfItems = []
+        model.dropShelfIcons = [:]
+        model.dropShelfThumbnailIDs = []
+        model.isDropTargeted = false
+        model.nowPlayingTrack = nil
+        model.nowPlayingArtwork = nil
+        model.nowPlayingLyrics = nil
+        model.nowPlayingLyricsFailed = false
+        model.nowPlayingAccentColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
+        model.visibleNotifications = []
+        model.notificationOverflowCount = 0
+        model.isNotificationStackHovered = false
+        model.showLyrics = appState.prefs.notchShowLyrics
+        model.showCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
+        model.showCalendarSection = appState.prefs.notchShowCalendar
+        model.calendarAccess = .authorized
+        model.phase = .collapsed
+
+        performSampleEffect(effect)
+    }
+
+    func syncEmbeddedMusicLyrics() {
+        guard isEmbeddedShowcase, isSurfaceActive else { return }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            model.showLyrics = appState.prefs.notchShowLyrics
+            model.showCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
+        }
+        syncNowPlayingLyricsIfNeeded()
+    }
+
+    func showEmbeddedDisabledNotch() {
+        guard isEmbeddedShowcase else { return }
+        cancelPendingTimers()
+        clearDeferredEjections()
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.usbNotice = nil
+            model.audioNotice = nil
+            model.audioInitialPose = nil
+            model.audioPlacementSteps = []
+            model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.dropShelfItems = []
+            model.nowPlayingTrack = nil
+            model.nowPlayingArtwork = nil
+            model.nowPlayingLyrics = nil
+            model.visibleNotifications = []
+            model.phase = .collapsed
+        }
+        isSurfaceActive = false
+    }
+
+    func teardownEmbeddedShowcase() {
+        guard isEmbeddedShowcase else { return }
+        cancelPendingTimers()
+        clearDeferredEjections()
+        onPeripheralPreviewCollapsed = nil
+        isSurfaceActive = false
+        model.phase = .collapsed
     }
 
     @discardableResult
@@ -1824,6 +1974,11 @@ final class NotchIslandController {
     /// the physical display space flanking the camera rather than letting `Saum.Primary` or transient
     /// Control Center icons crush them into the narrow below-notch fallback.
     private func peripheralMenuBarGeometry() -> (cutout: CGRect, bar: CGRect, statusFrames: [CGRect])? {
+        if isEmbeddedShowcase {
+            let cutout = CGRect(x: 560, y: 0, width: model.notchWidth, height: model.notchHeight)
+            let bar = CGRect(x: 0, y: 0, width: 1304, height: model.notchHeight)
+            return (cutout, bar, [])
+        }
         guard let screen = resolvedNotchedScreen(),
               let coordinates = notchMenuBarCoordinates(on: screen) else { return nil }
         return (coordinates.cutout, coordinates.bar, [])
@@ -3946,6 +4101,7 @@ final class NotchIslandController {
                     model.audioDetailsRevealed = true
                 }
             }
+            if self?.isEmbeddedShowcase == true { return }
             try? await Task.sleep(until: start.advanced(by: .milliseconds(2800)), clock: .continuous)
             guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
             while let deadline = audioHoldUntil, deadline > .now {

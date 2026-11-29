@@ -995,9 +995,6 @@
 "onboarding.notch.tab.hud" = "HUD";
 "onboarding.notch.tab.weather" = "天气";
 "onboarding.notch.tab.drop" = "暂存架";
-"onboarding.notch.sample_lyric" = "「把屏幕的边缘，打磨成安静的风景」";
-"onboarding.notch.sample_weather_sunny" = "午后晴朗，微风和煦";
-"onboarding.notch.sample_weather_shift" = "预计 1 小时后有小雨，出门带伞";
 "onboarding.permissions.title" = "按需开启系统权限";
 "onboarding.permissions.subtitle" = "不授权也可直接使用全部核心监控。每一项系统权限仅对应下方所列的特定增强能力。";
 "onboarding.permissions.optional_badge" = "可选";

@@ -42,7 +42,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        let contentSize = NSSize(width: 720, height: 620)
+        let contentSize = NSSize(width: 720, height: 648)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -1469,8 +1469,10 @@ private struct LiveMenuBarStage: View {
     }
 }
 
-/// Isolated Step 3 Notch Island Keynote studio stage with dead-center `NotchPeninsulaShape`
-/// and self-contained ambient pulse loop.
+/// Isolated Step 3 Notch Island Keynote studio stage mounting the **exact production**
+/// `NotchIslandSurfaceView` via `NotchIslandController(appState:isEmbeddedShowcase: true)`.
+/// Every glyph, layout, spring, and multi-step choreography shown inside the stage is 100%
+/// identical to what plays on the physical MacBook notch.
 private struct LiveNotchStage: View {
     @Bindable var state: AppState
     @Binding var selectedShowcase: OnboardingNotchShowcase
@@ -1478,7 +1480,18 @@ private struct LiveNotchStage: View {
     let onSelectShowcase: (OnboardingNotchShowcase) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var ambientPulse = false
+    @State private var embeddedController: NotchIslandController?
+    @State private var replayNonce: Int = 0
+
+    private var activeEffect: NotchPreviewEffect {
+        switch selectedShowcase {
+        case .music: return .nowPlaying
+        case .airpods: return .airPodsConnect
+        case .volume: return .volumeUp
+        case .weather: return state.prefs.notchWeatherChangeAlerts ? .weatherRainCold : .weatherSunny
+        case .dropShelf: return .dropShelf
+        }
+    }
 
     private var showcaseStudioTint: Color {
         switch selectedShowcase {
@@ -1489,7 +1502,7 @@ private struct LiveNotchStage: View {
         case .volume:
             return Color(red: 0.72, green: 0.80, blue: 0.96)
         case .weather:
-            return (ambientPulse && state.prefs.notchWeatherChangeAlerts)
+            return state.prefs.notchWeatherChangeAlerts
                 ? Color(red: 0.34, green: 0.68, blue: 1.0)
                 : Color(red: 0.98, green: 0.74, blue: 0.26)
         case .dropShelf:
@@ -1497,71 +1510,70 @@ private struct LiveNotchStage: View {
         }
     }
 
+    /// Fits tall expanded cards (Now Playing with lyrics / Drop Shelf) cleanly above the
+    /// bottom selector strip without clipping, while keeping compact HUDs near 1:1 native scale.
+    private var stageScale: CGFloat {
+        guard let ctrl = embeddedController else { return 0.92 }
+        let h = ctrl.model.currentHeight
+        if h > 190 { return 0.78 }
+        if h > 150 { return 0.88 }
+        return 0.96
+    }
+
     var body: some View {
-        ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.11, green: 0.13, blue: 0.18),
-                            Color(red: 0.06, green: 0.07, blue: 0.10)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay(
-                    RadialGradient(
-                        colors: [
-                            showcaseStudioTint.opacity(state.prefs.notchIslandEnabled ? 0.22 : 0.05),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.5, y: 0.08),
-                        startRadius: 16,
-                        endRadius: 230
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: selectedShowcase)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: ambientPulse)
-                )
-                .overlay(
-                    VStack(spacing: 0) {
-                        LinearGradient(
-                            colors: [.white.opacity(0.06), .white.opacity(0.30), .white.opacity(0.06)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(height: 1)
-                        Spacer()
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
-                )
+        let stageRadius: CGFloat = 16
+        let stageShape = RoundedRectangle(cornerRadius: stageRadius, style: .continuous)
 
-            VStack(spacing: 0) {
-                if state.prefs.notchIslandEnabled {
-                    simulatedNotchCard
-                        .animation(reduceMotion ? nil : SaumMotion.smooth, value: selectedShowcase)
-                        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchShowCollapsedLyrics)
-                        .animation(reduceMotion ? nil : SaumMotion.smooth, value: ambientPulse)
-                } else {
-                    let bareShape = NotchPeninsulaShape(topEarRadius: 8, bottomCornerRadius: 10)
-                    Color.black
-                        .frame(width: 126, height: 24)
-                        .clipShape(bareShape)
-                        .overlay(bareShape.stroke(Color.white.opacity(0.12), lineWidth: 0.6))
+        // Anchor layout strictly to `height: 228` so the 544×336 production `NotchIslandSurfaceView`
+        // placed in `.overlay(alignment: .top)` never expands the stage's layout frame.
+        stageShape
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.11, green: 0.13, blue: 0.18),
+                        Color(red: 0.06, green: 0.07, blue: 0.10)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(
+                RadialGradient(
+                    colors: [
+                        showcaseStudioTint.opacity(state.prefs.notchIslandEnabled ? 0.20 : 0.04),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.08),
+                    startRadius: 16,
+                    endRadius: 240
+                )
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.40), value: selectedShowcase)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.30), value: state.prefs.notchIslandEnabled)
+            )
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [.white.opacity(0.06), .white.opacity(0.30), .white.opacity(0.06)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(height: 1)
+            }
+            .overlay(alignment: .top) {
+                // Real production NotchIslandSurfaceView mounted dead-center flush with the top bezel
+                if let ctrl = embeddedController {
+                    ctrl.makeEmbeddedSurfaceView()
+                        .scaleEffect(stageScale, anchor: .top)
+                        .animation(reduceMotion ? nil : SaumMotion.smooth, value: stageScale)
                 }
-
-                Spacer(minLength: 8)
-
+            }
+            .overlay(alignment: .bottom) {
+                // Frosted interactive showcase switcher strip anchored cleanly inside the stage bottom
                 HStack(spacing: 6) {
                     ForEach(OnboardingNotchShowcase.allCases) { item in
                         let selected = (selectedShowcase == item)
                         Button {
                             onSelectShowcase(item)
+                            replayNonce &+= 1
                         } label: {
                             HStack(spacing: 4.5) {
                                 Image(systemName: showcaseSymbol(item))
@@ -1569,16 +1581,16 @@ private struct LiveNotchStage: View {
                                 Text(state.t(showcaseTitleKey(item)))
                                     .font(.system(size: 11, weight: selected ? .semibold : .medium))
                             }
-                            .foregroundStyle(selected ? .white : .white.opacity(0.70))
+                            .foregroundStyle(selected ? .white : .white.opacity(0.74))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(
                                 Capsule()
-                                    .fill(selected ? Color.accentColor.opacity(0.90) : Color.white.opacity(0.10))
+                                    .fill(selected ? Color.accentColor.opacity(0.92) : Color.white.opacity(0.11))
                             )
                             .overlay(
                                 Capsule()
-                                    .strokeBorder(Color.white.opacity(selected ? 0.25 : 0.08), lineWidth: 0.6)
+                                    .strokeBorder(Color.white.opacity(selected ? 0.26 : 0.08), lineWidth: 0.6)
                             )
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.96))
@@ -1586,191 +1598,55 @@ private struct LiveNotchStage: View {
                 }
                 .padding(.bottom, 12)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .frame(height: 170)
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.16), radius: 14, y: 6)
-        .task(id: reduceMotion) {
-            guard !reduceMotion else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(1850))
-                guard !Task.isCancelled else { return }
-                withAnimation(.spring(duration: 0.52, bounce: 0.14)) {
-                    ambientPulse.toggle()
-                }
+            .clipShape(stageShape)
+            .overlay(
+                stageShape
+                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+            )
+            .frame(height: 228)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.16), radius: 14, y: 6)
+        .onAppear {
+            if embeddedController == nil {
+                embeddedController = NotchIslandController(appState: state, isEmbeddedShowcase: true)
             }
+            syncEmbeddedStage()
+        }
+        .onDisappear {
+            embeddedController?.teardownEmbeddedShowcase()
+            embeddedController = nil
+        }
+        .onChange(of: selectedShowcase) { _, _ in
+            syncEmbeddedStage()
+        }
+        .onChange(of: replayNonce) { _, _ in
+            syncEmbeddedStage()
+        }
+        .onChange(of: state.prefs.notchIslandEnabled) { _, _ in
+            syncEmbeddedStage()
+        }
+        .onChange(of: state.prefs.notchShowLyrics) { _, _ in
+            embeddedController?.syncEmbeddedMusicLyrics()
+        }
+        .onChange(of: state.prefs.notchShowCollapsedLyrics) { _, _ in
+            embeddedController?.syncEmbeddedMusicLyrics()
+        }
+        .onChange(of: state.prefs.notchWeatherChangeAlerts) { _, _ in
+            if selectedShowcase == .weather {
+                syncEmbeddedStage()
+            }
+        }
+        .onChange(of: state.language) { _, _ in
+            syncEmbeddedStage()
         }
     }
 
-    @ViewBuilder
-    private var simulatedNotchCard: some View {
-        let ear: CGFloat = 11
-        let shape = NotchPeninsulaShape(topEarRadius: ear, bottomCornerRadius: 18)
-
-        Group {
-            switch selectedShowcase {
-            case .music:
-                let showsChin = state.prefs.notchShowCollapsedLyrics
-                VStack(spacing: 4) {
-                    HStack(spacing: 0) {
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(red: 0.96, green: 0.42, blue: 0.24), Color(red: 0.52, green: 0.18, blue: 0.34)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 20, height: 20)
-                            .overlay(
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(.white)
-                            )
-                            .frame(width: 40)
-
-                        Color.clear.frame(width: 114)
-
-                        HStack(spacing: 2.2) {
-                            ForEach(0..<4, id: \.self) { i in
-                                let heights: [CGFloat] = ambientPulse ? [7, 14, 9, 5] : [5, 8, 13, 7]
-                                Capsule()
-                                    .fill(Color(red: 0.98, green: 0.56, blue: 0.36))
-                                    .frame(width: 2.2, height: heights[i])
-                            }
-                        }
-                        .frame(width: 40)
-                    }
-                    .frame(height: 30)
-
-                    if showsChin {
-                        Text(state.t("onboarding.notch.sample_lyric"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .lineLimit(1)
-                            .padding(.bottom, 9)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                }
-                .padding(.horizontal, ear + 12)
-                .frame(width: 268)
-
-            case .airpods:
-                VStack(spacing: 3) {
-                    HStack(spacing: 0) {
-                        Image(systemName: "airpodspro")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .offset(y: ambientPulse ? -1 : 0)
-                            .frame(width: 60)
-                        Color.clear.frame(width: 114)
-                        HStack(spacing: 4) {
-                            Circle()
-                                .trim(from: 0, to: 0.85)
-                                .stroke(Color.green, style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                                .frame(width: 14, height: 14)
-                            Text(verbatim: "85%")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(.green)
-                                .monospacedDigit()
-                        }
-                        .frame(width: 60)
-                    }
-                    .frame(height: 30)
-
-                    HStack {
-                        Text(verbatim: "L 82%").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65)).monospacedDigit().frame(width: 60)
-                        Text(verbatim: "AirPods Pro").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).frame(width: 114)
-                        Text(verbatim: "R 85%").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65)).monospacedDigit().frame(width: 60)
-                    }
-                    .padding(.bottom, 10)
-                }
-                .padding(.horizontal, ear + 10)
-                .frame(width: 284)
-
-            case .volume:
-                HStack(spacing: 8) {
-                    Image(systemName: ambientPulse ? "speaker.wave.3.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26)
-                    Color.clear.frame(width: 112)
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.18)).frame(width: 78, height: 5.5)
-                        Capsule().fill(Color.white).frame(width: ambientPulse ? 60 : 40, height: 5.5)
-                    }
-                    .frame(width: 82, alignment: .leading)
-                }
-                .padding(.horizontal, ear + 12)
-                .frame(width: 282, height: 36)
-
-            case .weather:
-                let shift = ambientPulse && state.prefs.notchWeatherChangeAlerts
-                VStack(spacing: 3) {
-                    HStack(spacing: 0) {
-                        HStack(spacing: 4) {
-                            Image(systemName: shift ? "cloud.rain.fill" : "sun.max.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(shift ? Color(red: 0.36, green: 0.72, blue: 1.0) : Color(red: 1.0, green: 0.78, blue: 0.24))
-                            Text(verbatim: shift ? "17°" : "21°")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .monospacedDigit()
-                        }
-                        .frame(width: 64)
-                        Color.clear.frame(width: 112)
-                        Text(verbatim: shift ? "75%" : "15°–23°")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(shift ? Color(red: 0.44, green: 0.76, blue: 1.0) : .white.opacity(0.75))
-                            .monospacedDigit()
-                            .frame(width: 64)
-                    }
-                    .frame(height: 30)
-
-                    Text(state.t(shift ? "onboarding.notch.sample_weather_shift" : "onboarding.notch.sample_weather_sunny"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                        .padding(.bottom, 10)
-                }
-                .padding(.horizontal, ear + 10)
-                .frame(width: 284)
-
-            case .dropShelf:
-                VStack(spacing: 7) {
-                    HStack {
-                        Label(state.t("notch.drop.title"), systemImage: "tray.and.arrow.down.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
-                        Spacer()
-                        Text(verbatim: "AirDrop")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.36, green: 0.74, blue: 1.0))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(Color(red: 0.36, green: 0.74, blue: 1.0).opacity(0.18), in: Capsule())
-                    }
-                    .padding(.top, 22)
-
-                    HStack(spacing: 8) {
-                        ForEach(["doc.text.fill", "photo.fill", "archivebox.fill"], id: \.self) { icon in
-                            Image(systemName: icon)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white.opacity(0.86))
-                                .frame(width: 66, height: 34)
-                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                    }
-                    .padding(.bottom, 11)
-                }
-                .padding(.horizontal, ear + 14)
-                .frame(width: 266)
-            }
+    private func syncEmbeddedStage() {
+        guard let ctrl = embeddedController else { return }
+        if state.prefs.notchIslandEnabled {
+            ctrl.playEmbeddedShowcase(activeEffect)
+        } else {
+            ctrl.showEmbeddedDisabledNotch()
         }
-        .background(Color.black, in: shape)
-        .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 0.65))
-        .shadow(color: .black.opacity(0.48), radius: 12, y: 5)
     }
 
     private func showcaseSymbol(_ item: OnboardingNotchShowcase) -> String {

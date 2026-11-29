@@ -995,9 +995,6 @@
 "onboarding.notch.tab.hud" = "HUD";
 "onboarding.notch.tab.weather" = "Weather";
 "onboarding.notch.tab.drop" = "Drop Shelf";
-"onboarding.notch.sample_lyric" = "“The Edge, refined — quiet until it matters.”";
-"onboarding.notch.sample_weather_sunny" = "Clear skies this afternoon, gentle breeze";
-"onboarding.notch.sample_weather_shift" = "Light rain expected in 1h — grab an umbrella";
 "onboarding.permissions.title" = "Optional System Permissions";
 "onboarding.permissions.subtitle" = "Saum works out of the box with zero permissions. Grant only what matches the enhancements you use.";
 "onboarding.permissions.optional_badge" = "Optional";
