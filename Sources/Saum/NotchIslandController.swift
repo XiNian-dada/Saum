@@ -760,21 +760,25 @@ final class NotchIslandController {
         }
     }
 
-    func refreshPermissions() {
+    func refreshPermissions(includeLocationStatus: Bool = false) {
         let hasNotch = (Self.selectPhysicalNotchScreen() != nil)
         if appState.hasHardwareNotchScreen != hasNotch {
             appState.hasHardwareNotchScreen = hasNotch
         }
+        let calStatus = CalendarEventMonitor.currentAccessStatus()
+        if appState.calendarAccessStatus != calStatus {
+            appState.calendarAccessStatus = calStatus
+        }
+        model.calendarAccess = calStatus
+
+        if !appState.suppressPreferencesPersistence,
+           (includeLocationStatus || (appState.prefs.notchShowWeatherGreeting && appState.prefs.weatherLocationMode == .automatic)) {
+            weatherMonitor.refreshLocationStatus()
+        }
+
         guard appState.prefs.notchIslandEnabled else {
             syncNotificationMonitor()
             return
-        }
-        if appState.prefs.notchShowCalendar {
-            let calStatus = CalendarEventMonitor.currentAccessStatus()
-            if appState.calendarAccessStatus != calStatus {
-                appState.calendarAccessStatus = calStatus
-            }
-            model.calendarAccess = calStatus
         }
         let wasSurfaceActive = isSurfaceActive
         refreshDisplayBinding()
@@ -783,9 +787,6 @@ final class NotchIslandController {
             focusMonitor.refreshNow()
             if appState.prefs.notchShowCalendar {
                 calendarMonitor.refreshIfAuthorized(reload: true)
-            }
-            if appState.prefs.notchShowWeatherGreeting && appState.prefs.weatherLocationMode == .automatic && !appState.suppressPreferencesPersistence {
-                weatherMonitor.refreshLocationStatus()
             }
         }
     }
@@ -821,7 +822,7 @@ final class NotchIslandController {
     }
 
     func requestCalendarAccess() {
-        guard appState.prefs.notchIslandEnabled, appState.prefs.notchShowCalendar else { return }
+        guard !appState.suppressPreferencesPersistence else { return }
         calendarMonitor.requestAccess()
     }
 

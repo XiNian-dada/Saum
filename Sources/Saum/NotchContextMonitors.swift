@@ -245,6 +245,7 @@ final class CalendarEventMonitor {
     private var minuteTickTask: Task<Void, Never>?
     private var exactWakeTask: Task<Void, Never>?
     private var accessRequestTask: Task<Void, Never>?
+    private var hasAttemptedAccessPrompt = false
     private var fetchTask: Task<Void, Never>?
     private var storeChangeTask: Task<Void, Never>?
     private var reloadPending = false
@@ -326,24 +327,40 @@ final class CalendarEventMonitor {
     func requestAccess() {
         let status = Self.currentAccessStatus()
         if status == .denied {
+            onEventsUpdated?([], .denied)
             SystemActions.openCalendarPrivacySettings()
             return
         }
         if status == .authorized {
-            refreshIfAuthorized()
+            if isRunning {
+                refreshIfAuthorized(reload: true)
+            } else {
+                onEventsUpdated?([], .authorized)
+            }
+            return
+        }
+        if hasAttemptedAccessPrompt {
+            SystemActions.openCalendarPrivacySettings()
             return
         }
         guard accessRequestTask == nil else { return }
+        hasAttemptedAccessPrompt = true
+        NSApp.activate(ignoringOtherApps: true)
         let requester = CalendarEventStore()
         accessRequestTask = Task { [weak self] in
             await requester.requestAccess()
             guard let self else { return }
             self.accessRequestTask = nil
-            // The system prompt can finish after a calendar toggle or a display is disconnected.
+            let nextStatus = Self.currentAccessStatus()
+            if nextStatus == .notDetermined {
+                // macOS can suppress EventKit's modal prompt for accessory/relocated apps;
+                // open Privacy & Security -> Calendars so the button never appears unresponsive.
+                SystemActions.openCalendarPrivacySettings()
+            }
             if self.isRunning {
-                self.refreshIfAuthorized()
+                self.refreshIfAuthorized(reload: true)
             } else {
-                self.onEventsUpdated?([], Self.currentAccessStatus())
+                self.onEventsUpdated?([], nextStatus)
             }
         }
     }

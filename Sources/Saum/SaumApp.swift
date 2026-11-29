@@ -217,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.onRefreshNotchStatus = { [weak self] in
             self?.appState?.refreshConflictAppsStatus()
             self?.overflowController?.refreshPermissionAndScreenInfo()
-            self?.notchIslandController?.refreshPermissions()
+            self?.notchIslandController?.refreshPermissions(includeLocationStatus: true)
         }
         state.onShowOnboarding = { [weak self] in
             self?.presentOnboarding(initialStep: .welcome, activateApp: true)
