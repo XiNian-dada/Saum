@@ -113,7 +113,12 @@ codesign --force --identifier saum-smc --options runtime --sign "$SIGN_IDENTITY"
 # slot. Sign the nested executable first so signing cannot invalidate it.
 HELPER_SHA256="$(/usr/bin/shasum -a 256 "$MACOS_DIR/saum-smc")"
 /usr/libexec/PlistBuddy -c "Add :SaumSMCHelperSHA256 string ${HELPER_SHA256%% *}" "$CONTENTS_DIR/Info.plist"
-codesign --force --options runtime --sign "$SIGN_IDENTITY" "$APP_DIR"
+ENTITLEMENTS_FILE="$ROOT_DIR/Packaging/Saum.entitlements"
+if [ ! -f "$ENTITLEMENTS_FILE" ]; then
+    echo "Error: missing entitlements file at $ENTITLEMENTS_FILE" >&2
+    exit 1
+fi
+codesign --force --options runtime --entitlements "$ENTITLEMENTS_FILE" --sign "$SIGN_IDENTITY" "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 
 echo "Packaged and verified: $APP_DIR"
