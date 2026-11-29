@@ -865,5 +865,18 @@ final class NotchIslandTests: XCTestCase {
         let narrowUSB = NotchUSBLayout(cutout: narrowCutout, menuBar: narrowBar, statusFrames: [])
         XCTAssertFalse(narrowUSB.usesWings)
         XCTAssertEqual(narrowUSB.wing, 32)
+
+        // Solo right-ear Focus moon stays tucked beside the notch whenever >= 31pt of clearance exists,
+        // and only drops below the notch when a visible status item crowds closer than 31pt.
+        let focusWithRoom = NotchRestingLayout(
+            notchWidth: 185, hasSchedule: false, hasSystemHint: true, isHovering: false, sideClearance: 96
+        )
+        XCTAssertFalse(focusWithRoom.showsBadgesBelowNotch)
+        XCTAssertEqual(focusWithRoom.wingWidth, 30)
+
+        let focusTight = NotchRestingLayout(
+            notchWidth: 185, hasSchedule: false, hasSystemHint: true, isHovering: false, sideClearance: 24
+        )
+        XCTAssertTrue(focusTight.showsBadgesBelowNotch)
     }
 }

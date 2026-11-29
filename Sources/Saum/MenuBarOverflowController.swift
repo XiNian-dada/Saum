@@ -406,7 +406,7 @@ final class MenuBarOverflowController {
         scanRawStatusWindows()
     }
 
-    nonisolated static func visibleStatusFrames() -> [CGRect] {
+    nonisolated static func visibleStatusFrames(excludingWindowIDs: Set<CGWindowID> = []) -> [CGRect] {
         guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
@@ -417,6 +417,11 @@ final class MenuBarOverflowController {
                   layer == MenuBarOverflowPlanner.statusWindowLayer,
                   let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict) else {
+                continue
+            }
+            if !excludingWindowIDs.isEmpty,
+               let wid = dict[kCGWindowNumber as String] as? UInt32,
+               excludingWindowIDs.contains(wid) {
                 continue
             }
             let alpha = (dict[kCGWindowAlpha as String] as? Double) ?? 1.0

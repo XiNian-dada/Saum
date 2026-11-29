@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var benchmarkAppsObservation: NSKeyValueObservation?
     private var isBenchMode = false
     private var lastRenderedImage: NSImage?
+    private var lastRenderedImageWidth: CGFloat = 0
     private var appearanceObservation: NSKeyValueObservation?
     private var unmountPopoverTask: Task<Void, Never>?
     private var suppressToggleUntil: CFAbsoluteTime = 0
@@ -103,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 self.isAligningCleanMinimal = false
                 self.refreshStatusBarImageNow()
+                self.notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 220)
                 try? await Task.sleep(for: .milliseconds(180))
                 guard !Task.isCancelled else { return }
                 self.verifyCleanMinimalSystemIconsVisible(allowAutoRetry: true)
@@ -172,6 +174,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if st.hasNotchNotificationDBAccess != dbGranted {
                 st.hasNotchNotificationDBAccess = dbGranted
             }
+        }
+        notch.excludedBarrierWindowIDProvider = { [weak self] in
+            guard let num = self?.barrierStatusItem?.button?.window?.windowNumber,
+                  num > 0,
+                  let wid = CGWindowID(exactly: num) else { return nil }
+            return wid
         }
         self.notchIslandController = notch
         if !isBenchMode {
@@ -760,6 +768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard !Task.isCancelled else { return }
             self.isAligningCleanMinimal = false
             self.refreshStatusBarImageNow()
+            self.notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 220)
 
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
@@ -805,6 +814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if keepBarrier {
             syncHideBarrier(enabled: true)
         }
+        notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 240)
         if reopenAfterMenuBarLayout {
             cleanMinimalAlignTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(240))
@@ -886,6 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func handleMainStatusWindowMoved() {
         updateHideBarrierLayout()
+        notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 140)
     }
 
     private func updateHideBarrierLayout() {
@@ -928,6 +939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             btn.image?.isTemplate = true
             btn.toolTip = state.t("overflow.barrier.tooltip_place_left")
         }
+        notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 180)
     }
 
     @objc private func barrierClicked(_ sender: AnyObject?) {
@@ -1163,8 +1175,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 scale: button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             )
             if rendered !== lastRenderedImage {
+                let widthChanged = abs(rendered.size.width - lastRenderedImageWidth) >= 1.0
                 lastRenderedImage = rendered
+                lastRenderedImageWidth = rendered.size.width
                 button.image = rendered
+                if widthChanged {
+                    notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 140)
+                }
             }
             if let overlay = forceTouchOverlay, overlay.frame != button.bounds {
                 overlay.frame = button.bounds
@@ -1242,8 +1259,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
 
         if rendered !== lastRenderedImage {
+            let widthChanged = abs(rendered.size.width - lastRenderedImageWidth) >= 1.0
             lastRenderedImage = rendered
+            lastRenderedImageWidth = rendered.size.width
             button.image = rendered
+            if widthChanged {
+                notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 140)
+            }
         }
         if let overlay = forceTouchOverlay, overlay.frame != button.bounds {
             overlay.frame = button.bounds

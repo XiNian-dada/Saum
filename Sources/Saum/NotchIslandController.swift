@@ -420,6 +420,7 @@ final class NotchIslandController {
     var onOpenSettings: (() -> Void)?
     var onTriggerMenuBarShelf: (() -> Void)?
     var onNotificationAccessChanged: ((_ axGranted: Bool?, _ dbGranted: Bool) -> Void)?
+    var excludedBarrierWindowIDProvider: (() -> CGWindowID?)?
 
     private let focusMonitor: FocusModeMonitor
     private let calendarMonitor = CalendarEventMonitor()
@@ -497,6 +498,7 @@ final class NotchIslandController {
     private var hoverAutoExpandTask: Task<Void, Never>?
     private var hoverLeaveTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
+    private var restingClearanceRefreshTask: Task<Void, Never>?
     private var countdownTickTask: Task<Void, Never>?
     private(set) var settingsPreview: NotchIslandController?
     private var settingsPreviewTask: Task<Void, Never>?
@@ -619,6 +621,7 @@ final class NotchIslandController {
             guard let self else { return }
             let changedEarPresence = (self.model.focusState.isActive != newState.isActive)
             if changedEarPresence {
+                self.refreshRestingSideClearance(animated: false)
                 let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
                     self.model.focusState = newState
@@ -1953,7 +1956,7 @@ final class NotchIslandController {
         if let coordinates = notchMenuBarCoordinates(on: screen) {
             model.restingSideClearance = NotchRestingLayout.sideClearance(
                 cutout: coordinates.cutout, menuBar: coordinates.bar,
-                statusFrames: MenuBarOverflowController.visibleStatusFrames()
+                statusFrames: MenuBarOverflowController.visibleStatusFrames(excludingWindowIDs: excludedBarrierWindowIDs())
             )
         }
     }
@@ -3440,13 +3443,40 @@ final class NotchIslandController {
         }
     }
 
-    private func refreshRestingSideClearance() {
+    private func excludedBarrierWindowIDs() -> Set<CGWindowID> {
+        guard let wid = excludedBarrierWindowIDProvider?(), wid != 0 else { return [] }
+        return [wid]
+    }
+
+    func scheduleRestingSideClearanceRefresh(delayMs: Int = 140) {
+        guard isSurfaceActive, !isPreviewSurface else { return }
+        restingClearanceRefreshTask?.cancel()
+        restingClearanceRefreshTask = Task { @MainActor [weak self] in
+            if delayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+            guard !Task.isCancelled, let self, self.isSurfaceActive else { return }
+            self.refreshRestingSideClearance(animated: true)
+        }
+    }
+
+    private func refreshRestingSideClearance(animated: Bool = false) {
         guard let screen = resolvedNotchedScreen(),
               let coordinates = notchMenuBarCoordinates(on: screen) else { return }
-        model.restingSideClearance = NotchRestingLayout.sideClearance(
+        let next = NotchRestingLayout.sideClearance(
             cutout: coordinates.cutout, menuBar: coordinates.bar,
-            statusFrames: MenuBarOverflowController.visibleStatusFrames()
+            statusFrames: MenuBarOverflowController.visibleStatusFrames(excludingWindowIDs: excludedBarrierWindowIDs())
         )
+        guard abs(next - model.restingSideClearance) >= 1.0 else { return }
+        if animated && model.isResting {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.restingSideClearance = next
+            }
+        } else {
+            model.restingSideClearance = next
+        }
+        syncPanelMousePassThrough()
     }
 
     private func cyclePreviewMusicTrack() {
@@ -3754,6 +3784,7 @@ final class NotchIslandController {
         let changedRestingDot = (model.showsPrivacyDotOnRightEar != (snapshot.cameraActive || snapshot.microphoneActive))
             || (model.privacySensorSnapshot.cameraActive != snapshot.cameraActive)
         if changedRestingDot {
+            refreshRestingSideClearance(animated: false)
             let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
                 model.privacySensorSnapshot = snapshot
@@ -4312,6 +4343,8 @@ final class NotchIslandController {
 
         hudDismissTask?.cancel()
         hudDismissTask = nil
+        restingClearanceRefreshTask?.cancel()
+        restingClearanceRefreshTask = nil
         countdownTickTask?.cancel()
         countdownTickTask = nil
 
@@ -4549,6 +4582,8 @@ final class NotchIslandController {
         delayedNotificationTask?.cancel()
         hudDismissTask?.cancel()
         hudDismissTask = nil
+        restingClearanceRefreshTask?.cancel()
+        restingClearanceRefreshTask = nil
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
         model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
 
@@ -4681,6 +4716,8 @@ final class NotchIslandController {
         hoverLeaveTask = nil
         hudDismissTask?.cancel()
         hudDismissTask = nil
+        restingClearanceRefreshTask?.cancel()
+        restingClearanceRefreshTask = nil
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
         notificationExpiryTask?.cancel()
@@ -5423,7 +5460,9 @@ private struct NotchIslandSurfaceView: View {
                         }
                     }
                     .scaleEffect((isHovering && !reduceMotion) ? 1.10 : 1.0)
-                    .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
+                    .frame(width: layout.showsBadgesBelowNotch
+                        ? (model.hasLeftEarContent ? (model.hasRightEarContent ? model.notchWidth / 2 : model.notchWidth) : 0)
+                        : layout.wingWidth)
 
                     if !layout.showsBadgesBelowNotch {
                         Color.clear.frame(width: model.notchWidth)
@@ -5476,7 +5515,9 @@ private struct NotchIslandSurfaceView: View {
                         }
                     }
                     .scaleEffect((isHovering && !reduceMotion) ? 1.10 : 1.0)
-                    .frame(width: layout.showsBadgesBelowNotch ? model.notchWidth / 2 : layout.wingWidth)
+                    .frame(width: layout.showsBadgesBelowNotch
+                        ? (model.hasRightEarContent ? (model.hasLeftEarContent ? model.notchWidth / 2 : model.notchWidth) : 0)
+                        : layout.wingWidth)
                 }
                 .frame(height: layout.showsBadgesBelowNotch ? 29 : model.notchHeight)
                 .padding(.top, layout.showsBadgesBelowNotch ? model.notchHeight : 0)
