@@ -1062,6 +1062,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchShowNowPlaying
         _ = state.prefs.notchShowNetworkStatus
         _ = state.prefs.weatherLocationMode
+        _ = state.prefs.weatherGreetingCadence
+        _ = state.prefs.notchWeatherChangeAlerts
         _ = (state.prefs.weatherManualCity?.id.isEmpty == false)
         _ = state.prefs.notchShowCalendar
         _ = state.prefs.notchShowSystemPulse

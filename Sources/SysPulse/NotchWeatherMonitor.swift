@@ -21,6 +21,8 @@ final class NotchWeatherMonitor {
 
     private static let deliveredSlotsKey = "SysPulse.weatherDeliveredSlots"
     private static let forecastCacheTTL: TimeInterval = 2 * 3600
+    private static let hourlyForecastCacheTTL: TimeInterval = 50 * 60
+    private static let minChangeCheckInterval: TimeInterval = 50 * 60
     private static let manualRefreshCacheTTL: TimeInterval = 5 * 60
     private static let autoLocationCacheTTL: TimeInterval = 6 * 3600
     private static let maxResponseBytes = 64 * 1024
@@ -35,11 +37,16 @@ final class NotchWeatherMonitor {
     private var language: AppLanguage
     private var locationMode: WeatherLocationMode = .manual
     private var manualCity: SavedWeatherCity?
+    private var cadence: WeatherGreetingCadence = .threeTimesDaily
+    private var changeAlertsEnabled = true
     private var isRunning = false
     private var isDisplayAsleep = false
     private var isScreenLocked = false
 
     private var tracker: WeatherGreetingTracker
+    private var changeAlertTracker = WeatherChangeAlertTracker()
+    private var lastObservedSnapshot: WeatherSnapshot?
+    private var lastChangeCheckAt: Date?
     private var cachedForecast: (coordKey: String, snapshot: WeatherSnapshot)?
     private var cachedAutoCity: (city: SavedWeatherCity, resolvedAt: Date)?
 
@@ -80,17 +87,25 @@ final class NotchWeatherMonitor {
     func updateConfiguration(
         mode: WeatherLocationMode,
         manualCity: SavedWeatherCity?,
+        cadence: WeatherGreetingCadence,
+        changeAlertsEnabled: Bool,
         language: AppLanguage
     ) {
         let modeChanged = self.locationMode != mode
         let cityChanged = self.manualCity != manualCity
+        let cadenceChanged = self.cadence != cadence
+        let changeAlertsChanged = self.changeAlertsEnabled != changeAlertsEnabled
         let languageChanged = self.language != language
         self.locationMode = mode
         self.manualCity = manualCity
+        self.cadence = cadence
+        self.changeAlertsEnabled = changeAlertsEnabled
         self.language = language
 
         if modeChanged || cityChanged {
             cachedForecast = nil
+            lastObservedSnapshot = nil
+            lastChangeCheckAt = nil
         }
         if languageChanged {
             cachedAutoCity = nil
@@ -98,7 +113,10 @@ final class NotchWeatherMonitor {
         if mode == .automatic {
             publishLocationStatus()
         }
-        if isRunning && (modeChanged || (mode == .manual && cityChanged && manualCity != nil)) {
+        if isRunning && (cadenceChanged || changeAlertsChanged) {
+            scheduleNextSlotBoundary()
+        }
+        if isRunning && (modeChanged || cadenceChanged || (mode == .manual && cityChanged && manualCity != nil)) {
             evaluateSchedule(forceDeliver: false)
         }
     }
@@ -376,9 +394,13 @@ final class NotchWeatherMonitor {
         nextSlotTask = nil
         guard isRunning else { return }
         let now = Date()
-        let nextBoundary = WeatherGreetingSlot.nextSlotStart(after: now)
+        let nextBoundary = WeatherGreetingSlot.nextCheckBoundary(
+            after: now,
+            cadence: cadence,
+            changeAlertsEnabled: changeAlertsEnabled
+        )
         let delaySeconds = max(5.0, nextBoundary.timeIntervalSince(now) + 2.0)
-        // Sleep cleanly until the next daily slot start (re-armed on wake/unlock to stay accurate across sleep).
+        // Sleep cleanly until the next scheduled boundary (re-armed on wake/unlock to stay accurate across sleep).
         nextSlotTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delaySeconds), clock: .continuous)
             guard !Task.isCancelled, let self, self.isRunning else { return }
@@ -405,15 +427,23 @@ final class NotchWeatherMonitor {
         }
     }
 
+    private func isDueForChangeCheck(at now: Date) -> Bool {
+        guard changeAlertsEnabled, WeatherGreetingSlot.activeSlot(for: now) != nil else { return false }
+        guard let last = lastChangeCheckAt else { return true }
+        return now.timeIntervalSince(last) >= Self.minChangeCheckInterval
+    }
+
     private func evaluateSchedule(forceDeliver: Bool) {
         guard isRunning || forceDeliver else { return }
         let now = Date()
         if !forceDeliver {
-            guard tracker.shouldDeliver(for: now) != nil else { return }
+            let dueScheduled = tracker.pendingDelivery(for: now, cadence: cadence)
+            let dueChangeCheck = (dueScheduled == nil) && isDueForChangeCheck(at: now)
+            guard dueScheduled != nil || dueChangeCheck else { return }
             let presence = currentPresenceContext()
             if !presence.isUserVisiblyPresent {
                 Self.log.notice(
-                    "Deferring weather greeting until user is present (asleep=\(presence.isDisplayAsleep), locked=\(presence.isScreenLocked), console=\(presence.isConsoleActive), idle=\(Int(presence.userIdleSeconds))s)"
+                    "Deferring weather check until user is present (asleep=\(presence.isDisplayAsleep), locked=\(presence.isScreenLocked), console=\(presence.isConsoleActive), idle=\(Int(presence.userIdleSeconds))s)"
                 )
                 if !presence.isDisplayAsleep && !presence.isScreenLocked && presence.isConsoleActive {
                     armReturnActivityMonitor()
@@ -433,11 +463,12 @@ final class NotchWeatherMonitor {
         defer { activeFetchTask = nil }
         let now = Date()
         let activeSlot = WeatherGreetingSlot.activeSlot(for: now)
+        let dueScheduled = forceDeliver ? nil : tracker.pendingDelivery(for: now, cadence: cadence)
+        let dueChangeCheck = !forceDeliver && dueScheduled == nil && isDueForChangeCheck(at: now)
+
         let targetSlot: WeatherGreetingSlot
         if let activeSlot {
-            if !forceDeliver && tracker.shouldDeliver(for: now) == nil {
-                return
-            }
+            guard forceDeliver || dueScheduled != nil || dueChangeCheck else { return }
             targetSlot = activeSlot
         } else if forceDeliver {
             targetSlot = Self.fallbackSlotForManualFetch(at: now)
@@ -456,7 +487,7 @@ final class NotchWeatherMonitor {
         }
 
         guard let targetCity = await resolveTargetCity() else {
-            if !forceDeliver {
+            if !forceDeliver && dueScheduled != nil {
                 scheduleTransientRetry(reason: "location_unavailable")
             }
             return
@@ -464,7 +495,9 @@ final class NotchWeatherMonitor {
         guard !Task.isCancelled else { return }
 
         let coordKey = String(format: "%.2f,%.2f", targetCity.latitude, targetCity.longitude)
-        let maxAge = forceDeliver ? Self.manualRefreshCacheTTL : Self.forecastCacheTTL
+        let maxAge: TimeInterval = forceDeliver
+            ? Self.manualRefreshCacheTTL
+            : ((cadence == .hourly || dueChangeCheck) ? Self.hourlyForecastCacheTTL : Self.forecastCacheTTL)
 
         let snapshot: WeatherSnapshot
         if let cached = cachedForecast,
@@ -480,11 +513,13 @@ final class NotchWeatherMonitor {
                 condition: cached.snapshot.condition,
                 dailyCondition: cached.snapshot.dailyCondition,
                 isDay: cached.snapshot.isDay,
-                fetchedAt: cached.snapshot.fetchedAt
+                fetchedAt: cached.snapshot.fetchedAt,
+                upcomingPrecipitationProbability: cached.snapshot.upcomingPrecipitationProbability,
+                upcomingCondition: cached.snapshot.upcomingCondition
             )
         } else {
             guard let fetched = await fetchForecast(for: targetCity) else {
-                if !forceDeliver {
+                if !forceDeliver && dueScheduled != nil {
                     scheduleTransientRetry(reason: "network_unavailable")
                 }
                 return
@@ -504,16 +539,59 @@ final class NotchWeatherMonitor {
             }
         }
 
-        let notice = WeatherGreetingComposer.compose(
-            snapshot: snapshot,
-            slot: targetSlot,
-            at: now,
-            language: language
-        )
+        let detectedChange = changeAlertsEnabled
+            ? WeatherChangeDetector.detect(previous: lastObservedSnapshot, current: snapshot)
+            : nil
+        let eligibleChange = detectedChange.flatMap { changeAlertTracker.shouldAlert($0, at: now) ? $0 : nil }
+        lastObservedSnapshot = snapshot
+        lastChangeCheckAt = now
+
+        let notice: WeatherGreetingNotice
+        var triggeredChangeAlert: WeatherChangeAlert?
+
+        if forceDeliver {
+            notice = WeatherGreetingComposer.compose(
+                snapshot: snapshot,
+                slot: targetSlot,
+                at: now,
+                language: language
+            )
+        } else if let due = dueScheduled {
+            switch cadence {
+            case .threeTimesDaily:
+                notice = WeatherGreetingComposer.compose(
+                    snapshot: snapshot,
+                    slot: due.slot,
+                    at: now,
+                    language: language
+                )
+            case .hourly:
+                notice = WeatherGreetingComposer.composeHourly(
+                    snapshot: snapshot,
+                    slot: due.slot,
+                    at: now,
+                    changeAlert: eligibleChange,
+                    language: language
+                )
+                triggeredChangeAlert = eligibleChange
+            }
+        } else if dueChangeCheck, let change = eligibleChange {
+            notice = WeatherGreetingComposer.composeChangeAlert(
+                change,
+                snapshot: snapshot,
+                slot: targetSlot,
+                language: language
+            )
+            triggeredChangeAlert = change
+        } else {
+            // Silent change check observed steady weather — stay completely out of the user's way.
+            return
+        }
+
         let accepted = onGreetingReady?(notice) ?? false
         guard accepted else {
             Self.log.notice("Notch surface not ready for weather greeting; deferring slot=\(targetSlot.rawValue, privacy: .public)")
-            if !forceDeliver {
+            if !forceDeliver && dueScheduled != nil {
                 scheduleTransientRetry(reason: "surface_inactive")
             }
             return
@@ -522,11 +600,14 @@ final class NotchWeatherMonitor {
         retryAttempt = 0
         retryTask?.cancel()
         retryTask = nil
-        if let activeSlot {
-            tracker.markDelivered(slot: activeSlot, at: now)
+        if let due = dueScheduled {
+            tracker.markDelivered(key: due.key)
             UserDefaults.standard.set(tracker.deliveredKeys, forKey: Self.deliveredSlotsKey)
         }
-        Self.log.notice("Delivering weather greeting slot=\(targetSlot.rawValue, privacy: .public) tempC=\(snapshot.roundedTemperatureC)")
+        if let triggeredChangeAlert {
+            changeAlertTracker.markAlerted(triggeredChangeAlert, at: now)
+        }
+        Self.log.notice("Delivering weather card slot=\(targetSlot.rawValue, privacy: .public) cadence=\(self.cadence.rawValue, privacy: .public) tempC=\(snapshot.roundedTemperatureC)")
     }
 
     private static func fallbackSlotForManualFetch(at date: Date, calendar: Calendar = .current) -> WeatherGreetingSlot {

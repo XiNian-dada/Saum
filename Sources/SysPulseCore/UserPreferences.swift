@@ -101,6 +101,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowWeatherGreeting: Bool = false
     public var weatherLocationMode: WeatherLocationMode = .manual
     public var weatherManualCity: SavedWeatherCity? = nil
+    public var weatherGreetingCadence: WeatherGreetingCadence = .threeTimesDaily
+    public var notchWeatherChangeAlerts: Bool = true
     public var notchShowSystemPulse: Bool = true
     public var notchNotificationMode: NotchNotificationMode = .off
     public var notchNotificationHidePreview: Bool = false
@@ -199,6 +201,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowWeatherGreeting = try c.decodeIfPresent(Bool.self, forKey: .notchShowWeatherGreeting) ?? d.notchShowWeatherGreeting
         self.weatherLocationMode = try c.decodeIfPresent(WeatherLocationMode.self, forKey: .weatherLocationMode) ?? d.weatherLocationMode
         self.weatherManualCity = try c.decodeIfPresent(SavedWeatherCity.self, forKey: .weatherManualCity) ?? d.weatherManualCity
+        self.weatherGreetingCadence = try c.decodeIfPresent(WeatherGreetingCadence.self, forKey: .weatherGreetingCadence) ?? d.weatherGreetingCadence
+        self.notchWeatherChangeAlerts = try c.decodeIfPresent(Bool.self, forKey: .notchWeatherChangeAlerts) ?? d.notchWeatherChangeAlerts
         self.notchShowSystemPulse = try c.decodeIfPresent(Bool.self, forKey: .notchShowSystemPulse) ?? d.notchShowSystemPulse
         self.notchNotificationMode = try c.decodeIfPresent(NotchNotificationMode.self, forKey: .notchNotificationMode) ?? d.notchNotificationMode
         self.notchNotificationHidePreview = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationHidePreview) ?? d.notchNotificationHidePreview

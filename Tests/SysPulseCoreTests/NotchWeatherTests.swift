@@ -196,6 +196,144 @@ final class NotchWeatherTests: XCTestCase {
         let decoded = try JSONDecoder().decode(UserPreferences.self, from: legacyJSON)
         XCTAssertFalse(decoded.notchShowWeatherGreeting)
         XCTAssertEqual(decoded.weatherLocationMode, .manual)
+        XCTAssertEqual(decoded.weatherGreetingCadence, .threeTimesDaily)
+        XCTAssertTrue(decoded.notchWeatherChangeAlerts)
         XCTAssertNil(decoded.weatherManualCity)
+
+        var custom = decoded
+        custom.weatherGreetingCadence = .hourly
+        custom.notchWeatherChangeAlerts = false
+        let encoded = try JSONEncoder().encode(custom)
+        let roundTrip = try JSONDecoder().decode(UserPreferences.self, from: encoded)
+        XCTAssertEqual(roundTrip.weatherGreetingCadence, .hourly)
+        XCTAssertFalse(roundTrip.notchWeatherChangeAlerts)
+    }
+
+    func testHourlyCadenceAndChangeCheckBoundariesRespectQuietHours() {
+        let cal = utcCalendar
+        XCTAssertNil(WeatherGreetingSlot.hourlyDeliveryKey(for: date(2026, 11, 29, 5, 59), calendar: cal))
+        XCTAssertEqual(WeatherGreetingSlot.hourlyDeliveryKey(for: date(2026, 11, 29, 6, 0), calendar: cal), "2026-11-29:h06")
+        XCTAssertEqual(WeatherGreetingSlot.hourlyDeliveryKey(for: date(2026, 11, 29, 13, 42), calendar: cal), "2026-11-29:h13")
+        XCTAssertNil(WeatherGreetingSlot.hourlyDeliveryKey(for: date(2026, 11, 29, 23, 0), calendar: cal))
+
+        // Hourly cadence wakes on next whole hour inside 06:00..<23:00 and rolls to tomorrow 06:00 after 22:00
+        XCTAssertEqual(
+            WeatherGreetingSlot.nextCheckBoundary(after: date(2026, 11, 29, 12, 55), cadence: .hourly, changeAlertsEnabled: false, calendar: cal),
+            date(2026, 11, 29, 13, 0)
+        )
+        XCTAssertEqual(
+            WeatherGreetingSlot.nextCheckBoundary(after: date(2026, 11, 29, 22, 10), cadence: .hourly, changeAlertsEnabled: true, calendar: cal),
+            date(2026, 11, 30, 6, 0)
+        )
+        // Three-times-daily without change alerts skips intermediate hours
+        XCTAssertEqual(
+            WeatherGreetingSlot.nextCheckBoundary(after: date(2026, 11, 29, 8, 10), cadence: .threeTimesDaily, changeAlertsEnabled: false, calendar: cal),
+            date(2026, 11, 29, 11, 30)
+        )
+        // Three-times-daily WITH change alerts wakes at 09:00 for silent check, and still honors 11:30 midday slot
+        XCTAssertEqual(
+            WeatherGreetingSlot.nextCheckBoundary(after: date(2026, 11, 29, 8, 10), cadence: .threeTimesDaily, changeAlertsEnabled: true, calendar: cal),
+            date(2026, 11, 29, 9, 0)
+        )
+        XCTAssertEqual(
+            WeatherGreetingSlot.nextCheckBoundary(after: date(2026, 11, 29, 11, 5), cadence: .threeTimesDaily, changeAlertsEnabled: true, calendar: cal),
+            date(2026, 11, 29, 11, 30)
+        )
+
+        // Hourly tracker deduplicates within the same hour and advances cleanly on the next hour
+        var tracker = WeatherGreetingTracker()
+        let first = tracker.pendingDelivery(for: date(2026, 11, 29, 13, 5), cadence: .hourly, calendar: cal)
+        XCTAssertEqual(first?.slot, .midday)
+        XCTAssertEqual(first?.key, "2026-11-29:h13")
+        tracker.markDelivered(key: first!.key)
+        XCTAssertNil(tracker.pendingDelivery(for: date(2026, 11, 29, 13, 55), cadence: .hourly, calendar: cal))
+        let second = tracker.pendingDelivery(for: date(2026, 11, 29, 14, 1), cadence: .hourly, calendar: cal)
+        XCTAssertEqual(second?.key, "2026-11-29:h14")
+    }
+
+    func testWeatherChangeDetectorAndCooldownAndHourlyForecastParsing() throws {
+        let hourlyJSON = """
+        {
+          "current": {
+            "time": "2026-11-29T13:15",
+            "temperature_2m": 20.0,
+            "apparent_temperature": 19.5,
+            "weather_code": 2,
+            "is_day": 1
+          },
+          "hourly": {
+            "time": ["2026-11-29T12:00", "2026-11-29T13:00", "2026-11-29T14:00", "2026-11-29T15:00"],
+            "precipitation_probability": [10, 15, 35, 75],
+            "weather_code": [1, 2, 3, 61]
+          },
+          "daily": {
+            "temperature_2m_max": [22.0],
+            "temperature_2m_min": [13.0],
+            "precipitation_probability_max": [75],
+            "weather_code": [61]
+          }
+        }
+        """
+        let parsed = try XCTUnwrap(OpenMeteoParser.parseForecast(Data(hourlyJSON.utf8), cityName: "Shanghai"))
+        XCTAssertEqual(parsed.upcomingPrecipitationProbability, 75)
+        XCTAssertEqual(parsed.upcomingCondition, .rain)
+
+        let baseline = WeatherSnapshot(
+            cityName: "上海", temperatureC: 21, apparentTemperatureC: 21,
+            dailyHighC: 23, dailyLowC: 14, precipitationProbability: 15,
+            condition: .partlyCloudy, isDay: true,
+            upcomingPrecipitationProbability: 15, upcomingCondition: .partlyCloudy
+        )
+        // Steady mild weather and normal warming never trigger an alert
+        let steady = WeatherSnapshot(
+            cityName: "上海", temperatureC: 23, apparentTemperatureC: 23,
+            dailyHighC: 24, dailyLowC: 14, precipitationProbability: 20,
+            condition: .cloudy, isDay: true,
+            upcomingPrecipitationProbability: 25, upcomingCondition: .cloudy
+        )
+        XCTAssertNil(WeatherChangeDetector.detect(previous: nil, current: parsed))
+        XCTAssertNil(WeatherChangeDetector.detect(previous: baseline, current: steady))
+
+        // Approaching rain from hourly lookahead triggers rainApproaching
+        XCTAssertEqual(WeatherChangeDetector.detect(previous: baseline, current: parsed), .rainApproaching)
+
+        // Thunderstorm takes highest priority
+        let storm = WeatherSnapshot(
+            cityName: "上海", temperatureC: 19, apparentTemperatureC: 18,
+            dailyHighC: 22, dailyLowC: 14, precipitationProbability: 90,
+            condition: .cloudy, isDay: true,
+            upcomingPrecipitationProbability: 90, upcomingCondition: .thunderstorm
+        )
+        XCTAssertEqual(WeatherChangeDetector.detect(previous: baseline, current: storm), .stormApproaching)
+
+        // Sharp temperature drop (>= 5C) triggers sharpTempDrop
+        let dropped = WeatherSnapshot(
+            cityName: "上海", temperatureC: 15, apparentTemperatureC: 14,
+            dailyHighC: 22, dailyLowC: 12, precipitationProbability: 10,
+            condition: .cloudy, isDay: true,
+            upcomingPrecipitationProbability: 10, upcomingCondition: .cloudy
+        )
+        XCTAssertEqual(WeatherChangeDetector.detect(previous: baseline, current: dropped), .sharpTempDrop(degrees: 6))
+
+        // 3-hour cooldown blocks repeat alert in same bucket, allows distinct bucket, and resets after 3 hours
+        var alertTracker = WeatherChangeAlertTracker()
+        let t0 = date(2026, 11, 29, 13, 0)
+        XCTAssertTrue(alertTracker.shouldAlert(.rainApproaching, at: t0))
+        alertTracker.markAlerted(.rainApproaching, at: t0)
+        XCTAssertFalse(alertTracker.shouldAlert(.rainApproaching, at: t0.addingTimeInterval(3600)))
+        XCTAssertTrue(alertTracker.shouldAlert(.stormApproaching, at: t0.addingTimeInterval(3600)))
+        XCTAssertTrue(alertTracker.shouldAlert(.rainApproaching, at: t0.addingTimeInterval(3 * 3600)))
+
+        // Composed hourly & change alert cards stay concise and localized
+        let hourlyCard = WeatherGreetingComposer.composeHourly(
+            snapshot: steady, slot: .midday, at: date(2026, 11, 29, 14, 0), calendar: utcCalendar, language: .zhHans
+        )
+        XCTAssertEqual(hourlyCard.greeting, "14:00")
+
+        let dropCard = WeatherGreetingComposer.composeChangeAlert(
+            .sharpTempDrop(degrees: 6), snapshot: dropped, slot: .evening, language: .zhHans
+        )
+        XCTAssertEqual(dropCard.tone, .cold)
+        XCTAssertTrue(dropCard.advice.contains("6°"))
     }
 }

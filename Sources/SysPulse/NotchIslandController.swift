@@ -795,6 +795,8 @@ final class NotchIslandController {
         weatherMonitor.updateConfiguration(
             mode: appState.prefs.weatherLocationMode,
             manualCity: appState.prefs.weatherManualCity,
+            cadence: appState.prefs.weatherGreetingCadence,
+            changeAlertsEnabled: appState.prefs.notchWeatherChangeAlerts,
             language: appState.language
         )
         weatherMonitor.refreshNow()
@@ -2626,6 +2628,8 @@ final class NotchIslandController {
         weatherMonitor.updateConfiguration(
             mode: appState.prefs.weatherLocationMode,
             manualCity: appState.prefs.weatherManualCity,
+            cadence: appState.prefs.weatherGreetingCadence,
+            changeAlertsEnabled: appState.prefs.notchWeatherChangeAlerts,
             language: appState.language
         )
         if appState.prefs.notchShowWeatherGreeting {
