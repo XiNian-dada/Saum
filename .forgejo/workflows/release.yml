@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and publish to GitHub (e.g. v0.7.0)'
+        description: 'Release tag to build and publish to GitHub (e.g. v0.7.1)'
         required: true
         type: string
 
@@ -129,67 +129,89 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import subprocess
           import sys
-          import urllib.error
+          import tempfile
           import urllib.parse
-          import urllib.request
 
-          token = os.environ["GH_RELEASE_TOKEN"]
+          token = os.environ["GH_RELEASE_TOKEN"].strip()
           repo = os.environ["GH_REPO"]
           tag = os.environ["RELEASE_TAG"]
           version = os.environ["APP_VERSION"]
           commit = os.environ["SOURCE_COMMIT"]
           assets_dir = os.path.abspath("release-assets")
-
           api_base = f"https://api.github.com/repos/{repo}"
-          headers = {
-              "Authorization": f"Bearer {token}",
-              "Accept": "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-              "User-Agent": "Saum-Forgejo-Release-Bot",
-          }
 
-          def gh_request(method, url, payload=None, content_type="application/json"):
-              data = None
-              req_headers = dict(headers)
-              if payload is not None:
-                  if content_type == "application/json":
-                      data = json.dumps(payload).encode("utf-8")
-                  else:
-                      data = payload
-                  req_headers["Content-Type"] = content_type
-              req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+          def gh_curl(method, url, json_payload=None, file_path=None, content_type=None):
+              with tempfile.NamedTemporaryFile(delete=False) as body_out:
+                  body_out_path = body_out.name
+              payload_path = None
               try:
-                  with urllib.request.urlopen(req, timeout=180) as resp:
-                      raw = resp.read()
-                      return resp.status, json.loads(raw.decode("utf-8")) if raw else {}
-              except urllib.error.HTTPError as exc:
-                  err_body = exc.read().decode("utf-8", errors="replace")
-                  return exc.code, {"error": err_body}
+                  cmd = [
+                      "/usr/bin/curl",
+                      "-q",
+                      "--silent",
+                      "--show-error",
+                      "--proto", "=https",
+                      "--connect-timeout", "30",
+                      "--max-time", "300",
+                      "--retry", "2",
+                      "--retry-delay", "5",
+                      "--config", "-",
+                      "-X", method,
+                      "-H", "Accept: application/vnd.github+json",
+                      "-H", "X-GitHub-Api-Version: 2022-11-28",
+                      "-H", "User-Agent: Saum-Forgejo-Release-Bot",
+                      "-o", body_out_path,
+                      "-w", "%{http_code}",
+                  ]
+                  if json_payload is not None:
+                      with tempfile.NamedTemporaryFile(mode="wb", delete=False) as jf:
+                          jf.write(json.dumps(json_payload).encode("utf-8"))
+                          payload_path = jf.name
+                      cmd += ["-H", "Content-Type: application/json", "--data-binary", f"@{payload_path}"]
+                  elif file_path is not None:
+                      cmd += ["-H", f"Content-Type: {content_type or 'application/octet-stream'}", "--data-binary", f"@{file_path}"]
+                  cmd.append(url)
+
+                  cfg = f'header = "Authorization: Bearer {token}"\n'
+                  proc = subprocess.run(cmd, input=cfg.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                  if proc.returncode != 0:
+                      print(f"curl failed ({proc.returncode}) for {method} {url}: {proc.stderr.decode(errors='replace')}", file=sys.stderr)
+                      sys.exit(1)
+                  status = int(proc.stdout.decode().strip() or "0")
+                  with open(body_out_path, "rb") as rf:
+                      raw = rf.read()
+                  parsed = json.loads(raw.decode("utf-8")) if raw else {}
+                  return status, parsed
+              finally:
+                  for p in (body_out_path, payload_path):
+                      if p and os.path.exists(p):
+                          os.unlink(p)
 
           with open(os.path.join(assets_dir, "SHA256SUMS"), "r", encoding="utf-8") as f:
               sha_text = f.read().strip()
 
           body = (
               f"## Saum {tag} — *The Edge, refined.*\n\n"
-              f"Native macOS Notch Island, Menu Bar Shelf & System Pulse monitor (Swift 6 / macOS 14+ / macOS 26 Liquid Glass).\n\n"
-              f"### Downloads\n"
-              f"- **Apple Silicon (M1/M2/M3/M4)**: `Saum-{version}-macos-arm64.dmg`\n"
-              f"- **Intel Mac (x86_64)**: `Saum-{version}-macos-x86_64.dmg`\n\n"
-              f"### SHA-256 Checksums\n"
+              f"原生 macOS 灵动半岛、仿 Bartender 扩展顶栏与系统脉搏监控工具（Swift 6 · macOS 14+ / macOS 26 Liquid Glass）。\n\n"
+              f"### Downloads · 下载\n"
+              f"- **Apple Silicon (M1 / M2 / M3 / M4)**: `Saum-{version}-macos-arm64.dmg`\n"
+              f"- **Intel Mac (`x86_64`)**: `Saum-{version}-macos-x86_64.dmg`\n\n"
+              f"### SHA-256 Checksums · 校验和\n"
               f"```text\n{sha_text}\n```\n\n"
-              f"> Built & verified on Forgejo Actions (`macos-26-x64`) from commit `{commit[:12]}`.\n"
+              f"> Built & verified automatically on Forgejo Actions (`macos-26-x64`) from commit `{commit[:12]}`.\n"
           )
 
-          status, rel = gh_request("GET", f"{api_base}/releases/tags/{urllib.parse.quote(tag)}")
+          status, rel = gh_curl("GET", f"{api_base}/releases/tags/{urllib.parse.quote(tag)}")
           if status == 404:
-              status, rel = gh_request(
+              status, rel = gh_curl(
                   "POST",
                   f"{api_base}/releases",
-                  {
+                  json_payload={
                       "tag_name": tag,
                       "target_commitish": commit,
-                      "name": f"Saum {tag}",
+                      "name": f"Saum {tag} — The Edge, refined.",
                       "body": body,
                       "draft": False,
                       "prerelease": "-" in tag,
@@ -200,11 +222,11 @@ jobs:
                   sys.exit(1)
           elif status == 200:
               rel_id = rel["id"]
-              status, rel = gh_request(
+              status, rel = gh_curl(
                   "PATCH",
                   f"{api_base}/releases/{rel_id}",
-                  {
-                      "name": f"Saum {tag}",
+                  json_payload={
+                      "name": f"Saum {tag} — The Edge, refined.",
                       "body": body,
                       "draft": False,
                       "prerelease": "-" in tag,
@@ -227,18 +249,17 @@ jobs:
           ]
           for filename, mime in asset_files:
               if filename in existing_assets:
-                  del_status, del_res = gh_request("DELETE", f"{api_base}/releases/assets/{existing_assets[filename]}")
+                  del_status, del_res = gh_curl("DELETE", f"{api_base}/releases/assets/{existing_assets[filename]}")
                   if del_status not in (200, 204):
                       print(f"Failed to delete existing asset {filename} ({del_status}): {del_res}", file=sys.stderr)
                       sys.exit(1)
-              with open(os.path.join(assets_dir, filename), "rb") as f:
-                  blob = f.read()
+              fpath = os.path.join(assets_dir, filename)
               up_url = f"{upload_base}?name={urllib.parse.quote(filename)}"
-              up_status, up_res = gh_request("POST", up_url, payload=blob, content_type=mime)
+              up_status, up_res = gh_curl("POST", up_url, file_path=fpath, content_type=mime)
               if up_status not in (200, 201):
                   print(f"Failed to upload {filename} ({up_status}): {up_res}", file=sys.stderr)
                   sys.exit(1)
-              print(f"Uploaded {filename} ({len(blob)} bytes)")
+              print(f"Uploaded {filename} ({os.path.getsize(fpath)} bytes)")
 
           print(f"Published GitHub Release: {rel.get('html_url')}")
           PY
