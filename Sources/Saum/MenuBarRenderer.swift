@@ -127,6 +127,7 @@ enum MenuBarRenderer {
     private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
     private static var symbolCache: [SymbolCacheKey: CachedSymbol] = [:]
+    private static var specimenCache: [SymbolCacheKey: NSImage] = [:]
     private static var lastKey: RenderKey?
     private static var lastImage: NSImage?
 
@@ -455,11 +456,17 @@ enum MenuBarRenderer {
     }
 
     static func specimen(_ item: MetricItem, scale: CGFloat) -> NSImage {
-        guard let symbol = cachedSymbol(item.mark, role: item.metric == .battery ? 3 : 0, colorKey: 0, color: .black, scale: scale) else {
+        let role = item.metric == .battery ? 3 : 0
+        let key = SymbolCacheKey(mark: item.mark, role: role, colorKey: 0, scale: max(1, Int(scale.rounded())))
+        if let hit = specimenCache[key] {
+            return hit
+        }
+        guard let symbol = cachedSymbol(item.mark, role: role, colorKey: 0, color: .black, scale: scale) else {
             return NSImage(size: CGSize(width: 18, height: 18))
         }
         let image = NSImage(cgImage: symbol.cgImage, size: symbol.size)
         image.isTemplate = true
+        specimenCache[key] = image
         return image
     }
 

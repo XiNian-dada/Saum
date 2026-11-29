@@ -1346,28 +1346,49 @@ final class UIBenchmarkRunner {
         if shouldRun("onboarding"), let hooks = featureHooks {
             await measure("14_onboarding_walkthrough") {
                 let savedPrefs = appState.prefs
+                let savedLang = appState.language
                 closeAction()
                 try? await Task.sleep(for: .milliseconds(180))
 
+                appState.language = .zhHans
                 hooks.openOnboarding(.welcome)
                 try? await Task.sleep(for: .milliseconds(550))
                 let aliveOnOpen = hooks.isOnboardingAlive()
                 if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_01_welcome.png")
+                    await captureWindowSnapshot(win, filename: "onboarding_01_welcome_zh.png")
                 }
 
+                appState.language = .en
+                try? await Task.sleep(for: .milliseconds(250))
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_01_welcome_en.png")
+                }
+
+                appState.language = .zhHans
                 hooks.selectOnboardingStep(.menuBar)
                 appState.prefs.menuBarShelfMode = .off
-                try? await Task.sleep(for: .milliseconds(320))
+                appState.prefs.showMenuBarCPU = true
+                appState.prefs.showMenuBarMemory = true
+                appState.prefs.showMenuBarGPU = false
+                appState.prefs.showMenuBarBattery = false
+                appState.prefs.showMenuBarPowerWatts = false
+                appState.prefs.showMenuBarTemp = false
+                appState.prefs.showMenuBarFanRPM = false
+                appState.prefs.showMenuBarNetwork = false
+                try? await Task.sleep(for: .milliseconds(280))
                 if let win = hooks.onboardingWindowProvider() {
                     await captureWindowSnapshot(win, filename: "onboarding_02_menubar.png")
                 }
 
                 appState.prefs.menuBarShelfMode = .bartenderBar
-                appState.prefs.menuBarLayoutStyle = .cleanMinimal
+                appState.prefs.menuBarLayoutStyle = .append
+                appState.prefs.showMenuBarGPU = true
+                appState.prefs.showMenuBarBattery = true
+                appState.prefs.showMenuBarFanRPM = true
+                appState.prefs.showMenuBarNetwork = true
                 try? await Task.sleep(for: .milliseconds(320))
                 if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_02b_menubar_bartender.png")
+                    await captureWindowSnapshot(win, filename: "onboarding_02b_menubar_six_metrics.png")
                 }
 
                 if appState.hasHardwareNotchScreen {
@@ -1385,22 +1406,16 @@ final class UIBenchmarkRunner {
                     if let win = hooks.onboardingWindowProvider() {
                         await captureWindowSnapshot(win, filename: "onboarding_03b_notch_airpods.png")
                     }
-
-                    hooks.selectOnboardingShowcase(.weather)
-                    try? await Task.sleep(for: .milliseconds(300))
-                    if let win = hooks.onboardingWindowProvider() {
-                        await captureWindowSnapshot(win, filename: "onboarding_03c_notch_weather.png")
-                    }
                 }
 
                 hooks.selectOnboardingStep(.permissions)
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .milliseconds(300))
                 if let win = hooks.onboardingWindowProvider() {
                     await captureWindowSnapshot(win, filename: "onboarding_04_permissions.png")
                 }
 
                 hooks.selectOnboardingStep(.ready)
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .milliseconds(300))
                 if let win = hooks.onboardingWindowProvider() {
                     await captureWindowSnapshot(win, filename: "onboarding_05_ready.png")
                 }
@@ -1409,6 +1424,7 @@ final class UIBenchmarkRunner {
                 try? await Task.sleep(for: .milliseconds(160))
                 let aliveAfterClose = hooks.isOnboardingAlive()
                 appState.prefs = savedPrefs
+                appState.language = savedLang
 
                 if !aliveOnOpen || aliveAfterClose {
                     exitStatus = 2
