@@ -330,7 +330,7 @@ public enum SystemActions {
         guard bundle.bundleURL.pathExtension == "app",
               FileManager.default.isExecutableFile(atPath: bundle.bundleURL.appendingPathComponent("Contents/MacOS/saum-smc").path)
         else { return .failure(.helperNotFound(L10n.string("error.helper.not_found", language: language))) }
-        guard FileManager.default.fileExists(atPath: SMCHelperInstallation.publisherPath) else {
+        guard SMCHelperInstallation.hasEnrolledPublisher() else {
             return .failure(.permissionDenied(L10n.string("error.helper.publisher", language: language)))
         }
         guard let codeHash = SMCHelperIdentity.currentAppCodeHash() else {

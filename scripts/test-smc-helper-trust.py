@@ -172,6 +172,16 @@ print(SMCHelperInstallation.shellCommand(
     info.write_bytes(plistlib.dumps(bundle_info))
     verify("restored staged release", rejection=None)
 
+    legacy_publisher_file = helper_dir / "com.bernard.syspulse.smc-publisher"
+    publisher_file.unlink()
+    legacy_publisher_file.write_text(publisher + "\n")
+    verify("legacy SysPulse publisher fallback", rejection=None)
+    publisher_file.write_text("f" * 64 + "\n")
+    verify("primary publisher takes precedence over legacy fallback")
+    publisher_file.unlink()
+    legacy_publisher_file.unlink()
+    verify("missing both publisher pins", rejection="SAUM_HELPER_PUBLISHER")
+
 
 if __name__ == "__main__":
     if os.geteuid() == 0 or IDENTITY == "-":

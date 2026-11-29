@@ -3,6 +3,12 @@ import SaumSMC
 
 enum SMCHelperInstallation {
     static let publisherPath = "/Library/PrivilegedHelperTools/com.leeinx.saum.smc-publisher"
+    static let legacyPublisherPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc-publisher"
+    static let legacyHelperLabel = "com.bernard.syspulse.smc-helper"
+    static let legacyHelperPlistPath = "/Library/LaunchDaemons/com.bernard.syspulse.smc-helper.plist"
+    static let legacyHelperBinaryPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc-helper"
+    static let legacyHelperSocketPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc.sock"
+    static let legacyHelperLockPath = "/Library/PrivilegedHelperTools/com.bernard.syspulse.smc-lock"
     private static let helperDirectory = "/Library/PrivilegedHelperTools"
     private static let serviceDirectory = "/Library/LaunchDaemons"
 
@@ -51,6 +57,14 @@ enum SMCHelperInstallation {
     bundle="$1"
     app_hash="$2"
     publisher_file='\(publisherPath)'
+    legacy_publisher_file='\(legacyPublisherPath)'
+    migrated_publisher=0
+    if [ -e "$publisher_file" ] || [ -L "$publisher_file" ]; then
+        :
+    elif [ -e "$legacy_publisher_file" ] || [ -L "$legacy_publisher_file" ]; then
+        publisher_file="$legacy_publisher_file"
+        migrated_publisher=1
+    fi
     [ -f "$publisher_file" ] && is_protected "$publisher_file" &&
         [ "$(/usr/bin/stat -f '%l:%z' "$publisher_file")" = '1:65' ] || fail SAUM_HELPER_PUBLISHER
     IFS= read -r publisher < "$publisher_file" || fail SAUM_HELPER_PUBLISHER
@@ -61,7 +75,7 @@ enum SMCHelperInstallation {
     stage=$(/usr/bin/mktemp -d '\(helperDirectory)/.saum.XXXXXXXX') || fail SAUM_HELPER_STAGE
     cleanup() {
         /bin/rm -f "$stage/App.app/Contents/Info.plist" "$stage/App.app/Contents/MacOS/Saum" \\
-            "$stage/helper" "$stage/service.plist"
+            "$stage/helper" "$stage/service.plist" "$stage/publisher"
         /usr/bin/find "$stage/certificates" -maxdepth 1 -type f -name 'leaf[0-9]*' -delete 2>/dev/null || :
         /bin/rmdir "$stage/certificates" 2>/dev/null || :
         /bin/rmdir "$stage/App.app/Contents/MacOS" "$stage/App.app/Contents" "$stage/App.app" "$stage" 2>/dev/null || :
@@ -115,12 +129,28 @@ enum SMCHelperInstallation {
     executable='\(SMCHelperProtocol.helperBinaryPath)'
     old_socket='\(SMCHelperProtocol.legacySocketPath)'
     socket='\(SMCHelperProtocol.helperSocketPath)'
-    stop_service() {
-        if /bin/launchctl print "$service" >/dev/null 2>&1; then
-            /bin/launchctl bootout "$service" || fail SAUM_HELPER_STOP
+    legacy_service='system/\(legacyHelperLabel)'
+    legacy_plist='\(legacyHelperPlistPath)'
+    legacy_executable='\(legacyHelperBinaryPath)'
+    legacy_socket='\(legacyHelperSocketPath)'
+    legacy_lock='\(legacyHelperLockPath)'
+    stop_service_unit() {
+        if /bin/launchctl print "$1" >/dev/null 2>&1; then
+            /bin/launchctl bootout "$1" || fail SAUM_HELPER_STOP
         else
             [ "$?" = 113 ] || fail SAUM_HELPER_STOP
         fi
+    }
+    stop_service() {
+        stop_service_unit "$service"
+    }
+    cleanup_legacy_service() {
+        stop_service_unit "$legacy_service"
+        for legacy_item in "$legacy_plist" "$legacy_executable" "$legacy_socket" "$legacy_lock"; do
+            if [ -e "$legacy_item" ] || [ -L "$legacy_item" ]; then
+                /bin/rm -f "$legacy_item" || fail SAUM_HELPER_STOP
+            fi
+        done
     }
     """
 
@@ -147,7 +177,17 @@ enum SMCHelperInstallation {
                 [ -f "$destination" ] && is_protected "$destination" || fail SAUM_HELPER_INSTALL
             fi
         done
+        if [ "${migrated_publisher:-0}" = 1 ]; then
+            if [ -e '\(publisherPath)' ] || [ -L '\(publisherPath)' ]; then
+                [ -f '\(publisherPath)' ] && is_protected '\(publisherPath)' || fail SAUM_HELPER_INSTALL
+            else
+                printf '%s\\n' "$publisher" > "$stage/publisher" || fail SAUM_HELPER_STAGE
+                /bin/chmod 0644 "$stage/publisher" || fail SAUM_HELPER_STAGE
+                /bin/mv -fh "$stage/publisher" '\(publisherPath)' || fail SAUM_HELPER_INSTALL
+            fi
+        fi
         stop_service
+        cleanup_legacy_service
         # Take the old definition out of service before either replacement.
         # A failed or interrupted update cannot restore the legacy job at boot.
         /bin/rm -f "$plist" "$old_socket" "$socket" || fail SAUM_HELPER_STOP
@@ -163,6 +203,7 @@ enum SMCHelperInstallation {
 
     static let uninstall = serviceLifecycle + "\n" + """
     stop_service
+    cleanup_legacy_service
     /bin/rm -f "$plist" "$executable" "$old_socket" "$socket" || fail SAUM_HELPER_STOP
     """
 
@@ -183,5 +224,9 @@ enum SMCHelperInstallation {
         case .failure:
             return .failure(.executionFailed(L10n.string("error.helper.unexpected_health", language: language)))
         }
+    }
+
+    static func hasEnrolledPublisher(fileManager: FileManager = .default) -> Bool {
+        fileManager.fileExists(atPath: publisherPath) || fileManager.fileExists(atPath: legacyPublisherPath)
     }
 }

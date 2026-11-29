@@ -307,6 +307,11 @@ final class SMCHelperProtocolTests: XCTestCase {
             .replacingOccurrences(of: SMCHelperProtocol.helperBinaryPath, with: stagePath + "/installed-helper")
             .replacingOccurrences(of: "'\(SMCHelperProtocol.helperSocketPath)'", with: "'\(stagePath)/socket'")
             .replacingOccurrences(of: SMCHelperProtocol.legacySocketPath, with: stagePath + "/old-socket")
+            .replacingOccurrences(of: SMCHelperInstallation.publisherPath, with: stagePath + "/migrated-publisher")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperPlistPath, with: stagePath + "/legacy.plist")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperBinaryPath, with: stagePath + "/legacy-helper")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperSocketPath, with: stagePath + "/legacy.sock")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperLockPath, with: stagePath + "/legacy.lock")
             .replacingOccurrences(of: "/bin/launchctl", with: "fake_launchctl")
             .replacingOccurrences(of: "/bin/mv", with: "fake_mv")
         let fakeCommands = """
@@ -338,6 +343,65 @@ final class SMCHelperProtocolTests: XCTestCase {
                 XCTAssertTrue(result.stderr.contains(failurePath.isEmpty ? "SAUM_HELPER_STAGE" : "SAUM_HELPER_INSTALL"), result.stderr)
                 XCTAssertFalse(result.stdout.contains("activated"))
             }
+        }
+    }
+
+    func testInstallMigratesLegacyPublisherAndCleansUpLegacyService() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stagePath = directory.path
+        try Data("helper-bin".utf8).write(to: directory.appendingPathComponent("helper"))
+        for legacyFile in ["legacy.plist", "legacy-helper", "legacy.sock", "legacy.lock"] {
+            try Data("legacy".utf8).write(to: directory.appendingPathComponent(legacyFile))
+        }
+        let publisherDigest = String(repeating: "c", count: 64)
+        let tail = String(try XCTUnwrap(SMCHelperInstallation.install.components(separatedBy: SMCHelperInstallation.prepareVerifiedHelper).last))
+        let prepareStub = """
+        fail() { printf '%s\\n' "$1" >&2; exit 1; }
+        is_protected() { return 0; }
+        stage="$1"
+        app_hash="$2"
+        publisher='\(publisherDigest)'
+        migrated_publisher=1
+        """
+        let safeTail = tail
+            .replacingOccurrences(of: SMCHelperProtocol.helperPlistPath, with: stagePath + "/installed.plist")
+            .replacingOccurrences(of: SMCHelperProtocol.helperBinaryPath, with: stagePath + "/installed-helper")
+            .replacingOccurrences(of: "'\(SMCHelperProtocol.helperSocketPath)'", with: "'\(stagePath)/socket'")
+            .replacingOccurrences(of: SMCHelperProtocol.legacySocketPath, with: stagePath + "/old-socket")
+            .replacingOccurrences(of: SMCHelperInstallation.publisherPath, with: stagePath + "/migrated-publisher")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperPlistPath, with: stagePath + "/legacy.plist")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperBinaryPath, with: stagePath + "/legacy-helper")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperSocketPath, with: stagePath + "/legacy.sock")
+            .replacingOccurrences(of: SMCHelperInstallation.legacyHelperLockPath, with: stagePath + "/legacy.lock")
+            .replacingOccurrences(of: "/bin/launchctl", with: "fake_launchctl")
+        let fakeLaunchctl = """
+        fake_launchctl() {
+            case "$1" in
+                print)
+                    if [ "$2" = "system/\(SMCHelperInstallation.legacyHelperLabel)" ]; then return 0; fi
+                    return 113
+                    ;;
+                bootout) printf 'bootout:%s\\n' "$2" ;;
+                bootstrap) printf 'activated\\n' ;;
+                *) return 1 ;;
+            esac
+        }
+        """
+        let command = ["set -eu", prepareStub, fakeLaunchctl, safeTail].joined(separator: "\n")
+        let result = await CommandRunner.run(
+            executable: "/bin/sh",
+            arguments: ["-c", command, "test", stagePath, String(repeating: "a", count: 40), "501"],
+            timeout: 2
+        )
+        XCTAssertEqual(result.exitCode, 0, result.stderr)
+        XCTAssertTrue(result.stdout.contains("bootout:system/\(SMCHelperInstallation.legacyHelperLabel)"))
+        XCTAssertTrue(result.stdout.contains("activated"))
+        let migrated = try String(contentsOf: directory.appendingPathComponent("migrated-publisher"), encoding: .utf8)
+        XCTAssertEqual(migrated, publisherDigest + "\n")
+        for legacyFile in ["legacy.plist", "legacy-helper", "legacy.sock", "legacy.lock"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(legacyFile).path))
         }
     }
 }
