@@ -133,11 +133,11 @@ flowchart LR
 
 ### 安装与编译
 
-可直接从 [Forgejo Releases](https://akyuu.leeinx.com/XiNian-dada/Saum/releases) 下载对应架构的 `Saum-0.6.0-macos-arm64.dmg` 拖入「应用程序」，或从源码编译与打包：
+可直接从 [GitHub Releases](https://github.com/XiNian-dada/Saum/releases) 下载对应架构的 `Saum-0.6.0-macos-arm64.dmg`（Apple Silicon）或 `Saum-0.6.0-macos-x86_64.dmg`（Intel）拖入「应用程序」，或从源码编译与打包：
 
 ```bash
 # 1. 克隆仓库
-git clone ssh://git@akyuu.leeinx.com:15602/XiNian-dada/Saum.git
+git clone https://github.com/XiNian-dada/Saum.git
 cd Saum
 
 # 2. 校验中英双语资源并运行全部单元测试与硬件冒烟测试
@@ -145,7 +145,7 @@ plutil -lint Sources/SaumCore/Resources/en.lproj/Localizable.strings \
              Sources/SaumCore/Resources/zh-Hans.lproj/Localizable.strings
 swift test
 
-# 3. 构建 Release 应用包并签名输出至 dist/Saum.app（或 ./scripts/build-dmg.sh 生成 DMG 与 SHA256SUMS）
+# 3. 构建 Release 应用包并签名输出至 dist/Saum.app（或 ./scripts/build-dmg.sh [--arch arm64|x86_64] 生成 DMG 与 SHA256SUMS）
 ./scripts/build-app.sh
 codesign --verify --deep --strict dist/Saum.app
 open dist/Saum.app
@@ -255,10 +255,10 @@ Saum/
 │   ├── SaumSMC/                  # 纯底层 AppleSMC / IPC 协议与签名身份校验
 │   └── saum-smc/                 # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
 └── Tests/
-    └── SaumCoreTests/            # 198 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
+    └── SaumCoreTests/            # 203 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
 ```
 
 ## 仓库与许可说明
 
-- 主仓库托管于私有 Forgejo：[https://akyuu.leeinx.com/XiNian-dada/Saum](https://akyuu.leeinx.com/XiNian-dada/Saum)
-- License: Private / All Rights Reserved（未经作者明确书面许可，保留所有权利）。
+- 公开镜像与版本发布：[GitHub · XiNian-dada/Saum](https://github.com/XiNian-dada/Saum)（由私有 Forgejo 主仓单向同步并经 Forgejo Actions 交叉编译发布）
+- License: All Rights Reserved（未经作者明确书面许可，保留所有权利）。
