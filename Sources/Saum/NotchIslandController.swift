@@ -4672,7 +4672,7 @@ private struct ScheduleCountdownRing: View {
 
 // MARK: - Apple-Style Concave-Ear Peninsula Shape
 
-private struct NotchPeninsulaShape: Shape {
+struct NotchPeninsulaShape: Shape {
     var topEarRadius: CGFloat
     var bottomCornerRadius: CGFloat
 

@@ -158,6 +158,24 @@ struct SettingsView: View {
                 if let message = state.launchAtLoginMessage {
                     Text(message).font(.system(size: 11.5)).foregroundStyle(Color.orange)
                 }
+
+                Divider()
+
+                HStack(spacing: 8) {
+                    Text(state.t("settings.general.onboarding"))
+                        .font(.system(size: 12.5))
+                    Spacer(minLength: 8)
+                    Button {
+                        state.onShowOnboarding?()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5))
+                            Text(state.t("settings.general.replay_onboarding"))
+                        }
+                    }
+                    .compactPillButton(.neutral)
+                }
             }
         }
     }

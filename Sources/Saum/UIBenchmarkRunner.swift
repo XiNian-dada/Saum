@@ -75,6 +75,12 @@ final class UIBenchmarkRunner {
         let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
         let previewNotchNotificationStack: (Int) -> Void
         let notchMenuBarClearanceProvider: () -> (islandMinX: CGFloat, islandMaxX: CGFloat, statusMinX: CGFloat, statusMaxX: CGFloat)?
+        let openOnboarding: (OnboardingStep) -> Void
+        let selectOnboardingStep: (OnboardingStep) -> Void
+        let selectOnboardingShowcase: (OnboardingNotchShowcase) -> Void
+        let closeOnboarding: () -> Void
+        let onboardingWindowProvider: () -> NSWindow?
+        let isOnboardingAlive: () -> Bool
     }
 
     private let appState: AppState
@@ -1334,6 +1340,80 @@ final class UIBenchmarkRunner {
                 let verified = await appState.verifyDevCacheScanRestart()
                 if !verified { exitStatus = 2 }
                 return "verified=\(verified) entries=\(appState.devCaches.count) finished=\(appState.lastCacheAuditAt != nil)"
+            }
+        }
+
+        if shouldRun("onboarding"), let hooks = featureHooks {
+            await measure("14_onboarding_walkthrough") {
+                let savedPrefs = appState.prefs
+                closeAction()
+                try? await Task.sleep(for: .milliseconds(180))
+
+                hooks.openOnboarding(.welcome)
+                try? await Task.sleep(for: .milliseconds(550))
+                let aliveOnOpen = hooks.isOnboardingAlive()
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_01_welcome.png")
+                }
+
+                hooks.selectOnboardingStep(.menuBar)
+                appState.prefs.menuBarShelfMode = .off
+                try? await Task.sleep(for: .milliseconds(320))
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_02_menubar.png")
+                }
+
+                appState.prefs.menuBarShelfMode = .bartenderBar
+                appState.prefs.menuBarLayoutStyle = .cleanMinimal
+                try? await Task.sleep(for: .milliseconds(320))
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_02b_menubar_bartender.png")
+                }
+
+                if appState.hasHardwareNotchScreen {
+                    hooks.selectOnboardingStep(.notch)
+                    appState.prefs.notchIslandEnabled = true
+                    appState.prefs.notchShowCollapsedLyrics = true
+                    hooks.selectOnboardingShowcase(.music)
+                    try? await Task.sleep(for: .milliseconds(340))
+                    if let win = hooks.onboardingWindowProvider() {
+                        await captureWindowSnapshot(win, filename: "onboarding_03_notch_music.png")
+                    }
+
+                    hooks.selectOnboardingShowcase(.airpods)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if let win = hooks.onboardingWindowProvider() {
+                        await captureWindowSnapshot(win, filename: "onboarding_03b_notch_airpods.png")
+                    }
+
+                    hooks.selectOnboardingShowcase(.weather)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if let win = hooks.onboardingWindowProvider() {
+                        await captureWindowSnapshot(win, filename: "onboarding_03c_notch_weather.png")
+                    }
+                }
+
+                hooks.selectOnboardingStep(.permissions)
+                try? await Task.sleep(for: .milliseconds(320))
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_04_permissions.png")
+                }
+
+                hooks.selectOnboardingStep(.ready)
+                try? await Task.sleep(for: .milliseconds(320))
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_05_ready.png")
+                }
+
+                hooks.closeOnboarding()
+                try? await Task.sleep(for: .milliseconds(160))
+                let aliveAfterClose = hooks.isOnboardingAlive()
+                appState.prefs = savedPrefs
+
+                if !aliveOnOpen || aliveAfterClose {
+                    exitStatus = 2
+                }
+                return "aliveOnOpen=\(aliveOnOpen) aliveAfterClose=\(aliveAfterClose)"
             }
         }
 
@@ -2957,6 +3037,30 @@ final class UIBenchmarkRunner {
         }
         log("CAPTURE_APPKIT_FALLBACK \(filename)")
         captureCompositedSnapshot(view, filename: filename, background: fallbackBackground, grayscaleFilename: grayscaleFilename)
+    }
+
+    private func captureWindowSnapshot(_ window: NSWindow, filename: String) async {
+        guard let dir = captureDirectory, let view = window.contentView else { return }
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        CATransaction.flush()
+        if CGPreflightScreenCaptureAccess(),
+           let image = await captureWindowServerImage(window) {
+            let rep = NSBitmapImageRep(cgImage: image)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let path = dir.appendingPathComponent(filename)
+                    try png.write(to: path)
+                    log("CAPTURE_SAVED_WINDOW_SERVER \(path.path) size=\(image.width)x\(image.height)")
+                    return
+                } catch {
+                    log("CAPTURE_WRITE_FAILED \(filename)")
+                }
+            }
+        }
+        log("CAPTURE_APPKIT_FALLBACK \(filename)")
+        captureCompositedSnapshot(view, filename: filename, background: nil, grayscaleFilename: nil)
     }
 
     private func tabDeck(in view: NSView) -> AppKitTabDeckNSView? {

@@ -66,6 +66,9 @@ public enum NotchNotificationMode: String, Codable, CaseIterable, Identifiable, 
 public struct UserPreferences: Codable, Sendable, Equatable {
     private static let storageKey = "Saum.preferences"
 
+    // Onboarding
+    public var hasCompletedOnboarding: Bool = false
+
     // Menu Bar customization
     public var menuBarIcons = MenuBarIconPreferences()
     public var menuBarDotOnly: Bool = false
@@ -170,6 +173,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = UserPreferences()
 
+        self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? d.hasCompletedOnboarding
         self.menuBarIcons = (try? c.decode(MenuBarIconPreferences.self, forKey: .menuBarIcons)) ?? d.menuBarIcons
         self.menuBarDotOnly = try c.decodeIfPresent(Bool.self, forKey: .menuBarDotOnly) ?? d.menuBarDotOnly
         self.showMenuBarCPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarCPU) ?? d.showMenuBarCPU

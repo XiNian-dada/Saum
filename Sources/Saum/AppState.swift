@@ -266,6 +266,7 @@ public final class AppState {
     @ObservationIgnored public var onSearchWeatherCities: ((String) async -> [SavedWeatherCity])?
     @ObservationIgnored var onMusicSamplingTick: (() -> Void)?
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
+    @ObservationIgnored public var onShowOnboarding: (() -> Void)?
     @ObservationIgnored private var lastNotchAlertAt: [String: Date] = [:]
 
     private let vitalsSampler = VitalsSampler()

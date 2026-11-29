@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var mainStatusMoveObserver: NSObjectProtocol?
     private var overflowController: MenuBarOverflowController?
     private var notchIslandController: NotchIslandController?
+    private var onboardingController: OnboardingWindowController?
     private let hotkeyManager = GlobalHotkeyManager()
     private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
@@ -210,6 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.overflowController?.refreshPermissionAndScreenInfo()
             self?.notchIslandController?.refreshPermissions()
         }
+        state.onShowOnboarding = { [weak self] in
+            self?.presentOnboarding(initialStep: .welcome, activateApp: true)
+        }
         state.refreshConflictAppsStatus()
         notch.refreshPermissions()
         notch.syncEnabledState()
@@ -313,6 +317,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                             statusMinX: win.frame.minX,
                             statusMaxX: win.frame.maxX
                         )
+                    },
+                    openOnboarding: { [weak self] step in
+                        self?.presentOnboarding(initialStep: step, activateApp: false)
+                    },
+                    selectOnboardingStep: { [weak self] step in
+                        self?.onboardingController?.model.currentStep = step
+                    },
+                    selectOnboardingShowcase: { [weak self] showcase in
+                        self?.onboardingController?.model.selectedShowcase = showcase
+                    },
+                    closeOnboarding: { [weak self] in
+                        self?.onboardingController?.dismiss(markCompleted: false, completedNormally: false)
+                    },
+                    onboardingWindowProvider: { [weak self] in
+                        self?.onboardingController?.windowForBench
+                    },
+                    isOnboardingAlive: { [weak self] in
+                        self?.onboardingController?.isWindowAlive ?? false
                     }
                 )
                 let runner = UIBenchmarkRunner(
@@ -331,7 +353,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 )
                 await runner.run(filter: filter)
             }
+        } else if OnboardingStepPlanner.shouldPresentOnLaunch(
+            hasCompletedOnboarding: state.prefs.hasCompletedOnboarding,
+            isBenchMode: isBenchMode
+        ) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(380))
+                guard let self, let st = self.appState, !st.prefs.hasCompletedOnboarding else { return }
+                self.presentOnboarding(initialStep: .welcome, activateApp: true)
+            }
         }
+    }
+
+    private func presentOnboarding(initialStep: OnboardingStep = .welcome, activateApp: Bool = true) {
+        guard let state = appState else { return }
+        if let pop = popover, pop.isShown {
+            pop.performClose(nil)
+        }
+        let controller: OnboardingWindowController
+        if let existing = onboardingController {
+            controller = existing
+        } else {
+            let created = OnboardingWindowController(appState: state)
+            created.onFinished = { [weak self] completedNormally in
+                guard let self else { return }
+                self.onboardingController = nil
+                self.notchIslandController?.endSettingsPreview()
+                if completedNormally,
+                   !self.isBenchMode,
+                   let st = self.appState,
+                   st.prefs.notchIslandEnabled,
+                   st.hasHardwareNotchScreen {
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .milliseconds(260))
+                        self?.notchIslandController?.previewHoverPeek()
+                    }
+                }
+            }
+            onboardingController = created
+            controller = created
+        }
+        controller.show(initialStep: initialStep, activateApp: activateApp)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -352,6 +414,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController = nil
         notchIslandController?.stop()
         notchIslandController = nil
+        onboardingController?.dismiss(markCompleted: false, completedNormally: false)
+        onboardingController = nil
         hotkeyManager.stop()
         // Collapse length on exit without mutating `isVisible = false` (which persists `VisibleCC = 0`),
         // without stripping `autosaveName`, and without calling `removeStatusItem` so ControlCenter tears
