@@ -50,8 +50,16 @@ final class NotchNotificationMonitor {
     // Bounded icon cache (max 24 small 32x32pt icons; cleared on stop/idle).
     private var iconCache: [String: NSImage] = [:]
     private var iconCacheOrder: [String] = []
-    private var localizedAppURLIndex: [String: URL]?
+    private var iconLookup = LocalAppIconLookup()
+    private var notificationIconLoader: NotificationIconLoader?
+    private var pendingNotificationIcons: [String: NotificationIconRequest] = [:]
     private static let maxCachedIcons = 24
+    private static let maxPendingNotificationIconIDs = 12
+
+    private struct NotificationIconRequest {
+        let task: Task<Void, Never>
+        var notificationIDs: [String]
+    }
 
     // MARK: - Lifecycle & Mode Switching
 
@@ -93,7 +101,7 @@ final class NotchNotificationMonitor {
         updateAccessStatus(ax: nil, db: false)
         iconCache.removeAll(keepingCapacity: false)
         iconCacheOrder.removeAll(keepingCapacity: false)
-        localizedAppURLIndex = nil
+        iconLookup = LocalAppIconLookup()
     }
 
     private func updateAccessStatus(ax: Bool?, db: Bool) {
@@ -331,9 +339,13 @@ final class NotchNotificationMonitor {
 
         guard let item = NotificationCenterAXParser.parse(extracted, now: now) else { return }
 
-        let localIcon = resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
-            ?? (item.title != item.appName ? resolveIcon(bundleIdentifier: nil, appName: item.title) : nil)
+        let iconKey = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+        let localIcon = iconCache[iconKey]
         onNotificationReceived?(item, localIcon, bannerEl)
+        if localIcon == nil {
+            let fallbackName = item.title == item.appName ? nil : item.title
+            loadNotificationIcon(for: item, key: iconKey, knownURL: nil, fallbackAppName: fallbackName)
+        }
 
         // If no local Mac icon exists (common for iPhone mirrored apps) and Screen Recording is granted,
         // wait briefly for macOS's banner slide-in animation to settle, re-read its final AX rect on @MainActor,
@@ -350,7 +362,7 @@ final class NotchNotificationMonitor {
                 guard let bannerFrame = settledFrame else { return }
                 guard let cropped = await Self.captureBannerIcon(ncPID: ncPID, expectedFrame: bannerFrame) else { return }
                 guard self.axGeneration == generation else { return }
-                self.cacheIcon(cropped, forKey: item.appName.lowercased())
+                self.cacheIcon(cropped, forKey: Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName))
                 self.onIconUpdated?(itemID, cropped)
             }
         }
@@ -685,6 +697,9 @@ final class NotchNotificationMonitor {
 
     private func stopDBBackend() {
         dbReader.generation.withLock { $0 &+= 1 }
+        for request in pendingNotificationIcons.values { request.task.cancel() }
+        pendingNotificationIcons.removeAll(keepingCapacity: false)
+        notificationIconLoader = nil
         dbInitTask?.cancel()
         dbInitTask = nil
         dbReadTask?.cancel()
@@ -771,8 +786,64 @@ final class NotchNotificationMonitor {
                     )
                 }
             }
-            let icon = self.resolveIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName, knownURL: localURL)
-            self.onNotificationReceived?(item, icon, nil)
+            let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+            let cached = iconCache[key]
+            // Text can be shown with the built-in placeholder; cold app discovery and icon loading
+            // must not hold up notification delivery or run on the database/UI executor.
+            onNotificationReceived?(item, cached, nil)
+            if cached == nil { loadNotificationIcon(for: item, key: key, knownURL: localURL) }
+        }
+    }
+
+    private func loadNotificationIcon(
+        for item: NotchNotificationItem,
+        key: String,
+        knownURL: URL?,
+        fallbackAppName: String? = nil
+    ) {
+        guard mode != .off, onIconUpdated != nil, !key.isEmpty else { return }
+        if var request = pendingNotificationIcons[key] {
+            // Prioritize the newest rows without retaining an unbounded list during a burst.
+            if request.notificationIDs.count == Self.maxPendingNotificationIconIDs {
+                request.notificationIDs.removeFirst()
+            }
+            request.notificationIDs.append(item.id)
+            pendingNotificationIcons[key] = request
+            return
+        }
+        guard pendingNotificationIcons.count < Self.maxCachedIcons else { return }
+        let loader = notificationIconLoader ?? NotificationIconLoader()
+        notificationIconLoader = loader
+        let generation = dbGeneration
+        let bundleIdentifier = item.bundleIdentifier
+        let appName = item.appName
+        let task = Task { [weak self] in
+            let icon = await loader.load(
+                bundleIdentifier: bundleIdentifier,
+                appName: appName,
+                knownURL: knownURL,
+                fallbackAppName: fallbackAppName
+            )
+            guard let self, !Task.isCancelled, dbGeneration == generation else { return }
+            guard let request = pendingNotificationIcons.removeValue(forKey: key), let icon else { return }
+            cacheIcon(icon, forKey: key)
+            for id in request.notificationIDs { onIconUpdated?(id, icon) }
+        }
+        pendingNotificationIcons[key] = NotificationIconRequest(task: task, notificationIDs: [item.id])
+    }
+
+    private actor NotificationIconLoader {
+        private let queue = DispatchSerialQueue(label: "com.leeinx.saum.notch.notification-icons", qos: .utility)
+        nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+        private var lookup = LocalAppIconLookup()
+
+        func load(bundleIdentifier: String?, appName: String, knownURL: URL?, fallbackAppName: String?) -> NSImage? {
+            guard !Task.isCancelled else { return nil }
+            if let image = lookup.load(bundleIdentifier: bundleIdentifier, appName: appName, knownURL: knownURL) {
+                return image
+            }
+            guard !Task.isCancelled, let fallbackAppName, fallbackAppName != appName else { return nil }
+            return lookup.load(bundleIdentifier: nil, appName: fallbackAppName)
         }
     }
 
@@ -910,12 +981,37 @@ final class NotchNotificationMonitor {
         resolveIcon(bundleIdentifier: bundleIdentifier, appName: appName)
     }
 
-    private func resolveIcon(bundleIdentifier: String?, appName: String, knownURL: URL? = nil) -> NSImage? {
-        let cacheKey = (bundleIdentifier?.isEmpty == false ? bundleIdentifier! : appName).lowercased()
-        if !cacheKey.isEmpty, let cached = iconCache[cacheKey] {
-            return cached
-        }
+    private static func iconCacheKey(bundleIdentifier: String?, appName: String) -> String {
+        let identifier = bundleIdentifier ?? ""
+        return (identifier.isEmpty ? appName : identifier).lowercased()
+    }
 
+    private func resolveIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
+        let key = Self.iconCacheKey(bundleIdentifier: bundleIdentifier, appName: appName)
+        if let cached = iconCache[key] { return cached }
+        guard let icon = iconLookup.load(bundleIdentifier: bundleIdentifier, appName: appName) else { return nil }
+        cacheIcon(icon, forKey: key)
+        return icon
+    }
+
+    private func cacheIcon(_ image: NSImage, forKey key: String) {
+        guard !key.isEmpty else { return }
+        if iconCache[key] == nil {
+            iconCacheOrder.append(key)
+            if iconCacheOrder.count > Self.maxCachedIcons {
+                let evicted = iconCacheOrder.removeFirst()
+                iconCache.removeValue(forKey: evicted)
+            }
+        }
+        iconCache[key] = image
+    }
+}
+
+/// Owns app discovery and icon loading on a dedicated utility executor, never the UI or database executor.
+private struct LocalAppIconLookup {
+    private var localizedAppURLIndex: [String: URL]?
+
+    mutating func load(bundleIdentifier: String?, appName: String, knownURL: URL? = nil) -> NSImage? {
         var resolvedURL = knownURL
         if resolvedURL == nil, let bid = bundleIdentifier, !bid.isEmpty {
             resolvedURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
@@ -948,15 +1044,12 @@ final class NotchNotificationMonitor {
         guard let url = resolvedURL else { return nil }
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         icon.size = NSSize(width: 32, height: 32)
-        if !cacheKey.isEmpty {
-            cacheIcon(icon, forKey: cacheKey)
-        }
         return icon
     }
 
     /// Lazily indexes localized display names of installed `.app` bundles (e.g. `"脚本编辑器"` -> `Script Editor.app`,
-    /// `"信息"` -> `Messages.app`) so non-running localized macOS apps still resolve crisp native icons immediately.
-    private func lookupLocalizedAppURL(named lowercasedName: String) -> URL? {
+    /// `"信息"` -> `Messages.app`) so non-running localized macOS apps can still resolve their native icons.
+    private mutating func lookupLocalizedAppURL(named lowercasedName: String) -> URL? {
         if localizedAppURLIndex == nil {
             var index: [String: URL] = [:]
             let fm = FileManager.default
@@ -985,17 +1078,5 @@ final class NotchNotificationMonitor {
             localizedAppURLIndex = index
         }
         return localizedAppURLIndex?[lowercasedName]
-    }
-
-    private func cacheIcon(_ image: NSImage, forKey key: String) {
-        guard !key.isEmpty else { return }
-        if iconCache[key] == nil {
-            iconCacheOrder.append(key)
-            if iconCacheOrder.count > Self.maxCachedIcons {
-                let evicted = iconCacheOrder.removeFirst()
-                iconCache.removeValue(forKey: evicted)
-            }
-        }
-        iconCache[key] = image
     }
 }
