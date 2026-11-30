@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var unmountPopoverTask: Task<Void, Never>?
     private var suppressToggleUntil: CFAbsoluteTime = 0
     private var isTrackingStatusBar = false
+    private var statusBarObservationGeneration: UInt64 = 0
 
     private static let sharedDelegate = AppDelegate()
 
@@ -443,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         isTrackingStatusBar = false
+        statusBarObservationGeneration &+= 1
     }
 
     private func ensurePopover() -> NSPopover {
@@ -624,7 +626,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem = fresh
         observeAppearance(for: fresh)
         overflowController?.attach(statusItem: fresh, barrierStatusItem: barrierStatusItem)
-        refreshStatusBarImageNow()
+        if isTrackingStatusBar {
+            restartStatusBarObservation()
+        } else {
+            refreshStatusBarImageNow()
+        }
     }
 
     private func readSystemMenuBarSuites() -> [(domain: String, values: [String: Any])] {
@@ -1069,16 +1075,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func startStatusBarObservation() {
         isTrackingStatusBar = true
-        observeStatusBarTick()
+        restartStatusBarObservation()
     }
 
-    private func observeStatusBarTick() {
-        guard isTrackingStatusBar, let state = appState else { return }
+    private func restartStatusBarObservation() {
+        statusBarObservationGeneration &+= 1
+        observeStatusBarTick(generation: statusBarObservationGeneration)
+    }
+
+    private func observeStatusBarTick(generation: UInt64) {
+        guard isTrackingStatusBar, generation == statusBarObservationGeneration,
+              statusItem?.button != nil, let state = appState else { return }
         withObservationTracking {
             renderStatusBar(from: state)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.observeStatusBarTick()
+                guard let self, self.isTrackingStatusBar,
+                      self.statusBarObservationGeneration == generation else { return }
+                self.observeStatusBarTick(generation: generation)
             }
         }
     }
