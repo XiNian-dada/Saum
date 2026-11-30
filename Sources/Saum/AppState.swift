@@ -1720,12 +1720,11 @@ public final class AppState {
         at now: Date = Date()
     ) async {
         // Always consume the freshest raw sampled temperature & fans rather than debounced closed-UI `vitals`.
-        let resolvedTempC = sampledTempC ?? latestSampledVitals?.socPeakTempC ?? vitals?.socPeakTempC
+        // Use only this tick's temperature. `vitals` can intentionally retain a previously published value.
+        let resolvedTempC = sampledTempC
         let resolvedFans = currentFans ?? (latestSampledFans.isEmpty ? fans : latestSampledFans)
         guard hardwareControlEnabled, prefs.fanAutoCurveEnabled, !isApplyingFan, !isManagingHelper,
-              helperIsReady,
-              let tempC = resolvedTempC,
-              !resolvedFans.isEmpty else {
+              helperIsReady, !resolvedFans.isEmpty else {
             return
         }
 
@@ -1733,6 +1732,31 @@ public final class AppState {
             return
         }
         lastFanCurveCheckAt = now
+
+        guard let tempC = resolvedTempC else {
+            let isCurrentlyManual = resolvedFans.contains { $0.mode == .manual }
+            guard FanCurveController.shouldRestoreAfterTemperatureFailure(
+                fanAutoCurveEnabled: prefs.fanAutoCurveEnabled,
+                isCurrentlyManual: isCurrentlyManual
+            ) else { return }
+
+            isApplyingFan = true
+            let result = await SystemActions.applyFanControl(
+                request: .restoreAuto(fanIndex: nil), allowInteractiveFallback: false, language: language
+            )
+            isApplyingFan = false
+            switch result {
+            case .success:
+                lastCurveAppliedPercent = nil
+                fanActionMessage = t("fans.msg.restored")
+                fanActionIsError = false
+                refreshFansOnly()
+            case .failure(let error):
+                fanActionMessage = error.localizedDescription
+                fanActionIsError = true
+            }
+            return
+        }
 
         let decision = FanCurveController.evaluate(
             tempC: tempC,

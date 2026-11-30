@@ -172,6 +172,18 @@ final class BatteryAndCurveTests: XCTestCase {
         XCTAssertEqual(FanCurveController.targets(for: [fans[0], fan(1, maximum: 4296)], percent: 50).map(\.rpm), [2897.5, 2897.5])
     }
 
+    func testFanCurveRestoresOnlyItsOwnManualOverrideWhenTemperatureIsUnavailable() {
+        XCTAssertTrue(FanCurveController.shouldRestoreAfterTemperatureFailure(
+            fanAutoCurveEnabled: true, isCurrentlyManual: true
+        ))
+        XCTAssertFalse(FanCurveController.shouldRestoreAfterTemperatureFailure(
+            fanAutoCurveEnabled: false, isCurrentlyManual: true
+        ))
+        XCTAssertFalse(FanCurveController.shouldRestoreAfterTemperatureFailure(
+            fanAutoCurveEnabled: true, isCurrentlyManual: false
+        ))
+    }
+
     func testFanCurveEvaluationAndHysteresis() {
         // Below start & auto -> keepCurrent
         XCTAssertEqual(
