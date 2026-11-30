@@ -144,6 +144,7 @@ jobs:
           fi
 
           python3 - <<'PY'
+          import hashlib
           import json
           import os
           import subprocess
@@ -220,7 +221,42 @@ jobs:
               f"> Built & verified automatically on Forgejo Actions (`macos-26-x64`) from commit `{commit[:12]}`.\n"
           )
 
-          status, rel = gh_curl("GET", f"{api_base}/releases/tags/{urllib.parse.quote(tag)}")
+          asset_files = [
+              (f"Saum-{version}-macos-arm64.dmg", "application/octet-stream"),
+              (f"Saum-{version}-macos-x86_64.dmg", "application/octet-stream"),
+              ("SHA256SUMS", "text/plain; charset=utf-8"),
+          ]
+          expected_assets = {}
+          for filename, mime in asset_files:
+              fpath = os.path.join(assets_dir, filename)
+              digest = hashlib.sha256()
+              with open(fpath, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              expected_assets[filename] = {
+                  "path": fpath,
+                  "mime": mime,
+                  "size": os.path.getsize(fpath),
+                  "digest": f"sha256:{digest.hexdigest()}",
+              }
+
+          checksum_entries = {}
+          for line in sha_text.splitlines():
+              parts = line.split(maxsplit=1)
+              if len(parts) == 2:
+                  checksum_entries[parts[1].lstrip("* ")] = parts[0]
+          for filename in (f"Saum-{version}-macos-arm64.dmg", f"Saum-{version}-macos-x86_64.dmg"):
+              expected_digest = expected_assets[filename]["digest"].removeprefix("sha256:")
+              if checksum_entries.get(filename) != expected_digest:
+                  print(f"Local SHA256SUMS does not match {filename}; refusing to publish.", file=sys.stderr)
+                  sys.exit(1)
+
+          def api_failure(message, status, response):
+              print(f"{message} ({status}): {response}", file=sys.stderr)
+              sys.exit(1)
+
+          tag_url = f"{api_base}/releases/tags/{urllib.parse.quote(tag)}"
+          status, rel = gh_curl("GET", tag_url)
           if status == 404:
               status, rel = gh_curl(
                   "POST",
@@ -230,14 +266,16 @@ jobs:
                       "target_commitish": commit,
                       "name": f"Saum {tag} — The Edge, refined.",
                       "body": body,
-                      "draft": False,
+                      "draft": True,
                       "prerelease": "-" in tag,
                   },
               )
-              if status not in (200, 201):
-                  print(f"Failed to create GitHub release ({status}): {rel}", file=sys.stderr)
-                  sys.exit(1)
+              if status not in (200, 201) or rel.get("draft") is not True:
+                  api_failure("Failed to create draft GitHub release", status, rel)
           elif status == 200:
+              if rel.get("draft") is not True:
+                  print(f"Refusing to modify already-published GitHub release {tag}.", file=sys.stderr)
+                  sys.exit(1)
               rel_id = rel["id"]
               status, rel = gh_curl(
                   "PATCH",
@@ -245,38 +283,70 @@ jobs:
                   json_payload={
                       "name": f"Saum {tag} — The Edge, refined.",
                       "body": body,
-                      "draft": False,
+                      "draft": True,
                       "prerelease": "-" in tag,
                   },
               )
-              if status != 200:
-                  print(f"Failed to update GitHub release ({status}): {rel}", file=sys.stderr)
-                  sys.exit(1)
+              if status != 200 or rel.get("draft") is not True:
+                  api_failure("Failed to prepare existing draft GitHub release", status, rel)
           else:
-              print(f"Failed to query GitHub release ({status}): {rel}", file=sys.stderr)
-              sys.exit(1)
+              api_failure("Failed to query GitHub release", status, rel)
 
-          existing_assets = {a["name"]: a["id"] for a in rel.get("assets", [])}
+          rel_id = rel["id"]
           upload_base = rel["upload_url"].split("{", 1)[0]
-
-          asset_files = [
-              (f"Saum-{version}-macos-arm64.dmg", "application/octet-stream"),
-              (f"Saum-{version}-macos-x86_64.dmg", "application/octet-stream"),
-              ("SHA256SUMS", "text/plain; charset=utf-8"),
-          ]
-          for filename, mime in asset_files:
-              if filename in existing_assets:
-                  del_status, del_res = gh_curl("DELETE", f"{api_base}/releases/assets/{existing_assets[filename]}")
+          for existing in rel.get("assets", []):
+              if existing.get("name") in expected_assets:
+                  del_status, del_res = gh_curl("DELETE", f"{api_base}/releases/assets/{existing['id']}")
                   if del_status not in (200, 204):
-                      print(f"Failed to delete existing asset {filename} ({del_status}): {del_res}", file=sys.stderr)
-                      sys.exit(1)
-              fpath = os.path.join(assets_dir, filename)
-              up_url = f"{upload_base}?name={urllib.parse.quote(filename)}"
-              up_status, up_res = gh_curl("POST", up_url, file_path=fpath, content_type=mime)
-              if up_status not in (200, 201):
-                  print(f"Failed to upload {filename} ({up_status}): {up_res}", file=sys.stderr)
-                  sys.exit(1)
-              print(f"Uploaded {filename} ({os.path.getsize(fpath)} bytes)")
+                      api_failure(f"Failed to replace draft asset {existing.get('name')}", del_status, del_res)
 
-          print(f"Published GitHub Release: {rel.get('html_url')}")
+          for filename, expected in expected_assets.items():
+              up_url = f"{upload_base}?name={urllib.parse.quote(filename)}"
+              up_status, up_res = gh_curl(
+                  "POST", up_url, file_path=expected["path"], content_type=expected["mime"]
+              )
+              if up_status not in (200, 201):
+                  api_failure(f"Failed to upload draft asset {filename}", up_status, up_res)
+              if up_res.get("state") != "uploaded" or up_res.get("size") != expected["size"]:
+                  print(f"GitHub did not confirm a complete upload for {filename}.", file=sys.stderr)
+                  sys.exit(1)
+              print(f"Uploaded draft asset {filename} ({expected['size']} bytes)")
+
+          status, staged = gh_curl("GET", tag_url)
+          if status != 200 or staged.get("draft") is not True:
+              api_failure("Draft release disappeared or became public during upload", status, staged)
+          remote_assets = {}
+          for asset in staged.get("assets", []):
+              remote_assets.setdefault(asset.get("name"), []).append(asset)
+          for filename, expected in expected_assets.items():
+              matches = remote_assets.get(filename, [])
+              if len(matches) != 1:
+                  print(f"Expected exactly one uploaded draft asset named {filename}; found {len(matches)}.", file=sys.stderr)
+                  sys.exit(1)
+              asset = matches[0]
+              if asset.get("state") != "uploaded" or asset.get("size") != expected["size"]:
+                  print(f"Draft asset validation failed for {filename}.", file=sys.stderr)
+                  sys.exit(1)
+              remote_digest = asset.get("digest")
+              if remote_digest is not None and remote_digest != expected["digest"]:
+                  print(f"GitHub SHA-256 digest mismatch for draft asset {filename}.", file=sys.stderr)
+                  sys.exit(1)
+
+          status, rel = gh_curl(
+              "PATCH",
+              f"{api_base}/releases/{rel_id}",
+              json_payload={
+                  "name": f"Saum {tag} — The Edge, refined.",
+                  "body": body,
+                  "draft": False,
+                  "prerelease": "-" in tag,
+              },
+          )
+          if status != 200 or rel.get("draft") is not False:
+              api_failure("Failed to publish fully-validated GitHub release", status, rel)
+
+          status, published = gh_curl("GET", tag_url)
+          if status != 200 or published.get("draft") is not False:
+              api_failure("Could not confirm published GitHub release state", status, published)
+          print(f"Published GitHub Release: {published.get('html_url')}")
           PY
