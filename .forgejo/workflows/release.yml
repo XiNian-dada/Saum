@@ -134,7 +134,7 @@ jobs:
             trap - EXIT
             set +e
             local restore_status=0
-            if [ -s "$ORIGINAL_KEYCHAINS_PATH" ]; then
+            if [ -e "$KEYCHAIN_PATH" ]; then
               python3 - "$ORIGINAL_KEYCHAINS_PATH" <<'PYTHON'
           import shlex, subprocess, sys
           keychains = shlex.split(open(sys.argv[1], encoding="utf-8").read())
@@ -143,14 +143,19 @@ jobs:
           subprocess.run(["security", "list-keychains", "-d", "user", "-s", *keychains], check=True)
           PYTHON
               restore_status=$?
+              if [ "$restore_status" -eq 0 ]; then
+                security delete-keychain "$KEYCHAIN_PATH" || restore_status=$?
+              fi
+              if [ "$restore_status" -ne 0 ]; then
+                echo "Error: could not restore or remove the temporary keychain; the final cleanup step will retry." >&2
+                status=1
+              else
+                rm -f "$ORIGINAL_KEYCHAINS_PATH" || status=1
+              fi
             else
-              restore_status=1
+              rm -f "$ORIGINAL_KEYCHAINS_PATH" || status=1
             fi
-            if [ "$restore_status" -ne 0 ]; then
-              echo "Error: could not restore the original keychain search list; the final cleanup step will retry." >&2
-              status=1
-            fi
-            rm -f "$P12_PATH" "$NOTARY_KEY_PATH"
+            rm -f "$P12_PATH" "$NOTARY_KEY_PATH" || status=1
             exit "$status"
           }
           trap cleanup_failed_setup EXIT
@@ -172,6 +177,7 @@ jobs:
           printf '%s' "$SAUM_NOTARY_KEY_BASE64" | base64 -D > "$NOTARY_KEY_PATH"
           chmod 600 "$P12_PATH" "$NOTARY_KEY_PATH"
           security import "$P12_PATH" -k "$KEYCHAIN_PATH" -P "$SAUM_DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$P12_PATH"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
           python3 - "$KEYCHAIN_PATH" "$ORIGINAL_KEYCHAINS_PATH" <<'PYTHON'
           import shlex, subprocess, sys
@@ -191,6 +197,8 @@ jobs:
           fi
 
           echo "Temporary Developer ID keychain and notary key prepared; secret contents were not logged."
+          # On success, keep the signing and notarization files for the build step.
+          trap - EXIT
 
       - name: Build, notarize, and verify architecture-specific DMGs
         env:
@@ -524,23 +532,24 @@ jobs:
             RESTORE_STATUS=1
           fi
           if [ "$RESTORE_STATUS" -ne 0 ]; then CLEANUP_STATUS=1; fi
-          if [ -n "${SAUM_RELEASE_KEYCHAIN:-}" ] && [ "$RESTORE_STATUS" -eq 0 ]; then
+          if [ -n "${SAUM_RELEASE_KEYCHAIN:-}" ] && [ -e "$SAUM_RELEASE_KEYCHAIN" ] \
+            && [ "$RESTORE_STATUS" -eq 0 ]; then
             security delete-keychain "$SAUM_RELEASE_KEYCHAIN" >/dev/null 2>&1 || CLEANUP_STATUS=1
           fi
           if [ -n "${SAUM_RELEASE_P12_PATH:-}" ]; then
-            rm -f "$SAUM_RELEASE_P12_PATH"
+            rm -f "$SAUM_RELEASE_P12_PATH" || CLEANUP_STATUS=1
           fi
           if [ -n "${SAUM_NOTARY_KEY_PATH:-}" ]; then
-            rm -f "$SAUM_NOTARY_KEY_PATH"
+            rm -f "$SAUM_NOTARY_KEY_PATH" || CLEANUP_STATUS=1
           fi
           if [ "$RESTORE_STATUS" -eq 0 ] && [ "$CLEANUP_STATUS" -eq 0 ] \
             && [ -n "${SAUM_ORIGINAL_KEYCHAINS_PATH:-}" ]; then
-            rm -f "$SAUM_ORIGINAL_KEYCHAINS_PATH"
+            rm -f "$SAUM_ORIGINAL_KEYCHAINS_PATH" || CLEANUP_STATUS=1
           fi
           rm -f \
             "$RUNNER_TEMP/Saum-x86_64-app.zip" "$RUNNER_TEMP/Saum-x86_64-app-notary.json" \
             "$RUNNER_TEMP/Saum-x86_64-dmg-notary.json" "$RUNNER_TEMP/Saum-arm64-app.zip" \
-            "$RUNNER_TEMP/Saum-arm64-app-notary.json" "$RUNNER_TEMP/Saum-arm64-dmg-notary.json"
+            "$RUNNER_TEMP/Saum-arm64-app-notary.json" "$RUNNER_TEMP/Saum-arm64-dmg-notary.json" || CLEANUP_STATUS=1
           if [ "$CLEANUP_STATUS" -ne 0 ]; then
             echo "Error: temporary signing cleanup could not fully restore/remove credentials." >&2
             exit 1
