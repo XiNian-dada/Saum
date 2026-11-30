@@ -554,12 +554,15 @@ public struct SMCClient: Sendable {
         if let cached = Self.fanSpecsCache.withLock({ $0 }) {
             return cached
         }
-        guard keyExists("FNum", on: conn) else {
+        guard try optionalKeyInfo("FNum", on: conn) != nil else {
             Self.fanSpecsCache.withLock { $0 = [] }
             return []
         }
         let fNum = try readKey("FNum", on: conn)
-        let fanCount = Int(fNum.bytes.first ?? 0)
+        guard let rawFanCount = fNum.bytes.first else {
+            throw SMCError.unsupportedType("empty FNum")
+        }
+        let fanCount = Int(rawFanCount)
         guard fanCount > 0 else {
             Self.fanSpecsCache.withLock { $0 = [] }
             return []
@@ -571,7 +574,7 @@ public struct SMCClient: Sendable {
             let minVal = try readNumericKey("F\(i)Mn", on: conn)
             let maxVal = try readNumericKey("F\(i)Mx", on: conn)
             let targetInfo = try getKeyInfo("F\(i)Tg", on: conn)
-            let hasMode = keyExists("F\(i)Md", on: conn)
+            let hasMode = try optionalKeyInfo("F\(i)Md", on: conn) != nil
             let displayName = (fanCount == 2) ? (i == 0 ? "Left Fan" : "Right Fan") : "Fan #\(i)"
             specs.append(
                 CachedFanSpec(
@@ -598,13 +601,12 @@ public struct SMCClient: Sendable {
 
         for spec in specs {
             let actual = try readNumericKey("F\(spec.index)Ac", on: conn)
-            let modeByte: UInt8
+            let mode: FanMode
             if spec.hasModeKey {
-                modeByte = (try? readKey("F\(spec.index)Md", on: conn).bytes.first) ?? 0
+                mode = try Self.parseFanMode(readKey("F\(spec.index)Md", on: conn).bytes, fanIndex: spec.index)
             } else {
-                modeByte = 0
+                mode = .auto
             }
-            let mode: FanMode = (modeByte == 1) ? .manual : .auto
             let targetRPM: Double
             if includeTargetRPM || mode == .manual {
                 targetRPM = Double((try? readNumericKey("F\(spec.index)Tg", on: conn).value) ?? actual.value)
@@ -644,6 +646,22 @@ public struct SMCClient: Sendable {
 
     private func keyExists(_ key: String, on conn: io_connect_t) -> Bool {
         (try? getKeyInfo(key, on: conn)) != nil
+    }
+
+    private func optionalKeyInfo(_ key: String, on conn: io_connect_t) throws -> (dataType: String, dataSize: UInt32)? {
+        do {
+            return try getKeyInfo(key, on: conn)
+        } catch let SMCError.smcFailure(_, kernReturn, result)
+            where kernReturn == kIOReturnSuccess && result == 0x84 {
+            return nil
+        }
+    }
+
+    package static func parseFanMode(_ bytes: [UInt8], fanIndex: Int) throws -> FanMode {
+        guard let rawValue = bytes.first, let mode = FanMode(rawValue: Int(rawValue)) else {
+            throw SMCError.unsupportedType("invalid F\(fanIndex)Md value")
+        }
+        return mode
     }
 
     private func getKeyInfo(_ key: String, on conn: io_connect_t) throws -> (dataType: String, dataSize: UInt32) {
