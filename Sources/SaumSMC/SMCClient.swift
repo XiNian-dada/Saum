@@ -461,6 +461,17 @@ public struct SMCClient: Sendable {
         )
     }
 
+    /// Reads battery-control flags and propagates unavailable or malformed SMC data.
+    public func readBatteryControlStateStrict() throws -> SMCBatteryControlState {
+        let conn = try openConnection()
+        defer { IOServiceClose(conn) }
+
+        let chargingBytes = try readOptionalKey("CHTE", on: conn) ?? readOptionalKey("CH0B", on: conn)
+        let dischargeBytes = try readOptionalKey("CHIE", on: conn) ?? readOptionalKey("CH0I", on: conn)
+
+        return try Self.parseBatteryControlState(chargingBytes: chargingBytes, dischargeBytes: dischargeBytes)
+    }
+
     /// Reads hardware charge inhibit (`CHTE`/`CH0B`) and adapter discharge (`CHIE`/`CH0I`) flags without root.
     public func readBatteryControlState() -> SMCBatteryControlState {
         guard let conn = try? openConnection() else {
@@ -648,6 +659,11 @@ public struct SMCClient: Sendable {
         (try? getKeyInfo(key, on: conn)) != nil
     }
 
+    private func readOptionalKey(_ key: String, on conn: io_connect_t) throws -> [UInt8]? {
+        guard try optionalKeyInfo(key, on: conn) != nil else { return nil }
+        return try readKey(key, on: conn).bytes
+    }
+
     private func optionalKeyInfo(_ key: String, on conn: io_connect_t) throws -> (dataType: String, dataSize: UInt32)? {
         do {
             return try getKeyInfo(key, on: conn)
@@ -662,6 +678,30 @@ public struct SMCClient: Sendable {
             throw SMCError.unsupportedType("invalid F\(fanIndex)Md value")
         }
         return mode
+    }
+
+    package static func parseBatteryControlState(
+        chargingBytes: [UInt8]?,
+        dischargeBytes: [UInt8]?
+    ) throws -> SMCBatteryControlState {
+        if let chargingBytes, chargingBytes.isEmpty {
+            throw SMCError.unsupportedType("empty charging control key")
+        }
+        let dischargeFlag: UInt8?
+        if let dischargeBytes {
+            guard let first = dischargeBytes.first else {
+                throw SMCError.unsupportedType("empty discharge control key")
+            }
+            dischargeFlag = first
+        } else {
+            dischargeFlag = nil
+        }
+        return SMCBatteryControlState(
+            chargingInhibited: chargingBytes?.contains(where: { $0 != 0 }) ?? false,
+            dischargeActive: dischargeFlag.map { $0 != 0 } ?? false,
+            supportsChargeControl: chargingBytes != nil,
+            supportsDischargeControl: dischargeBytes != nil
+        )
     }
 
     private func getKeyInfo(_ key: String, on conn: io_connect_t) throws -> (dataType: String, dataSize: UInt32) {

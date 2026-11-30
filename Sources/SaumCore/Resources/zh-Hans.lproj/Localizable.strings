@@ -184,6 +184,7 @@
 "fans.msg.applied_batch_fmt" = "已应用目标转速 %@ RPM。";
 "fans.msg.helper_installed" = "免密 SMC 助手安装成功，后续调速无需密码。";
 "fans.msg.helper_uninstalled" = "已卸载 SMC 免密助手。";
+"fans.msg.helper_uninstall_restore_failed" = "无法确认硬件覆盖已恢复，已保留 SMC 助手。";
 
 "pressure.normal" = "正常";
 "pressure.warning" = "警告";

@@ -184,6 +184,7 @@
 "fans.msg.applied_batch_fmt" = "Applied %@ RPM.";
 "fans.msg.helper_installed" = "Passwordless SMC helper installed.";
 "fans.msg.helper_uninstalled" = "SMC helper uninstalled.";
+"fans.msg.helper_uninstall_restore_failed" = "Could not confirm hardware overrides were restored. The helper remains installed.";
 
 "pressure.normal" = "Normal";
 "pressure.warning" = "Warn";

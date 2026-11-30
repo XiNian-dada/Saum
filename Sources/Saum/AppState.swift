@@ -1066,12 +1066,77 @@ public final class AppState {
     }
 
     public func uninstallSMCHelper() {
-        guard !isManagingHelper else { return }
+        guard !isManagingHelper, !isApplyingFan, !isApplyingBattery else { return }
         isManagingHelper = true
         fanActionMessage = nil
+        batteryActionMessage = nil
         fanActionIsError = false
+        batteryActionIsError = false
 
         Task {
+            let smc = self.smcClient
+            let initial: (fans: [FanInfo], battery: SMCBatteryControlState)
+            do {
+                initial = try await Task.detached(priority: .userInitiated) {
+                    (try smc.readFans(), try smc.readBatteryControlStateStrict())
+                }.value
+            } catch {
+                self.abortSMCHelperUninstall(error.localizedDescription)
+                return
+            }
+
+            if initial.fans.contains(where: { $0.mode == .manual }) {
+                let result = await SystemActions.applyFanControl(
+                    request: .restoreAuto(fanIndex: nil), allowInteractiveFallback: false, language: language
+                )
+                if case .failure(let error) = result {
+                    self.abortSMCHelperUninstall(error.localizedDescription)
+                    return
+                }
+                do {
+                    let restoredFans = try await Task.detached(priority: .userInitiated) { try smc.readFans() }.value
+                    guard restoredFans.allSatisfy({ $0.mode == .auto }) else {
+                        self.abortSMCHelperUninstall(self.t("fans.msg.helper_uninstall_restore_failed"))
+                        return
+                    }
+                    self.applySampledFans(restoredFans, forcePublish: self.isPopoverOpen)
+                } catch {
+                    self.abortSMCHelperUninstall(error.localizedDescription)
+                    return
+                }
+            }
+
+            if initial.battery.dischargeActive {
+                let result = await SystemActions.applyBatteryDischarge(
+                    false, allowInteractiveFallback: false, language: language
+                )
+                if case .failure(let error) = result {
+                    self.abortSMCHelperUninstall(error.localizedDescription)
+                    return
+                }
+            }
+            if initial.battery.chargingInhibited {
+                let result = await SystemActions.applyBatteryChargeAllowed(
+                    true, allowInteractiveFallback: false, language: language
+                )
+                if case .failure(let error) = result {
+                    self.abortSMCHelperUninstall(error.localizedDescription)
+                    return
+                }
+            }
+            do {
+                let restored = try await Task.detached(priority: .userInitiated) {
+                    try smc.readBatteryControlStateStrict()
+                }.value
+                guard !restored.dischargeActive, !restored.chargingInhibited else {
+                    self.abortSMCHelperUninstall(self.t("fans.msg.helper_uninstall_restore_failed"))
+                    return
+                }
+            } catch {
+                self.abortSMCHelperUninstall(error.localizedDescription)
+                return
+            }
+
             let result = await SystemActions.uninstallSMCHelper(language: language)
             self.isManagingHelper = false
             self.refreshHelperStatus()
@@ -1079,14 +1144,29 @@ public final class AppState {
             case .success:
                 self.prefs.chargeLimitEnabled = false
                 self.prefs.fanAutoCurveEnabled = false
+                self.isTopUpActive = false
+                self.isDischargeActive = false
+                self.lastCurveAppliedPercent = nil
                 self.fanActionMessage = self.t("fans.msg.helper_uninstalled")
                 self.fanActionIsError = false
+                self.batteryActionMessage = self.t("fans.msg.helper_uninstalled")
+                self.batteryActionIsError = false
             case .failure(let error):
                 self.fanActionMessage = error.localizedDescription
                 self.fanActionIsError = true
+                self.batteryActionMessage = error.localizedDescription
+                self.batteryActionIsError = true
             }
             await self.refreshAuditsOnce()
         }
+    }
+
+    private func abortSMCHelperUninstall(_ message: String) {
+        isManagingHelper = false
+        fanActionMessage = message
+        fanActionIsError = true
+        batteryActionMessage = message
+        batteryActionIsError = true
     }
 
     public func scanDevCachesNow() {
