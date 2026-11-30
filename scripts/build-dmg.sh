@@ -6,6 +6,7 @@ cd "$ROOT_DIR"
 
 SKIP_BUILD=0
 TARGET_ARCH=""
+RELEASE_BUILD=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -13,9 +14,13 @@ while [ $# -gt 0 ]; do
             SKIP_BUILD=1
             shift
             ;;
+        --release)
+            RELEASE_BUILD=1
+            shift
+            ;;
         --arch)
             if [ $# -lt 2 ]; then
-                echo "Usage: $0 [--skip-build] [--arch arm64|x86_64]" >&2
+                echo "Usage: $0 [--skip-build] [--release] [--arch arm64|x86_64]" >&2
                 exit 64
             fi
             TARGET_ARCH="$2"
@@ -26,7 +31,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         *)
-            echo "Usage: $0 [--skip-build] [--arch arm64|x86_64]" >&2
+            echo "Usage: $0 [--skip-build] [--release] [--arch arm64|x86_64]" >&2
             exit 64
             ;;
     esac
@@ -35,9 +40,17 @@ done
 # Build & strictly codesign the Release bundle first unless --skip-build is passed.
 if [ "$SKIP_BUILD" != "1" ]; then
     if [ -n "$TARGET_ARCH" ]; then
-        "$ROOT_DIR/scripts/build-app.sh" --arch "$TARGET_ARCH"
+        if [ "$RELEASE_BUILD" = "1" ]; then
+            "$ROOT_DIR/scripts/build-app.sh" --release --arch "$TARGET_ARCH"
+        else
+            "$ROOT_DIR/scripts/build-app.sh" --arch "$TARGET_ARCH"
+        fi
     else
-        "$ROOT_DIR/scripts/build-app.sh"
+        if [ "$RELEASE_BUILD" = "1" ]; then
+            "$ROOT_DIR/scripts/build-app.sh" --release
+        else
+            "$ROOT_DIR/scripts/build-app.sh"
+        fi
     fi
 fi
 
@@ -56,6 +69,18 @@ fi
 if [ -n "$TARGET_ARCH" ] && [ "$ARCH" != "$TARGET_ARCH" ]; then
     echo "Error: requested --arch '$TARGET_ARCH' but $APP_PATH is '$ARCH'" >&2
     exit 1
+fi
+if [ "$RELEASE_BUILD" = "1" ]; then
+    if [ -z "${SAUM_CODESIGN_IDENTITY:-}" ]; then
+        echo "Error: --release requires SAUM_CODESIGN_IDENTITY set to a valid Developer ID Application identity." >&2
+        exit 1
+    fi
+    codesign --verify --deep --strict "$APP_PATH"
+    RELEASE_SIGNATURE="$(codesign --display --verbose=4 "$APP_PATH" 2>&1)"
+    if ! printf '%s\n' "$RELEASE_SIGNATURE" | grep -q '^Authority=Developer ID Application:'; then
+        echo "Error: --release DMG requires a Developer ID Application-signed app." >&2
+        exit 1
+    fi
 fi
 VOL_NAME="Saum $VERSION"
 DMG_NAME="Saum-${VERSION}-macos-${ARCH}.dmg"
@@ -367,6 +392,14 @@ hdiutil convert "$RW_DMG" \
     -o "$DMG_PATH" >/dev/null
 
 hdiutil verify "$DMG_PATH" >/dev/null
+if [ "$RELEASE_BUILD" = "1" ]; then
+    if [ -n "${SAUM_CODESIGN_KEYCHAIN:-}" ]; then
+        codesign --force --timestamp --sign "$SAUM_CODESIGN_IDENTITY" --keychain "$SAUM_CODESIGN_KEYCHAIN" "$DMG_PATH"
+    else
+        codesign --force --timestamp --sign "$SAUM_CODESIGN_IDENTITY" "$DMG_PATH"
+    fi
+    codesign --verify --verbose=2 "$DMG_PATH"
+fi
 ln -sf "$DMG_NAME" "$ROOT_DIR/dist/Saum.dmg"
 
 (

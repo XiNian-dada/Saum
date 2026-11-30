@@ -7,6 +7,9 @@ cd "$ROOT_DIR"
 APP_NAME=Saum
 APP_ID=com.leeinx.saum
 TARGET_ARCH=""
+RELEASE_BUILD=0
+SIGN_IDENTITY=""
+SIGN_KEYCHAIN="${SAUM_CODESIGN_KEYCHAIN:-}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -15,9 +18,13 @@ while [ $# -gt 0 ]; do
             APP_ID=com.leeinx.saum.benchmark
             shift
             ;;
+        --release)
+            RELEASE_BUILD=1
+            shift
+            ;;
         --arch)
             if [ $# -lt 2 ]; then
-                echo "Usage: $0 [--benchmark] [--arch arm64|x86_64]" >&2
+                echo "Usage: $0 [--benchmark] [--release] [--arch arm64|x86_64]" >&2
                 exit 64
             fi
             TARGET_ARCH="$2"
@@ -28,11 +35,39 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         *)
-            echo "Usage: $0 [--benchmark] [--arch arm64|x86_64]" >&2
+            echo "Usage: $0 [--benchmark] [--release] [--arch arm64|x86_64]" >&2
             exit 64
             ;;
     esac
 done
+
+SIGN_IDENTITY="${SAUM_CODESIGN_IDENTITY:-${SYSPULSE_CODESIGN_IDENTITY:-}}"
+if [ -z "$SIGN_IDENTITY" ]; then
+    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Saum Local Signing"'; then
+        SIGN_IDENTITY="Saum Local Signing"
+    elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"SysPulse Local Signing"'; then
+        SIGN_IDENTITY="SysPulse Local Signing"
+    else
+        SIGN_IDENTITY="-"
+    fi
+fi
+
+if [ "$RELEASE_BUILD" = "1" ]; then
+    if [ -z "${SAUM_CODESIGN_IDENTITY:-}" ] || [ "$SIGN_IDENTITY" = "-" ]; then
+        echo "Error: --release requires SAUM_CODESIGN_IDENTITY set to a valid Developer ID Application identity." >&2
+        exit 1
+    fi
+    if [ -n "$SIGN_KEYCHAIN" ]; then
+        IDENTITY_LIST="$(security find-identity -v -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null)"
+    else
+        IDENTITY_LIST="$(security find-identity -v -p codesigning 2>/dev/null)"
+    fi
+    if ! printf '%s\n' "$IDENTITY_LIST" \
+        | awk -v identity="$SIGN_IDENTITY" 'index($0, identity) && /Developer ID Application:/ { found = 1 } END { exit !found }'; then
+        echo "Error: --release identity is not an available Developer ID Application certificate." >&2
+        exit 1
+    fi
+fi
 
 if [ -n "$TARGET_ARCH" ]; then
     case "$TARGET_ARCH" in
@@ -144,19 +179,23 @@ if [ -f "$ROOT_DIR/Assets/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$CONTENTS_DIR/Info.plist"
 fi
-SIGN_IDENTITY="${SAUM_CODESIGN_IDENTITY:-${SYSPULSE_CODESIGN_IDENTITY:-}}"
-if [ -z "$SIGN_IDENTITY" ]; then
-    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Saum Local Signing"'; then
-        SIGN_IDENTITY="Saum Local Signing"
-    elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"SysPulse Local Signing"'; then
-        SIGN_IDENTITY="SysPulse Local Signing"
-    else
-        SIGN_IDENTITY="-"
-    fi
-fi
-
 echo "Signing with identity: $SIGN_IDENTITY"
-codesign --force --identifier saum-smc --options runtime --sign "$SIGN_IDENTITY" "$MACOS_DIR/saum-smc"
+sign_code() {
+    local target="$1"
+    shift
+    if [ "$RELEASE_BUILD" = "1" ]; then
+        if [ -n "$SIGN_KEYCHAIN" ]; then
+            codesign --force "$@" --timestamp --sign "$SIGN_IDENTITY" --keychain "$SIGN_KEYCHAIN" "$target"
+        else
+            codesign --force "$@" --timestamp --sign "$SIGN_IDENTITY" "$target"
+        fi
+    elif [ -n "$SIGN_KEYCHAIN" ]; then
+        codesign --force "$@" --sign "$SIGN_IDENTITY" --keychain "$SIGN_KEYCHAIN" "$target"
+    else
+        codesign --force "$@" --sign "$SIGN_IDENTITY" "$target"
+    fi
+}
+sign_code "$MACOS_DIR/saum-smc" --identifier saum-smc --options runtime
 # The helper digest is included in the main executable's signed Info.plist
 # slot. Sign the nested executable first so signing cannot invalidate it.
 HELPER_SHA256="$(/usr/bin/shasum -a 256 "$MACOS_DIR/saum-smc")"
@@ -166,7 +205,14 @@ if [ ! -f "$ENTITLEMENTS_FILE" ]; then
     echo "Error: missing entitlements file at $ENTITLEMENTS_FILE" >&2
     exit 1
 fi
-codesign --force --options runtime --entitlements "$ENTITLEMENTS_FILE" --sign "$SIGN_IDENTITY" "$APP_DIR"
+sign_code "$APP_DIR" --options runtime --entitlements "$ENTITLEMENTS_FILE"
 codesign --verify --deep --strict "$APP_DIR"
+if [ "$RELEASE_BUILD" = "1" ]; then
+    SIGNATURE_INFO="$(codesign --display --verbose=4 "$APP_DIR" 2>&1)"
+    if ! printf '%s\n' "$SIGNATURE_INFO" | grep -q '^Authority=Developer ID Application:'; then
+        echo "Error: --release app signature is not Developer ID Application." >&2
+        exit 1
+    fi
+fi
 
 echo "Packaged and verified: $APP_DIR"
