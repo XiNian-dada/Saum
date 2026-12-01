@@ -938,40 +938,36 @@ struct NotchNowPlayingCardView: View {
 
                     GeometryReader { geo in
                         let w = max(1, geo.size.width)
-                        let fillW = max(liveFraction > 0.005 ? 4.5 : 0, w * CGFloat(liveFraction))
-                        let trackHeight: CGFloat = isEngaged ? 6.5 : 4.5
+                        let trackHeight: CGFloat = isEngaged ? 10.0 : 7.0
+                        let fillW = max(liveFraction > 0.004 ? trackHeight : 0, w * CGFloat(liveFraction))
                         ZStack(alignment: .leading) {
+                            // Plump Apple Music frosted-glass scrubber capsule (expands smoothly on hover/drag)
                             Capsule(style: .continuous)
-                                .fill(Color.white.opacity(isEngaged ? 0.22 : 0.15))
+                                .fill(Color.white.opacity(isEngaged ? 0.24 : 0.16))
                                 .frame(height: trackHeight)
 
                             Capsule(style: .continuous)
                                 .fill(
                                     LinearGradient(
-                                        colors: [accentColor.opacity(0.90), Color.white.opacity(0.95)],
+                                        colors: [
+                                            Color.white.opacity(isEngaged ? 0.96 : 0.84),
+                                            accentColor.opacity(isEngaged ? 0.95 : 0.85)
+                                        ],
                                         startPoint: .leading,
                                         endPoint: .trailing
                                     )
                                 )
-                                .frame(width: fillW, height: trackHeight)
-                                .shadow(color: accentColor.opacity(isEngaged ? 0.45 : 0.20), radius: isEngaged ? 4 : 2, x: 0, y: 0)
+                                .frame(width: min(w, fillW), height: trackHeight)
                                 .animation(
                                     (reduceMotion || dragScrubFraction != nil) ? nil : .linear(duration: 0.25),
                                     value: liveFraction
                                 )
-
-                            if canSeek {
-                                Circle()
-                                    .fill(Color.white)
-                                    .frame(width: 9.5, height: 9.5)
-                                    .shadow(color: accentColor.opacity(0.65), radius: 3.5, x: 0, y: 0)
-                                    .scaleEffect(isEngaged ? 1.0 : 0.01)
-                                    .opacity(isEngaged ? 1.0 : 0.0)
-                                    .offset(x: min(max(0, fillW - 4.75), max(0, w - 9.5)))
-                            }
                         }
+                        .clipShape(Capsule(style: .continuous))
+                        .shadow(color: accentColor.opacity(isEngaged ? 0.34 : 0.0), radius: isEngaged ? 5 : 0, x: 0, y: 0)
+                        .frame(height: trackHeight)
                         .frame(maxHeight: .infinity)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.16), value: isEngaged)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: isEngaged)
                         .contentShape(Rectangle())
                         .onHover { hovering in
                             guard canSeek else { return }
@@ -989,7 +985,7 @@ struct NotchNowPlayingCardView: View {
                                 }
                         )
                     }
-                    .frame(height: 14)
+                    .frame(height: 18)
                     .allowsHitTesting(canSeek)
 
                     Text(verbatim: "-\(NowPlayingTrack.formatClock(displayedRemaining))")
@@ -1139,37 +1135,8 @@ struct NotchNowPlayingCardView: View {
     }
 }
 
-/// Continuous tangent-rounded Apple media triangle (no sharp 0pt-radius vertices).
-private struct AppleRoundedTriangle: Shape {
-    let pointsRight: Bool
-    let cornerRadius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let p0: CGPoint
-        let p1: CGPoint
-        let p2: CGPoint
-        if pointsRight {
-            p0 = CGPoint(x: rect.minX, y: rect.minY)
-            p1 = CGPoint(x: rect.maxX, y: rect.midY)
-            p2 = CGPoint(x: rect.minX, y: rect.maxY)
-        } else {
-            p0 = CGPoint(x: rect.maxX, y: rect.minY)
-            p1 = CGPoint(x: rect.minX, y: rect.midY)
-            p2 = CGPoint(x: rect.maxX, y: rect.maxY)
-        }
-        let r = min(cornerRadius, rect.width * 0.32, rect.height * 0.32)
-        let mid20 = CGPoint(x: (p2.x + p0.x) * 0.5, y: (p2.y + p0.y) * 0.5)
-        var path = Path()
-        path.move(to: mid20)
-        path.addArc(tangent1End: p0, tangent2End: p1, radius: r)
-        path.addArc(tangent1End: p1, tangent2End: p2, radius: r)
-        path.addArc(tangent1End: p2, tangent2End: p0, radius: r)
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// Plush Apple Music / Dynamic Island sculpted media glyphs (soft rounded triangles & full-pill pause bars).
+/// Authentic native Apple Music transport controls: crisp SF Symbols inside borderless
+/// continuous-corner squircle hover regions with tactile press compression (no puffy circular pills).
 private struct NotchTransportButton: View {
     enum Kind: Equatable {
         case previous
@@ -1191,69 +1158,40 @@ private struct NotchTransportButton: View {
         }
     }
 
+    private var symbolName: String {
+        switch kind {
+        case .previous: "backward.fill"
+        case .playPause(let isPlaying): isPlaying ? "pause.fill" : "play.fill"
+        case .next: "forward.fill"
+        }
+    }
+
     var body: some View {
         let dir = direction
         let primary = (dir == 0)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button {
             taps &+= 1
             action()
         } label: {
-            ZStack {
-                switch kind {
-                case .previous:
-                    HStack(spacing: -2.0) {
-                        AppleRoundedTriangle(pointsRight: false, cornerRadius: 2.3)
-                            .fill(.white.opacity(0.92))
-                            .frame(width: 11.5, height: 13.0)
-                        AppleRoundedTriangle(pointsRight: false, cornerRadius: 2.3)
-                            .fill(.white.opacity(0.92))
-                            .frame(width: 11.5, height: 13.0)
-                    }
-                case .next:
-                    HStack(spacing: -2.0) {
-                        AppleRoundedTriangle(pointsRight: true, cornerRadius: 2.3)
-                            .fill(.white.opacity(0.92))
-                            .frame(width: 11.5, height: 13.0)
-                        AppleRoundedTriangle(pointsRight: true, cornerRadius: 2.3)
-                            .fill(.white.opacity(0.92))
-                            .frame(width: 11.5, height: 13.0)
-                    }
-                case .playPause(let isPlaying):
-                    ZStack {
-                        if isPlaying {
-                            HStack(spacing: 4.8) {
-                                Capsule(style: .continuous)
-                                    .fill(.white)
-                                    .frame(width: 5.2, height: 17.5)
-                                Capsule(style: .continuous)
-                                    .fill(.white)
-                                    .frame(width: 5.2, height: 17.5)
-                            }
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.72)))
-                        } else {
-                            AppleRoundedTriangle(pointsRight: true, cornerRadius: 3.3)
-                                .fill(.white)
-                                .frame(width: 17.0, height: 18.5)
-                                .offset(x: 1.5)
-                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.72)))
-                        }
-                    }
-                    .animation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.28, bounce: 0.22), value: isPlaying)
+            Image(systemName: symbolName)
+                .font(.system(size: primary ? 22 : 16.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(primary ? 0.98 : 0.88))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace.downUp.byLayer))
+                .offset(x: symbolName == "play.fill" ? 1.2 : 0)
+                .frame(width: primary ? 40 : 36, height: 34)
+                .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
+                    glyph
+                        .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.14)
+                        .offset(x: reduceMotion ? 0 : dir * 3.0 * pulse)
+                        .background(shape.fill(.white.opacity(0.18 * pulse)))
+                } keyframes: { _ in
+                    CubicKeyframe(1, duration: 0.08)
+                    CubicKeyframe(0, duration: 0.18)
                 }
-            }
-            .frame(width: primary ? 38 : 34, height: primary ? 36 : 34)
-            .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
-                glyph
-                    .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.16)
-                    .offset(x: reduceMotion ? 0 : dir * 3.5 * pulse)
-                    .background(Circle().fill(.white.opacity(0.24 * pulse)))
-            } keyframes: { _ in
-                CubicKeyframe(1, duration: 0.07)
-                CubicKeyframe(0, duration: 0.16)
-            }
-            .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
-            .clipShape(Circle())
-            .contentShape(Circle())
+                .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.11))
+                .clipShape(shape)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .help(label)

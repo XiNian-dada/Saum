@@ -118,7 +118,10 @@ struct PortsLogsTabView: View {
                         ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
                             let displayName = port.displayName(language: state.language)
                             let portMuteKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
-                            let isTrustedExposed = port.needsNetworkWarning && state.isMuteKeySuppressed(portMuteKey)
+                            let appMuteKey = AnomalyEngine.portAppMuteKey(command: port.muteIdentifier)
+                            let isTrustedPort = port.needsNetworkWarning && state.isMuteKeySuppressed(portMuteKey)
+                            let isTrustedApp = port.needsNetworkWarning && state.isMuteKeySuppressed(appMuteKey)
+                            let isTrustedExposed = isTrustedPort || isTrustedApp
                             let binding = port.bindingScope.localizedLabel(language: state.language)
                             let isFocused = state.focusedPortID == port.id
 
@@ -181,11 +184,18 @@ struct PortsLogsTabView: View {
                                     }
                                     if port.needsNetworkWarning {
                                         Divider()
-                                        Button(state.t(isTrustedExposed ? "ports.untrust_tooltip" : "ports.trust_tooltip")) {
-                                            if isTrustedExposed {
+                                        Button(state.t(isTrustedPort ? "ports.untrust_tooltip" : "ports.trust_tooltip")) {
+                                            if isTrustedPort {
                                                 state.unmuteAnomalyKey(portMuteKey)
                                             } else {
                                                 state.muteAnomalyKey(portMuteKey, displayName: "\(displayName) (:\(port.port))")
+                                            }
+                                        }
+                                        Button(state.t(isTrustedApp ? "ports.untrust_app_tooltip" : "ports.trust_app_tooltip")) {
+                                            if isTrustedApp {
+                                                state.unmuteAnomalyKey(appMuteKey)
+                                            } else {
+                                                state.muteAnomalyKey(appMuteKey, displayName: displayName)
                                             }
                                         }
                                     }

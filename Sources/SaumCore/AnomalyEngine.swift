@@ -28,6 +28,15 @@ public enum AnomalyEngine {
     public static func cpuMuteKey(processName: String) -> String { "cpu:\(processName)" }
     public static func startupMuteKey(label: String) -> String { "startup:\(label)" }
     public static func portMuteKey(command: String, port: Int) -> String { "port:\(command):\(port)" }
+    /// Program-level allowlist key allowing an application/process to listen on any port without network warnings.
+    public static func portAppMuteKey(command: String) -> String { "port-app:\(command)" }
+    /// Derives the program-level port allowlist key from a specific `port:<command>:<port>` mute key.
+    public static func portAppMuteKey(forPortMuteKey muteKey: String) -> String? {
+        guard muteKey.hasPrefix("port:") else { return nil }
+        let rest = muteKey.dropFirst("port:".count)
+        guard let lastColon = rest.lastIndex(of: ":"), lastColon > rest.startIndex else { return nil }
+        return portAppMuteKey(command: String(rest[..<lastColon]))
+    }
     public static func logMuteKey(path: String) -> String { "log:\(path)" }
     public static let memoryMuteKey = "mem-pressure"
     public static let diskSpaceMuteKey = "disk-low"
@@ -314,8 +323,11 @@ public enum AnomalyEngine {
         var warningCount = 0
 
         for anomaly in anomalies {
+            let appPortKey = portAppMuteKey(forPortMuteKey: anomaly.muteKey)
             let isMuted = mutedKeys.contains(anomaly.muteKey)
-            let isSnoozed = snoozedUntil[anomaly.muteKey].map { $0 > now } ?? false
+                || (appPortKey.map { mutedKeys.contains($0) } ?? false)
+            let isSnoozed = (snoozedUntil[anomaly.muteKey].map { $0 > now } ?? false)
+                || (appPortKey.flatMap { snoozedUntil[$0] }.map { $0 > now } ?? false)
             if isMuted || isSnoozed {
                 suppressed.append(anomaly)
             } else {

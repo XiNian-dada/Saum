@@ -468,6 +468,7 @@
 "alerts.action.ignore" = "忽略";
 "alerts.action.snooze_1h" = "暂缓 1h";
 "alerts.action.trust_port" = "信任此端口";
+"alerts.action.trust_port_app" = "信任此程序";
 "alerts.action.view_process" = "查看进程";
 "alerts.action.view_processes" = "排查进程";
 "alerts.action.terminate" = "终止";
@@ -479,9 +480,12 @@
 "ports.badge.trusted" = "已信任";
 "ports.trust_tooltip" = "信任此端口（静音网络告警）";
 "ports.untrust_tooltip" = "取消信任（恢复对外暴露告警）";
+"ports.trust_app_tooltip" = "允许此程序监听任意端口";
+"ports.untrust_app_tooltip" = "取消允许此程序监听端口";
 
 "settings.section.suppressed_alerts" = "已忽略与暂缓的告警";
 "alerts.rule.port_fmt" = "信任端口：%@";
+"alerts.rule.port_app_fmt" = "允许监听端口：%@";
 "alerts.rule.startup_fmt" = "自启项：%@";
 "alerts.rule.cpu_fmt" = "高 CPU 进程：%@";
 "alerts.rule.log_fmt" = "大日志：%@";

@@ -458,6 +458,9 @@ struct SettingsView: View {
         if key == AnomalyEngine.diskWriteMuteKey {
             return state.t("anomaly.disk_write.title")
         }
+        if key.hasPrefix("port-app:") {
+            return state.f("alerts.rule.port_app_fmt", String(key.dropFirst("port-app:".count)))
+        }
         if key.hasPrefix("port:") {
             return state.f("alerts.rule.port_fmt", String(key.dropFirst("port:".count)))
         }

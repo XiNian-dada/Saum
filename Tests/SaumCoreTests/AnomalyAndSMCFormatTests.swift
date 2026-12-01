@@ -169,6 +169,62 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         XCTAssertEqual(merged.anomalies, critEval.anomalies)
     }
 
+    func testPortAppMuteKeySuppressesAllPortsOfTrustedProgram() {
+        let pythonPortA = ListeningPort(
+            id: "py-5001",
+            command: "Python",
+            pid: 812,
+            user: "bernard",
+            protocolVersion: "IPv4",
+            address: "*",
+            port: 5001,
+            isExpectedSystemService: false
+        )
+        let pythonPortB = ListeningPort(
+            id: "py-8080",
+            command: "Python",
+            pid: 813,
+            user: "bernard",
+            protocolVersion: "IPv4",
+            address: "0.0.0.0",
+            port: 8080,
+            isExpectedSystemService: false
+        )
+        let nodePort = ListeningPort(
+            id: "node-3000",
+            command: "node",
+            pid: 900,
+            user: "bernard",
+            protocolVersion: "IPv4",
+            address: "*",
+            port: 3000,
+            isExpectedSystemService: false
+        )
+
+        let raw = AnomalyEngine.evaluateAuditAnomalies(
+            startupItems: [],
+            listeningPorts: [pythonPortA, pythonPortB, nodePort],
+            largeLogs: []
+        )
+        XCTAssertEqual(raw.count, 3)
+
+        let appMuteKey = AnomalyEngine.portAppMuteKey(command: "Python")
+        XCTAssertEqual(appMuteKey, "port-app:Python")
+        XCTAssertEqual(AnomalyEngine.portAppMuteKey(forPortMuteKey: "port:Python:5001"), "port-app:Python")
+        XCTAssertNil(AnomalyEngine.portAppMuteKey(forPortMuteKey: "log:/tmp/a.log"))
+
+        let filtered = AnomalyEngine.filter(
+            anomalies: raw,
+            mutedKeys: [appMuteKey],
+            snoozedUntil: [:],
+            now: Date()
+        )
+        XCTAssertEqual(filtered.active.count, 1)
+        XCTAssertEqual(filtered.active.first?.muteKey, "port:node:3000")
+        XCTAssertEqual(filtered.suppressed.count, 2)
+        XCTAssertEqual(filtered.level, .warning)
+    }
+
     func testProcessSnapshotCommitGuardBlocksRaceConditions() {
         var guardState = ProcessSnapshotCommitGuard()
 

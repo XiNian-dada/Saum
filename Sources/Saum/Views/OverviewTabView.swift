@@ -243,6 +243,13 @@ private struct OverviewAnomaliesSection: View {
                     state.muteAnomaly(anomaly)
                 }
                 .compactPillButton(.neutral)
+                if let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey) {
+                    Button(state.t("alerts.action.trust_port_app")) {
+                        expandedAnomalyID = nil
+                        state.muteAnomalyKey(appKey, displayName: command)
+                    }
+                    .compactPillButton(.neutral)
+                }
                 Spacer(minLength: 0)
                 if user == currentUser {
                     Button(state.t("alerts.action.terminate"), role: .destructive) {
@@ -450,7 +457,13 @@ private struct SuppressedAnomaliesList: View {
                     }
                     Spacer()
                     Button(state.t("alerts.restore")) {
-                        state.unmuteAnomalyKey(anomaly.muteKey)
+                        if state.isMuteKeySuppressed(anomaly.muteKey) {
+                            state.unmuteAnomalyKey(anomaly.muteKey)
+                        }
+                        if let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey),
+                           state.isMuteKeySuppressed(appKey) {
+                            state.unmuteAnomalyKey(appKey)
+                        }
                     }
                     .compactPillButton(.neutral)
                 }

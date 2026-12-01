@@ -227,24 +227,27 @@ final class NotchNowPlayingMonitor {
                     if !reading.isPlaying, !active.isPlaying { continue }
                     let timeline = lyricTimeline.flatMap { $0.id == reading.trackID ? $0.timeline : nil }
                     let duration = max(active.duration, timeline?.duration ?? 0)
+                    let retained: NowPlayingTrack
                     if duration > 0 {
-                        accept(active.updating(
+                        retained = active.updating(
                             isPlaying: reading.isPlaying,
                             elapsed: active.estimatedElapsed(at: reading.snapshotDate),
                             snapshotDate: reading.snapshotDate,
                             duration: duration,
                             liveLyric: .some(nil),
                             usesLyricClock: active.usesLyricClock || active.duration == 0
-                        ))
+                        )
                     } else {
                         // If no independent lyric timeline is available, retain QQ's last live line
                         // rather than replacing it with an empty surface while its own window is hidden.
-                        accept(active.updating(
+                        retained = active.updating(
                             isPlaying: reading.isPlaying,
                             snapshotDate: reading.snapshotDate,
                             liveLyric: .some(active.liveLyric)
-                        ))
+                        )
                     }
+                    desktopSnapshots[source] = retained
+                    accept(retained)
                     continue
                 }
                 let calibration = desktopClockCalibrator.evaluate(

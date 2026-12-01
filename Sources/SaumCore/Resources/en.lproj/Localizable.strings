@@ -468,6 +468,7 @@
 "alerts.action.ignore" = "Ignore";
 "alerts.action.snooze_1h" = "Snooze 1h";
 "alerts.action.trust_port" = "Trust Port";
+"alerts.action.trust_port_app" = "Trust App";
 "alerts.action.view_process" = "View Process";
 "alerts.action.view_processes" = "Processes";
 "alerts.action.terminate" = "Terminate";
@@ -479,9 +480,12 @@
 "ports.badge.trusted" = "Trusted";
 "ports.trust_tooltip" = "Trust this port (mute the network alert)";
 "ports.untrust_tooltip" = "Untrust port (restore alert)";
+"ports.trust_app_tooltip" = "Allow this app to listen on any port";
+"ports.untrust_app_tooltip" = "Revoke app port allowlist";
 
 "settings.section.suppressed_alerts" = "Muted & Snoozed Alerts";
 "alerts.rule.port_fmt" = "Trusted Port: %@";
+"alerts.rule.port_app_fmt" = "Trusted Port App: %@";
 "alerts.rule.startup_fmt" = "Launch Item: %@";
 "alerts.rule.cpu_fmt" = "High CPU: %@";
 "alerts.rule.log_fmt" = "Large Log: %@";

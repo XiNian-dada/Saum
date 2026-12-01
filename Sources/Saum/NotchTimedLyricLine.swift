@@ -59,37 +59,42 @@ struct NotchTimedLyricLine: View {
         let auraColor = Color(nsColor: NSColor.white.blended(withFraction: 0.62, of: accentNSColor) ?? accentNSColor)
         let crestColor = Color(nsColor: NSColor.white.blended(withFraction: 0.25, of: accentNSColor) ?? .white)
 
-        for item in layout.items {
-            let word = item.word
+        let prepared: [(item: LyricLineLayout.PlacedWord, rect: CGRect, motion: SongLyrics.Word.Motion)] = layout.items.map { item in
             let motion = reduceMotion
-                ? SongLyrics.Word.Motion(fill: elapsed >= word.start ? 1 : 0, lift: 0, glow: 0)
-                : word.appleMusicMotion(at: elapsed)
-
+                ? SongLyrics.Word.Motion(fill: elapsed >= item.word.start ? 1 : 0, lift: 0, glow: 0)
+                : item.word.appleMusicMotion(at: elapsed)
             let rect = CGRect(
                 x: item.rect.minX + originXOffset,
                 y: item.rect.minY,
                 width: item.rect.width,
                 height: item.rect.height
             )
+            return (item, rect, motion)
+        }
+        let frontier = activeGlowFrontier(in: prepared.map { ($0.rect, $0.motion) })
+
+        for entry in prepared {
+            let bleed = reduceMotion ? 0 : leadingGlowSpill(for: entry.rect, motion: entry.motion, frontier: frontier, bleedSpan: 34.0)
             drawSyllable(
                 ctx: ctx,
                 size: size,
-                word: word,
-                motion: motion,
-                rect: rect,
+                word: entry.item.word,
+                motion: entry.motion,
+                leadingBleed: bleed,
+                rect: entry.rect,
                 font: font,
                 auraColor: auraColor,
                 crestColor: crestColor,
                 highlightColor: highlightColor,
                 liftPoints: 1.65,
                 sustainScaleFactor: 0.095,
-                auraBaseRadius: 9.5,
-                auraGlowRadius: 3.8,
-                auraAlpha: 0.50,
-                coreHaloBaseRadius: 2.6,
-                coreHaloGlowRadius: 1.2,
-                coreHaloAlpha: 0.48,
-                featherRange: (12.0, 28.0),
+                auraBaseRadius: 11.5,
+                auraGlowRadius: 4.5,
+                auraAlpha: 0.56,
+                coreHaloBaseRadius: 3.0,
+                coreHaloGlowRadius: 1.4,
+                coreHaloAlpha: 0.52,
+                featherRange: (18.0, 38.0),
                 reduceMotion: reduceMotion
             )
         }
@@ -153,37 +158,43 @@ struct NotchCompactTimedLyricLine: View {
         let originXOffset: CGFloat = overflow > 1 ? -scrollX : (size.width - layout.totalWidth) * 0.5
 
         let drawContent: (inout GraphicsContext) -> Void = { targetCtx in
-            for item in layout.items {
+            let prepared: [(item: CompactSingleLineLayout.PlacedWord, rect: CGRect, motion: SongLyrics.Word.Motion)] = layout.items.map { item in
                 let rect = CGRect(
                     x: item.rect.minX + originXOffset,
                     y: item.rect.minY,
                     width: item.rect.width,
                     height: item.rect.height
                 )
-                if rect.maxX < -16 || rect.minX > size.width + 16 { continue }
                 let motion = reduceMotion
                     ? SongLyrics.Word.Motion(fill: elapsed >= item.word.start ? 1 : 0, lift: 0, glow: 0)
                     : item.word.appleMusicMotion(at: elapsed)
+                return (item, rect, motion)
+            }
+            let frontier = activeGlowFrontier(in: prepared.map { ($0.rect, $0.motion) })
 
+            for entry in prepared {
+                if entry.rect.maxX < -16 || entry.rect.minX > size.width + 16 { continue }
+                let bleed = reduceMotion ? 0 : leadingGlowSpill(for: entry.rect, motion: entry.motion, frontier: frontier, bleedSpan: 24.0)
                 drawSyllable(
                     ctx: targetCtx,
                     size: size,
-                    word: item.word,
-                    motion: motion,
-                    rect: rect,
+                    word: entry.item.word,
+                    motion: entry.motion,
+                    leadingBleed: bleed,
+                    rect: entry.rect,
                     font: font,
                     auraColor: auraColor,
                     crestColor: crestColor,
                     highlightColor: highlightColor,
                     liftPoints: 0.95,
                     sustainScaleFactor: 0.045,
-                    auraBaseRadius: 5.0,
-                    auraGlowRadius: 2.0,
-                    auraAlpha: 0.42,
-                    coreHaloBaseRadius: 1.6,
-                    coreHaloGlowRadius: 0.7,
-                    coreHaloAlpha: 0.36,
-                    featherRange: (8.0, 18.0),
+                    auraBaseRadius: 6.2,
+                    auraGlowRadius: 2.4,
+                    auraAlpha: 0.48,
+                    coreHaloBaseRadius: 1.9,
+                    coreHaloGlowRadius: 0.9,
+                    coreHaloAlpha: 0.40,
+                    featherRange: (12.0, 24.0),
                     reduceMotion: reduceMotion
                 )
             }
@@ -225,14 +236,58 @@ struct NotchCompactTimedLyricLine: View {
     }
 }
 
+private struct LyricGlowFrontier {
+    let x: CGFloat
+    let rowMidY: CGFloat
+    let strength: Double
+}
+
+/// Locates the leading luminous wave front of the currently singing (or most recently completed)
+/// syllable so its optical bloom and feathered pre-glow naturally spill onto the next character(s),
+/// matching Apple Music Sing's continuous horizontal liquid light wave.
+private func activeGlowFrontier(in entries: [(rect: CGRect, motion: SongLyrics.Word.Motion)]) -> LyricGlowFrontier? {
+    var lastLit: LyricGlowFrontier?
+    for (rect, motion) in entries {
+        if motion.fill > 0.001 && motion.fill < 0.999 {
+            let frontX = rect.minX + rect.width * CGFloat(motion.fill)
+            let strength = min(1.0, max(0.35, motion.glow + 0.35 * motion.fill))
+            return LyricGlowFrontier(x: frontX, rowMidY: rect.midY, strength: strength)
+        }
+        if motion.fill >= 0.999 {
+            let strength = min(1.0, max(0.30, motion.glow + 0.28))
+            lastLit = LyricGlowFrontier(x: rect.maxX, rowMidY: rect.midY, strength: strength)
+        }
+    }
+    return lastLit
+}
+
+/// Computes how much approaching glow bleeds onto the leading edge of an unsung character ahead of the wave.
+private func leadingGlowSpill(
+    for rect: CGRect,
+    motion: SongLyrics.Word.Motion,
+    frontier: LyricGlowFrontier?,
+    bleedSpan: CGFloat
+) -> Double {
+    guard motion.fill <= 0.001, let frontier, bleedSpan > 1 else { return 0 }
+    // Bleed strictly across the same visual line row.
+    guard abs(rect.midY - frontier.rowMidY) <= rect.height * 0.65 else { return 0 }
+    let dist = rect.minX - frontier.x
+    guard dist >= -4 && dist < bleedSpan else { return 0 }
+    let normalized = max(0, min(1, 1.0 - Double(max(0, dist) / bleedSpan)))
+    let smooth = normalized * normalized * (3.0 - 2.0 * normalized)
+    return smooth * frontier.strength
+}
+
 /// Shared flash-free per-syllable optical bloom painter used by both expanded and collapsed single-line lyrics.
 /// Uses identical normal `.sourceOver` core glyph compositing for both sweeping (`0 < fill < 1`) and
-/// completed (`fill == 1`) states so there is zero blend-mode exposure jump when a syllable or line finishes.
+/// completed (`fill == 1`) states so there is zero blend-mode exposure jump when a syllable or line finishes,
+/// while letting the active luminous frontier bleed gracefully into upcoming characters on the same row.
 private func drawSyllable(
     ctx: GraphicsContext,
     size: CGSize,
     word: SongLyrics.Word,
     motion: SongLyrics.Word.Motion,
+    leadingBleed: Double,
     rect: CGRect,
     font: Font,
     auraColor: Color,
@@ -274,6 +329,52 @@ private func drawSyllable(
                 .foregroundStyle(.white.opacity(0.34))
         )
         wordCtx.draw(dim, at: drawPoint, anchor: .topLeading)
+
+        // Apple Music cross-character optical bleed: the approaching glow from the preceding
+        // syllable smoothly pre-warms the leading edge of the upcoming character before it lifts.
+        if !reduceMotion && leadingBleed > 0.03 {
+            let bleedLit = wordCtx.resolve(
+                Text(verbatim: word.text)
+                    .font(font)
+                    .foregroundStyle(highlightColor)
+            )
+            let fullCanvasRect = CGRect(origin: .zero, size: size)
+            let spillExtent = max(rect.width * 0.92, 14.0)
+
+            wordCtx.drawLayer { auraLayer in
+                auraLayer.blendMode = .plusLighter
+                auraLayer.addFilter(.shadow(
+                    color: auraColor.opacity(auraAlpha * 0.72 * leadingBleed),
+                    radius: auraBaseRadius * 0.85,
+                    x: 0, y: 0
+                ))
+                auraLayer.opacity = 0.55 * leadingBleed
+                auraLayer.draw(bleedLit, at: drawPoint, anchor: .topLeading)
+                auraLayer.blendMode = .destinationIn
+                auraLayer.fill(
+                    Path(fullCanvasRect),
+                    with: .linearGradient(
+                        Gradient(colors: [.white, .clear]),
+                        startPoint: CGPoint(x: rect.minX - 2, y: cy),
+                        endPoint: CGPoint(x: rect.minX + spillExtent, y: cy)
+                    )
+                )
+            }
+
+            wordCtx.drawLayer { warmLayer in
+                warmLayer.opacity = 0.54 * leadingBleed
+                warmLayer.draw(bleedLit, at: drawPoint, anchor: .topLeading)
+                warmLayer.blendMode = .destinationIn
+                warmLayer.fill(
+                    Path(fullCanvasRect),
+                    with: .linearGradient(
+                        Gradient(colors: [.white, .clear]),
+                        startPoint: CGPoint(x: rect.minX, y: cy),
+                        endPoint: CGPoint(x: rect.minX + spillExtent, y: cy)
+                    )
+                )
+            }
+        }
         return
     }
 
