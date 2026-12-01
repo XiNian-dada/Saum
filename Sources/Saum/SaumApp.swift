@@ -646,9 +646,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         forceTouchOverlay?.removeFromSuperview()
         forceTouchOverlay = nil
         if let old = statusItem {
-            // Clear `autosaveName` BEFORE `removeStatusItem` so AppKit does not delete our saved/seeded Preferred Position key!
-            old.autosaveName = nil
+            let defaults = UserDefaults.standard
+            let primaryPosKey = "NSStatusItem Preferred Position \(Self.primaryAutosaveName)"
+            let savedPos = defaults.object(forKey: primaryPosKey)
+            old.length = 0
+            old.button?.image = nil
+            // Keep `autosaveName` intact during `removeStatusItem` so macOS Control Center
+            // tears down the slot cleanly instead of leaking an anonymous `Item-0` ghost window.
             NSStatusBar.system.removeStatusItem(old)
+            if let savedPos {
+                defaults.set(savedPos, forKey: primaryPosKey)
+            }
             statusItem = nil
         }
         lastRenderedImage = nil
@@ -779,16 +787,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController?.close(animated: false)
 
         isAligningCleanMinimal = true
-        // Tear down BOTH old items (with `autosaveName = nil`) BEFORE waiting for Control Center
-        // to slide any barrier-hidden system icons (Wi-Fi, Input Source) back onscreen, then measure
-        // live geometry + system suites and seed Primary & Barrier strictly to their left.
-        removeHideBarrier()
-        removePrimaryStatusItem()
+        // Collapse the barrier length first so Control Center releases offscreen icons before removal,
+        // keeping autosave names intact inside `removeStatusItem` to avoid leaked ghost slots.
+        barrierStatusItem?.length = 0
 
         cleanMinimalAlignTask = Task { [weak self] in
-            // Give Control Center time to clear the old 5,000pt barrier and slide system icons back onscreen.
-            try? await Task.sleep(for: .milliseconds(240))
+            try? await Task.sleep(for: .milliseconds(60))
             guard !Task.isCancelled, let self else { return }
+            self.removeHideBarrier()
+            self.removePrimaryStatusItem()
+
+            // Give Control Center time to clear the old barrier and slide system icons back onscreen.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
             let seededPrimary = self.seedCleanMinimalPreferredPositions(saveExistingPrimary: true)
             self.installFreshPrimaryStatusItem()
 
@@ -919,9 +930,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             barrierMoveObserver = nil
         }
         if let barrier = barrierStatusItem {
+            let defaults = UserDefaults.standard
+            let barrierPosKey = "NSStatusItem Preferred Position \(Self.barrierAutosaveName)"
+            let savedPos = defaults.object(forKey: barrierPosKey)
             barrier.length = 0
-            barrier.autosaveName = nil
+            barrier.button?.image = nil
             NSStatusBar.system.removeStatusItem(barrier)
+            if let savedPos {
+                defaults.set(savedPos, forKey: barrierPosKey)
+            }
             barrierStatusItem = nil
             lastBarrierVisualState = nil
             overflowController?.attach(statusItem: statusItem, barrierStatusItem: nil)

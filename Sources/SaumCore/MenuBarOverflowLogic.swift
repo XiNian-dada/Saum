@@ -425,6 +425,13 @@ public enum MenuBarOverflowPlanner {
             guard rect.width >= 6.0 && rect.width <= 420.0 else { return false }
             guard rect.minY >= menuBarTopMinY && rect.minY <= menuBarTopMaxY else { return false }
             if excluded.contains(where: { rectsRoughlyMatch($0, rect) }) { return false }
+            let title = win.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            // macOS dynamically inserts transient AudioVideoModule privacy/capture indicators left of
+            // third-party items without a Preferred Position key, so an onscreen one cannot be re-sorted right of Primary.
+            if (title == "audiovideomodule" || title.hasPrefix("audiovideomodule-") || title.hasPrefix("audiovideomodule.")),
+               win.isOnscreen && rect.minX >= displayBounds.minX - 4.0 {
+                return false
+            }
             guard isBuiltInSystemStatusItem(win, resolvedBundleID: peerBundleIDs[win.windowID]) else {
                 return false
             }

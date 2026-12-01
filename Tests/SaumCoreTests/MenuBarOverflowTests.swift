@@ -491,4 +491,35 @@ final class MenuBarOverflowTests: XCTestCase {
             baselineOnScreenIDs: baseline, primaryPIDs: [81986], proxyPID: 36845
         ))
     }
+
+    func testHiddenBuiltInSystemItemsIgnoresOnscreenAudioVideoModule() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let primary = CGRect(x: 1182, y: 0, width: 235, height: 33)
+        let barrier = CGRect(x: -3866, y: 0, width: 5000, height: 33)
+        let avOnscreen = StatusBarWindowSnapshot(
+            windowID: 101, ownerPID: 1787, ownerName: "控制中心",
+            windowTitle: "AudioVideoModule", bounds: CGRect(x: 1134, y: 0, width: 48, height: 33),
+            isOnscreen: true
+        )
+        let avOffscreen = StatusBarWindowSnapshot(
+            windowID: 102, ownerPID: 1787, ownerName: "控制中心",
+            windowTitle: "AudioVideoModule", bounds: CGRect(x: -9100, y: 0, width: 48, height: 33),
+            isOnscreen: false
+        )
+        let wifiHidden = StatusBarWindowSnapshot(
+            windowID: 103, ownerPID: 1787, ownerName: "控制中心",
+            windowTitle: "WiFi", bounds: CGRect(x: -9050, y: 0, width: 38, height: 33),
+            isOnscreen: false
+        )
+
+        let onscreenOnly = MenuBarOverflowPlanner.hiddenBuiltInSystemItems(
+            in: [avOnscreen], displayBounds: display, barrierBounds: barrier, primaryBounds: primary
+        )
+        XCTAssertTrue(onscreenOnly.isEmpty)
+
+        let mixed = MenuBarOverflowPlanner.hiddenBuiltInSystemItems(
+            in: [avOnscreen, avOffscreen, wifiHidden], displayBounds: display, barrierBounds: barrier, primaryBounds: primary
+        )
+        XCTAssertEqual(Set(mixed.map(\.windowID)), Set([102, 103]))
+    }
 }
