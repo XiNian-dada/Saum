@@ -971,4 +971,21 @@ public enum NotchSchedulePlanner {
         )
         return rect.contains(point)
     }
+
+    /// Preserves an interactive hover anchor when transitioning from a taller/wider Notch card
+    /// (such as `.expanded`) into a shorter card (such as `.nowPlaying` or `.dropShelf`) so
+    /// a stationary cursor resting on the old button footprint does not trigger premature auto-collapse.
+    public static func resolveCardShrinkHover(
+        pointer: CGPoint,
+        isInsideCurrentIsland: Bool,
+        shrinkAnchorRect: CGRect?
+    ) -> (effectiveInside: Bool, nextAnchorRect: CGRect?) {
+        if isInsideCurrentIsland {
+            return (true, nil)
+        }
+        if let anchor = shrinkAnchorRect, anchor.contains(pointer) {
+            return (true, anchor)
+        }
+        return (false, nil)
+    }
 }

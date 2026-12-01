@@ -253,6 +253,7 @@ extension NotchIslandController {
             || mouse.y > cachedPanelTopY + 24
             || mouse.x < cachedPanelMidX - halfCanvas
             || mouse.x > cachedPanelMidX + halfCanvas {
+            cardShrinkAnchorRect = nil
             if isPointerInsideIsland {
                 isPointerInsideIsland = false
                 handlePointerExitedIsland()
@@ -265,20 +266,56 @@ extension NotchIslandController {
 
         let inside = isPointInsideIsland(mouse, currentlyInside: isPointerInsideIsland)
 
-        // Flip pass-through immediately so intentional clicks on the notch never fall through,
-        // while menu bar items outside the notch remain 100% transparent to Force Touch & clicks.
+        // Flip pass-through immediately using true shrunk bounds so intentional clicks on the notch
+        // never fall through, while clicks outside the shrunk card still pass through cleanly.
         if p.ignoresMouseEvents == inside {
             p.ignoresMouseEvents = !inside
         }
 
-        if inside != isPointerInsideIsland {
-            isPointerInsideIsland = inside
-            if inside {
+        let shrinkDecision = NotchSchedulePlanner.resolveCardShrinkHover(
+            pointer: mouse,
+            isInsideCurrentIsland: inside,
+            shrinkAnchorRect: cardShrinkAnchorRect
+        )
+        cardShrinkAnchorRect = shrinkDecision.nextAnchorRect
+        let effectiveInside = shrinkDecision.effectiveInside
+
+        if effectiveInside != isPointerInsideIsland {
+            isPointerInsideIsland = effectiveInside
+            if effectiveInside {
                 handlePointerEnteredIsland()
             } else {
                 handlePointerExitedIsland()
             }
         }
+    }
+
+    func armCardShrinkAnchorIfNeeded(
+        fromPreviousPhase previousPhase: NotchIslandPhase,
+        previousWidth: CGFloat,
+        previousHeight: CGFloat
+    ) {
+        guard isPointerInsideIsland else {
+            cardShrinkAnchorRect = nil
+            return
+        }
+        switch previousPhase {
+        case .expanded, .nowPlaying, .dropShelf:
+            break
+        default:
+            cardShrinkAnchorRect = nil
+            return
+        }
+        guard model.currentHeight < previousHeight - 1 || model.currentWidth < previousWidth - 1 else {
+            return
+        }
+        let centerX = cachedPanelMidX + model.currentHorizontalOffset
+        cardShrinkAnchorRect = CGRect(
+            x: centerX - previousWidth * 0.5 - 12,
+            y: cachedPanelTopY - previousHeight - 14,
+            width: previousWidth + 24,
+            height: previousHeight + 30
+        )
     }
 
     func syncPanelMousePassThrough() {
@@ -397,6 +434,7 @@ extension NotchIslandController {
 
     func expand() {
         guard isSurfaceActive else { return }
+        cardShrinkAnchorRect = nil
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
@@ -454,6 +492,7 @@ extension NotchIslandController {
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
         let previousPhase = model.phase
+        cardShrinkAnchorRect = nil
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
         // Deliver notifications accepted during the peripheral card's minimum reading time.

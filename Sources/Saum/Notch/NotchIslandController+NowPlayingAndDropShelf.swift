@@ -98,6 +98,9 @@ extension NotchIslandController {
 
     func openNowPlaying() {
         guard isSurfaceActive, model.nowPlayingTrack != nil else { return }
+        let previousPhase = model.phase
+        let previousWidth = model.currentWidth
+        let previousHeight = model.currentHeight
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
@@ -131,9 +134,19 @@ extension NotchIslandController {
             model.clockTick = Date()
             model.phase = .nowPlaying
         }
-        panel?.ignoresMouseEvents = false
+        armCardShrinkAnchorIfNeeded(
+            fromPreviousPhase: previousPhase,
+            previousWidth: previousWidth,
+            previousHeight: previousHeight
+        )
+        syncPanelMousePassThrough()
         syncNowPlayingLyricsIfNeeded()
         syncNowPlayingTick()
+        if model.nowPlayingTrack?.source.usesAccessibility == true,
+           !isPreviewSurface,
+           !appState.suppressPreferencesPersistence {
+            nowPlayingMonitor.sampleDesktopPlayers()
+        }
         if !isPreviewSurface && !appState.suppressPreferencesPersistence { installDismissMonitors() }
     }
 
@@ -227,6 +240,9 @@ extension NotchIslandController {
 
     func toggleNowPlayingLyrics() {
         guard isSurfaceActive else { return }
+        let previousPhase = model.phase
+        let previousWidth = model.currentWidth
+        let previousHeight = model.currentHeight
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if isPreviewSurface {
@@ -240,6 +256,11 @@ extension NotchIslandController {
                 model.showLyrics = next
             }
         }
+        armCardShrinkAnchorIfNeeded(
+            fromPreviousPhase: previousPhase,
+            previousWidth: previousWidth,
+            previousHeight: previousHeight
+        )
         syncNowPlayingLyricsIfNeeded()
         syncPanelMousePassThrough()
     }
@@ -514,6 +535,9 @@ extension NotchIslandController {
 
     func openDropShelf(targeted: Bool) {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchDropShelfEnabled else { return }
+        let previousPhase = model.phase
+        let previousWidth = model.currentWidth
+        let previousHeight = model.currentHeight
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
@@ -535,7 +559,12 @@ extension NotchIslandController {
             model.isDropTargeted = targeted
             model.phase = .dropShelf
         }
-        panel?.ignoresMouseEvents = false
+        armCardShrinkAnchorIfNeeded(
+            fromPreviousPhase: previousPhase,
+            previousWidth: previousWidth,
+            previousHeight: previousHeight
+        )
+        syncPanelMousePassThrough()
         if !isPreviewSurface { installDismissMonitors() }
     }
 

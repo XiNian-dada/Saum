@@ -123,6 +123,7 @@ final class NotchIslandController {
     /// True ONLY while an active hardware-notched display is connected and the floating panel & monitors are live.
     var isSurfaceActive = false
     var isPointerInsideIsland = false
+    var cardShrinkAnchorRect: CGRect?
     var lastSyncedShowCalendar: Bool?
     var lastSyncedLanguage: AppLanguage?
     var lastObservedExternalPower: Bool?

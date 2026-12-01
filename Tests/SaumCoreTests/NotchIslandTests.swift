@@ -879,4 +879,35 @@ final class NotchIslandTests: XCTestCase {
         )
         XCTAssertTrue(focusTight.showsBadgesBelowNotch)
     }
+
+    func testCardShrinkHoverKeepsCardOpenUntilPointerMovesIntoShrunkCardOrExits() {
+        let oldExpandedFootprint = CGRect(x: 600, y: 800, width: 520, height: 300)
+        let stationaryClickPoint = CGPoint(x: 860, y: 825) // below shrunk Now Playing card, inside old footer
+
+        let held = NotchSchedulePlanner.resolveCardShrinkHover(
+            pointer: stationaryClickPoint,
+            isInsideCurrentIsland: false,
+            shrinkAnchorRect: oldExpandedFootprint
+        )
+        XCTAssertTrue(held.effectiveInside)
+        XCTAssertEqual(held.nextAnchorRect, oldExpandedFootprint)
+
+        // Moving up into the shrunk card clears the anchor while staying hovered.
+        let enteredShrunk = NotchSchedulePlanner.resolveCardShrinkHover(
+            pointer: CGPoint(x: 860, y: 980),
+            isInsideCurrentIsland: true,
+            shrinkAnchorRect: held.nextAnchorRect
+        )
+        XCTAssertTrue(enteredShrunk.effectiveInside)
+        XCTAssertNil(enteredShrunk.nextAnchorRect)
+
+        // Moving completely outside the previous card closes immediately and clears the anchor.
+        let exitedBoth = NotchSchedulePlanner.resolveCardShrinkHover(
+            pointer: CGPoint(x: 300, y: 700),
+            isInsideCurrentIsland: false,
+            shrinkAnchorRect: held.nextAnchorRect
+        )
+        XCTAssertFalse(exitedBoth.effectiveInside)
+        XCTAssertNil(exitedBoth.nextAnchorRect)
+    }
 }
