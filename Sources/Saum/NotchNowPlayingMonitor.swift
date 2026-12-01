@@ -298,12 +298,14 @@ final class NotchNowPlayingMonitor {
                 if readings.windowlessSources.contains(source), let active, isSameActive {
                     if !reading.isPlaying, !active.isPlaying { continue }
                     let timeline = lyricTimeline.flatMap { $0.id == reading.trackID ? $0.timeline : nil }
-                    let duration = max(active.duration, timeline?.duration ?? 0)
+                    let duration = max(active.duration, reading.duration, timeline?.duration ?? 0)
                     let retained: NowPlayingTrack
                     if duration > 0 {
                         retained = active.updating(
                             isPlaying: reading.isPlaying,
-                            elapsed: active.estimatedElapsed(at: reading.snapshotDate),
+                            elapsed: readings.mediaRemoteSources.contains(source)
+                                ? reading.elapsedAtSnapshot
+                                : active.estimatedElapsed(at: reading.snapshotDate),
                             snapshotDate: reading.snapshotDate,
                             duration: duration,
                             liveLyric: .some(nil),
@@ -322,20 +324,27 @@ final class NotchNowPlayingMonitor {
                     accept(retained)
                     continue
                 }
-                let calibration = desktopClockCalibrator.evaluate(
-                    source: source,
-                    trackID: reading.trackID,
-                    rawElapsed: reading.elapsedAtSnapshot,
-                    duration: reading.duration,
-                    isPlaying: reading.isPlaying,
-                    currentEstimatedElapsed: isSameActive ? active?.estimatedElapsed(at: reading.snapshotDate) : nil,
-                    sampledAt: reading.snapshotDate
-                )
+                let isMediaRemote = readings.mediaRemoteSources.contains(source)
+                let calibration: DesktopClockCalibrator.Calibration?
+                if isMediaRemote {
+                    desktopClockCalibrator.reset(source: source)
+                    calibration = nil
+                } else {
+                    calibration = desktopClockCalibrator.evaluate(
+                        source: source,
+                        trackID: reading.trackID,
+                        rawElapsed: reading.elapsedAtSnapshot,
+                        duration: reading.duration,
+                        isPlaying: reading.isPlaying,
+                        currentEstimatedElapsed: isSameActive ? active?.estimatedElapsed(at: reading.snapshotDate) : nil,
+                        sampledAt: reading.snapshotDate
+                    )
+                }
                 let cueElapsed: TimeInterval? = if reading.duration == 0, let lyricTimeline, lyricTimeline.id == reading.trackID {
                     lyricTimeline.timeline.elapsed(previous: previous, current: reading)
                 } else { nil }
                 let correctedClock = isSameActive && reading.duration > 0
-                    && (active?.duration != reading.duration || active?.usesLyricClock == true || calibration.shouldSnap)
+                    && (active?.duration != reading.duration || active?.usesLyricClock == true || calibration?.shouldSnap == true)
                 guard changed || correctedClock || (active == nil && reading.isPlaying) else { continue }
                 guard reading.isPlaying || currentTrack?.source == source else { continue }
                 if let cueElapsed, let lyricTimeline, isSameActive, active?.duration == 0 || active?.usesLyricClock == true {
@@ -346,7 +355,9 @@ final class NotchNowPlayingMonitor {
                     accept(active.updating(isPlaying: reading.isPlaying, snapshotDate: reading.snapshotDate,
                                            canSeek: reading.canSeek, liveLyric: .some(reading.liveLyric)))
                 } else {
-                    let calibratedElapsed = reading.duration > 0 ? calibration.elapsed : reading.elapsedAtSnapshot
+                    let calibratedElapsed = isMediaRemote
+                        ? reading.elapsedAtSnapshot
+                        : (reading.duration > 0 ? calibration?.elapsed ?? reading.elapsedAtSnapshot : reading.elapsedAtSnapshot)
                     let preservedAlbum = (isSameActive && !(active?.album.isEmpty ?? true)) ? active?.album : nil
                     accept(reading.updating(
                         elapsed: calibratedElapsed,

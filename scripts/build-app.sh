@@ -177,6 +177,21 @@ PLIST
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_ID" "$CONTENTS_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$CONTENTS_DIR/Info.plist"
+# QQ Music's windowless Now Playing session is exposed through MediaRemote. Recent macOS
+# releases restrict direct third-party access, so a tiny dylib is loaded by the system Perl host.
+HELPER_ARCH="${TARGET_ARCH:-$(uname -m)}"
+clang -dynamiclib -arch "$HELPER_ARCH" -fobjc-arc -fblocks -O2 \
+    -framework Foundation -framework CoreFoundation \
+    -o "$RESOURCES_DIR/libSaumMediaRemote.dylib" \
+    "$ROOT_DIR/Sources/SaumMediaRemoteHelper/MediaRemoteQQReader.m"
+cp "$ROOT_DIR/Sources/SaumMediaRemoteHelper/mediaremote-qq-helper.pl" "$RESOURCES_DIR/mediaremote-qq-helper.pl"
+chmod 644 "$RESOURCES_DIR/mediaremote-qq-helper.pl"
+MEDIAREMOTE_ARCHS="$(lipo -archs "$RESOURCES_DIR/libSaumMediaRemote.dylib")"
+if [ "$MEDIAREMOTE_ARCHS" != "$BUILT_ARCHS" ]; then
+    echo "Error: expected MediaRemote helper arch '$BUILT_ARCHS', got '$MEDIAREMOTE_ARCHS'" >&2
+    exit 1
+fi
+
 if [ -f "$ROOT_DIR/Assets/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$CONTENTS_DIR/Info.plist"
@@ -197,6 +212,10 @@ sign_code() {
         codesign --force "$@" --sign "$SIGN_IDENTITY" "$target"
     fi
 }
+# The system Perl process hosts this private-API adapter. Keep it signed but non-hardened;
+# the app copies it to a private temp directory before DynaLoader loads it from outside the sealed bundle.
+sign_code "$RESOURCES_DIR/libSaumMediaRemote.dylib" --identifier com.leeinx.saum.mediaremote
+codesign --verify --strict "$RESOURCES_DIR/libSaumMediaRemote.dylib"
 sign_code "$MACOS_DIR/saum-smc" --identifier saum-smc --options runtime
 # The helper digest is included in the main executable's signed Info.plist
 # slot. Sign the nested executable first so signing cannot invalidate it.
