@@ -258,7 +258,11 @@ final class NotchNowPlayingMonitor {
         let previousTrackID = currentTrack?.trackID
         let previousPlaying = currentTrack?.isPlaying
         mediaKeyConfirmation?.cancel()
-        mediaKeyConfirmation = Task { [weak self] in
+        let refreshWindowlessQQ = windowlessDesktopSources.contains(.qqMusic)
+        mediaKeyConfirmation = Task { [weak self, desktopReader] in
+            if refreshWindowlessQQ, let pid = self?.desktopSessions[.qqMusic] {
+                await desktopReader.invalidateWindowlessQQSample(for: pid)
+            }
             for delay in [75, 180, 360, 750] {
                 try? await Task.sleep(for: .milliseconds(delay))
                 guard !Task.isCancelled, let self, self.isRunning, !self.desktopSessions.isEmpty else { return }
@@ -310,12 +314,14 @@ final class NotchNowPlayingMonitor {
                 if readings.windowlessSources.contains(source), let active, isSameActive {
                     if !reading.isPlaying, !active.isPlaying { continue }
                     let timeline = lyricTimeline.flatMap { $0.id == reading.trackID ? $0.timeline : nil }
-                    let duration = max(active.duration, timeline?.duration ?? 0)
+                    let duration = max(active.duration, reading.duration, timeline?.duration ?? 0)
                     let retained: NowPlayingTrack
                     if duration > 0 {
                         retained = active.updating(
                             isPlaying: reading.isPlaying,
-                            elapsed: active.estimatedElapsed(at: reading.snapshotDate),
+                            elapsed: readings.mediaRemoteSources.contains(source)
+                                ? reading.elapsedAtSnapshot
+                                : active.estimatedElapsed(at: reading.snapshotDate),
                             snapshotDate: reading.snapshotDate,
                             duration: duration,
                             liveLyric: .some(nil),
@@ -334,15 +340,22 @@ final class NotchNowPlayingMonitor {
                     accept(retained)
                     continue
                 }
-                let calibration = desktopClockCalibrator.evaluate(
-                    source: source,
-                    trackID: reading.trackID,
-                    rawElapsed: reading.elapsedAtSnapshot,
-                    duration: reading.duration,
-                    isPlaying: reading.isPlaying,
-                    currentEstimatedElapsed: isSameActive ? active?.estimatedElapsed(at: reading.snapshotDate) : nil,
-                    sampledAt: reading.snapshotDate
-                )
+                let isMediaRemote = readings.mediaRemoteSources.contains(source)
+                let calibration: DesktopClockCalibrator.Calibration?
+                if isMediaRemote {
+                    desktopClockCalibrator.reset(source: source)
+                    calibration = nil
+                } else {
+                    calibration = desktopClockCalibrator.evaluate(
+                        source: source,
+                        trackID: reading.trackID,
+                        rawElapsed: reading.elapsedAtSnapshot,
+                        duration: reading.duration,
+                        isPlaying: reading.isPlaying,
+                        currentEstimatedElapsed: isSameActive ? active?.estimatedElapsed(at: reading.snapshotDate) : nil,
+                        sampledAt: reading.snapshotDate
+                    )
+                }
                 let cueElapsed: TimeInterval? = if reading.duration == 0, let lyricTimeline, lyricTimeline.id == reading.trackID {
                     lyricTimeline.timeline.elapsed(previous: previous, current: reading)
                 } else { nil }
@@ -355,7 +368,7 @@ final class NotchNowPlayingMonitor {
                     lyricTimeline.timeline.provisionalElapsed(for: reading)
                 } else { nil }
                 let correctedClock = isSameActive && reading.duration > 0
-                    && (active?.duration != reading.duration || active?.usesLyricClock == true || calibration.shouldSnap)
+                    && (active?.duration != reading.duration || active?.usesLyricClock == true || calibration?.shouldSnap == true)
                 guard changed || correctedClock || provisionalElapsed != nil || (active == nil && reading.isPlaying) else { continue }
                 guard reading.isPlaying || currentTrack?.source == source else { continue }
                 if let anchoredElapsed = cueElapsed ?? provisionalElapsed,
@@ -373,7 +386,9 @@ final class NotchNowPlayingMonitor {
                     accept(active.updating(isPlaying: reading.isPlaying, snapshotDate: reading.snapshotDate,
                                            canSeek: reading.canSeek, liveLyric: .some(reading.liveLyric)))
                 } else {
-                    let calibratedElapsed = reading.duration > 0 ? calibration.elapsed : reading.elapsedAtSnapshot
+                    let calibratedElapsed = isMediaRemote
+                        ? reading.elapsedAtSnapshot
+                        : (reading.duration > 0 ? calibration?.elapsed ?? reading.elapsedAtSnapshot : reading.elapsedAtSnapshot)
                     let preservedAlbum = (isSameActive && !(active?.album.isEmpty ?? true)) ? active?.album : nil
                     accept(reading.updating(
                         elapsed: calibratedElapsed,
@@ -392,13 +407,13 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    /// QQ's transport menu remains readable after its player window closes. Re-sample only while
-    /// retaining an active QQ track so pause/resume and natural track-end state are observed
-    /// without adding a permanent high-frequency poll for background players.
+    /// Keeps a windowless QQ snapshot fresh without repeatedly launching the Perl/MediaRemote
+    /// adapter. Position is interpolated locally between samples; transport-key actions explicitly
+    /// invalidate the cache and trigger an immediate sample.
     private func scheduleDesktopFallbackRetry() {
         guard desktopFallbackRetry == nil else { return }
         desktopFallbackRetry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled, let self, isRunning else { return }
             desktopFallbackRetry = nil
             sampleDesktopPlayers()
@@ -420,6 +435,9 @@ final class NotchNowPlayingMonitor {
             }
         }
         Task { [weak self, desktopReader] in
+            if track.source == .qqMusic {
+                await desktopReader.invalidateWindowlessQQSample(for: pid)
+            }
             await desktopReader.press(command, source: track.source, pid: pid)
             guard let self, isRunning, desktopSessions[track.source] == pid else { return }
             commandConfirmation?.cancel()

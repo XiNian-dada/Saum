@@ -7,41 +7,188 @@ enum DesktopPlayerCommand { case toggle, next, previous }
 struct DesktopPlayerReadResult: Sendable {
     let tracks: [NowPlayingSource: NowPlayingTrack]
     let windowlessSources: Set<NowPlayingSource>
+    let mediaRemoteSources: Set<NowPlayingSource>
+}
+
+private enum WindowlessQQReadResult {
+    case mediaRemote(NowPlayingTrack)
+    case inactive
+    case unavailable
 }
 
 /// The client owns both the song labels and the menu commands. AX calls run off the UI actor.
 actor DesktopPlayerReader {
     private let play = ["播放", "继续播放", "开始播放", "Play", "Resume"]
     private let pause = ["暂停", "暂停播放", "Pause"]
+    private var mediaRemoteLibraryCopy: URL?
+    private var mediaRemoteTemporaryDirectory: URL?
+    private var mediaRemoteProcessIdentifier: pid_t?
+    private var mediaRemoteLastAttemptUptime: TimeInterval?
+    private var cachedMediaRemoteTrack: NowPlayingTrack?
+    private let mediaRemoteMinimumRefreshInterval: TimeInterval = 5
 
-    func read(_ sessions: [NowPlayingSource: pid_t], includeLyrics: Bool = false) -> [NowPlayingSource: NowPlayingTrack] {
-        readRetainingWindowlessQQ(sessions, includeLyrics: includeLyrics, previousTracks: [:]).tracks
+    func read(_ sessions: [NowPlayingSource: pid_t], includeLyrics: Bool = false) async -> [NowPlayingSource: NowPlayingTrack] {
+        await readRetainingWindowlessQQ(sessions, includeLyrics: includeLyrics, previousTracks: [:]).tracks
     }
 
     func readRetainingWindowlessQQ(
         _ sessions: [NowPlayingSource: pid_t],
         includeLyrics: Bool,
         previousTracks: [NowPlayingSource: NowPlayingTrack]
-    ) -> DesktopPlayerReadResult {
-        guard AXIsProcessTrusted() else { return DesktopPlayerReadResult(tracks: [:], windowlessSources: []) }
+    ) async -> DesktopPlayerReadResult {
+        let canReadAccessibility = AXIsProcessTrusted()
         var results: [NowPlayingSource: NowPlayingTrack] = [:]
         var windowlessSources = Set<NowPlayingSource>()
+        var mediaRemoteSources = Set<NowPlayingSource>()
+
         for (source, pid) in sessions {
-            guard let root = application(source, pid) else { continue }
-            if let track = snapshot(root, source, includeLyrics: includeLyrics) {
+            guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == source.bundleIdentifier else { continue }
+            let root = canReadAccessibility ? application(source, pid) : nil
+            if let root, let track = snapshot(root, source, includeLyrics: includeLyrics) {
                 results[source] = track
-            } else if source == .qqMusic, let previous = previousTracks[source] {
-                windowlessSources.insert(source)
-                if let track = DesktopPlayerMetadata.windowlessQQTrack(
-                    from: previous,
-                    playbackLabels: playbackMenu(root).map { string($0, "AXTitle") },
-                    sampledAt: Date()
-                ) {
+                if source == .qqMusic { invalidateWindowlessQQSample(for: pid) }
+                continue
+            }
+
+            guard source == .qqMusic else { continue }
+            windowlessSources.insert(source)
+            switch await readWindowlessQQ(pid: pid) {
+            case .mediaRemote(let track):
+                results[source] = track
+                mediaRemoteSources.insert(source)
+            case .inactive:
+                // MediaRemote confirmed a different current player; do not resurrect stale QQ data.
+                break
+            case .unavailable:
+                if let previous = previousTracks[source],
+                   let track = DesktopPlayerMetadata.windowlessQQTrack(
+                       from: previous,
+                       playbackLabels: root.map { playbackMenu($0).map { string($0, "AXTitle") } } ?? [],
+                       sampledAt: Date()
+                   ) {
+                    // Keep the existing grace-path if this macOS version does not expose MediaRemote.
                     results[source] = track
                 }
             }
         }
-        return DesktopPlayerReadResult(tracks: results, windowlessSources: windowlessSources)
+        return DesktopPlayerReadResult(
+            tracks: results,
+            windowlessSources: windowlessSources,
+            mediaRemoteSources: mediaRemoteSources
+        )
+    }
+
+    private func readWindowlessQQ(pid: pid_t) async -> WindowlessQQReadResult {
+        if mediaRemoteProcessIdentifier != pid {
+            mediaRemoteProcessIdentifier = pid
+            mediaRemoteLastAttemptUptime = nil
+            cachedMediaRemoteTrack = nil
+        }
+
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if let mediaRemoteLastAttemptUptime,
+           uptime - mediaRemoteLastAttemptUptime < mediaRemoteMinimumRefreshInterval {
+            guard let cachedMediaRemoteTrack else { return .unavailable }
+            let now = Date()
+            return .mediaRemote(cachedMediaRemoteTrack.updating(
+                elapsed: cachedMediaRemoteTrack.estimatedElapsed(at: now),
+                snapshotDate: now
+            ))
+        }
+        mediaRemoteLastAttemptUptime = uptime
+
+        guard let resources = Bundle.main.resourceURL,
+              let frameworks = Bundle.main.privateFrameworksURL else {
+            cachedMediaRemoteTrack = nil
+            return .unavailable
+        }
+        let script = resources.appendingPathComponent("mediaremote-qq-helper.pl")
+        let bundledLibrary = frameworks.appendingPathComponent("libSaumMediaRemote.dylib")
+        guard FileManager.default.isReadableFile(atPath: script.path),
+              let library = prepareMediaRemoteLibraryCopy(from: bundledLibrary) else {
+            cachedMediaRemoteTrack = nil
+            return .unavailable
+        }
+
+        let result = await CommandRunner.run(
+            executable: "/usr/bin/perl",
+            arguments: [script.path, library.path, String(pid)],
+            timeout: 2.5,
+            captureStderr: false,
+            maxOutputBytes: 16 * 1024,
+            qos: .utility
+        )
+        guard result.exitCode == 0, !result.timedOut, !result.truncated, !result.cancelled,
+              let data = result.stdout.data(using: .utf8),
+              let response = try? JSONDecoder().decode(DesktopNowPlayingResponse.self, from: data),
+              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == NowPlayingSource.qqMusic.bundleIdentifier
+        else {
+            cachedMediaRemoteTrack = nil
+            return .unavailable
+        }
+
+        switch response.status {
+        case .inactive:
+            cachedMediaRemoteTrack = nil
+            return .inactive
+        case .unavailable:
+            cachedMediaRemoteTrack = nil
+            return .unavailable
+        case .available:
+            guard let snapshot = response.snapshot,
+                  let track = DesktopPlayerMetadata.qqWindowlessTrack(
+                      from: snapshot,
+                      expectedProcessIdentifier: pid,
+                      sampledAt: Date()
+                  ) else {
+                cachedMediaRemoteTrack = nil
+                return .unavailable
+            }
+            cachedMediaRemoteTrack = track
+            return .mediaRemote(track)
+        }
+    }
+
+    func invalidateWindowlessQQSample(for pid: pid_t) {
+        guard mediaRemoteProcessIdentifier == pid else { return }
+        mediaRemoteLastAttemptUptime = nil
+        cachedMediaRemoteTrack = nil
+    }
+
+    private func prepareMediaRemoteLibraryCopy(from source: URL) -> URL? {
+        if let mediaRemoteLibraryCopy,
+           FileManager.default.isReadableFile(atPath: mediaRemoteLibraryCopy.path) {
+            return mediaRemoteLibraryCopy
+        }
+
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory.appendingPathComponent(
+            "SaumMediaRemote-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let copy = directory.appendingPathComponent("libSaumMediaRemote.dylib")
+        do {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: false,
+                                           attributes: [.posixPermissions: 0o700])
+            try fileManager.copyItem(at: source, to: copy)
+            guard fileManager.contentsEqual(atPath: source.path, andPath: copy.path) else {
+                try fileManager.removeItem(at: directory)
+                return nil
+            }
+            try fileManager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: copy.path)
+            mediaRemoteTemporaryDirectory = directory
+            mediaRemoteLibraryCopy = copy
+            return copy
+        } catch {
+            try? fileManager.removeItem(at: directory)
+            return nil
+        }
+    }
+
+    deinit {
+        if let mediaRemoteTemporaryDirectory {
+            try? FileManager.default.removeItem(at: mediaRemoteTemporaryDirectory)
+        }
     }
 
     func press(_ command: DesktopPlayerCommand, source: NowPlayingSource, pid: pid_t) {

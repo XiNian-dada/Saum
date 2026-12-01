@@ -142,6 +142,95 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertNil(DesktopPlayerMetadata.windowlessQQTrack(from: nonQQ, playbackLabels: ["暂停"], sampledAt: start))
     }
 
+    func testQQMediaRemoteSnapshotAlignsClockAndValidatesPlayerIdentity() throws {
+        let sampleDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let payload = #"{"status":"available","snapshot":{"bundleIdentifier":"com.tencent.QQMusicMac","processIdentifier":1234,"title":"Song","artist":"Artist","album":"Album","duration":250,"elapsedTime":27.5,"playbackRate":1.5,"timestamp":1799999997}}"#
+        let response = try JSONDecoder().decode(DesktopNowPlayingResponse.self, from: Data(payload.utf8))
+        XCTAssertEqual(response.status, .available)
+        let snapshot = try XCTUnwrap(response.snapshot)
+        let inactive = try JSONDecoder().decode(
+            DesktopNowPlayingResponse.self,
+            from: Data(#"{"status":"inactive"}"#.utf8)
+        )
+        XCTAssertEqual(inactive.status, .inactive)
+        XCTAssertNil(inactive.snapshot)
+        let track = try XCTUnwrap(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: snapshot, expectedProcessIdentifier: 1234, sampledAt: sampleDate
+        ))
+
+        XCTAssertEqual(track.source, .qqMusic)
+        XCTAssertEqual(track.trackID, "qqMusic:4:SongArtist")
+        XCTAssertEqual(track.duration, 250, accuracy: 0.001)
+        XCTAssertEqual(track.elapsedAtSnapshot, 32, accuracy: 0.001)
+        XCTAssertEqual(track.snapshotDate, sampleDate)
+        XCTAssertTrue(track.isPlaying)
+        XCTAssertFalse(track.canSeek)
+
+        let nextSnapshot = DesktopNowPlayingSnapshot(
+            bundleIdentifier: snapshot.bundleIdentifier, processIdentifier: snapshot.processIdentifier,
+            title: "Next Song", artist: snapshot.artist, album: snapshot.album,
+            duration: snapshot.duration, elapsedTime: 0, playbackRate: snapshot.playbackRate,
+            timestamp: sampleDate.timeIntervalSince1970
+        )
+        let nextTrack = try XCTUnwrap(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: nextSnapshot, expectedProcessIdentifier: 1234, sampledAt: sampleDate
+        ))
+        XCTAssertNotEqual(track.trackID, nextTrack.trackID)
+
+        let wrongPID = DesktopNowPlayingSnapshot(
+            bundleIdentifier: snapshot.bundleIdentifier, processIdentifier: 4321,
+            title: snapshot.title, artist: snapshot.artist, album: snapshot.album,
+            duration: snapshot.duration, elapsedTime: snapshot.elapsedTime,
+            playbackRate: snapshot.playbackRate, timestamp: snapshot.timestamp
+        )
+        XCTAssertNil(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: wrongPID, expectedProcessIdentifier: 1234, sampledAt: sampleDate
+        ))
+
+        let wrongBundle = DesktopNowPlayingSnapshot(
+            bundleIdentifier: "com.spotify.client", processIdentifier: 1234,
+            title: snapshot.title, artist: snapshot.artist, album: snapshot.album,
+            duration: snapshot.duration, elapsedTime: snapshot.elapsedTime,
+            playbackRate: snapshot.playbackRate, timestamp: snapshot.timestamp
+        )
+        XCTAssertNil(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: wrongBundle, expectedProcessIdentifier: 1234, sampledAt: sampleDate
+        ))
+    }
+
+    func testQQMediaRemoteSnapshotKeepsPauseAndClampsPosition() throws {
+        let sampleDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let paused = DesktopNowPlayingSnapshot(
+            bundleIdentifier: NowPlayingSource.qqMusic.bundleIdentifier, processIdentifier: 1234,
+            title: "Song", artist: "Artist", album: "", duration: 250,
+            elapsedTime: 47, playbackRate: 0, timestamp: sampleDate.timeIntervalSince1970 - 60
+        )
+        let pausedTrack = try XCTUnwrap(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: paused, expectedProcessIdentifier: 1234, sampledAt: sampleDate
+        ))
+        XCTAssertFalse(pausedTrack.isPlaying)
+        XCTAssertEqual(pausedTrack.elapsedAtSnapshot, 47, accuracy: 0.001)
+
+        let nearEnd = DesktopNowPlayingSnapshot(
+            bundleIdentifier: NowPlayingSource.qqMusic.bundleIdentifier, processIdentifier: 1234,
+            title: "Song", artist: "Artist", album: "", duration: 250,
+            elapsedTime: 248, playbackRate: 2, timestamp: sampleDate.timeIntervalSince1970 - 5
+        )
+        let endedTrack = try XCTUnwrap(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: nearEnd, expectedProcessIdentifier: 1234, sampledAt: sampleDate
+        ))
+        XCTAssertEqual(endedTrack.elapsedAtSnapshot, 250, accuracy: 0.001)
+
+        let malformed = DesktopNowPlayingSnapshot(
+            bundleIdentifier: NowPlayingSource.qqMusic.bundleIdentifier, processIdentifier: 1234,
+            title: "Song", artist: "Artist", album: "", duration: .infinity,
+            elapsedTime: 0, playbackRate: 1, timestamp: sampleDate.timeIntervalSince1970
+        )
+        XCTAssertNil(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: malformed, expectedProcessIdentifier: 1234, sampledAt: sampleDate
+        ))
+    }
+
     func testQQPlaybackStateRequiresAnUnambiguousTransportLabel() {
         XCTAssertEqual(DesktopPlayerMetadata.qqPlaybackState(from: ["暂停"]), true)
         XCTAssertEqual(DesktopPlayerMetadata.qqPlaybackState(from: ["Play"]), false)

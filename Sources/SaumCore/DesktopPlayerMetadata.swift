@@ -12,6 +12,47 @@ public enum DesktopPlayerMetadata {
         return isPlaying
     }
 
+    /// Converts a system media sample only when both its bundle identifier and process ID match
+    /// the already-discovered QQ Music session. MediaRemote timestamps describe when elapsed time
+    /// was sampled, so advance the position by playback rate before publishing it to the lyric clock.
+    package static func qqWindowlessTrack(
+        from snapshot: DesktopNowPlayingSnapshot,
+        expectedProcessIdentifier: Int32,
+        sampledAt: Date
+    ) -> NowPlayingTrack? {
+        let title = snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = snapshot.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard snapshot.bundleIdentifier == NowPlayingSource.qqMusic.bundleIdentifier,
+              expectedProcessIdentifier > 0,
+              snapshot.processIdentifier == expectedProcessIdentifier,
+              !title.isEmpty, title.utf8.count <= 1024,
+              !artist.isEmpty, artist.utf8.count <= 1024,
+              snapshot.album.utf8.count <= 2048,
+              snapshot.duration.isFinite, (0...86_400).contains(snapshot.duration),
+              snapshot.elapsedTime.isFinite, snapshot.elapsedTime >= 0,
+              snapshot.playbackRate.isFinite, (0...16).contains(snapshot.playbackRate),
+              snapshot.timestamp.isFinite, snapshot.timestamp > 0,
+              sampledAt.timeIntervalSince1970.isFinite else { return nil }
+
+        let age = max(0, sampledAt.timeIntervalSince1970 - snapshot.timestamp)
+        let currentElapsed = snapshot.elapsedTime + age * snapshot.playbackRate
+        guard currentElapsed.isFinite else { return nil }
+        let elapsed = snapshot.duration > 0 ? min(currentElapsed, snapshot.duration) : currentElapsed
+        let trackID = "\(NowPlayingSource.qqMusic.rawValue):\(title.utf8.count):\(title)\(artist)"
+        return NowPlayingTrack(
+            source: .qqMusic,
+            trackID: trackID,
+            title: title,
+            artist: artist,
+            album: snapshot.album,
+            duration: snapshot.duration,
+            elapsedAtSnapshot: elapsed,
+            snapshotDate: sampledAt,
+            isPlaying: snapshot.playbackRate > 0,
+            canSeek: false
+        )
+    }
+
     /// Keep a known QQ track usable when its AX player window disappears, using the app-level
     /// transport menu when available. Expire it at the known track end rather than treating a
     /// missing window as proof that playback stopped.

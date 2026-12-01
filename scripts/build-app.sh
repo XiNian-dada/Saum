@@ -89,9 +89,10 @@ APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
+FRAMEWORKS_DIR="$CONTENTS_DIR/Frameworks"
 
 rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$FRAMEWORKS_DIR"
 
 cp "$BIN_DIR/Saum" "$MACOS_DIR/Saum"
 cp "$BIN_DIR/saum-smc" "$MACOS_DIR/saum-smc"
@@ -192,6 +193,21 @@ if [ -d "$ROOT_DIR/Assets/AppIcon.icon" ] && command -v xcrun >/dev/null 2>&1; t
     rm -f "$PARTIAL_ICON_PLIST"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$CONTENTS_DIR/Info.plist"
 fi
+# QQ Music's windowless Now Playing session is exposed through MediaRemote. Recent macOS
+# releases restrict direct third-party access, so a tiny dylib is loaded by the system Perl host.
+HELPER_ARCH="${TARGET_ARCH:-$(uname -m)}"
+clang -dynamiclib -arch "$HELPER_ARCH" -mmacosx-version-min=14.0 -fobjc-arc -fblocks -O2 \
+    -framework Foundation -framework CoreFoundation \
+    -o "$FRAMEWORKS_DIR/libSaumMediaRemote.dylib" \
+    "$ROOT_DIR/Sources/SaumMediaRemoteHelper/MediaRemoteQQReader.m"
+cp "$ROOT_DIR/Sources/SaumMediaRemoteHelper/mediaremote-qq-helper.pl" "$RESOURCES_DIR/mediaremote-qq-helper.pl"
+chmod 644 "$RESOURCES_DIR/mediaremote-qq-helper.pl"
+MEDIAREMOTE_ARCHS="$(lipo -archs "$FRAMEWORKS_DIR/libSaumMediaRemote.dylib")"
+if [ "$MEDIAREMOTE_ARCHS" != "$BUILT_ARCHS" ]; then
+    echo "Error: expected MediaRemote helper arch '$BUILT_ARCHS', got '$MEDIAREMOTE_ARCHS'" >&2
+    exit 1
+fi
+
 if [ -f "$ROOT_DIR/Assets/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$CONTENTS_DIR/Info.plist"
@@ -212,6 +228,10 @@ sign_code() {
         codesign --force "$@" --sign "$SIGN_IDENTITY" "$target"
     fi
 }
+# The system Perl process hosts this private-API adapter from a private temp copy. Keep the
+# bundled Mach-O in Frameworks for bundle validation and sign it with the hardened runtime.
+sign_code "$FRAMEWORKS_DIR/libSaumMediaRemote.dylib" --identifier com.leeinx.saum.mediaremote --options runtime
+codesign --verify --strict "$FRAMEWORKS_DIR/libSaumMediaRemote.dylib"
 sign_code "$MACOS_DIR/saum-smc" --identifier saum-smc --options runtime
 # The helper digest is included in the main executable's signed Info.plist
 # slot. Sign the nested executable first so signing cannot invalidate it.
