@@ -89,8 +89,9 @@ struct NotchAirPodsShowcaseCard: View {
     @State private var lidOpened = false
     @State private var appeared = false
 
-    static let expandedWidth: CGFloat = 316
-    static let bodyHeight: CGFloat = 182
+    static let expandedWidth: CGFloat = 324
+    static let bodyHeight: CGFloat = 194
+    private static let heroGlyphScale: CGFloat = 2.85
 
     private var asset: AirPodsShowcaseAssetResolver.Asset {
         AirPodsShowcaseAssetResolver.resolve(for: packet.model)
@@ -106,8 +107,8 @@ struct NotchAirPodsShowcaseCard: View {
         }
         return AirPodsCasePose(
             lidOpen: lidOpened,
-            leftLifted: !packet.leftInCase && packet.leftPercent != nil,
-            rightLifted: !packet.rightInCase && packet.rightPercent != nil
+            leftLifted: false,
+            rightLifted: false
         )
     }
 
@@ -124,14 +125,12 @@ struct NotchAirPodsShowcaseCard: View {
         }()
         let targetWingCenterY: CGFloat = targetWingWidth != nil ? (notchHeight * 0.5) : (notchHeight + 16)
         let restingHeroCenterX = cardWidth * 0.5
-        let restingHeroCenterY = topBarHeight + 52
+        let restingHeroCenterY = topBarHeight + 60
         let morphOffsetX = isMorphingToWing ? (targetWingCenterX - restingHeroCenterX) : 0
         let morphOffsetY = isMorphingToWing ? (targetWingCenterY - restingHeroCenterY) : 0
         let targetGlyphScale: CGFloat = {
-            if let wing = targetWingWidth {
-                return min(1, max(0.60, (wing - 10) / 54)) / 2.35
-            }
-            return 0.79 / 2.35
+            let wingScale = targetWingWidth.map { min(1, max(0.60, ($0 - 10) / 54)) } ?? 0.79
+            return wingScale / Self.heroGlyphScale
         }()
 
         ZStack(alignment: .top) {
@@ -173,9 +172,9 @@ struct NotchAirPodsShowcaseCard: View {
 
             // Central rotating Hero AirPods stage — glides & shrinks smoothly into the left wing on in-ear handoff.
             heroStage
-                .frame(width: 136, height: 92)
+                .frame(width: 176, height: 112)
                 .scaleEffect(isMorphingToWing ? targetGlyphScale : (appeared ? 1.0 : 0.94))
-                .offset(x: morphOffsetX, y: topBarHeight + 6 + morphOffsetY)
+                .offset(x: morphOffsetX, y: topBarHeight + 4 + morphOffsetY)
                 .opacity(isMorphingToWing ? 0.96 : (appeared ? 1.0 : 0))
                 .animation(
                     reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.52, bounce: 0.14),
@@ -183,7 +182,7 @@ struct NotchAirPodsShowcaseCard: View {
                 )
 
             // Bottom device name, L/R/Case battery rings, and optional Connect action.
-            VStack(spacing: 8) {
+            VStack(spacing: 7) {
                 Text(verbatim: displayName)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.95))
@@ -240,7 +239,7 @@ struct NotchAirPodsShowcaseCard: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.top, topBarHeight + 98)
+            .padding(.top, topBarHeight + 112)
             .opacity(isMorphingToWing ? 0 : (appeared ? 1.0 : 0))
             .offset(y: isMorphingToWing ? -8 : (appeared ? 0 : 6))
             .animation(reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.18), value: isMorphingToWing)
@@ -266,47 +265,54 @@ struct NotchAirPodsShowcaseCard: View {
     @ViewBuilder
     private var heroStage: some View {
         ZStack {
-            // Subtle dark-studio ambient spotlight behind the AirPods case (fades out as it enters the wing).
-            RadialGradient(
-                colors: [
-                    Color.white.opacity(isMorphingToWing ? 0.0 : 0.13),
-                    Color.white.opacity(isMorphingToWing ? 0.0 : 0.04),
-                    Color.clear
-                ],
-                center: .center,
-                startRadius: 4,
-                endRadius: 56
-            )
-            .frame(width: 124, height: 84)
-
             switch asset {
             case .video(let url):
+                let dissolveAnimation: Animation = reduceMotion
+                    ? .easeInOut(duration: 0.12)
+                    : (isMorphingToWing ? .easeInOut(duration: 0.22).delay(0.14) : .easeInOut(duration: 0.18))
                 ZStack {
-                    AirPodsAlphaVideoView(url: url, paused: reduceMotion || isMorphingToWing)
+                    AirPodsAlphaVideoView(url: url, paused: reduceMotion)
                         .opacity(isMorphingToWing ? 0 : 1)
-                    // Cross-dissolve into our exact calibrated vector glyph as it arrives in the left wing.
+                    // Cross-dissolve into our exact calibrated vector glyph as the shrinking video reaches the left wing.
                     AirPodsCaseGlyph(model: packet.model, pose: heroPose)
                         .frame(width: 54, height: 28)
-                        .scaleEffect(2.35)
+                        .scaleEffect(Self.heroGlyphScale)
                         .opacity(isMorphingToWing ? 1 : 0)
                 }
-                .animation(.easeInOut(duration: 0.24), value: isMorphingToWing)
+                .animation(dissolveAnimation, value: isMorphingToWing)
             case .usdz(let url):
+                let dissolveAnimation: Animation = reduceMotion
+                    ? .easeInOut(duration: 0.12)
+                    : (isMorphingToWing ? .easeInOut(duration: 0.22).delay(0.14) : .easeInOut(duration: 0.18))
                 ZStack {
                     AirPodsUSDZStageView(url: url, reduceMotion: reduceMotion || isMorphingToWing)
                         .opacity(isMorphingToWing ? 0 : 1)
                     AirPodsCaseGlyph(model: packet.model, pose: heroPose)
                         .frame(width: 54, height: 28)
-                        .scaleEffect(2.35)
+                        .scaleEffect(Self.heroGlyphScale)
                         .opacity(isMorphingToWing ? 1 : 0)
                 }
-                .animation(.easeInOut(duration: 0.24), value: isMorphingToWing)
+                .animation(dissolveAnimation, value: isMorphingToWing)
             case .procedural:
-                AirPodsProceduralHeroView(
-                    model: packet.model,
-                    pose: heroPose,
-                    animateTurntable: !reduceMotion && !isMorphingToWing
-                )
+                ZStack {
+                    RadialGradient(
+                        colors: [
+                            Color.white.opacity(isMorphingToWing ? 0.0 : 0.11),
+                            Color.white.opacity(isMorphingToWing ? 0.0 : 0.03),
+                            Color.clear
+                        ],
+                        center: .center,
+                        startRadius: 4,
+                        endRadius: 56
+                    )
+                    .frame(width: 140, height: 92)
+                    AirPodsProceduralHeroView(
+                        model: packet.model,
+                        pose: heroPose,
+                        glyphScale: Self.heroGlyphScale,
+                        animateTurntable: !reduceMotion && !isMorphingToWing
+                    )
+                }
             }
         }
     }
@@ -359,6 +365,7 @@ struct NotchAirPodsShowcaseCard: View {
 private struct AirPodsProceduralHeroView: View {
     let model: AirPodsModel
     let pose: AirPodsCasePose
+    let glyphScale: CGFloat
     let animateTurntable: Bool
 
     var body: some View {
@@ -370,7 +377,7 @@ private struct AirPodsProceduralHeroView: View {
 
             AirPodsCaseGlyph(model: model, pose: pose)
                 .frame(width: 54, height: 28)
-                .scaleEffect(2.35)
+                .scaleEffect(glyphScale)
                 .rotation3DEffect(.degrees(yaw), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
                 .rotation3DEffect(.degrees(pitch), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
                 .offset(y: floatY)
@@ -380,38 +387,73 @@ private struct AirPodsProceduralHeroView: View {
 }
 
 /// Hardware-accelerated muted looping `AVPlayerLayer` host for optional HEVC-with-Alpha `.mov`/`.mp4` showcase clips.
-/// Tears down player items immediately on view dismantle so zero decoder buffers persist when collapsed.
+/// Shows an isolated frame-0 `posterLayer` until `AVPlayerLayer.isReadyForDisplay` becomes true (hiding the poster immediately
+/// to prevent ghosting behind transparent rotating frames), and tears down decoder buffers immediately on dismantle.
 private struct AirPodsAlphaVideoView: NSViewRepresentable {
     let url: URL
     let paused: Bool
+
+    @MainActor
+    private static let posterCache: NSCache<NSURL, CGImage> = {
+        let cache = NSCache<NSURL, CGImage>()
+        cache.countLimit = 2
+        cache.totalCostLimit = 6 * 1024 * 1024
+        return cache
+    }()
+
+    final class PlayerHostView: NSView {
+        let posterLayer = CALayer()
+        let playerLayer = AVPlayerLayer()
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.isOpaque = false
+
+            posterLayer.contentsGravity = .resizeAspect
+            posterLayer.backgroundColor = NSColor.clear.cgColor
+            posterLayer.isOpaque = false
+            layer?.addSublayer(posterLayer)
+
+            playerLayer.videoGravity = .resizeAspect
+            playerLayer.backgroundColor = NSColor.clear.cgColor
+            playerLayer.isOpaque = false
+            layer?.addSublayer(playerLayer)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            posterLayer.frame = bounds
+            playerLayer.frame = bounds
+            CATransaction.commit()
+        }
+    }
 
     final class Coordinator {
         var queuePlayer: AVQueuePlayer?
         var looper: AVPlayerLooper?
         var currentURL: URL?
+        var readyObservation: NSKeyValueObservation?
+        var posterTask: Task<Void, Never>?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> NSView {
-        let host = NSView(frame: .zero)
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor.clear.cgColor
-
-        let playerLayer = AVPlayerLayer()
-        playerLayer.videoGravity = .resizeAspect
-        playerLayer.backgroundColor = NSColor.clear.cgColor
-        playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        host.layer?.addSublayer(playerLayer)
-        configure(playerLayer: playerLayer, coordinator: context.coordinator)
+    func makeNSView(context: Context) -> PlayerHostView {
+        let host = PlayerHostView(frame: .zero)
+        configure(host: host, coordinator: context.coordinator)
         return host
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let playerLayer = nsView.layer?.sublayers?.compactMap({ $0 as? AVPlayerLayer }).first else { return }
-        playerLayer.frame = nsView.bounds
+    func updateNSView(_ nsView: PlayerHostView, context: Context) {
         if context.coordinator.currentURL != url {
-            configure(playerLayer: playerLayer, coordinator: context.coordinator)
+            configure(host: nsView, coordinator: context.coordinator)
         }
         if paused {
             context.coordinator.queuePlayer?.pause()
@@ -420,20 +462,52 @@ private struct AirPodsAlphaVideoView: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: PlayerHostView, coordinator: Coordinator) {
+        coordinator.readyObservation?.invalidate()
+        coordinator.readyObservation = nil
+        coordinator.posterTask?.cancel()
+        coordinator.posterTask = nil
         coordinator.queuePlayer?.pause()
         coordinator.looper?.disableLooping()
         coordinator.looper = nil
         coordinator.queuePlayer?.removeAllItems()
         coordinator.queuePlayer = nil
         coordinator.currentURL = nil
-        nsView.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        nsView.posterLayer.contents = nil
+        nsView.posterLayer.removeFromSuperlayer()
+        nsView.playerLayer.player = nil
+        nsView.playerLayer.removeFromSuperlayer()
     }
 
-    private func configure(playerLayer: AVPlayerLayer, coordinator: Coordinator) {
+    private func configure(host: PlayerHostView, coordinator: Coordinator) {
+        coordinator.readyObservation?.invalidate()
+        coordinator.readyObservation = nil
+        coordinator.posterTask?.cancel()
+        coordinator.posterTask = nil
         coordinator.queuePlayer?.pause()
         coordinator.looper?.disableLooping()
         coordinator.queuePlayer?.removeAllItems()
+
+        host.posterLayer.isHidden = false
+        let targetURL = url
+        if let cached = Self.posterCache.object(forKey: targetURL as NSURL) {
+            host.posterLayer.contents = cached
+        } else {
+            host.posterLayer.contents = nil
+            coordinator.posterTask = Task { @MainActor [weak host] in
+                let asset = AVURLAsset(url: targetURL)
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 720, height: 540)
+                guard let image = try? await generator.image(at: .zero).image,
+                      !Task.isCancelled else { return }
+                let cost = image.bytesPerRow * image.height
+                Self.posterCache.setObject(image, forKey: targetURL as NSURL, cost: cost)
+                guard let host else { return }
+                host.posterLayer.contents = image
+                host.posterLayer.isHidden = host.playerLayer.isReadyForDisplay
+            }
+        }
 
         let item = AVPlayerItem(url: url)
         let queue = AVQueuePlayer(playerItem: item)
@@ -442,7 +516,15 @@ private struct AirPodsAlphaVideoView: NSViewRepresentable {
         queue.preventsDisplaySleepDuringVideoPlayback = false
         let looper = AVPlayerLooper(player: queue, templateItem: item)
 
-        playerLayer.player = queue
+        coordinator.readyObservation = host.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { _, change in
+            let signaledReady = change.newValue ?? false
+            Task { @MainActor [weak host] in
+                guard let host else { return }
+                host.posterLayer.isHidden = host.playerLayer.isReadyForDisplay || signaledReady
+            }
+        }
+
+        host.playerLayer.player = queue
         coordinator.queuePlayer = queue
         coordinator.looper = looper
         coordinator.currentURL = url

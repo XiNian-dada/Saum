@@ -86,6 +86,26 @@ final class AirPodsProximityTests: XCTestCase {
         XCTAssertEqual(parsed?.isLidOpen, false)
     }
 
+    func testAlternatingBroadcastBit0x40WhileChargingDoesNotCauseInCaseTwitch() {
+        for status: UInt8 in [0x04, 0x44, 0x24, 0x64] {
+            let data = makeBLEPacket(
+                productID: 0x2024,
+                status: status,
+                budsByte: 0x88,      // L=80%, R=80%
+                chargeCaseByte: 0x38, // both buds charging (0x03), case=80%
+                lidByte: 0x02
+            )
+            let parsed = AirPodsProximityPacket.parse(manufacturerData: data, rssi: -46)
+            XCTAssertNotNil(parsed)
+            XCTAssertEqual(parsed?.leftCharging, true, "status=\(status)")
+            XCTAssertEqual(parsed?.rightCharging, true, "status=\(status)")
+            XCTAssertEqual(parsed?.leftInEar, false, "status=\(status)")
+            XCTAssertEqual(parsed?.rightInEar, false, "status=\(status)")
+            XCTAssertEqual(parsed?.leftInCase, true, "leftInCase twitched for status=\(status)")
+            XCTAssertEqual(parsed?.rightInCase, true, "rightInCase twitched for status=\(status)")
+        }
+    }
+
     func testStateMachineLifecycleOpenUpdateInEarHandoffAndCooldown() {
         var machine = AirPodsProximityStateMachine()
         let paired: Set<AirPodsModel> = [.airPodsPro2]

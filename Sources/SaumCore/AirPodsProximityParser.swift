@@ -102,10 +102,9 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
         let leftInEar = flipped ? primaryInEar : secondaryInEar
         let rightInEar = flipped ? secondaryInEar : primaryInEar
 
-        let primaryInCase = (status & 0x04) != 0
-        let secondaryInCase = (status & 0x40) != 0
-        let leftInCase = flipped ? primaryInCase : secondaryInCase
-        let rightInCase = flipped ? secondaryInCase : primaryInCase
+        // Bit 0x04 indicates case-seated state, whereas bit 0x40 alternates periodically in real
+        // AirPods Continuity beacons. Ignore 0x40 and derive in-case state reliably per ear below.
+        let caseSeatedBit = (status & 0x04) != 0
 
         let budsByte = p[6]
         let highNibble = Int((budsByte >> 4) & 0x0F)
@@ -123,6 +122,9 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
         let leftPercent = decodeBatteryNibble(leftRaw)
         let rightPercent = decodeBatteryNibble(rightRaw)
         let casePercent = decodeBatteryNibble(caseRaw)
+
+        let leftInCase = !leftInEar && (leftCharging || (caseSeatedBit && leftPercent != nil))
+        let rightInCase = !rightInEar && (rightCharging || (caseSeatedBit && rightPercent != nil))
 
         let lidByte = p[8]
         let lidCounter = lidByte & 0x07

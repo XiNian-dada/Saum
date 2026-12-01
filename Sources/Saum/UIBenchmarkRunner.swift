@@ -701,7 +701,9 @@ final class UIBenchmarkRunner {
                         }
                         if effect == .airPodsCaseOpen, let preview = hooks.settingsPreviewController() {
                             try? await Task.sleep(for: .milliseconds(520))
-                            if let view = preview.panelContentViewForBench {
+                            if let window = preview.panelContentViewForBench?.window {
+                                await captureWindowSnapshot(window, filename: "02_audio_airPodsCaseOpen.png")
+                            } else if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_audio_airPodsCaseOpen.png")
                             }
                             // Wait for the built-in showcase -> in-ear shrink-to-wing handoff to complete cleanly.
