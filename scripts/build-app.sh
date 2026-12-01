@@ -169,6 +169,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Saum optionally uses coarse city-level location only when you enable automatic location for daily Notch Island weather greetings.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Saum optionally reads cover art and sends play/pause or skip commands to Apple Music or Spotify when you interact with the Notch Island Now Playing card.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Saum optionally listens for nearby AirPods case-open broadcasts only when you enable the AirPods Case-Open Notch showcase.</string>
 </dict>
 </plist>
 PLIST

@@ -562,6 +562,33 @@ struct SettingsView: View {
                     alignedColumnToggle(state.t("settings.notch.displays"), isOn: $state.prefs.notchShowDisplayConnections)
                 }
 
+                VStack(alignment: .leading, spacing: 6) {
+                    alignedSwitchRow(
+                        state.t("settings.notch.airpods_case_open"),
+                        subtitle: state.t("settings.notch.airpods_case_open.help"),
+                        isOn: $state.prefs.notchAirPodsCaseOpenPopup
+                    )
+                    if state.prefs.notchAirPodsCaseOpenPopup {
+                        HStack(spacing: 8) {
+                            Button {
+                                AirPodsShowcaseAssetResolver.openUserAssetsFolder()
+                            } label: {
+                                Label(state.t("settings.notch.airpods_assets_folder"), systemImage: "folder")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, 2)
+                        .transition(reduceMotion ? .opacity : .appleReveal)
+                    }
+                }
+                .padding(9)
+                .background(Color.primary.opacity(0.035))
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchAirPodsCaseOpenPopup)
+
                 rowDivider
 
                 subsectionLabel(state.t("settings.notch.group.system_hud"))
@@ -832,7 +859,7 @@ struct SettingsView: View {
                         previewRow("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert])
                         previewRow("settings.notch.preview.agenda", [.schedule, .countdown])
                         previewRow("settings.notch.preview.focus", [.focusWork, .focusDND, .focusOff])
-                        previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect, .airPodsListeningMode])
+                        previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsCaseOpen, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect, .airPodsListeningMode])
                         previewRow("settings.notch.preview.bluetooth", [.bluetoothKeyboard, .bluetoothMouse])
                         previewRow("settings.notch.usb", [.usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval])
                         previewRow("settings.notch.displays", [.displayConnect, .displayDisconnect])

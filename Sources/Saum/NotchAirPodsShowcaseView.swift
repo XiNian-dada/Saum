@@ -1,0 +1,566 @@
+import AppKit
+import AVFoundation
+import SceneKit
+import SwiftUI
+import SaumCore
+
+/// Resolves optional user-supplied looping transparent video (`.mov`/`.mp4`) or 3D model (`.usdz`) assets
+/// for AirPods / Beats case-open showcases, falling back gracefully to Saum's built-in calibrated vector hero stage.
+enum AirPodsShowcaseAssetResolver {
+    enum Asset: Equatable {
+        case video(URL)
+        case usdz(URL)
+        case procedural
+    }
+
+    static var userAssetsDirectory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("Saum", isDirectory: true)
+            .appendingPathComponent("AirPodsAssets", isDirectory: true)
+    }
+
+    static func openUserAssetsFolder() {
+        let dir = userAssetsDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    static func resolve(for model: AirPodsModel) -> Asset {
+        let candidates = candidateNames(for: model)
+        var searchDirs: [URL] = [userAssetsDirectory]
+        if let bundleAssets = Bundle.main.resourceURL?.appendingPathComponent("AirPodsAssets", isDirectory: true) {
+            searchDirs.append(bundleAssets)
+        }
+        let fm = FileManager.default
+        for dir in searchDirs where fm.fileExists(atPath: dir.path) {
+            for stem in candidates {
+                for ext in ["mov", "mp4"] {
+                    let url = dir.appendingPathComponent("\(stem).\(ext)")
+                    if fm.fileExists(atPath: url.path) {
+                        return .video(url)
+                    }
+                }
+                let usdz = dir.appendingPathComponent("\(stem).usdz")
+                if fm.fileExists(atPath: usdz.path) {
+                    return .usdz(usdz)
+                }
+            }
+        }
+        return .procedural
+    }
+
+    private static func candidateNames(for model: AirPodsModel) -> [String] {
+        switch model {
+        case .airPodsPro3: ["airpods-pro-3", "airpods_pro_3", "airpods-pro", "airpods"]
+        case .airPodsPro2: ["airpods-pro-2", "airpods_pro_2", "airpods-pro", "airpods"]
+        case .airPodsPro1: ["airpods-pro-1", "airpods_pro_1", "airpods-pro", "airpods"]
+        case .airPodsGen4: ["airpods-4", "airpods_4", "airpods"]
+        case .airPodsGen3: ["airpods-3", "airpods_3", "airpods"]
+        case .airPodsGen1_2: ["airpods-2", "airpods-1", "airpods_1_2", "airpods"]
+        case .airPodsMax: ["airpods-max", "airpods_max"]
+        case .beatsEarbuds: ["beats-fit-pro", "beats-earbuds", "beats"]
+        case .beatsHeadphones: ["beats-headphones", "beats"]
+        }
+    }
+}
+
+/// Interactive case-open AirPods Notch Island showcase.
+/// Expands cleanly beneath the physical notch with a rotating 3D/video/vector hero AirPods stage
+/// and three circular battery indicators (Left / Right / Case); when the user puts an earbud in
+/// or audio connects, smoothly shrinks the peninsula and glides the AirPods glyph directly into
+/// the top-left wing to hand off seamlessly into `NotchAudioConnectionCard`.
+struct NotchAirPodsShowcaseCard: View {
+    let packet: AirPodsProximityPacket
+    let displayName: String
+    let isPairedToThisMac: Bool
+    let isMorphingToWing: Bool
+    let isConnecting: Bool
+    let language: AppLanguage
+    let notchWidth: CGFloat
+    let notchHeight: CGFloat
+    let earRadius: CGFloat
+    let targetWingWidth: CGFloat?
+    let reduceMotion: Bool
+    let onConnect: () -> Void
+    let onDismiss: () -> Void
+
+    @State private var lidOpened = false
+    @State private var appeared = false
+
+    static let expandedWidth: CGFloat = 316
+    static let bodyHeight: CGFloat = 182
+
+    private var asset: AirPodsShowcaseAssetResolver.Asset {
+        AirPodsShowcaseAssetResolver.resolve(for: packet.model)
+    }
+
+    private var heroPose: AirPodsCasePose {
+        if isMorphingToWing {
+            return AirPodsCasePose(
+                lidOpen: true,
+                leftLifted: packet.leftInEar || !packet.leftInCase,
+                rightLifted: packet.rightInEar || !packet.rightInCase
+            )
+        }
+        return AirPodsCasePose(
+            lidOpen: lidOpened,
+            leftLifted: !packet.leftInCase && packet.leftPercent != nil,
+            rightLifted: !packet.rightInCase && packet.rightPercent != nil
+        )
+    }
+
+    var body: some View {
+        let topBarHeight = max(notchHeight, 32)
+        let cardWidth = isMorphingToWing
+            ? (targetWingWidth.map { notchWidth + $0 * 2 } ?? notchWidth)
+            : max(Self.expandedWidth, notchWidth + 112)
+        let targetWingCenterX: CGFloat = {
+            if let wing = targetWingWidth {
+                return wing * 0.5
+            }
+            return 28
+        }()
+        let targetWingCenterY: CGFloat = targetWingWidth != nil ? (notchHeight * 0.5) : (notchHeight + 16)
+        let restingHeroCenterX = cardWidth * 0.5
+        let restingHeroCenterY = topBarHeight + 52
+        let morphOffsetX = isMorphingToWing ? (targetWingCenterX - restingHeroCenterX) : 0
+        let morphOffsetY = isMorphingToWing ? (targetWingCenterY - restingHeroCenterY) : 0
+        let targetGlyphScale: CGFloat = {
+            if let wing = targetWingWidth {
+                return min(1, max(0.60, (wing - 10) / 54)) / 2.35
+            }
+            return 0.79 / 2.35
+        }()
+
+        ZStack(alignment: .top) {
+            // Top bar flanking the hardware notch (fades swiftly during morph-to-wing)
+            HStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color(red: 0.28, green: 0.88, blue: 0.48))
+                        .frame(width: 5.5, height: 5.5)
+                        .shadow(color: Color(red: 0.28, green: 0.88, blue: 0.48).opacity(0.65), radius: 3)
+                    Text(L10n.string("notch.airpods.case_open_badge", language: language))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(1)
+                }
+                .padding(.leading, max(16, earRadius + 10))
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Color.clear.frame(width: notchWidth)
+
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .frame(width: 21, height: 21)
+                            .background(Circle().fill(.white.opacity(0.11)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("notch.dismiss", language: language))
+                }
+                .padding(.trailing, max(14, earRadius + 8))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(height: topBarHeight)
+            .opacity(isMorphingToWing ? 0 : 1)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16), value: isMorphingToWing)
+
+            // Central rotating Hero AirPods stage — glides & shrinks smoothly into the left wing on in-ear handoff.
+            heroStage
+                .frame(width: 136, height: 92)
+                .scaleEffect(isMorphingToWing ? targetGlyphScale : (appeared ? 1.0 : 0.94))
+                .offset(x: morphOffsetX, y: topBarHeight + 6 + morphOffsetY)
+                .opacity(isMorphingToWing ? 0.96 : (appeared ? 1.0 : 0))
+                .animation(
+                    reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.52, bounce: 0.14),
+                    value: isMorphingToWing
+                )
+
+            // Bottom device name, L/R/Case battery rings, and optional Connect action.
+            VStack(spacing: 8) {
+                Text(verbatim: displayName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                HStack(spacing: 14) {
+                    if let left = packet.leftPercent {
+                        batteryBadge(
+                            label: L10n.string("notch.audio.left_short", language: language),
+                            percent: left,
+                            charging: packet.leftCharging
+                        )
+                    }
+                    if let right = packet.rightPercent {
+                        batteryBadge(
+                            label: L10n.string("notch.audio.right_short", language: language),
+                            percent: right,
+                            charging: packet.rightCharging
+                        )
+                    }
+                    if let casePct = packet.casePercent {
+                        batteryBadge(
+                            label: L10n.string("notch.airpods.case_short", language: language),
+                            percent: casePct,
+                            charging: packet.caseCharging,
+                            isCase: true
+                        )
+                    }
+                }
+
+                if isPairedToThisMac {
+                    Button(action: onConnect) {
+                        HStack(spacing: 5) {
+                            Image(systemName: isConnecting ? "waveform" : "airpodspro")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(L10n.string(isConnecting ? "notch.airpods.connecting" : "notch.airpods.connect", language: language))
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.white.opacity(0.94))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(.white.opacity(isConnecting ? 0.22 : 0.14))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(.white.opacity(0.16), lineWidth: 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isConnecting)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, topBarHeight + 98)
+            .opacity(isMorphingToWing ? 0 : (appeared ? 1.0 : 0))
+            .offset(y: isMorphingToWing ? -8 : (appeared ? 0 : 6))
+            .animation(reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.18), value: isMorphingToWing)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            if reduceMotion {
+                appeared = true
+                lidOpened = true
+            } else {
+                withAnimation(.spring(duration: 0.44, bounce: 0.14)) {
+                    appeared = true
+                }
+                withAnimation(.spring(duration: 0.62, bounce: 0.18).delay(0.08)) {
+                    lidOpened = true
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("notch.airpods.showcase")
+    }
+
+    @ViewBuilder
+    private var heroStage: some View {
+        ZStack {
+            // Subtle dark-studio ambient spotlight behind the AirPods case (fades out as it enters the wing).
+            RadialGradient(
+                colors: [
+                    Color.white.opacity(isMorphingToWing ? 0.0 : 0.13),
+                    Color.white.opacity(isMorphingToWing ? 0.0 : 0.04),
+                    Color.clear
+                ],
+                center: .center,
+                startRadius: 4,
+                endRadius: 56
+            )
+            .frame(width: 124, height: 84)
+
+            switch asset {
+            case .video(let url):
+                ZStack {
+                    AirPodsAlphaVideoView(url: url, paused: reduceMotion || isMorphingToWing)
+                        .opacity(isMorphingToWing ? 0 : 1)
+                    // Cross-dissolve into our exact calibrated vector glyph as it arrives in the left wing.
+                    AirPodsCaseGlyph(model: packet.model, pose: heroPose)
+                        .frame(width: 54, height: 28)
+                        .scaleEffect(2.35)
+                        .opacity(isMorphingToWing ? 1 : 0)
+                }
+                .animation(.easeInOut(duration: 0.24), value: isMorphingToWing)
+            case .usdz(let url):
+                ZStack {
+                    AirPodsUSDZStageView(url: url, reduceMotion: reduceMotion || isMorphingToWing)
+                        .opacity(isMorphingToWing ? 0 : 1)
+                    AirPodsCaseGlyph(model: packet.model, pose: heroPose)
+                        .frame(width: 54, height: 28)
+                        .scaleEffect(2.35)
+                        .opacity(isMorphingToWing ? 1 : 0)
+                }
+                .animation(.easeInOut(duration: 0.24), value: isMorphingToWing)
+            case .procedural:
+                AirPodsProceduralHeroView(
+                    model: packet.model,
+                    pose: heroPose,
+                    animateTurntable: !reduceMotion && !isMorphingToWing
+                )
+            }
+        }
+    }
+
+    private func batteryBadge(label: String, percent: Int, charging: Bool, isCase: Bool = false) -> some View {
+        let clamped = min(100, max(0, percent))
+        let tint: Color = clamped <= 20
+            ? Color(red: 1.0, green: 0.28, blue: 0.24)
+            : (clamped <= 35 ? Color(red: 1.0, green: 0.68, blue: 0.18) : Color(red: 0.24, green: 0.88, blue: 0.45))
+
+        return HStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .inset(by: 1.0)
+                    .stroke(.white.opacity(0.15), lineWidth: 2.0)
+                Circle()
+                    .inset(by: 1.0)
+                    .trim(from: 0, to: CGFloat(clamped) / 100.0)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                if isCase {
+                    Image(systemName: packet.model.caseSymbolName)
+                        .font(.system(size: 8.0, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                } else {
+                    Text(verbatim: label)
+                        .font(.system(size: 7.8, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.90))
+                }
+            }
+            .frame(width: 20, height: 20)
+
+            HStack(spacing: 2) {
+                Text(verbatim: "\(clamped)%")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.90))
+                if charging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(tint)
+                }
+            }
+        }
+    }
+}
+
+/// Built-in zero-dependency hero AirPods stage using our calibrated per-model vector charging case + earbuds
+/// with gentle Apple 3D-perspective turntable sway and smooth studio highlight depth.
+private struct AirPodsProceduralHeroView: View {
+    let model: AirPodsModel
+    let pose: AirPodsCasePose
+    let animateTurntable: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !animateTurntable)) { timeline in
+            let t = animateTurntable ? timeline.date.timeIntervalSinceReferenceDate : 0
+            let yaw = animateTurntable ? sin(t * 1.15) * 14.0 : 0.0
+            let pitch = animateTurntable ? cos(t * 0.85) * 3.5 : 0.0
+            let floatY = animateTurntable ? sin(t * 1.4) * 1.6 : 0.0
+
+            AirPodsCaseGlyph(model: model, pose: pose)
+                .frame(width: 54, height: 28)
+                .scaleEffect(2.35)
+                .rotation3DEffect(.degrees(yaw), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
+                .rotation3DEffect(.degrees(pitch), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
+                .offset(y: floatY)
+                .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 8)
+        }
+    }
+}
+
+/// Hardware-accelerated muted looping `AVPlayerLayer` host for optional HEVC-with-Alpha `.mov`/`.mp4` showcase clips.
+/// Tears down player items immediately on view dismantle so zero decoder buffers persist when collapsed.
+private struct AirPodsAlphaVideoView: NSViewRepresentable {
+    let url: URL
+    let paused: Bool
+
+    final class Coordinator {
+        var queuePlayer: AVQueuePlayer?
+        var looper: AVPlayerLooper?
+        var currentURL: URL?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let host = NSView(frame: .zero)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+
+        let playerLayer = AVPlayerLayer()
+        playerLayer.videoGravity = .resizeAspect
+        playerLayer.backgroundColor = NSColor.clear.cgColor
+        playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        host.layer?.addSublayer(playerLayer)
+        configure(playerLayer: playerLayer, coordinator: context.coordinator)
+        return host
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let playerLayer = nsView.layer?.sublayers?.compactMap({ $0 as? AVPlayerLayer }).first else { return }
+        playerLayer.frame = nsView.bounds
+        if context.coordinator.currentURL != url {
+            configure(playerLayer: playerLayer, coordinator: context.coordinator)
+        }
+        if paused {
+            context.coordinator.queuePlayer?.pause()
+        } else {
+            context.coordinator.queuePlayer?.play()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.queuePlayer?.pause()
+        coordinator.looper?.disableLooping()
+        coordinator.looper = nil
+        coordinator.queuePlayer?.removeAllItems()
+        coordinator.queuePlayer = nil
+        coordinator.currentURL = nil
+        nsView.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+    }
+
+    private func configure(playerLayer: AVPlayerLayer, coordinator: Coordinator) {
+        coordinator.queuePlayer?.pause()
+        coordinator.looper?.disableLooping()
+        coordinator.queuePlayer?.removeAllItems()
+
+        let item = AVPlayerItem(url: url)
+        let queue = AVQueuePlayer(playerItem: item)
+        queue.isMuted = true
+        queue.actionAtItemEnd = .none
+        queue.preventsDisplaySleepDuringVideoPlayback = false
+        let looper = AVPlayerLooper(player: queue, templateItem: item)
+
+        playerLayer.player = queue
+        coordinator.queuePlayer = queue
+        coordinator.looper = looper
+        coordinator.currentURL = url
+        if !paused {
+            queue.play()
+        }
+    }
+}
+
+/// Optional native `SceneKit` `.usdz` 3D turntable host for user-supplied Apple/CC AirPods `.usdz` models.
+/// Tears down its scene & renderer cleanly on dismantle to keep idle memory strictly at baseline.
+private struct AirPodsUSDZStageView: NSViewRepresentable {
+    let url: URL
+    let reduceMotion: Bool
+
+    final class Coordinator {
+        var currentURL: URL?
+        var pivotNode: SCNNode?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> SCNView {
+        let view = SCNView(frame: .zero)
+        view.backgroundColor = .clear
+        view.allowsCameraControl = false
+        view.antialiasingMode = .multisampling4X
+        view.autoenablesDefaultLighting = false
+        loadModel(into: view, coordinator: context.coordinator)
+        return view
+    }
+
+    func updateNSView(_ nsView: SCNView, context: Context) {
+        if context.coordinator.currentURL != url {
+            loadModel(into: nsView, coordinator: context.coordinator)
+        }
+        nsView.isPlaying = !reduceMotion
+        if reduceMotion {
+            context.coordinator.pivotNode?.removeAction(forKey: "turntable")
+        } else if context.coordinator.pivotNode?.action(forKey: "turntable") == nil {
+            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7.5))
+            context.coordinator.pivotNode?.runAction(spin, forKey: "turntable")
+        }
+    }
+
+    static func dismantleNSView(_ nsView: SCNView, coordinator: Coordinator) {
+        coordinator.pivotNode?.removeAllActions()
+        coordinator.pivotNode = nil
+        coordinator.currentURL = nil
+        nsView.stop(nil)
+        nsView.scene = nil
+    }
+
+    private func loadModel(into view: SCNView, coordinator: Coordinator) {
+        let scene = SCNScene()
+        coordinator.currentURL = url
+
+        guard let loaded = try? SCNScene(url: url, options: [.checkConsistency: false]) else {
+            view.scene = nil
+            return
+        }
+
+        let modelContainer = SCNNode()
+        for child in loaded.rootNode.childNodes {
+            modelContainer.addChildNode(child)
+        }
+
+        // Normalize bounding sphere into a predictable studio stage frame.
+        let (minV, maxV) = modelContainer.boundingBox
+        let cx = (minV.x + maxV.x) * 0.5
+        let cy = (minV.y + maxV.y) * 0.5
+        let cz = (minV.z + maxV.z) * 0.5
+        let maxDim = max(0.001, max(maxV.x - minV.x, max(maxV.y - minV.y, maxV.z - minV.z)))
+        let scale = CGFloat(2.1 / maxDim)
+        modelContainer.position = SCNVector3(-cx, -cy, -cz)
+
+        let pivot = SCNNode()
+        pivot.scale = SCNVector3(scale, scale, scale)
+        pivot.eulerAngles = SCNVector3(0.14, -0.35, 0)
+        pivot.addChildNode(modelContainer)
+        scene.rootNode.addChildNode(pivot)
+        coordinator.pivotNode = pivot
+
+        // Soft three-point studio lighting tailored for pure-black Notch Island contrast.
+        let keyLight = SCNNode()
+        keyLight.light = SCNLight()
+        keyLight.light?.type = .omni
+        keyLight.light?.intensity = 1100
+        keyLight.position = SCNVector3(2.8, 3.2, 4.2)
+        scene.rootNode.addChildNode(keyLight)
+
+        let rimLight = SCNNode()
+        rimLight.light = SCNLight()
+        rimLight.light?.type = .omni
+        rimLight.light?.intensity = 650
+        rimLight.light?.color = NSColor(srgbRed: 0.86, green: 0.92, blue: 1.0, alpha: 1)
+        rimLight.position = SCNVector3(-3.0, 2.0, -2.5)
+        scene.rootNode.addChildNode(rimLight)
+
+        let ambient = SCNNode()
+        ambient.light = SCNLight()
+        ambient.light?.type = .ambient
+        ambient.light?.intensity = 340
+        scene.rootNode.addChildNode(ambient)
+
+        let cameraNode = SCNNode()
+        cameraNode.camera = SCNCamera()
+        cameraNode.camera?.fieldOfView = 34
+        cameraNode.position = SCNVector3(0, 0.12, 4.6)
+        scene.rootNode.addChildNode(cameraNode)
+        view.pointOfView = cameraNode
+
+        if !reduceMotion {
+            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7.5))
+            pivot.runAction(spin, forKey: "turntable")
+        }
+
+        view.scene = scene
+        view.isPlaying = !reduceMotion
+    }
+}

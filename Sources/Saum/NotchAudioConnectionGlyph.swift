@@ -542,10 +542,16 @@ private final class AirPodsMotionSequencer {
     }
 }
 
-private struct AirPodsCasePose {
+struct AirPodsCasePose {
     var lidOpen: Bool
     var leftLifted: Bool
     var rightLifted: Bool
+
+    init(lidOpen: Bool, leftLifted: Bool, rightLifted: Bool) {
+        self.lidOpen = lidOpen
+        self.leftLifted = leftLifted
+        self.rightLifted = rightLifted
+    }
 
     init(placement: NotchAudioNotice.Placement?) {
         leftLifted = placement?.left == true
@@ -569,7 +575,7 @@ private struct AirPodsCasePose {
 /// Renders an Apple / Beats charging case in each model's authentic physical aspect ratio
 /// with continuous hinged lid, recessed twin earbud wells, front occlusion, and model-distinct
 /// hand-drawn vector earbuds driven by the magnetic lift / return sequencer.
-private struct AirPodsCaseGlyph: View {
+struct AirPodsCaseGlyph: View {
     let model: AirPodsModel
     let pose: AirPodsCasePose
 

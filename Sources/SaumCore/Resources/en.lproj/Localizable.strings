@@ -1023,3 +1023,14 @@
 "onboarding.ready.gesture.shelf.badge" = "Right-Click / Force";
 "onboarding.ready.gesture.shelf.detail" = "Yield menu bar space or toggle the floating overflow shelf";
 "onboarding.ready.gesture.lyrics.detail" = "Show or hide live single-line lyrics below the collapsed notch";
+
+/* AirPods Case-Open Proximity Showcase */
+"notch.airpods.case_open_badge" = "Case Open";
+"notch.airpods.case_short" = "Case";
+"notch.airpods.connect" = "Connect";
+"notch.airpods.connecting" = "Connecting…";
+"notch.dismiss" = "Dismiss";
+"settings.notch.airpods_case_open" = "AirPods Case-Open Showcase";
+"settings.notch.airpods_case_open.help" = "Uses Bluetooth LE proximity to expand the Notch when you open nearby AirPods, then glides smoothly into the left wing once worn. Optional custom .mov / .usdz assets supported.";
+"settings.notch.airpods_assets_folder" = "Custom Models / Videos…";
+"settings.notch.preview.airPodsCaseOpen" = "AirPods Case Open";

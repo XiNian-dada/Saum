@@ -1023,3 +1023,14 @@
 "onboarding.ready.gesture.shelf.badge" = "右键 / 用力按压";
 "onboarding.ready.gesture.shelf.detail" = "一键收缩让位，或展开仿 Bartender 扩展收纳栏";
 "onboarding.ready.gesture.lyrics.detail" = "随时显示或隐藏刘海下方的单行灵动歌词";
+
+/* AirPods Case-Open Proximity Showcase */
+"notch.airpods.case_open_badge" = "已开盖";
+"notch.airpods.case_short" = "充电盒";
+"notch.airpods.connect" = "连接";
+"notch.airpods.connecting" = "连接中…";
+"notch.dismiss" = "收起";
+"settings.notch.airpods_case_open" = "AirPods 开盖近场展开";
+"settings.notch.airpods_case_open.help" = "通过低功耗蓝牙识别附近 AirPods 开盖并扩大灵动半岛展示，戴上耳机后平滑收缩至左翼并无缝衔接连接提示。可选放入自定义 .mov / .usdz 素材。";
+"settings.notch.airpods_assets_folder" = "自定义模型 / 视频目录…";
+"settings.notch.preview.airPodsCaseOpen" = "AirPods 开盖";

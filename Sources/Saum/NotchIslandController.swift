@@ -54,6 +54,8 @@ enum NotchIslandPhase: Equatable {
     case schedulePeek
     case usbConnection
     case audioConnection
+    /// Interactive AirPods case-open proximity showcase that shrinks & glides into `.audioConnection` on in-ear detection.
+    case airPodsShowcase
     /// Gentle daily morning / midday / afternoon-evening weather greeting card.
     case weatherGreeting
     /// Apple liquid volume & mute capsule strip anchored around the hardware notch.
@@ -78,7 +80,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case powerConnected, powerDisconnected, batteryLimitReached, batteryLow
     case capsOn, capsOff
     case usbDrive, usbIPhone, usbIPad, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
-    case headphonesConnect, airPodsConnect, airPodsGen4Connect, airPodsMaxConnect, beatsConnect, airPodsListeningMode
+    case headphonesConnect, airPodsConnect, airPodsCaseOpen, airPodsGen4Connect, airPodsMaxConnect, beatsConnect, airPodsListeningMode
     case bluetoothKeyboard, bluetoothMouse
     case volumeUp, volumeMute, brightnessDisplay
     case privacyCamera, privacyMic
@@ -140,6 +142,10 @@ final class NotchIslandModel {
     var audioWingWidth: CGFloat?
     var audioDetailsRevealed = false
     var reduceAudioPreviewMotion = false
+    var airPodsShowcase: AirPodsProximityMonitor.ShowcaseUpdate?
+    var airPodsShowcaseMorphing = false
+    var airPodsShowcaseConnecting = false
+    var airPodsShowcaseTargetWingWidth: CGFloat?
     var weatherNotice: WeatherGreetingNotice?
     var weatherWingWidth: CGFloat?
     var weatherDetailsRevealed = false
@@ -259,6 +265,7 @@ final class NotchIslandModel {
     var currentEarRadius: CGFloat {
         switch phase {
         case .expanded, .dropShelf, .nowPlaying: return 13
+        case .airPodsShowcase: return airPodsShowcaseMorphing ? 10 : 13
         case .notificationStack: return 11
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
         case .focusHUD, .volumeHUD: return 8
@@ -283,6 +290,11 @@ final class NotchIslandModel {
         case .audioConnection:
             // Keep the menu-bar strip aligned with the camera even as the card extends below it.
             return notchWidth + 2 * ((audioWingWidth ?? 0) + currentEarRadius)
+        case .airPodsShowcase:
+            if airPodsShowcaseMorphing {
+                return notchWidth + 2 * ((airPodsShowcaseTargetWingWidth ?? 0) + 10)
+            }
+            return max(NotchAirPodsShowcaseCard.expandedWidth, notchWidth + 112)
         case .weatherGreeting:
             return notchWidth + 2 * ((weatherWingWidth ?? 0) + currentEarRadius)
         case .systemEvent:
@@ -374,6 +386,15 @@ final class NotchIslandModel {
             return notchHeight + (audioNotice?.battery?.hasEarReadings == true
                 ? NotchAudioConnectionCard.crowdedEarDetailsHeight
                 : NotchAudioConnectionCard.crowdedCompactDetailsHeight)
+        case .airPodsShowcase:
+            if airPodsShowcaseMorphing {
+                if airPodsShowcaseTargetWingWidth != nil {
+                    return notchHeight + NotchAudioConnectionCard.wideDetailsHeight
+                }
+                return notchHeight + NotchAudioConnectionCard.crowdedEarDetailsHeight
+            }
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            return topBarHeight + NotchAirPodsShowcaseCard.bodyHeight
         case .weatherGreeting:
             if weatherWingWidth != nil { return notchHeight + NotchWeatherGreetingCard.wideDetailsHeight }
             return notchHeight + NotchWeatherGreetingCard.crowdedDetailsHeight
@@ -433,6 +454,8 @@ final class NotchIslandController {
     private let networkMonitor = NotchNetworkMonitor()
     private let bluetoothHIDMonitor = NotchBluetoothHIDMonitor()
     private let nowPlayingMonitor = NotchNowPlayingMonitor()
+    private let airPodsProximityMonitor = AirPodsProximityMonitor()
+    private var airPodsMorphTask: Task<Void, Never>?
     private var nowPlayingTickTask: Task<Void, Never>?
     private var batteryMilestoneTracker = BatteryMilestoneTracker()
     private var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?
@@ -607,11 +630,35 @@ final class NotchIslandController {
             guard let self, appState.prefs.notchShowAudioConnections, !appState.suppressPreferencesPersistence else { return nil }
             return audioMonitor.recognizesUSBHeadphone(named: name)
         }
-        audioMonitor.onNotice = { [weak self] notice in self?.receiveAudioEvent(notice) }
+        audioMonitor.onNotice = { [weak self] notice in
+            guard let self else { return }
+            if self.model.phase == .airPodsShowcase,
+               let showcase = self.model.airPodsShowcase,
+               notice.kind == .airPods,
+               (notice.model == nil || notice.model == showcase.packet.model) {
+                self.airPodsProximityMonitor.noteAudioConnected(model: notice.model)
+                self.handoffAirPodsShowcaseToConnected(showcase, overrideNotice: notice)
+                return
+            }
+            self.airPodsProximityMonitor.noteAudioConnected(model: notice.model)
+            self.receiveAudioEvent(notice)
+        }
         audioMonitor.onUpdate = { [weak self] notice in self?.updateAudioEvent(notice) }
         audioMonitor.onRemoval = { [weak self] id in self?.removeAudioEvent(id: id) }
         audioMonitor.onListeningModeChanged = { [weak self] notice in
             self?.receiveSystemEvent(.listeningMode(notice))
+        }
+        airPodsProximityMonitor.onPresentShowcase = { [weak self] update in
+            self?.presentAirPodsShowcase(update)
+        }
+        airPodsProximityMonitor.onUpdateShowcase = { [weak self] update in
+            self?.updateAirPodsShowcase(update)
+        }
+        airPodsProximityMonitor.onHandoffToConnected = { [weak self] update in
+            self?.handoffAirPodsShowcaseToConnected(update)
+        }
+        airPodsProximityMonitor.onDismissShowcase = { [weak self] in
+            self?.dismissAirPodsShowcase()
         }
         focusMonitor.onDetailedAccessChanged = { [weak self] granted in
             guard let self else { return }
@@ -908,7 +955,7 @@ final class NotchIslandController {
         case .timerComplete: .milliseconds(4200)
         case .dropShelf, .nowPlaying: .seconds(4)
         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
-             .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: nil
+             .headphonesConnect, .airPodsConnect, .airPodsCaseOpen, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: nil
         }
         guard let duration else {
             // Let the event presenter own the same reading time and dismissal as a real attachment.
@@ -1002,6 +1049,13 @@ final class NotchIslandController {
                 },
                 onOpenNowPlayingApp: {},
                 onOpenAgendaFromMusic: {},
+                onConnectAirPodsShowcase: { [weak self] in
+                    self?.connectAirPodsFromShowcase()
+                },
+                onDismissAirPodsShowcase: { [weak self] in
+                    self?.airPodsProximityMonitor.dismissManually()
+                    self?.collapse(userInitiated: true)
+                },
                 onCollapse: {}
             )
         )
@@ -1217,6 +1271,61 @@ final class NotchIslandController {
                                            placement: placement, previousPlacement: previous))
                     previous = placement
                 }
+            }
+        case .airPodsCaseOpen:
+            let name = appState.t("notch.audio.preview_name")
+            let openPacket = AirPodsProximityPacket(
+                productID: AirPodsModel.airPodsPro2.defaultProductID,
+                model: .airPodsPro2,
+                leftPercent: 92,
+                rightPercent: 94,
+                casePercent: 76,
+                leftCharging: true,
+                rightCharging: true,
+                caseCharging: false,
+                leftInEar: false,
+                rightInEar: false,
+                leftInCase: true,
+                rightInCase: true,
+                isLidOpen: true,
+                lidOpenCounter: 1,
+                rssi: -46
+            )
+            let openUpdate = AirPodsProximityMonitor.ShowcaseUpdate(
+                packet: openPacket,
+                displayName: name,
+                isPairedToThisMac: true
+            )
+            presentAirPodsShowcase(openUpdate, forceImmediate: true)
+            let start = ContinuousClock.now
+            settingsPreviewTask?.cancel()
+            settingsPreviewTask = Task { [weak self] in
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(2100)), clock: .continuous)
+                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .airPodsShowcase else { return }
+                let wornPacket = AirPodsProximityPacket(
+                    productID: openPacket.productID,
+                    model: openPacket.model,
+                    leftPercent: 92,
+                    rightPercent: 94,
+                    casePercent: 76,
+                    leftCharging: false,
+                    rightCharging: false,
+                    caseCharging: false,
+                    leftInEar: true,
+                    rightInEar: true,
+                    leftInCase: false,
+                    rightInCase: false,
+                    isLidOpen: true,
+                    lidOpenCounter: 1,
+                    rssi: -46
+                )
+                self.handoffAirPodsShowcaseToConnected(
+                    AirPodsProximityMonitor.ShowcaseUpdate(
+                        packet: wornPacket,
+                        displayName: name,
+                        isPairedToThisMac: true
+                    )
+                )
             }
         case .airPodsGen4Connect:
             let battery = NotchAudioNotice.Battery(leftPercent: 94, rightPercent: 92, casePercent: 78)
@@ -1741,6 +1850,9 @@ final class NotchIslandController {
         calendarMonitor.stop()
         usbMonitor.stop()
         audioMonitor.stop()
+        airPodsProximityMonitor.stop()
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
         weatherMonitor.stop()
         volumeMonitor.stop()
         brightnessMonitor.stop()
@@ -1954,6 +2066,13 @@ final class NotchIslandController {
             },
             onOpenAgendaFromMusic: { [weak self] in
                 self?.expand()
+            },
+            onConnectAirPodsShowcase: { [weak self] in
+                self?.connectAirPodsFromShowcase()
+            },
+            onDismissAirPodsShowcase: { [weak self] in
+                self?.airPodsProximityMonitor.dismissManually()
+                self?.collapse(userInitiated: true)
             },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
@@ -2205,7 +2324,7 @@ final class NotchIslandController {
                     if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
                         self.handleDirectNotchTap()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .systemEvent:
                     break
                 }
             }
@@ -2514,7 +2633,7 @@ final class NotchIslandController {
             hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection:
+        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
             break
         }
     }
@@ -2556,7 +2675,7 @@ final class NotchIslandController {
                 if targetPhase == .dropShelf && self.model.isDropTargeted { return }
                 self.collapse()
             }
-        case .collapsed, .focusHUD, .volumeHUD, .usbConnection, .audioConnection:
+        case .collapsed, .focusHUD, .volumeHUD, .usbConnection, .audioConnection, .airPodsShowcase:
             break
         }
     }
@@ -2581,6 +2700,8 @@ final class NotchIslandController {
         hudDismissTask?.cancel()
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
         notificationExpiryTask?.cancel()
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
@@ -2643,6 +2764,8 @@ final class NotchIslandController {
         hudDismissTask?.cancel()
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
         notificationExpiryTask?.cancel()
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
@@ -2696,6 +2819,10 @@ final class NotchIslandController {
                 model.audioNotice = nil
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
+                model.airPodsShowcase = nil
+                model.airPodsShowcaseMorphing = false
+                model.airPodsShowcaseConnecting = false
+                model.airPodsShowcaseTargetWingWidth = nil
                 model.weatherNotice = nil
                 model.volumeState = nil
                 model.systemEvent = nil
@@ -2735,6 +2862,10 @@ final class NotchIslandController {
                 model.audioNotice = nil
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
+                model.airPodsShowcase = nil
+                model.airPodsShowcaseMorphing = false
+                model.airPodsShowcaseConnecting = false
+                model.airPodsShowcaseTargetWingWidth = nil
                 model.weatherNotice = nil
                 model.volumeState = nil
                 model.systemEvent = nil
@@ -2821,6 +2952,14 @@ final class NotchIslandController {
             audioMonitor.stop()
             pendingAudio = nil
             if model.phase == .audioConnection { collapse() }
+        }
+        if appState.prefs.notchAirPodsCaseOpenPopup {
+            if !appState.suppressPreferencesPersistence { airPodsProximityMonitor.start() }
+        } else {
+            airPodsProximityMonitor.stop()
+            airPodsMorphTask?.cancel()
+            airPodsMorphTask = nil
+            if model.phase == .airPodsShowcase { collapse() }
         }
     }
 
@@ -3085,7 +3224,7 @@ final class NotchIslandController {
         case .systemEvent:
             if case .timerComplete = model.systemEvent { break }
             collapse(userInitiated: true)
-        case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection:
+        case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
             break
         }
     }
@@ -3163,6 +3302,8 @@ final class NotchIslandController {
         hudDismissTask?.cancel()
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
         notificationExpiryTask?.cancel()
         notificationExpiryTask = nil
         countdownTickTask?.cancel()
@@ -4135,7 +4276,8 @@ final class NotchIslandController {
     private func showAudio(
         _ notice: NotchAudioNotice,
         initialPose: NotchAudioNotice.Placement? = nil,
-        steps: [NotchAudioNotice.Placement]? = nil
+        steps: [NotchAudioNotice.Placement]? = nil,
+        startDetailsRevealed: Bool = false
     ) {
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
@@ -4143,6 +4285,8 @@ final class NotchIslandController {
         hudDismissTask?.cancel()
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
         let start = ContinuousClock.now
         audioShownAt = start
         audioReturning = notice.showsCaseReturn
@@ -4158,6 +4302,7 @@ final class NotchIslandController {
         } else {
             wingWidth = nil
         }
+        let immediateReveal = reduceMotion || startDetailsRevealed
         withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.38, bounce: 0.22)) {
             model.usbNotice = nil
             model.weatherNotice = nil
@@ -4165,8 +4310,12 @@ final class NotchIslandController {
             model.systemEvent = nil
             model.focusHUD = nil
             model.previewEvent = nil
+            model.airPodsShowcase = nil
+            model.airPodsShowcaseMorphing = false
+            model.airPodsShowcaseConnecting = false
+            model.airPodsShowcaseTargetWingWidth = nil
             model.audioWingWidth = wingWidth
-            model.audioDetailsRevealed = reduceMotion
+            model.audioDetailsRevealed = immediateReveal
             model.audioInitialPose = initialPose ?? notice.previousPlacement
             model.audioPlacementSteps = resolvedSteps
             model.audioNotice = notice
@@ -4175,7 +4324,7 @@ final class NotchIslandController {
         if !notificationQueue.isEmpty { scheduleNotificationsAfterPeripheral() }
         syncPanelMousePassThrough()
         hudDismissTask = Task { [weak self] in
-            if !reduceMotion {
+            if !immediateReveal {
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(130)), clock: .continuous)
                 guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
                 withAnimation(.spring(duration: 0.36, bounce: 0.20)) {
@@ -4190,6 +4339,115 @@ final class NotchIslandController {
                 guard !Task.isCancelled, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
             }
             collapse()
+        }
+    }
+
+    // MARK: - AirPods Case-Open Proximity Showcase & Seamless Shrink-to-Wing Handoff
+
+    func presentAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate, forceImmediate: Bool = false) {
+        guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchAirPodsCaseOpenPopup else { return }
+        guard forceImmediate || model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .airPodsShowcase else { return }
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
+
+        let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
+            NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
+            model.usbNotice = nil
+            model.audioNotice = nil
+            model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.airPodsShowcase = update
+            model.airPodsShowcaseMorphing = false
+            model.airPodsShowcaseConnecting = false
+            model.airPodsShowcaseTargetWingWidth = targetWing
+            model.phase = .airPodsShowcase
+        }
+        syncPanelMousePassThrough()
+    }
+
+    private func updateAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate) {
+        guard isSurfaceActive, model.phase == .airPodsShowcase, !model.airPodsShowcaseMorphing else { return }
+        model.airPodsShowcase = update
+    }
+
+    func handoffAirPodsShowcaseToConnected(
+        _ update: AirPodsProximityMonitor.ShowcaseUpdate,
+        overrideNotice: NotchAudioNotice? = nil
+    ) {
+        guard isSurfaceActive, model.phase == .airPodsShowcase else { return }
+        airPodsMorphTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
+            NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: 0.52, bounce: 0.14)) {
+            model.airPodsShowcase = update
+            model.airPodsShowcaseTargetWingWidth = targetWing
+            model.airPodsShowcaseMorphing = true
+        }
+        syncPanelMousePassThrough()
+
+        let notice = overrideNotice ?? NotchAudioNotice(
+            id: "proximity-\(update.packet.model.rawValue)-\(update.packet.lidOpenCounter)",
+            kind: .airPods,
+            model: update.packet.model,
+            productID: update.packet.productID,
+            displayName: update.displayName ?? defaultDisplayName(for: update.packet.model),
+            battery: update.packet.audioBattery,
+            placement: update.packet.audioPlacement
+        )
+        let morphDurationMs = rm ? 120 : 380
+        airPodsMorphTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(morphDurationMs), clock: .continuous)
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .airPodsShowcase else { return }
+            self.airPodsMorphTask = nil
+            self.showAudio(
+                notice,
+                initialPose: notice.placement,
+                steps: [notice.placement],
+                startDetailsRevealed: true
+            )
+        }
+    }
+
+    private func dismissAirPodsShowcase() {
+        guard model.phase == .airPodsShowcase else { return }
+        collapse()
+    }
+
+    private func connectAirPodsFromShowcase() {
+        guard model.phase == .airPodsShowcase, let showcase = model.airPodsShowcase else { return }
+        model.airPodsShowcaseConnecting = true
+        if !isPreviewSurface {
+            airPodsProximityMonitor.connectPairedDevice(model: showcase.packet.model)
+        } else {
+            handoffAirPodsShowcaseToConnected(showcase)
+        }
+    }
+
+    private func defaultDisplayName(for model: AirPodsModel) -> String {
+        switch model {
+        case .airPodsGen1_2: "AirPods"
+        case .airPodsGen3: "AirPods (3)"
+        case .airPodsGen4: "AirPods 4"
+        case .airPodsPro1: "AirPods Pro"
+        case .airPodsPro2: "AirPods Pro 2"
+        case .airPodsPro3: "AirPods Pro 3"
+        case .airPodsMax: "AirPods Max"
+        case .beatsEarbuds: "Beats"
+        case .beatsHeadphones: "Beats"
         }
     }
 
@@ -5008,6 +5266,8 @@ private struct NotchIslandSurfaceView: View {
     let onToggleNowPlayingLyrics: () -> Void
     let onOpenNowPlayingApp: () -> Void
     let onOpenAgendaFromMusic: () -> Void
+    let onConnectAirPodsShowcase: () -> Void
+    let onDismissAirPodsShowcase: () -> Void
     let onCollapse: () -> Void
 
     private var earRadius: CGFloat {
@@ -5017,6 +5277,7 @@ private struct NotchIslandSurfaceView: View {
     private var bottomRadius: CGFloat {
         switch model.phase {
         case .expanded, .dropShelf, .nowPlaying: return 24
+        case .airPodsShowcase: return model.airPodsShowcaseMorphing ? 17 : 24
         case .notificationStack: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek:
@@ -5040,7 +5301,7 @@ private struct NotchIslandSurfaceView: View {
         case .collapsed: return model.hasCollapsedLyricContent ? 0.08 : 0.0
         case .hoverPeek: return 0.14
         case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.14
-        case .expanded, .dropShelf, .nowPlaying: return 0.12
+        case .expanded, .dropShelf, .nowPlaying, .airPodsShowcase: return 0.12
         }
     }
 
@@ -5104,6 +5365,26 @@ private struct NotchIslandSurfaceView: View {
                         .frame(height: height, alignment: .top)
                         .id(notice.id)
                         .transition(audioReduceMotion ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3))
+                    }
+                case .airPodsShowcase:
+                    if let showcase = model.airPodsShowcase {
+                        NotchAirPodsShowcaseCard(
+                            packet: showcase.packet,
+                            displayName: showcase.displayName ?? appState.t("notch.audio.airpods"),
+                            isPairedToThisMac: showcase.isPairedToThisMac,
+                            isMorphingToWing: model.airPodsShowcaseMorphing,
+                            isConnecting: model.airPodsShowcaseConnecting,
+                            language: appState.language,
+                            notchWidth: model.notchWidth,
+                            notchHeight: model.notchHeight,
+                            earRadius: earRadius,
+                            targetWingWidth: model.airPodsShowcaseTargetWingWidth,
+                            reduceMotion: reduceMotion,
+                            onConnect: onConnectAirPodsShowcase,
+                            onDismiss: onDismissAirPodsShowcase
+                        )
+                        .frame(height: height, alignment: .top)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
                     }
                 case .weatherGreeting:
                     if let notice = model.weatherNotice {
@@ -5229,7 +5510,7 @@ private struct NotchIslandSurfaceView: View {
                 case .systemEvent:
                     if case .timerComplete = model.systemEvent { break }
                     onCollapse()
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
                     break
                 }
             }

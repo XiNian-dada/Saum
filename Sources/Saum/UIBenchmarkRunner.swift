@@ -597,6 +597,7 @@ final class UIBenchmarkRunner {
                         case .schedule, .countdown: .schedulePeek
                         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
                         case .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: .audioConnection
+                        case .airPodsCaseOpen: .airPodsShowcase
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
                         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete, .airPodsListeningMode: .systemEvent
@@ -698,6 +699,26 @@ final class UIBenchmarkRunner {
                                 }
                             }
                         }
+                        if effect == .airPodsCaseOpen, let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(520))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_audio_airPodsCaseOpen.png")
+                            }
+                            // Wait for the built-in showcase -> in-ear shrink-to-wing handoff to complete cleanly.
+                            let handoffDeadline = ContinuousClock.now.advanced(by: .seconds(3.6))
+                            while preview.model.phase != .audioConnection, ContinuousClock.now < handoffDeadline {
+                                try? await Task.sleep(for: .milliseconds(40))
+                            }
+                            if preview.model.phase != .audioConnection {
+                                log("UI_BENCH_ASSERT_FAIL airPodsCaseOpen failed to hand off to audioConnection (phase=\(preview.model.phase))")
+                                exitStatus = 2
+                            } else {
+                                try? await Task.sleep(for: .milliseconds(260))
+                                if let view = preview.panelContentViewForBench {
+                                    captureViewSnapshot(view, filename: "02_audio_airPodsCaseOpen_handoff.png")
+                                }
+                            }
+                        }
                         if [.airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.audioWingWidth == nil {
                                 log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
@@ -716,7 +737,7 @@ final class UIBenchmarkRunner {
                     await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                     while let phase = hooks.settingsPreviewPhase(),
-                          phase == .usbConnection || phase == .audioConnection || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent || phase == .dropShelf || phase == .nowPlaying,
+                          phase == .usbConnection || phase == .audioConnection || phase == .airPodsShowcase || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent || phase == .dropShelf || phase == .nowPlaying,
                           ContinuousClock.now < dismissDeadline {
                         try? await Task.sleep(for: .milliseconds(80))
                     }
