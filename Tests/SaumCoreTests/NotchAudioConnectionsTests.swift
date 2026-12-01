@@ -13,6 +13,34 @@ final class NotchAudioConnectionsTests: XCTestCase {
         XCTAssertEqual(Placement(halStates: [1], primarySide: 1), .init())
     }
 
+    func testPartialHALSnapshotsKeepTheCorrespondingEarThroughTakeoutAndReturn() throws {
+        let key = "bluetooth:buds"
+        let outputs: [String: NotchAudioNotice.Kind] = [key: .airPods]
+        let seated = NotchAudioNotice.Placement(left: false, right: false)
+        var state = NotchAudioConnections()
+        _ = state.update(outputs, placements: [key: seated])
+
+        // Role changes may first report just the active ear and then only the opposite ear.
+        let leftCallback = NotchAudioNotice.Placement(halStates: [2, 0], primarySide: 1)
+        let rightSettled = NotchAudioNotice.Placement(halStates: [3, 0], primarySide: 2)
+        let left = try XCTUnwrap(state.updatePlacement(rightSettled.supplementing(leftCallback), for: key))
+        XCTAssertEqual(left.previousPlacement, seated)
+        XCTAssertEqual(left.placement, .init(left: true, right: false))
+        XCTAssertNil(state.updatePlacement(.init(), for: key))
+
+        let right = try XCTUnwrap(state.updatePlacement(.init(right: true), for: key))
+        XCTAssertEqual(right.previousPlacement, left.placement)
+        XCTAssertEqual(right.placement, .init(left: true, right: true))
+
+        let rightBack = try XCTUnwrap(state.updatePlacement(.init(right: false), for: key))
+        XCTAssertEqual(rightBack.placement, left.placement)
+        XCTAssertTrue(rightBack.showsCaseReturn)
+        let leftBack = try XCTUnwrap(state.updatePlacement(.init(left: false), for: key))
+        XCTAssertEqual(leftBack.placement, seated)
+        XCTAssertTrue(leftBack.showsCaseReturn)
+        XCTAssertEqual(leftBack.id, left.id)
+    }
+
     func testPlacementChangesAfterStartupHaveStableIdentityAndReturnNeedsSensorEvidence() throws {
         var state = NotchAudioConnections()
         let key = "bluetooth:aa0000000001"
@@ -220,5 +248,58 @@ final class NotchAudioConnectionsTests: XCTestCase {
         XCTAssertNil(reconnect.battery)
         var restarted = NotchAudioConnections()
         XCTAssertTrue(restarted.update([secondBluetoothProfile: .airPods]).arrivals.isEmpty)
+    }
+
+    func testAirPodsModelClassificationCoversAllGenerationsAndPreservesModelAcrossUpdates() throws {
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2002), .airPodsGen1_2)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x200F), .airPodsGen1_2)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2013), .airPodsGen3)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2019), .airPodsGen4)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x201B), .airPodsGen4)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x200E), .airPodsPro1)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2014), .airPodsPro2)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2024), .airPodsPro2)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2027), .airPodsPro3)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x200A), .airPodsMax)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x201F), .airPodsMax)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x202D), .airPodsMax)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2016), .beatsEarbuds)
+        XCTAssertEqual(AirPodsModel(appleProductID: 0x2017), .beatsHeadphones)
+        XCTAssertNil(AirPodsModel(appleProductID: 0x1234))
+
+        XCTAssertFalse(AirPodsModel.airPodsMax.hasChargingCase)
+        XCTAssertTrue(AirPodsModel.airPodsMax.isOverEar)
+        XCTAssertTrue(AirPodsModel.airPodsPro2.hasChargingCase)
+        XCTAssertEqual(AirPodsModel.infer(from: ["Apple_AirPodsMax"]), .airPodsMax)
+        XCTAssertEqual(AirPodsModel.infer(from: ["AirPods 4"]), .airPodsGen4)
+        XCTAssertEqual(AirPodsModel.infer(from: ["AirPods Pro 3"]), .airPodsPro3)
+        XCTAssertNil(AirPodsModel.infer(from: ["AirPods"]))
+        XCTAssertNil(AirPodsModel.infer(from: ["  AirPods  "]))
+        XCTAssertEqual(AirPodsModel.infer(from: ["AirPods 2"]), .airPodsGen1_2)
+        XCTAssertEqual(AirPodsModel.infer(from: ["AirPods (2nd generation)"]), .airPodsGen1_2)
+
+        let report = """
+        {"SPBluetoothDataType":[{"device_connected":[
+          {"Studio Max":{"device_address":"AA:00:00:00:00:10","device_vendorID":"0x004C","device_productID":"0x202D","device_batteryLevelMain":"88%"}},
+          {"Daily Buds":{"device_address":"AA:00:00:00:00:11","device_vendorID":"0x004C","device_productID":"0x2019","device_batteryLevelLeft":"91%","device_batteryLevelRight":"89%"}}
+        ]}]}
+        """
+        let details = NotchAudioOutput.airPodsDetails(in: report, addresses: ["aa0000000010", "aa0000000011"])
+        XCTAssertEqual(details["aa0000000010"]?.isAirPods, true)
+        XCTAssertEqual(details["aa0000000010"]?.model, .airPodsMax)
+        XCTAssertEqual(details["aa0000000010"]?.productID, 0x202D)
+        XCTAssertEqual(details["aa0000000011"]?.model, .airPodsGen4)
+        XCTAssertEqual(details["aa0000000011"]?.productID, 0x2019)
+
+        var state = NotchAudioConnections()
+        let key = "bluetooth:aa0000000010"
+        _ = state.update([:])
+        let arrival = try XCTUnwrap(state.update([key: .airPods], displayNames: [key: "Studio Max"]).arrivals.first)
+        XCTAssertNil(arrival.model)
+        let enriched = try XCTUnwrap(state.update([key: .airPods], models: [key: .airPodsMax], productIDs: [key: 0x202D],
+                                                  displayNames: [key: "Studio Max"]).updates.first)
+        XCTAssertEqual(enriched.id, arrival.id)
+        XCTAssertEqual(enriched.model, .airPodsMax)
+        XCTAssertEqual(enriched.productID, 0x202D)
     }
 }

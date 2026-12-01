@@ -77,8 +77,8 @@ enum NotchPreviewEffect: String, CaseIterable {
     case schedule, countdown
     case powerConnected, powerDisconnected, batteryLimitReached, batteryLow
     case capsOn, capsOff
-    case usbDrive, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
-    case headphonesConnect, airPodsConnect, airPodsListeningMode
+    case usbDrive, usbIPhone, usbIPad, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
+    case headphonesConnect, airPodsConnect, airPodsGen4Connect, airPodsMaxConnect, beatsConnect, airPodsListeningMode
     case bluetoothKeyboard, bluetoothMouse
     case volumeUp, volumeMute, brightnessDisplay
     case privacyCamera, privacyMic
@@ -502,6 +502,8 @@ final class NotchIslandController {
     private var countdownTickTask: Task<Void, Never>?
     private(set) var settingsPreview: NotchIslandController?
     private var settingsPreviewTask: Task<Void, Never>?
+    private var previewIPhoneVariantIndex = 0
+    private var previewIPadVariantIndex = 0
     private let isPreviewSurface: Bool
     private let isEmbeddedShowcase: Bool
     private var remindedEventIDs: Set<String> = []
@@ -905,11 +907,18 @@ final class NotchIslandController {
             .milliseconds(3600)
         case .timerComplete: .milliseconds(4200)
         case .dropShelf, .nowPlaying: .seconds(4)
-        case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
-             .headphonesConnect, .airPodsConnect: nil
+        case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
+             .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: nil
         }
         guard let duration else {
             // Let the event presenter own the same reading time and dismissal as a real attachment.
+            if effect == .usbIPhone {
+                preview.previewIPhoneVariantIndex = previewIPhoneVariantIndex
+                previewIPhoneVariantIndex = (previewIPhoneVariantIndex + 1) % 4
+            } else if effect == .usbIPad {
+                preview.previewIPadVariantIndex = previewIPadVariantIndex
+                previewIPadVariantIndex = (previewIPadVariantIndex + 1) % 3
+            }
             preview.onPeripheralPreviewCollapsed = { [weak self] in self?.finishSettingsPreviewAfterCollapse() }
             preview.performSampleEffect(effect)
             return
@@ -1164,6 +1173,23 @@ final class NotchIslandController {
             receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: effect == .usbEject ? .ejected : .unsafeRemoval))
         case .usbDisconnect:
             receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .disconnected, isStorageDevice: true))
+        case .usbIPhone:
+            let samples: [(String, USBConnectionNotice.AppleMobileDeviceVariant)] = [
+                ("iPhone 16 Pro", .iPhoneDynamicIsland),
+                ("iPhone 13", .iPhoneNotch),
+                ("iPhone SE", .iPhoneSE),
+                ("iPhone 8", .iPhoneClassic)
+            ]
+            let sample = samples[previewIPhoneVariantIndex % samples.count]
+            receiveUSBEvent(USBConnectionNotice(id: .random(in: 1...UInt64.max), name: sample.0, kind: .accessory, category: .iPhone, mobileVariant: sample.1))
+        case .usbIPad:
+            let samples: [(String, USBConnectionNotice.AppleMobileDeviceVariant)] = [
+                ("iPad Pro", .iPadPro),
+                ("iPad mini", .iPadMini),
+                ("iPad", .iPadHomeButton)
+            ]
+            let sample = samples[previewIPadVariantIndex % samples.count]
+            receiveUSBEvent(USBConnectionNotice(id: .random(in: 1...UInt64.max), name: sample.0, kind: .accessory, category: .iPad, mobileVariant: sample.1))
         case .usbDevice:
             receiveUSBEvent(USBConnectionNotice(id: .random(in: 1...UInt64.max), name: appState.t("notch.usb.sample_device"), kind: .accessory))
         case .usbDrive:
@@ -1178,20 +1204,35 @@ final class NotchIslandController {
             let name = appState.t("notch.audio.preview_name")
             let battery = NotchAudioNotice.Battery(leftPercent: 82, rightPercent: 85, casePercent: 41)
             let left = NotchAudioNotice.Placement(left: true, right: false)
-            receiveAudioEvent(.init(id: id, kind: .airPods, displayName: name, battery: battery, placement: left))
+            receiveAudioEvent(.init(id: id, kind: .airPods, model: .airPodsPro2, productID: AirPodsModel.airPodsPro2.defaultProductID, displayName: name, battery: battery, placement: left))
             let start = ContinuousClock.now
             settingsPreviewTask?.cancel()
             settingsPreviewTask = Task { [weak self] in
                 var previous = left
-                for (delay, placement) in [(650, NotchAudioNotice.Placement(left: true, right: true)),
-                                           (1350, .init(left: false, right: true)), (2000, .init(left: false, right: false))] {
+                for (delay, placement) in [(820, NotchAudioNotice.Placement(left: true, right: true)),
+                                           (1620, .init(left: false, right: true)), (2340, .init(left: false, right: false))] {
                     try? await Task.sleep(until: start.advanced(by: .milliseconds(delay)), clock: .continuous)
                     guard !Task.isCancelled, let self, model.audioNotice?.id == id, isSurfaceActive else { return }
-                    updateAudioEvent(.init(id: id, kind: .airPods, displayName: name, battery: battery,
+                    updateAudioEvent(.init(id: id, kind: .airPods, model: .airPodsPro2, productID: AirPodsModel.airPodsPro2.defaultProductID, displayName: name, battery: battery,
                                            placement: placement, previousPlacement: previous))
                     previous = placement
                 }
             }
+        case .airPodsGen4Connect:
+            let battery = NotchAudioNotice.Battery(leftPercent: 94, rightPercent: 92, casePercent: 78)
+            receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .airPodsGen4,
+                                    productID: AirPodsModel.airPodsGen4.defaultProductID, displayName: "AirPods 4",
+                                    battery: battery, placement: .init(left: true, right: true)))
+        case .airPodsMaxConnect:
+            let battery = NotchAudioNotice.Battery(mainPercent: 88)
+            receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .airPodsMax,
+                                    productID: AirPodsModel.airPodsMax.defaultProductID, displayName: "AirPods Max",
+                                    battery: battery))
+        case .beatsConnect:
+            let battery = NotchAudioNotice.Battery(leftPercent: 89, rightPercent: 91, casePercent: 64)
+            receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .beatsEarbuds,
+                                    productID: AirPodsModel.beatsEarbuds.defaultProductID, displayName: "Beats Fit Pro",
+                                    battery: battery, placement: .init(left: true, right: true)))
         case .airPodsListeningMode:
             let name = appState.t("notch.audio.preview_name")
             let key = "preview-airpods-mode"
@@ -4038,7 +4079,7 @@ final class NotchIslandController {
             let isNewPlacementStep = notice.placement != model.audioPlacementSteps.last
             if notice.previousPlacement != nil || isNewPlacementStep {
                 let queuedAfterAppend = model.audioPlacementSteps.count + (isNewPlacementStep ? 1 : 0)
-                let minHoldMs = notice.showsCaseReturn && queuedAfterAppend >= 2 ? 950 : 750
+                let minHoldMs = notice.showsCaseReturn && queuedAfterAppend >= 2 ? 1150 : 900
                 let candidateHold = ContinuousClock.now.advanced(by: .milliseconds(minHoldMs))
                 audioHoldUntil = max(audioHoldUntil ?? candidateHold, candidateHold)
                 if notice.previousPlacement != nil {
@@ -4106,7 +4147,7 @@ final class NotchIslandController {
         audioShownAt = start
         audioReturning = notice.showsCaseReturn
         let resolvedSteps = steps ?? [notice.placement]
-        let initialHoldMs = notice.showsCaseReturn && resolvedSteps.count >= 2 ? 950 : 750
+        let initialHoldMs = notice.showsCaseReturn && resolvedSteps.count >= 2 ? 1150 : 900
         audioHoldUntil = notice.previousPlacement != nil ? start.advanced(by: .milliseconds(initialHoldMs)) : nil
         let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let wingWidth: CGFloat?
@@ -5201,6 +5242,7 @@ private struct NotchIslandSurfaceView: View {
             if device.kind == .storageConnected || device.isVolume {
                 NotchUSBConfirmationGlyph(ready: device.isVolume)
             } else {
+                let isAppleMobileConnected = device.kind == .accessory && device.category.isAppleMobileDevice
                 let symbol = switch device.kind {
                 case .accessory, .displayConnected: "link"
                 case .ejected: "eject.circle.fill"
@@ -5210,13 +5252,14 @@ private struct NotchIslandSurfaceView: View {
                 let indicatorTint: Color = switch device.kind {
                 case .unsafeRemoval: .orange
                 case .displayConnected: Color(red: 0.34, green: 0.68, blue: 1.0)
+                case .accessory where isAppleMobileConnected: Color(red: 0.34, green: 0.68, blue: 1.0)
                 case .ejected: .white.opacity(0.84)
                 default: .secondary
                 }
                 Image(systemName: symbol)
                     .foregroundStyle(indicatorTint)
                     .symbolEffect(.bounce.up, options: .nonRepeating, value: !reduceMotion && device.kind == .ejected)
-                    .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && device.kind == .displayConnected)
+                    .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && (device.kind == .displayConnected || isAppleMobileConnected))
             }
         }
         .font(.system(size: 13, weight: .semibold))
@@ -5224,6 +5267,7 @@ private struct NotchIslandSurfaceView: View {
         case .unsafeRemoval: .orange
         case .volumeReady: .white.opacity(0.88)
         case .displayConnected: .white.opacity(0.84)
+        case .accessory where device.category.isAppleMobileDevice: .white.opacity(0.84)
         case .ejected: .white.opacity(0.76)
         default: .secondary
         }

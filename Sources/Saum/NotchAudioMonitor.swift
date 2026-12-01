@@ -137,6 +137,8 @@ final class NotchAudioMonitor {
         var bluetoothCandidates: [String: String] = [:]
         var knownAirPods: Set<String> = []
         var airPodsNames: [String: String] = [:]
+        var airPodsModels: [String: AirPodsModel] = [:]
+        var airPodsProductIDs: [String: UInt16] = [:]
         var batteries: [String: NotchAudioNotice.Battery] = [:]
         var budDevices: [AudioObjectID: String] = [:]
         var modeDevices: [AudioObjectID: (key: String, name: String)] = [:]
@@ -195,6 +197,18 @@ final class NotchAudioMonitor {
                 }
                 if kind == .airPods {
                     airPodsNames[key] = NotchAudioOutput.cleanedDisplayName(deviceName) ?? details?.displayName
+                    if let pid = details?.productID {
+                        airPodsProductIDs[key] = pid
+                    }
+                    let inferredModel = details?.model ?? AirPodsModel.infer(from: [
+                        Self.readString(device, kAudioObjectPropertyModelName),
+                        Self.readString(device, kAudioDevicePropertyModelUID),
+                        deviceName,
+                        details?.displayName
+                    ])
+                    if let inferredModel {
+                        airPodsModels[key] = inferredModel
+                    }
                     batteries[key] = details?.battery
                     if let position = Self.readPlacement(device) {
                         budDevices[device] = key
@@ -223,6 +237,7 @@ final class NotchAudioMonitor {
         updateListeningModeListeners(modeDevices)
         updateBluetoothIdentities(available: bluetoothOutputs, candidates: bluetoothCandidates, recognizedByHAL: knownAirPods)
         let changes = connectionState.update(connected, pendingBluetooth: pendingBluetooth,
+                                             models: airPodsModels, productIDs: airPodsProductIDs,
                                              displayNames: airPodsNames, batteries: batteries, placements: placements)
         for key in bluetoothOutputs { recentDetachments.removeValue(forKey: key)?.expiry.cancel() }
         for (key, notice) in changes.detachedAirPods where notice.placement.hasOutsideEar {
@@ -343,15 +358,20 @@ final class NotchAudioMonitor {
                     guard let self, self.generation == generation, self.budListeners[device]?.key == key else { return }
                     // Role and status may arrive in separate callbacks, and profiles can duplicate them.
                     // Read immediately as well: the last placement can precede HAL teardown by milliseconds.
-                    if let current = Self.readPlacement(device), current != .init() { self.lastBudEvent[key] = current }
+                    if let current = Self.readPlacement(device), current != .init() {
+                        self.lastBudEvent[key] = current.supplementing(self.lastBudEvent[key] ?? .init())
+                    }
                     guard self.pendingBudRefresh[key] == nil else { return }
                     self.pendingBudRefresh[key] = Task { [weak self] in
                         try? await Task.sleep(for: .milliseconds(20))
                         guard !Task.isCancelled, let self, self.generation == generation else { return }
                         self.pendingBudRefresh.removeValue(forKey: key)
-                        let last = self.lastBudEvent.removeValue(forKey: key)
-                        let reading = self.budListeners[device]?.key == key ? Self.readPlacement(device) ?? last : last
-                        if let reading, let update = self.connectionState.updatePlacement(reading, for: key) {
+                        let last = self.lastBudEvent.removeValue(forKey: key) ?? .init()
+                        let settled = self.budListeners[device]?.key == key ? Self.readPlacement(device) : nil
+                        // A role switch can temporarily make one or both sides unreadable.
+                        // Keep confirmed readings per side; never interpret a missing value as a move.
+                        let reading = settled?.supplementing(last) ?? last
+                        if let update = self.connectionState.updatePlacement(reading, for: key) {
                             self.onUpdate?(update)
                         }
                     }

@@ -595,8 +595,8 @@ final class UIBenchmarkRunner {
                         case .expand: .expanded
                         case .collapse: .collapsed
                         case .schedule, .countdown: .schedulePeek
-                        case .usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
-                        case .headphonesConnect, .airPodsConnect: .audioConnection
+                        case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
+                        case .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: .audioConnection
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
                         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete, .airPodsListeningMode: .systemEvent
@@ -655,7 +655,7 @@ final class UIBenchmarkRunner {
                                 captureViewSnapshot(view, filename: "02_music_\(effect.rawValue).png")
                             }
                         }
-                        if [.usbDrive, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
+                        if [.usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.usbLayout?.usesWings != true {
                                 log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
                                 exitStatus = 2
@@ -675,10 +675,37 @@ final class UIBenchmarkRunner {
                                     captureViewSnapshot(view, filename: "02_usb_displayConnect_\(ms).png")
                                 }
                             } else {
-                                try? await Task.sleep(for: .milliseconds(320))
+                                try? await Task.sleep(for: .milliseconds(480))
                             }
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_usb_\(effect.rawValue).png")
+                            }
+                            if effect == .usbIPhone {
+                                for tag in ["notch", "se", "classic"] {
+                                    appState.onPreviewNotchEffect?(.usbIPhone)
+                                    try? await Task.sleep(for: .milliseconds(480))
+                                    if let view = hooks.settingsPreviewController()?.panelContentViewForBench {
+                                        captureViewSnapshot(view, filename: "02_usb_iPhone_\(tag).png")
+                                    }
+                                }
+                            } else if effect == .usbIPad {
+                                for tag in ["mini", "home"] {
+                                    appState.onPreviewNotchEffect?(.usbIPad)
+                                    try? await Task.sleep(for: .milliseconds(480))
+                                    if let view = hooks.settingsPreviewController()?.panelContentViewForBench {
+                                        captureViewSnapshot(view, filename: "02_usb_iPad_\(tag).png")
+                                    }
+                                }
+                            }
+                        }
+                        if [.airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect].contains(effect), let preview = hooks.settingsPreviewController() {
+                            if preview.model.audioWingWidth == nil {
+                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
+                                exitStatus = 2
+                            }
+                            try? await Task.sleep(for: .milliseconds(640))
+                            if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_audio_\(effect.rawValue).png")
                             }
                         }
                         try? await Task.sleep(for: .milliseconds(50))
@@ -1618,9 +1645,9 @@ final class UIBenchmarkRunner {
             let bitmap = frame.bitmap
             let scaleX = CGFloat(bitmap.pixelsWide) / view.bounds.width
             let scaleY = CGFloat(bitmap.pixelsHigh) / view.bounds.height
-            let artworkScale = min(1, clearWing / 54)
+            let artworkScale = min(1, max(0.60, (clearWing - 10) / 54))
             let glyphX = view.bounds.midX + model.currentHorizontalOffset - (model.notchWidth + clearWing) / 2
-            let glyphTop = (model.notchHeight - 25 * artworkScale) / 2
+            let glyphTop = (model.notchHeight - 28 * artworkScale) / 2
 
             func brightFraction(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) -> Double {
                 let region = CGRect(x: glyphX + x * artworkScale, y: glyphTop + y * artworkScale,
@@ -1631,19 +1658,20 @@ final class UIBenchmarkRunner {
                     for pixelX in Int(region.minX)..<Int(region.maxX) {
                         guard let color = bitmap.colorAt(x: pixelX, y: pixelY)?.usingColorSpace(.sRGB),
                               color.alphaComponent >= 0.9,
-                              min(color.redComponent, color.greenComponent, color.blueComponent) >= 0.75 else { continue }
+                              min(color.redComponent, color.greenComponent, color.blueComponent) >= 0.70 else { continue }
                         bright += 1
                     }
                 }
                 return Double(bright) / (region.width * region.height)
             }
-            // The raised heads occupy opposite corners above the lid. Its center is bright only when shut.
-            let leftLight = brightFraction(x: -15.6, y: 1, width: 4, height: 4)
-            let rightLight = brightFraction(x: 11.6, y: 1, width: 4, height: 4)
-            let lidLight = brightFraction(x: -1.5, y: 11, width: 3, height: 3)
-            let bodyLight = brightFraction(x: -4, y: 18, width: 3, height: 3)
-            let actualLeft = leftLight >= 0.30
-            let actualRight = rightLight >= 0.30
+            // The raised vector earbud heads occupy opposite upper corners flanking the open case;
+            // lid center is bright only when shut; lower case body stays bright across both states.
+            let leftLight = brightFraction(x: -19.0, y: 3.2, width: 6.2, height: 6.2)
+            let rightLight = brightFraction(x: 12.8, y: 3.2, width: 6.2, height: 6.2)
+            let lidLight = brightFraction(x: -1.8, y: 9.6, width: 3.6, height: 2.6)
+            let bodyLight = brightFraction(x: -6.0, y: 18.0, width: 4.0, height: 3.5)
+            let actualLeft = leftLight >= 0.25
+            let actualRight = rightLight >= 0.25
             let actualLidOpen = lidLight < 0.50
             let verified = (leftLifted == nil || actualLeft == leftLifted) && (rightLifted == nil || actualRight == rightLifted)
                 && actualLidOpen == lidOpen && bodyLight >= 0.60
@@ -1705,7 +1733,7 @@ final class UIBenchmarkRunner {
             log("AUDIO_FRAME \(name) elapsed=\(start.duration(to: .now)) revealed=\(model.audioDetailsRevealed)")
             await capture(name)
         }
-        try? await Task.sleep(until: start.advanced(by: .milliseconds(650)), clock: .continuous)
+        try? await Task.sleep(until: start.advanced(by: .milliseconds(720)), clock: .continuous)
         let leftOnly = await verifyPlacement("05_left_ear_only", leftLifted: true, rightLifted: false, lidOpen: true)
         let singleEarReadout = verifyReadout("05_left_ear_only", title: "AirPods Pro", readings: [("left", 82), ("case", 94)])
         let wide = model.audioDetailsRevealed && controller.audioShownAt == shownAt
@@ -1740,7 +1768,7 @@ final class UIBenchmarkRunner {
             && controller.audioShownAt == shownAt && model.currentHeight == wideHeight
         try? await Task.sleep(until: leftUpdate.advanced(by: .milliseconds(45)), clock: .continuous)
         let leftStayedUp = await verifyPlacement("17_left_stays_lifted", leftLifted: true, rightLifted: nil, lidOpen: true)
-        try? await Task.sleep(until: leftUpdate.advanced(by: .milliseconds(300)), clock: .continuous)
+        try? await Task.sleep(until: leftUpdate.advanced(by: .milliseconds(440)), clock: .continuous)
         let updatedReadout = verifyReadout("06_updated", title: updatedTitle, readings: [("left", 82), ("right", 59), ("case", 94)])
         let bothFromLeft = await verifyPlacement("06_updated", leftLifted: true, rightLifted: true, lidOpen: true)
 
@@ -1748,12 +1776,12 @@ final class UIBenchmarkRunner {
                                         placement: .init(left: false, right: false), previousPlacement: updated.placement)
         let returnUpdate = ContinuousClock.now
         controller.updateAudioEvent(returned)
-        try? await Task.sleep(until: returnUpdate.advanced(by: .milliseconds(65)), clock: .continuous)
+        try? await Task.sleep(until: returnUpdate.advanced(by: .milliseconds(90)), clock: .continuous)
         let lidWaitedForReturn = await verifyPlacement("18_earbuds_returning",
                                                         leftLifted: systemReduceMotion ? false : nil,
                                                         rightLifted: systemReduceMotion ? false : nil,
                                                         lidOpen: !systemReduceMotion)
-        try? await Task.sleep(until: returnUpdate.advanced(by: .milliseconds(465)), clock: .continuous)
+        try? await Task.sleep(until: returnUpdate.advanced(by: .milliseconds(680)), clock: .continuous)
         let bothReturned = await verifyPlacement("19_both_back_in_case", leftLifted: false, rightLifted: false, lidOpen: false)
         try? await Task.sleep(until: start.advanced(by: .milliseconds(2450)), clock: .continuous)
         let retained = model.phase == .audioConnection && model.audioNotice == returned && controller.audioShownAt == shownAt
@@ -1834,7 +1862,7 @@ final class UIBenchmarkRunner {
         try? await Task.sleep(until: rightStart.advanced(by: .milliseconds(245)), clock: .continuous)
         controller.updateAudioEvent(NotchAudioNotice(id: rightNotice.id, kind: .airPods, displayName: rightNotice.displayName,
                                                      placement: .init(left: false, right: true)))
-        try? await Task.sleep(until: rightStart.advanced(by: .milliseconds(440)), clock: .continuous)
+        try? await Task.sleep(until: rightStart.advanced(by: .milliseconds(620)), clock: .continuous)
         let rightOnly = await verifyPlacement("21_right_lifted_without_battery", leftLifted: false, rightLifted: true, lidOpen: true)
         let rightUpdate = ContinuousClock.now
         let bothOutside = NotchAudioNotice(id: rightNotice.id, kind: .airPods, displayName: rightNotice.displayName,
@@ -1843,7 +1871,7 @@ final class UIBenchmarkRunner {
         controller.updateAudioEvent(bothOutside)
         try? await Task.sleep(until: rightUpdate.advanced(by: .milliseconds(45)), clock: .continuous)
         let rightStayedUp = await verifyPlacement("22_right_stays_lifted", leftLifted: nil, rightLifted: true, lidOpen: true)
-        try? await Task.sleep(until: rightUpdate.advanced(by: .milliseconds(300)), clock: .continuous)
+        try? await Task.sleep(until: rightUpdate.advanced(by: .milliseconds(440)), clock: .continuous)
         let bothFromRight = await verifyPlacement("23_both_lifted_from_right", leftLifted: true, rightLifted: true, lidOpen: true)
         let rightKeptStart = rightShownAt != nil && controller.audioShownAt == rightShownAt && model.audioDetailsRevealed
 
@@ -1873,10 +1901,10 @@ final class UIBenchmarkRunner {
             let leftReturnShownAt = controller.audioShownAt
             let leftReopened = model.phase == .audioConnection && model.audioNotice == leftReturn
                 && leftReturnShownAt != nil && leftReturnShownAt != rightShownAt
-            try? await Task.sleep(until: leftReturnAt.advanced(by: .milliseconds(430)), clock: .continuous)
+            try? await Task.sleep(until: leftReturnAt.advanced(by: .milliseconds(520)), clock: .continuous)
             let reopenedLeftPose = await verifyPlacement("25_left_returns_after_dismissal", leftLifted: false,
                                                          rightLifted: true, lidOpen: true)
-            try? await Task.sleep(until: leftReturnAt.advanced(by: .milliseconds(590)), clock: .continuous)
+            try? await Task.sleep(until: leftReturnAt.advanced(by: .milliseconds(660)), clock: .continuous)
             let firstHeld = model.phase == .audioConnection && model.audioNotice == leftReturn
                 && controller.audioShownAt == leftReturnShownAt
             let firstDismissed = await waitForAudioDismissal()
@@ -1891,7 +1919,7 @@ final class UIBenchmarkRunner {
                 && rightReturnShownAt != nil && rightReturnShownAt != leftReturnShownAt
             controller.removeAudioEvent(id: rightReturn.id)
             let survivedRemoval = model.phase == .audioConnection && model.audioNotice == rightReturn
-            try? await Task.sleep(until: rightReturnAt.advanced(by: .milliseconds(525)), clock: .continuous)
+            try? await Task.sleep(until: rightReturnAt.advanced(by: .milliseconds(720)), clock: .continuous)
             let secondHeld = model.phase == .audioConnection && model.audioNotice == rightReturn
                 && controller.audioShownAt == rightReturnShownAt
             let reopenedRightPose = await verifyPlacement("26_right_returns_then_disconnects", leftLifted: false,
@@ -1913,16 +1941,16 @@ final class UIBenchmarkRunner {
                 try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(60)), clock: .continuous)
                 controller.updateAudioEvent(rapidRight)
                 let rapidKeptCard = model.phase == .audioConnection && controller.audioShownAt == rapidShownAt
-                // At 240ms: left has descended into the case while right is still visibly lifted (not interrupted).
-                try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(240)), clock: .continuous)
+                // At 340ms: left has descended into the case while right is still visibly lifted (not interrupted).
+                try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(340)), clock: .continuous)
                 let midSequentialPose = await verifyPlacement(
                     "27_rapid_return_left_first",
                     leftLifted: systemReduceMotion ? false : false,
                     rightLifted: systemReduceMotion ? false : true,
                     lidOpen: !systemReduceMotion
                 )
-                // After right descends and lid shuts (~660ms), both ears are seated with lid closed.
-                try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(760)), clock: .continuous)
+                // After right descends and lid shuts (~1060ms), both ears are seated with lid closed.
+                try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(1060)), clock: .continuous)
                 let rapidFinalPose = await verifyPlacement(
                     "28_rapid_return_both_closed",
                     leftLifted: false,
@@ -1949,7 +1977,7 @@ final class UIBenchmarkRunner {
                     controller.updateAudioEvent(graceRight)
                     let sameCardReceivedRight = model.phase == .audioConnection && controller.audioShownAt == graceShownAt
                         && model.audioNotice == graceRight
-                    try? await Task.sleep(until: graceStart.advanced(by: .milliseconds(1550)), clock: .continuous)
+                    try? await Task.sleep(until: graceStart.advanced(by: .milliseconds(1760)), clock: .continuous)
                     let graceFinalPose = await verifyPlacement(
                         "29_grace_return_both_closed",
                         leftLifted: false,

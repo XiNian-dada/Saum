@@ -144,4 +144,37 @@ final class USBConnectionTests: XCTestCase {
         devices.detach(id: 11)
         XCTAssertNil(devices.announceDevice(id: 11, name: "Reader", isStorage: true))
     }
+
+    func testAppleMobileDevicesKeepPhoneAndPadIdentityAcrossConnectAndDisconnect() {
+        XCTAssertEqual(USBConnections.classifyAccessory(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone"), .iPhone)
+        XCTAssertEqual(USBConnections.classifyAccessory(vendorID: 0x05AC, productID: 0x12AB, productName: "iPad"), .iPad)
+        XCTAssertEqual(USBConnections.classifyAccessory(vendorID: 0x05AC, productID: 0x9999, productName: "iPhone 16 Pro"), .iPhone)
+        XCTAssertEqual(USBConnections.classifyAccessory(vendorID: 0x05AC, productID: 0x9999, productName: "iPad Pro"), .iPad)
+        // Non-Apple vendor strings mentioning iPhone/iPad must stay generic accessories.
+        XCTAssertEqual(USBConnections.classifyAccessory(vendorID: 0x1234, productID: 0x12A8, productName: "iPhone Dock"), .generic)
+        XCTAssertEqual(USBConnections.classifyAccessory(vendorID: nil, productID: nil, productName: "iPhone"), .generic)
+
+        // Multi-era hardware classification via CPID serial prefix, USB speed, PID, and product name.
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", serialNumber: "00008140-001234567890ABCD").variant, .iPhoneDynamicIsland)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", serialNumber: "00008110-001234567890ABCD").variant, .iPhoneNotch)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone SE").variant, .iPhoneSE)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", serialNumber: "0123456789abcdef0123456789abcdef01234567").variant, .iPhoneClassic)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x1297, productName: "iPhone").variant, .iPhoneClassic)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", deviceSpeed: 3).variant, .iPhoneDynamicIsland)
+
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12AB, productName: "iPad", serialNumber: "00008132-001234567890ABCD").variant, .iPadPro)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12AB, productName: "iPad", serialNumber: "00008110-001234567890ABCD").variant, .iPadMini)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12AB, productName: "iPad", serialNumber: "00008030-001234567890ABCD").variant, .iPadHomeButton)
+        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12AB, productName: "iPad mini 5").variant, .iPadHomeButton)
+
+        var devices = USBConnections()
+        XCTAssertTrue(devices.attach(id: 21, port: 3))
+        let phoneConnect = devices.announceDevice(id: 21, name: "iPhone 13", isStorage: false, category: .iPhone, mobileVariant: .iPhoneNotch)
+        XCTAssertEqual(phoneConnect, USBConnectionNotice(id: 21, name: "iPhone 13", kind: .accessory, port: 3, category: .iPhone, mobileVariant: .iPhoneNotch))
+        let phoneDisconnect = devices.detach(id: 21)
+        XCTAssertEqual(phoneDisconnect, USBConnectionNotice(id: 21, name: "iPhone 13", kind: .disconnected, port: 3, category: .iPhone, mobileVariant: .iPhoneNotch))
+
+        XCTAssertFalse(devices.attach(id: 22, existing: true, existingName: "iPad mini", existingCategory: .iPad, existingMobileVariant: .iPadMini, port: 4))
+        XCTAssertEqual(devices.detach(id: 22), USBConnectionNotice(id: 22, name: "iPad mini", kind: .disconnected, port: 4, category: .iPad, mobileVariant: .iPadMini))
+    }
 }

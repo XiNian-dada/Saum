@@ -113,8 +113,14 @@ final class NotchUSBMonitor {
             // A dock often enumerates a USB 2 and a USB 3 hub before the accessory on its port.
             guard Self.isExternal(service), Self.property(service, "bDeviceClass") as? Int != 9 else { continue }
             let port = Self.property(service, "locationID") as? UInt32
-            guard connections.attach(id: id, existing: existing, existingName: existing ? Self.productName(service) : "",
-                                     existingIsStorage: existing && Self.isStorage(service), port: port) else { continue }
+            let existingName = existing ? Self.productName(service) : ""
+            let existingStorage = existing && Self.isStorage(service)
+            let existingInfo: (category: USBConnectionNotice.AccessoryCategory, variant: USBConnectionNotice.AppleMobileDeviceVariant?) = existing
+                ? Self.accessoryInfo(of: service, productName: existingName, isStorage: existingStorage)
+                : (.generic, nil)
+            guard connections.attach(id: id, existing: existing, existingName: existingName,
+                                     existingIsStorage: existingStorage, existingCategory: existingInfo.category,
+                                     existingMobileVariant: existingInfo.variant, port: port) else { continue }
             Self.log.notice("Attached id=\(id)")
             pending[id] = Task { [weak self] in
                 // Let composite devices publish their interfaces, but their product name is useful
@@ -127,6 +133,7 @@ final class NotchUSBMonitor {
                 defer { IOObjectRelease(node) }
                 let name = Self.productName(node)
                 let storage = Self.isStorage(node)
+                let info = Self.accessoryInfo(of: node, productName: name, isStorage: storage)
                 if !storage, Self.hasInterfaceClass(1, device: node), let suppress = shouldSuppressAccessory?(name) {
                     // The HAL driver may publish the headphone output after the USB interface is enumerated.
                     if !suppress {
@@ -138,7 +145,7 @@ final class NotchUSBMonitor {
                         return
                     }
                 }
-                if let notice = connections.announceDevice(id: id, name: name, isStorage: storage) {
+                if let notice = connections.announceDevice(id: id, name: name, isStorage: storage, category: info.category, mobileVariant: info.variant) {
                     onNotice?(notice)
                 }
             }
@@ -149,6 +156,26 @@ final class NotchUSBMonitor {
         IORegistryEntryCreateCFProperty(entry, key as CFString, nil, 0)?.takeRetainedValue()
     }
 
+    private static func uint16Property(_ device: io_service_t, _ key: String) -> UInt16? {
+        guard let num = property(device, key) as? NSNumber else { return nil }
+        let value = num.intValue
+        guard (0...Int(UInt16.max)).contains(value) else { return nil }
+        return UInt16(value)
+    }
+
+    private static func accessoryInfo(of device: io_service_t, productName: String, isStorage: Bool) -> (category: USBConnectionNotice.AccessoryCategory, variant: USBConnectionNotice.AppleMobileDeviceVariant?) {
+        if isStorage { return (.storage, nil) }
+        let serial = (property(device, "USB Serial Number") as? String) ?? (property(device, "kUSBSerialNumberString") as? String)
+        let speed = (property(device, "Device Speed") as? NSNumber)?.intValue
+        return USBConnections.classifyAppleMobileDevice(
+            vendorID: uint16Property(device, "idVendor"),
+            productID: uint16Property(device, "idProduct"),
+            productName: productName,
+            serialNumber: serial,
+            deviceSpeed: speed
+        )
+    }
+
     private static func productName(_ device: io_service_t) -> String {
         for key in ["USB Product Name", "kUSBProductString"] {
             if let raw = property(device, key) as? String {
@@ -156,8 +183,8 @@ final class NotchUSBMonitor {
                 if !name.isEmpty { return name }
             }
         }
-        guard let vendor = property(device, "idVendor") as? UInt16,
-              let product = property(device, "idProduct") as? UInt16 else { return "" }
+        guard let vendor = uint16Property(device, "idVendor"),
+              let product = uint16Property(device, "idProduct") else { return "" }
         return String(format: "USB %04X:%04X", vendor, product)
     }
 

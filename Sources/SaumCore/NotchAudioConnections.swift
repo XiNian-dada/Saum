@@ -1,5 +1,123 @@
 import Foundation
 
+/// Exact Apple AirPods & Beats audio hardware family derived from Bluetooth Product ID or HAL model metadata.
+public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
+    case airPodsGen1_2
+    case airPodsGen3
+    case airPodsGen4
+    case airPodsPro1
+    case airPodsPro2
+    case airPodsPro3
+    case airPodsMax
+    case beatsEarbuds
+    case beatsHeadphones
+
+    public var hasChargingCase: Bool {
+        switch self {
+        case .airPodsMax, .beatsHeadphones: false
+        default: true
+        }
+    }
+
+    public var isOverEar: Bool {
+        self == .airPodsMax || self == .beatsHeadphones
+    }
+
+    /// Official macOS SF Symbol representing the matching charging case (or headset for over-ear models).
+    public var caseSymbolName: String {
+        switch self {
+        case .airPodsGen1_2: "airpods.chargingcase.wireless"
+        case .airPodsGen3: "airpods.gen3.chargingcase.wireless"
+        case .airPodsGen4: "airpods.gen4.chargingcase.wireless"
+        case .airPodsPro1, .airPodsPro2, .airPodsPro3: "airpodspro.chargingcase.wireless"
+        case .airPodsMax: "airpodsmax"
+        case .beatsEarbuds: "beats.studiobuds.chargingcase"
+        case .beatsHeadphones: "beats.headphones"
+        }
+    }
+
+    /// Official macOS SF Symbol representing the headset itself.
+    public var deviceSymbolName: String {
+        switch self {
+        case .airPodsGen1_2: "airpods"
+        case .airPodsGen3: "airpods.gen3"
+        case .airPodsGen4: "airpods.gen4"
+        case .airPodsPro1, .airPodsPro2, .airPodsPro3: "airpodspro"
+        case .airPodsMax: "airpodsmax"
+        case .beatsEarbuds: "beats.earphones"
+        case .beatsHeadphones: "beats.headphones"
+        }
+    }
+
+    /// Canonical Apple Bluetooth Product ID (Vendor 0x004C) for this hardware family.
+    public var defaultProductID: UInt16 {
+        switch self {
+        case .airPodsGen1_2: 0x200F
+        case .airPodsGen3: 0x2013
+        case .airPodsGen4: 0x2019
+        case .airPodsPro1: 0x200E
+        case .airPodsPro2: 0x2024
+        case .airPodsPro3: 0x2027
+        case .airPodsMax: 0x202D
+        case .beatsEarbuds: 0x2016
+        case .beatsHeadphones: 0x2017
+        }
+    }
+
+    /// Maps Apple Inc. (Vendor ID `0x004C`) Bluetooth Product IDs to their hardware generation.
+    public init?(appleProductID: UInt16) {
+        switch appleProductID {
+        case 0x2002, 0x200F: self = .airPodsGen1_2
+        case 0x2013: self = .airPodsGen3
+        case 0x2019, 0x201B: self = .airPodsGen4
+        case 0x200E: self = .airPodsPro1
+        case 0x2014, 0x2024: self = .airPodsPro2
+        case 0x2027: self = .airPodsPro3
+        case 0x200A, 0x201F, 0x202D: self = .airPodsMax
+        case 0x2003, 0x2005, 0x200B, 0x200D, 0x2010, 0x2011, 0x2012, 0x2016, 0x201D, 0x2026, 0x202F:
+            self = .beatsEarbuds
+        case 0x2006, 0x2009, 0x200C, 0x2017, 0x2025:
+            self = .beatsHeadphones
+        default:
+            return nil
+        }
+    }
+
+    /// Infers the AirPods / Beats generation from CoreAudio `modelName`, `modelUID`, or `deviceName`
+    /// when a Bluetooth Product ID has not yet been read.
+    public static func infer(from names: [String?]) -> AirPodsModel? {
+        for raw in names {
+            guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            let lower = name.lowercased()
+            let compact = lower.filter { $0.isLetter || $0.isNumber }
+            if compact.contains("airpodsmax") { return .airPodsMax }
+            if compact.contains("airpodspro3") || lower.contains("airpods pro 3") { return .airPodsPro3 }
+            if compact.contains("airpodspro2") || lower.contains("airpods pro 2") || lower.contains("airpods pro (2") {
+                return .airPodsPro2
+            }
+            if compact.contains("airpodspro") { return .airPodsPro1 }
+            if compact.contains("airpods4") || lower.contains("airpods 4") || lower.contains("airpods (4") {
+                return .airPodsGen4
+            }
+            if compact.contains("airpods3") || lower.contains("airpods 3") || lower.contains("airpods (3") {
+                return .airPodsGen3
+            }
+            if compact.contains("airpods1") || compact.contains("airpods2")
+                || compact.contains("airpodsgen1") || compact.contains("airpodsgen2") {
+                return .airPodsGen1_2
+            }
+            if compact.contains("beatssolo") || compact.contains("beatsstudio3") || compact.contains("beatsstudiopro") {
+                return .beatsHeadphones
+            }
+            if compact.contains("beatsfitpro") || compact.contains("beatsstudiobuds") || compact.contains("powerbeats")
+                || compact.contains("beatsflex") {
+                return .beatsEarbuds
+            }
+        }
+        return nil
+    }
+}
+
 package struct NotchAudioNotice: Sendable, Equatable {
     package enum Kind: Sendable, Equatable {
         case headphones
@@ -48,7 +166,7 @@ package struct NotchAudioNotice: Sendable, Equatable {
         guard kind == .airPods, reading.left != true, reading.right != true else { return nil }
         let next = reading.supplementing(placement)
         guard next.moved(since: placement) else { return nil }
-        return Self(id: id, kind: kind, displayName: displayName, battery: battery,
+        return Self(id: id, kind: kind, model: model, productID: productID, displayName: displayName, battery: battery,
                     placement: next, previousPlacement: placement)
     }
 
@@ -87,15 +205,20 @@ package struct NotchAudioNotice: Sendable, Equatable {
 
     package let id: String
     package let kind: Kind
+    package let model: AirPodsModel?
+    package let productID: UInt16?
     package let displayName: String?
     package let battery: Battery?
     package let placement: Placement
     package let previousPlacement: Placement?
 
-    package init(id: String, kind: Kind, displayName: String? = nil, battery: Battery? = nil,
+    package init(id: String, kind: Kind, model: AirPodsModel? = nil, productID: UInt16? = nil,
+                 displayName: String? = nil, battery: Battery? = nil,
                  placement: Placement = .init(), previousPlacement: Placement? = nil) {
         self.id = id
         self.kind = kind
+        self.model = model
+        self.productID = productID
         self.displayName = displayName
         self.battery = battery
         self.placement = placement
@@ -190,10 +313,21 @@ package enum NotchAudioOutput {
         case builtIn, usb, bluetooth, other
     }
 
-    package struct AirPodsDetails: Sendable {
+    package struct AirPodsDetails: Sendable, Equatable {
         package let isAirPods: Bool
+        package let model: AirPodsModel?
+        package let productID: UInt16?
         package let displayName: String?
         package let battery: NotchAudioNotice.Battery?
+
+        package init(isAirPods: Bool, model: AirPodsModel? = nil, productID: UInt16? = nil,
+                     displayName: String? = nil, battery: NotchAudioNotice.Battery? = nil) {
+            self.isAirPods = isAirPods
+            self.model = model
+            self.productID = productID
+            self.displayName = displayName
+            self.battery = battery
+        }
 
         package func supplementing(_ prior: Self?) -> Self {
             let battery: NotchAudioNotice.Battery?
@@ -206,6 +340,8 @@ package enum NotchAudioOutput {
                 battery = self.battery ?? prior?.battery
             }
             return Self(isAirPods: isAirPods || prior?.isAirPods == true,
+                        model: model ?? prior?.model,
+                        productID: productID ?? prior?.productID,
                         displayName: displayName ?? prior?.displayName, battery: battery)
         }
     }
@@ -265,9 +401,7 @@ package enum NotchAudioOutput {
         guard !addresses.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: Data(profilerOutput.utf8)) as? [String: Any],
               let reports = json["SPBluetoothDataType"] as? [[String: Any]] else { return [:] }
-        // This fallback covers the AirPods Pro 2 product identifier reported by macOS for the USB-C model.
-        let airPodsPro2Product: UInt16 = 0x2024
-        var matches: Set<String> = []
+        var matchedProducts: [String: Set<UInt16>] = [:]
         var otherProducts: Set<String> = []
         var connectedNames: [String: String] = [:]
         var batteries: [String: [NotchAudioNotice.Battery]] = [:]
@@ -286,8 +420,8 @@ package enum NotchAudioOutput {
                         guard let vendor = device["device_vendorID"] as? String,
                               let product = device["device_productID"] as? String, product.lowercased().hasPrefix("0x"),
                               let productID = UInt16(product.dropFirst(2), radix: 16) else { continue }
-                        if vendor.lowercased() == "0x004c", productID == airPodsPro2Product {
-                            matches.insert(address)
+                        if vendor.lowercased() == "0x004c", AirPodsModel(appleProductID: productID) != nil {
+                            matchedProducts[address, default: []].insert(productID)
                         } else {
                             otherProducts.insert(address)
                         }
@@ -296,11 +430,16 @@ package enum NotchAudioOutput {
             }
         }
         return addresses.reduce(into: [:]) { details, address in
-            let confirmed = matches.contains(address) && !otherProducts.contains(address)
+            let pids = matchedProducts[address] ?? []
+            let uniquePID = pids.count == 1 ? pids.first : nil
+            let confirmed = uniquePID != nil && !otherProducts.contains(address)
+            let resolvedPID = confirmed ? uniquePID : nil
+            let resolvedModel = resolvedPID.flatMap(AirPodsModel.init(appleProductID:))
             let name = connectedNames[address]
             let battery = batteries[address].flatMap(unambiguousBattery)
             if confirmed || name != nil || battery != nil {
-                details[address] = AirPodsDetails(isAirPods: confirmed, displayName: name, battery: battery)
+                details[address] = AirPodsDetails(isAirPods: confirmed, model: resolvedModel,
+                                                  productID: resolvedPID, displayName: name, battery: battery)
             }
         }
     }
@@ -396,7 +535,8 @@ package struct NotchAudioConnections {
             || (prior.placement.right == nil && placement.right == true)
         let moved = placement.moved(since: prior.placement)
             || (endpoint.announced && prior.placement != .init() && newlyOutside)
-        let next = NotchAudioNotice(id: prior.id, kind: prior.kind, displayName: prior.displayName, battery: prior.battery,
+        let next = NotchAudioNotice(id: prior.id, kind: prior.kind, model: prior.model, productID: prior.productID,
+                                    displayName: prior.displayName, battery: prior.battery,
                                     placement: placement, previousPlacement: moved ? prior.placement : nil)
         endpoint.notice = next
         endpoint.announced = endpoint.announced || moved
@@ -405,6 +545,7 @@ package struct NotchAudioConnections {
     }
 
     package mutating func update(_ outputs: [String: NotchAudioNotice.Kind], pendingBluetooth: Set<String> = [],
+                                 models: [String: AirPodsModel] = [:], productIDs: [String: UInt16] = [:],
                                  displayNames: [String: String] = [:], batteries: [String: NotchAudioNotice.Battery] = [:],
                                  placements: [String: NotchAudioNotice.Placement] = [:]) -> Changes {
         let availableOutputs = Set(outputs.keys).union(pendingBluetooth)
@@ -420,6 +561,8 @@ package struct NotchAudioConnections {
         }
         for key in outputs.keys.sorted() {
             guard let kind = outputs[key] else { continue }
+            let model = models[key]
+            let productID = productIDs[key]
             let displayName = displayNames[key]
             let battery = batteries[key]
             let reading = placements[key] ?? .init()
@@ -427,19 +570,23 @@ package struct NotchAudioConnections {
                 let motion = updatePlacement(reading, for: key)
                 guard var existing = endpoints[key] else { continue }
                 let prior = existing.notice
-                guard kind != prior.kind || displayName != prior.displayName || battery != prior.battery else {
+                let resolvedModel = model ?? prior.model
+                let resolvedPID = productID ?? prior.productID
+                guard kind != prior.kind || resolvedModel != prior.model || resolvedPID != prior.productID
+                        || displayName != prior.displayName || battery != prior.battery else {
                     if let motion { changes.updates.append(motion) }
                     continue
                 }
-                let notice = NotchAudioNotice(id: prior.id, kind: kind, displayName: displayName, battery: battery,
+                let notice = NotchAudioNotice(id: prior.id, kind: kind, model: resolvedModel, productID: resolvedPID,
+                                              displayName: displayName, battery: battery,
                                               placement: prior.placement, previousPlacement: motion?.previousPlacement)
                 existing.notice = notice
                 endpoints[key] = existing
                 if existing.announced { changes.updates.append(notice) }
                 continue
             }
-            let notice = NotchAudioNotice(id: UUID().uuidString, kind: kind, displayName: displayName,
-                                          battery: battery, placement: reading)
+            let notice = NotchAudioNotice(id: UUID().uuidString, kind: kind, model: model, productID: productID,
+                                          displayName: displayName, battery: battery, placement: reading)
             let announce = !baseline.contains(key)
             endpoints[key] = Endpoint(notice: notice, announced: announce)
             if announce {

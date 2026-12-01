@@ -618,6 +618,8 @@
 "settings.notch.preview_hint" = "Choose a sample to play on the notch.";
 "settings.notch.usb" = "USB Devices";
 "settings.notch.preview.usbDrive" = "USB Drive";
+"settings.notch.preview.usbIPhone" = "iPhone";
+"settings.notch.preview.usbIPad" = "iPad";
 "settings.notch.preview.usbDevice" = "Accessory";
 "settings.notch.preview.usbDisconnect" = "Disconnect";
 "notch.usb.state.disconnected" = "Disconnected";
@@ -634,7 +636,10 @@
 "settings.notch.audio" = "Headphone Connections";
 "settings.notch.preview.audio" = "Audio";
 "settings.notch.preview.headphonesConnect" = "Wired Headphones";
-"settings.notch.preview.airPodsConnect" = "AirPods";
+"settings.notch.preview.airPodsConnect" = "AirPods Pro";
+"settings.notch.preview.airPodsGen4Connect" = "AirPods 4";
+"settings.notch.preview.airPodsMaxConnect" = "AirPods Max";
+"settings.notch.preview.beatsConnect" = "Beats";
 "settings.notch.preview.airPodsListeningMode" = "AirPods Mode";
 "notch.audio.headphones" = "Wired Headphones";
 "notch.audio.airpods" = "AirPods";
@@ -662,6 +667,8 @@
 "notch.usb.sample_model" = "USB-C SSD";
 "notch.usb.sample_drive" = "Travel Photos";
 "notch.usb.sample_device" = "Video Capture";
+"notch.usb.sample_iphone" = "iPhone";
+"notch.usb.sample_ipad" = "iPad Pro";
 "settings.notch.preview.agenda" = "Calendar";
 "settings.notch.preview.island" = "Island";
 "settings.notch.preview.focus" = "Focus";

@@ -618,6 +618,8 @@
 "settings.notch.preview_hint" = "选择一个示例，在屏幕顶部的刘海播放。";
 "settings.notch.usb" = "USB 设备";
 "settings.notch.preview.usbDrive" = "U 盘";
+"settings.notch.preview.usbIPhone" = "iPhone";
+"settings.notch.preview.usbIPad" = "iPad";
 "settings.notch.preview.usbDevice" = "其他设备";
 "settings.notch.preview.usbDisconnect" = "拔出";
 "notch.usb.state.disconnected" = "已断开";
@@ -634,7 +636,10 @@
 "settings.notch.audio" = "耳机连接";
 "settings.notch.preview.audio" = "耳机";
 "settings.notch.preview.headphonesConnect" = "有线耳机";
-"settings.notch.preview.airPodsConnect" = "AirPods";
+"settings.notch.preview.airPodsConnect" = "AirPods Pro";
+"settings.notch.preview.airPodsGen4Connect" = "AirPods 4";
+"settings.notch.preview.airPodsMaxConnect" = "AirPods Max";
+"settings.notch.preview.beatsConnect" = "Beats";
 "settings.notch.preview.airPodsListeningMode" = "AirPods 降噪模式";
 "notch.audio.headphones" = "有线耳机";
 "notch.audio.airpods" = "AirPods";
@@ -662,6 +667,8 @@
 "notch.usb.sample_model" = "USB-C SSD";
 "notch.usb.sample_drive" = "旅行照片";
 "notch.usb.sample_device" = "视频采集卡";
+"notch.usb.sample_iphone" = "iPhone";
+"notch.usb.sample_ipad" = "iPad Pro";
 "settings.notch.preview.agenda" = "日程";
 "settings.notch.preview.island" = "半岛";
 "settings.notch.preview.focus" = "专注模式";
