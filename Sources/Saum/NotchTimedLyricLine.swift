@@ -2,6 +2,21 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+enum NotchLyricHighlightColor {
+    static func resolve(_ accent: NSColor) -> NSColor {
+        guard let color = accent.usingColorSpace(.sRGB),
+              LyricHighlightColorPolicy.shouldUseAccent(
+                red: color.redComponent,
+                green: color.greenComponent,
+                blue: color.blueComponent,
+                alpha: color.alphaComponent
+              ) else {
+            return .white
+        }
+        return NSColor(srgbRed: color.redComponent, green: color.greenComponent, blue: color.blueComponent, alpha: 1)
+    }
+}
+
 /// Metal-backed 60fps Apple Music Sing word-by-word lyric renderer for the expanded Now Playing card.
 /// Renders per-syllable feathered left-to-right liquid illumination, pure-glyph additive outer bloom
 /// + crisp source-over inner OLED halo (zero blend-mode flash on syllable completion or line exit),
@@ -20,6 +35,7 @@ struct NotchTimedLyricLine: View {
 
     var body: some View {
         let initialLayout = LyricLineLayout.compute(words: words, maxWidth: max(120, availableWidth))
+        let highlightColor = Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor))
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = scrub ?? track.estimatedElapsed(at: timeline.date)
@@ -27,7 +43,7 @@ struct NotchTimedLyricLine: View {
                 let layout = abs(size.width - initialLayout.containerWidth) > 10
                     ? LyricLineLayout.compute(words: words, maxWidth: max(120, size.width))
                     : initialLayout
-                drawLine(ctx: ctx, size: size, layout: layout, elapsed: elapsed)
+                drawLine(ctx: ctx, size: size, layout: layout, elapsed: elapsed, highlightColor: highlightColor)
             }
             .frame(maxWidth: .infinity)
             .frame(height: initialLayout.canvasHeight)
@@ -37,7 +53,7 @@ struct NotchTimedLyricLine: View {
         .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.12), value: track.isPlaying)
     }
 
-    private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval) {
+    private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: Color) {
         let font = Font.system(size: layout.fontSize, weight: .bold)
         let originXOffset = (size.width - layout.containerWidth) * 0.5
         let auraColor = Color(nsColor: NSColor.white.blended(withFraction: 0.62, of: accentNSColor) ?? accentNSColor)
@@ -64,6 +80,7 @@ struct NotchTimedLyricLine: View {
                 font: font,
                 auraColor: auraColor,
                 crestColor: crestColor,
+                highlightColor: highlightColor,
                 liftPoints: 1.65,
                 sustainScaleFactor: 0.095,
                 auraBaseRadius: 9.5,
@@ -93,10 +110,11 @@ struct NotchCompactTimedLyricLine: View {
     }
 
     var body: some View {
+        let highlightColor = Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor))
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
-                drawCompactLine(ctx: ctx, size: size, elapsed: elapsed)
+                drawCompactLine(ctx: ctx, size: size, elapsed: elapsed, highlightColor: highlightColor)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 24)
@@ -105,7 +123,7 @@ struct NotchCompactTimedLyricLine: View {
         .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.24), value: track.isPlaying)
     }
 
-    private func drawCompactLine(ctx: GraphicsContext, size: CGSize, elapsed: TimeInterval) {
+    private func drawCompactLine(ctx: GraphicsContext, size: CGSize, elapsed: TimeInterval, highlightColor: Color) {
         let layout = CompactSingleLineLayout.compute(words: words, availableWidth: max(80, size.width), canvasHeight: size.height)
         let font = Font.system(size: layout.fontSize, weight: .semibold)
         let auraColor = Color(nsColor: NSColor.white.blended(withFraction: 0.58, of: accentNSColor) ?? accentNSColor)
@@ -156,6 +174,7 @@ struct NotchCompactTimedLyricLine: View {
                     font: font,
                     auraColor: auraColor,
                     crestColor: crestColor,
+                    highlightColor: highlightColor,
                     liftPoints: 0.95,
                     sustainScaleFactor: 0.045,
                     auraBaseRadius: 5.0,
@@ -218,6 +237,7 @@ private func drawSyllable(
     font: Font,
     auraColor: Color,
     crestColor: Color,
+    highlightColor: Color,
     liftPoints: CGFloat,
     sustainScaleFactor: CGFloat,
     auraBaseRadius: CGFloat,
@@ -261,7 +281,7 @@ private func drawSyllable(
         let lit = wordCtx.resolve(
             Text(verbatim: word.text)
                 .font(font)
-                .foregroundStyle(.white.opacity(0.95 + 0.05 * min(1, glowAmt)))
+                .foregroundStyle(highlightColor.opacity(0.95 + 0.05 * min(1, glowAmt)))
         )
         if !reduceMotion && glowAmt > 0.02 {
             // 1. Airy outer album-color bloom (additive, shadow-only feel via soft opacity)
@@ -302,7 +322,7 @@ private func drawSyllable(
     let lit = wordCtx.resolve(
         Text(verbatim: word.text)
             .font(font)
-            .foregroundStyle(.white)
+            .foregroundStyle(highlightColor)
     )
     let w = max(1, rect.width)
     let feather = min(max(w * 0.60, featherRange.0), featherRange.1)

@@ -3252,6 +3252,8 @@ final class UIBenchmarkRunner {
         appState.prefs.notchShowPrivacyIndicators = true
         appState.prefs.notchDropShelfEnabled = true
         appState.prefs.notchShowNowPlaying = true
+        appState.prefs.notchShowLyrics = true
+        appState.prefs.notchShowCollapsedLyrics = true
         appState.prefs.notchShowNetworkStatus = true
         appState.prefs.menuBarIcons[.cpu] = .cpuLabel
         appState.prefs.menuBarIcons[.memory] = .ramLabel
@@ -3469,17 +3471,28 @@ final class UIBenchmarkRunner {
             snapshotDate: Date(),
             isPlaying: true
         )
+        let musicLyrics1 = NotchNowPlayingCardView.previewSyncedLyrics(for: musicTrack1, language: .zhHans)
+        let musicLyrics2 = NotchNowPlayingCardView.previewSyncedLyrics(for: musicTrack2, language: .zhHans)
+        let darkAccent = NSColor(srgbRed: 0.12, green: 0.07, blue: 0.19, alpha: 1)
 
         await captureSequence(
             subdir: "seq_now_playing",
             totalFrames: 210,
             events: [
-                6: { controller.injectBenchNowPlaying(track: musicTrack1, artwork: cover1.image, accent: cover1.accent) },
+                6: { controller.injectBenchNowPlaying(track: musicTrack1, artwork: cover1.image, accent: cover1.accent, lyrics: musicLyrics1) },
                 28: { controller.previewHoverPeek() },
                 46: { controller.openNowPlayingForBench() },
-                88: { controller.injectBenchNowPlaying(track: musicTrack1Paused, artwork: cover1.image, accent: cover1.accent) },
-                118: { controller.injectBenchNowPlaying(track: musicTrack1Resumed, artwork: cover1.image, accent: cover1.accent) },
-                146: { controller.injectBenchNowPlaying(track: musicTrack2, artwork: cover2.image, accent: cover2.accent) },
+                88: { controller.injectBenchNowPlaying(track: musicTrack1Paused, artwork: cover1.image, accent: cover1.accent, lyrics: musicLyrics1) },
+                118: { controller.injectBenchNowPlaying(track: musicTrack1Resumed, artwork: cover1.image, accent: cover1.accent, lyrics: musicLyrics1) },
+                146: {
+                    let track = musicTrack2.updating(elapsed: musicTrack2.elapsedAtSnapshot, snapshotDate: Date())
+                    controller.injectBenchNowPlaying(track: track, artwork: cover2.image, accent: cover2.accent, lyrics: musicLyrics2)
+                },
+                160: {
+                    let elapsed = musicTrack2.elapsedAtSnapshot + 0.56
+                    let track = musicTrack2.updating(elapsed: elapsed, snapshotDate: Date())
+                    controller.injectBenchNowPlaying(track: track, artwork: cover2.image, accent: darkAccent, lyrics: musicLyrics2)
+                },
                 186: { controller.previewCollapse() },
                 198: { controller.injectBenchNowPlaying(track: nil, artwork: nil, accent: nil) }
             ]

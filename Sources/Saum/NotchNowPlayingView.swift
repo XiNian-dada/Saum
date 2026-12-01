@@ -268,6 +268,7 @@ private struct NotchLineFocusLyricView: View {
     let lineKey: String
     let text: String
     let isPlaying: Bool
+    let highlightColor: Color
     let accentColor: Color
     let reduceMotion: Bool
 
@@ -285,15 +286,15 @@ private struct NotchLineFocusLyricView: View {
         Group {
             if reduceMotion {
                 baseText
-                    .foregroundStyle(.white.opacity(isPlaying ? 0.98 : 0.74))
+                    .foregroundStyle(highlightColor.opacity(isPlaying ? 0.98 : 0.74))
             } else {
                 ZStack {
                     baseText
                         .foregroundStyle(.white.opacity(0.42))
 
                     baseText
-                        .foregroundStyle(.white)
-                        .shadow(color: .white.opacity(isPlaying ? 0.34 : 0.08), radius: 2.5, x: 0, y: 0)
+                        .foregroundStyle(highlightColor)
+                        .shadow(color: highlightColor.opacity(isPlaying ? 0.34 : 0.08), radius: 2.5, x: 0, y: 0)
                         .shadow(color: accentColor.opacity(isPlaying ? 0.48 : 0.12), radius: 9.5, x: 0, y: 0)
                         .mask(
                             NotchLyricArrivalMask(progress: arrivalSheen, featherWidth: 42)
@@ -343,6 +344,7 @@ private struct NotchAppleMusicLyricsStage: View {
     @State private var isNextLineHovered = false
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
+    private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
     private var lineScrollAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.62, bounce: 0.06)
     }
@@ -517,6 +519,7 @@ private struct NotchAppleMusicLyricsStage: View {
                     lineKey: stageID,
                     text: text,
                     isPlaying: track.isPlaying && scrub == nil,
+                    highlightColor: lyricHighlightColor,
                     accentColor: accentColor,
                     reduceMotion: reduceMotion
                 )
@@ -572,6 +575,7 @@ struct NotchCollapsedLyricStripView: View {
     @State private var syncNow = Date()
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
+    private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
     private var lineAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.44, bounce: 0.05)
     }
@@ -692,7 +696,7 @@ struct NotchCollapsedLyricStripView: View {
             } else {
                 Text(verbatim: text)
                     .font(.system(size: 12.0, weight: .semibold))
-                    .foregroundStyle(.white.opacity(track.isPlaying ? 0.94 : 0.56))
+                    .foregroundStyle(lyricHighlightColor.opacity(track.isPlaying ? 0.94 : 0.56))
                     .shadow(color: accentColor.opacity(track.isPlaying ? 0.36 : 0.08), radius: 4.0, x: 0, y: 0)
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)
