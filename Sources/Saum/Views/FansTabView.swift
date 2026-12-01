@@ -46,16 +46,11 @@ struct FansTabView: View {
         VStack(spacing: 14) {
             if state.fans.isEmpty {
                 SurfaceCard(padding: 16) {
-                    VStack(spacing: 8) {
-                        Image(systemName: "fan.slash")
-                            .font(.title3)
-                            .foregroundStyle(Color.readableSecondary)
-                        Text(state.t("fans.not_present"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
+                    ContentUnavailableView(
+                        state.t("fans.not_present"),
+                        systemImage: "fan.slash"
+                    )
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
                 }
             } else {
                 unifiedFansTelemetryCard
@@ -138,9 +133,9 @@ struct FansTabView: View {
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.callout.weight(.semibold))
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade_subtitle") : state.t("fans.helper.missing_subtitle"))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                 }
                 Spacer()
@@ -168,9 +163,9 @@ struct FansTabView: View {
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.t("fans.manual_banner.title"))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.callout.weight(.semibold))
                     Text(state.t("fans.manual_banner.subtitle"))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                 }
                 Spacer()
@@ -189,15 +184,15 @@ struct FansTabView: View {
                 HStack(spacing: 8) {
                     Text(state.t(state.isFanCurveDrivingFans ? "fans.mode_status.saum_curve" :
                                  (state.hasManualFans ? "fans.mode_status.manual" : "fans.mode_status.auto")))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(state.hasManualFans && !state.isFanCurveDrivingFans ? .orange : .primary)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(state.hasManualFans && !state.isFanCurveDrivingFans ? SaumPalette.warning : .primary)
 
                     Spacer()
 
                     if let temp = state.vitals?.socPeakTempC {
                         Text(state.f("fans.soc_temp_fmt", temp))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(temp >= 85 ? .red : (temp >= 70 ? .orange : Color.readableSecondary))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(temp >= 95 ? SaumPalette.critical : (temp >= 75 ? SaumPalette.warning : Color.readableSecondary))
                             .monospacedDigit()
                     }
                 }
@@ -205,9 +200,8 @@ struct FansTabView: View {
                 if state.fans.count == 2 {
                     HStack(alignment: .top, spacing: 12) {
                         fanColumn(state.fans[0])
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.08))
-                            .frame(width: 1, height: 82)
+                        Divider()
+                            .frame(height: 82)
                         fanColumn(state.fans[1])
                     }
                 } else {
@@ -215,9 +209,7 @@ struct FansTabView: View {
                         ForEach(Array(state.fans.enumerated()), id: \.element.id) { idx, fan in
                             fanColumn(fan)
                             if idx < state.fans.count - 1 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.06))
-                                    .frame(height: 0.7)
+                                Divider()
                             }
                         }
                     }
@@ -241,7 +233,7 @@ struct FansTabView: View {
                     )
                     .frame(width: 13, height: 13)
                     Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(Color.readableSecondary)
                 }
 
@@ -249,10 +241,11 @@ struct FansTabView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(state.t("fans.actual_label"))
-                            .font(.system(size: 10.5))
+                            .font(.caption)
                             .foregroundStyle(Color.readableSecondary)
                         Text(String(format: "%.0f RPM", fan.actualRPM))
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .font(.callout.weight(.semibold))
+                            .monospacedDigit()
                             .appleNumericRoll(value: fan.actualRPM.rounded())
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -260,11 +253,12 @@ struct FansTabView: View {
                     Spacer(minLength: 4)
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(state.t("fans.target_label"))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.orange)
+                            .font(.caption)
+                            .foregroundStyle(SaumPalette.warning)
                         Text(String(format: "%.0f RPM", fan.targetRPM))
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.orange)
+                            .font(.callout.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(SaumPalette.warning)
                             .appleNumericRoll(value: fan.targetRPM.rounded())
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -274,7 +268,7 @@ struct FansTabView: View {
                 AnimatedGaugeBar(progress: progress, tint: tint, height: 6)
 
                 Text(state.f("fans.range_fmt", fan.minRPM, fan.maxRPM))
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(Color.readableSecondary)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -287,11 +281,12 @@ struct FansTabView: View {
                     )
                     .frame(width: 13, height: 13)
                     Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Text(String(format: "%.0f RPM", fan.actualRPM))
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
                         .appleNumericRoll(value: fan.actualRPM.rounded())
                         .lineLimit(1)
                 }
@@ -308,7 +303,7 @@ struct FansTabView: View {
                     Text(state.f("fans.range_fmt", fan.minRPM, fan.maxRPM))
                         .lineLimit(1)
                 }
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundStyle(Color.readableSecondary)
                 .monospacedDigit()
             }
@@ -321,12 +316,12 @@ struct FansTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text(state.t("fans.control.title"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if !showingManualEditor {
                         Text(state.t("fans.control.auto_badge"))
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                     } else if state.fans.count > 1 {
                         Toggle(
@@ -335,14 +330,14 @@ struct FansTabView: View {
                         )
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .font(.system(size: 12))
+                        .font(.callout)
                     }
                 }
 
                 if !showingManualEditor {
                     // State 1: System Auto — show calm entry points without any unapplied pending target or Apply CTA.
                     Text(state.t("fans.control.auto_hint"))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -385,12 +380,12 @@ struct FansTabView: View {
                                         ? state.f("fans.control.pending_rpm_fmt", rpm)
                                         : state.f("fans.control.active_rpm_fmt", rpm)
                                 )
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(hasPendingManualChanges ? Color.orange : Color.primary)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(hasPendingManualChanges ? SaumPalette.warning : Color.primary)
                                 .monospacedDigit()
                                 Spacer()
                                 Text(isAtMin ? state.t("fans.control.min_manual") : String(format: "%.0f%%", pct))
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                             }
@@ -406,7 +401,7 @@ struct FansTabView: View {
                                 step: 25
                             )
                             Text(syncedScaleNote(range: range))
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
                                 .fixedSize(horizontal: false, vertical: true)
@@ -421,7 +416,7 @@ struct FansTabView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(alignment: .firstTextBaseline) {
                                         Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
-                                            .font(.system(size: 12.5))
+                                            .font(.callout)
                                         Spacer()
                                         HStack(spacing: 5) {
                                             Text(
@@ -429,12 +424,12 @@ struct FansTabView: View {
                                                     ? state.f("fans.control.pending_rpm_fmt", currentDraft)
                                                     : String(format: "%.0f RPM", currentDraft)
                                             )
-                                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(fanPending ? Color.orange : Color.primary)
+                                            .font(.callout.weight(.semibold))
+                                            .foregroundStyle(fanPending ? SaumPalette.warning : Color.primary)
                                             .monospacedDigit()
                                             if isAtMin {
                                                 Text("(\(state.t("fans.control.min_manual")))")
-                                                    .font(.system(size: 11))
+                                                    .font(.caption)
                                                     .foregroundStyle(Color.readableSecondary)
                                             }
                                         }
@@ -483,7 +478,7 @@ struct FansTabView: View {
 
                         if !state.isSMCHelperInstalled {
                             Text(state.t("fans.helper.note_prompt"))
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(Color.readableSecondary)
                                 .multilineTextAlignment(.trailing)
                         }
@@ -491,16 +486,14 @@ struct FansTabView: View {
                 }
 
                 if state.helperIsReady {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.06))
-                        .frame(height: 0.7)
+                    Divider()
 
                     HStack(spacing: 6) {
                         Image(systemName: "bolt.shield.fill")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(SaumPalette.normal)
                         Text(state.t("fans.helper.installed_title"))
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                         Spacer()
                         if state.isManagingHelper {
@@ -517,8 +510,8 @@ struct FansTabView: View {
 
                 if let msg = state.fanActionMessage {
                     Text(msg)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(state.fanActionIsError ? .red : .green)
+                        .font(.subheadline)
+                        .foregroundStyle(state.fanActionIsError ? SaumPalette.critical : SaumPalette.normal)
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
@@ -542,7 +535,7 @@ struct FansTabView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(state.t("fans.curve.title"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Toggle(
@@ -554,30 +547,28 @@ struct FansTabView: View {
                     )
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .disabled(state.isApplyingFan || state.isManagingHelper || (!state.helperIsReady && !state.prefs.fanAutoCurveEnabled))
                 }
 
                 if !state.helperIsReady {
                     Text(state.t("fans.curve.requires_helper"))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                 } else if state.prefs.fanAutoCurveEnabled {
                     VStack(alignment: .leading, spacing: 10) {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
+                        Divider()
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.f("fans.curve.start_temp_fmt", state.prefs.fanCurveStartTempC))
-                                .font(.system(size: 12))
+                                .font(.callout)
                                 .monospacedDigit()
                             Slider(value: $state.prefs.fanCurveStartTempC, in: 50...85, step: 1)
                         }
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.f("fans.curve.high_temp_fmt", max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC)))
-                                .font(.system(size: 12))
+                                .font(.callout)
                                 .monospacedDigit()
                             Slider(
                                 value: Binding(
@@ -591,13 +582,13 @@ struct FansTabView: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.f("fans.curve.high_pct_fmt", state.prefs.fanCurveHighPercent))
-                                .font(.system(size: 12))
+                                .font(.callout)
                                 .monospacedDigit()
                             Slider(value: $state.prefs.fanCurveHighPercent, in: 35...100, step: 5)
                         }
 
                         Text(state.t("fans.curve.hysteresis_note"))
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                     }
                     .transition(reduceMotion ? .opacity : .appleReveal)

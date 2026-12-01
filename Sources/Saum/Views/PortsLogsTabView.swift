@@ -79,8 +79,8 @@ struct PortsLogsTabView: View {
 
     private func auditBanner(incomplete: Bool) -> some View {
         Text(state.t(incomplete ? "audit.incomplete" : "audit.pending"))
-            .font(.system(size: 12))
-            .foregroundStyle(incomplete ? Color.orange : Color.readableSecondary)
+            .font(.callout)
+            .foregroundStyle(incomplete ? SaumPalette.warning : Color.readableSecondary)
     }
 
     private var portsSection: some View {
@@ -91,7 +91,7 @@ struct PortsLogsTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("ports.title"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Toggle(
@@ -102,17 +102,16 @@ struct PortsLogsTabView: View {
                     )
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .font(.system(size: 12))
+                        .font(.callout)
                 }
 
                 if state.lastPortsAuditAt == nil || state.portsAuditIncomplete {
                     auditBanner(incomplete: state.portsAuditIncomplete)
                 }
                 if ports.isEmpty, state.lastPortsAuditAt != nil, !state.portsAuditIncomplete {
-                    Text(state.t("ports.empty"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.readableSecondary)
-                        .padding(.vertical, 6)
+                    ContentUnavailableView(state.t("ports.empty"), systemImage: "network.slash")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 } else if !ports.isEmpty {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
@@ -124,9 +123,9 @@ struct PortsLogsTabView: View {
                             let isTrustedExposed = isTrustedPort || isTrustedApp
                             let binding = port.bindingScope.localizedLabel(language: state.language)
                             let isFocused = state.focusedPortID == port.id
+                            let endpoint = SaumFormat.endpoint(address: port.address, port: port.port)
 
                             HStack(spacing: 8) {
-                                let endpoint = SaumFormat.endpoint(address: port.address, port: port.port)
                                 Button {
                                     if isFocused {
                                         state.focusedPortID = nil
@@ -138,17 +137,17 @@ struct PortsLogsTabView: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             HStack(spacing: 4) {
                                                 Text(displayName)
-                                                    .font(.system(size: 12.5, weight: .medium))
+                                                    .font(.callout.weight(.medium))
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
                                                 Text(verbatim: "(\(SaumFormat.pid(port.pid)))")
-                                                    .font(.system(size: 11.5))
+                                                    .font(.subheadline)
                                                     .foregroundStyle(Color.readableSecondary)
                                                     .monospacedDigit()
                                                     .fixedSize()
                                             }
                                             Text(verbatim: "\(endpoint) · \(port.protocolVersion)")
-                                                .font(.system(size: 11.5))
+                                                .font(.subheadline)
                                                 .foregroundStyle(Color.readableSecondary)
                                                 .monospacedDigit()
                                                 .lineLimit(1)
@@ -157,13 +156,13 @@ struct PortsLogsTabView: View {
                                         Spacer(minLength: 4)
 
                                         if port.needsNetworkWarning && !isTrustedExposed {
-                                            StatusBadge(text: binding, color: .orange)
+                                            StatusBadge(text: binding, color: SaumPalette.warning)
                                                 .fixedSize()
                                         } else {
                                             let status = isTrustedExposed ? state.t("ports.badge.trusted")
                                                 : (port.isExpectedSystemService ? state.t("ports.badge.system") : nil)
                                             Text([binding, status].compactMap { $0 }.joined(separator: " · "))
-                                                .font(.system(size: 11, weight: .medium))
+                                                .font(.caption.weight(.medium))
                                                 .foregroundStyle(Color.readableSecondary)
                                                 .fixedSize()
                                         }
@@ -207,7 +206,7 @@ struct PortsLogsTabView: View {
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis")
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.callout.weight(.medium))
                                         .foregroundStyle(Color.readableSecondary)
                                         .frame(width: 24, height: 24)
                                         .contentShape(Rectangle())
@@ -221,16 +220,47 @@ struct PortsLogsTabView: View {
                             .padding(.horizontal, 6)
                             .background(
                                 isFocused
-                                    ? RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    ? RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
                                         .fill(Color.accentColor.opacity(0.10))
                                     : nil
                             )
-                            .interactiveRow(cornerRadius: 10)
+                            .interactiveRow(cornerRadius: SaumRadius.tile)
+                            .contextMenu {
+                                Button(state.t("ports.copy_tooltip")) {
+                                    SystemActions.copyToClipboard(endpoint)
+                                    state.actionFeedback = state.f("ports.copied_fmt", endpoint)
+                                    state.actionFeedbackIsError = false
+                                }
+                                Button(state.t("ports.inspect_process")) {
+                                    state.inspectProcessTree(pid: port.pid)
+                                }
+                                if port.needsNetworkWarning {
+                                    Divider()
+                                    Button(state.t(isTrustedPort ? "ports.untrust_tooltip" : "ports.trust_tooltip")) {
+                                        if isTrustedPort {
+                                            state.unmuteAnomalyKey(portMuteKey)
+                                        } else {
+                                            state.muteAnomalyKey(portMuteKey, displayName: "\(displayName) (:\(port.port))")
+                                        }
+                                    }
+                                    Button(state.t(isTrustedApp ? "ports.untrust_app_tooltip" : "ports.trust_app_tooltip")) {
+                                        if isTrustedApp {
+                                            state.unmuteAnomalyKey(appMuteKey)
+                                        } else {
+                                            state.muteAnomalyKey(appMuteKey, displayName: displayName)
+                                        }
+                                    }
+                                }
+                                if !port.isExpectedSystemService && port.user == currentUser {
+                                    Divider()
+                                    Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
+                                        portPendingTermination = state.prepareProcessTermination(pid: port.pid, name: displayName)
+                                    }
+                                }
+                            }
 
                             if index < ports.count - 1 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.06))
-                                    .frame(height: 0.7)
+                                Divider()
                                     .padding(.horizontal, 6)
                             }
                         }
@@ -245,11 +275,11 @@ struct PortsLogsTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("logs.title"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Text(verbatim: "\(state.largeLogs.count)")
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                 }
@@ -258,25 +288,19 @@ struct PortsLogsTabView: View {
                     auditBanner(incomplete: state.logsAuditIncomplete)
                 }
                 if state.largeLogs.isEmpty, state.lastLogsAuditAt != nil, !state.logsAuditIncomplete {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption)
-                        Text(state.t("logs.empty"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                    .padding(.vertical, 4)
+                    ContentUnavailableView(state.t("logs.empty"), systemImage: "checkmark.circle")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 } else if !state.largeLogs.isEmpty {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(state.largeLogs.enumerated()), id: \.element.id) { index, log in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(log.name)
-                                        .font(.system(size: 12.5, weight: .medium))
+                                        .font(.callout.weight(.medium))
                                         .lineLimit(1)
                                     Text(log.path)
-                                        .font(.system(size: 11.5))
+                                        .font(.subheadline)
                                         .foregroundStyle(Color.readableSecondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -286,7 +310,7 @@ struct PortsLogsTabView: View {
 
                                 StatusBadge(
                                     text: SaumFormat.bytes(log.sizeBytes),
-                                    color: log.sizeBytes >= 500 * 1024 * 1024 ? .red : .orange
+                                    color: SaumPalette.warning
                                 )
 
                                 Button(state.t("logs.reveal")) {
@@ -296,12 +320,15 @@ struct PortsLogsTabView: View {
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
-                            .interactiveRow(cornerRadius: 10)
+                            .interactiveRow(cornerRadius: SaumRadius.tile)
+                            .contextMenu {
+                                Button(state.t("logs.reveal")) {
+                                    SystemActions.revealInFinder(path: log.path)
+                                }
+                            }
 
                             if index < state.largeLogs.count - 1 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.06))
-                                    .frame(height: 0.7)
+                                Divider()
                                     .padding(.horizontal, 6)
                             }
                         }
@@ -316,14 +343,14 @@ struct PortsLogsTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("caches.title"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     HStack(spacing: 6) {
                         if state.isScanningCaches {
                             if let progress = state.cacheScanProgress {
                                 Text(progress)
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                             }
@@ -342,12 +369,12 @@ struct PortsLogsTabView: View {
 
                 if !state.hasScannedCaches {
                     Text(state.t("caches.hint"))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                 } else if state.devCaches.isEmpty {
-                    Text(state.t("caches.empty"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.readableSecondary)
+                    ContentUnavailableView(state.t("caches.empty"), systemImage: "internaldrive")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 } else {
                     LazyVStack(spacing: 2) {
@@ -355,10 +382,10 @@ struct PortsLogsTabView: View {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name)
-                                        .font(.system(size: 12.5, weight: .medium))
+                                        .font(.callout.weight(.medium))
                                         .lineLimit(1)
                                     Text(item.path)
-                                        .font(.system(size: 11.5))
+                                        .font(.subheadline)
                                         .foregroundStyle(Color.readableSecondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -366,7 +393,7 @@ struct PortsLogsTabView: View {
                                 Spacer()
                                 StatusBadge(
                                     text: SaumFormat.bytes(item.sizeBytes),
-                                    color: item.sizeBytes >= 1024 * 1024 * 1024 ? .orange : .secondary
+                                    color: item.sizeBytes >= 1024 * 1024 * 1024 ? SaumPalette.warning : .secondary
                                 )
                                 Button(state.t("caches.reveal")) {
                                     SystemActions.revealInFinder(path: item.path)
@@ -375,12 +402,15 @@ struct PortsLogsTabView: View {
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
-                            .interactiveRow(cornerRadius: 10)
+                            .interactiveRow(cornerRadius: SaumRadius.tile)
+                            .contextMenu {
+                                Button(state.t("caches.reveal")) {
+                                    SystemActions.revealInFinder(path: item.path)
+                                }
+                            }
 
                             if index < state.devCaches.count - 1 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.06))
-                                    .frame(height: 0.7)
+                                Divider()
                                     .padding(.horizontal, 6)
                             }
                         }

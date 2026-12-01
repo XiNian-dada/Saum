@@ -51,19 +51,19 @@ struct ProcessesTabView: View {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13))
+                        .font(.body)
                         .foregroundStyle(Color.readableSecondary)
                     TextField(state.t("processes.search_placeholder"), text: $state.processSearchQuery)
                         .focused($searchFocused)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.body)
                     if !state.processSearchQuery.isEmpty {
                         Button {
                             state.processSearchQuery = ""
                             searchFocused = true
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 13))
+                                .font(.body)
                                 .foregroundStyle(Color.readableSecondary)
                                 .frame(width: 24, height: 24)
                                 .contentShape(Circle())
@@ -100,7 +100,7 @@ struct ProcessesTabView: View {
                     Text(state.processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                          ? state.f("processes.visible_summary_fmt", display.rows.count, display.totalProcessCount)
                          : state.f("processes.count_summary_fmt", display.matchedCount, display.totalProcessCount))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                         .lineLimit(1)
@@ -119,7 +119,7 @@ struct ProcessesTabView: View {
                 // Activity Monitor-style sortable column header: sole sort control for CPU / RAM.
                 HStack(spacing: 6) {
                     Text(state.t("processes.col.name"))
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .padding(.leading, 28)
 
@@ -134,11 +134,11 @@ struct ProcessesTabView: View {
                             Text(state.t("processes.sort.cpu"))
                             if state.processSortMode == .cpu {
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
                             }
                         }
-                        .font(.system(size: 11, weight: state.processSortMode == .cpu ? .semibold : .medium))
+                        .font(.caption.weight(state.processSortMode == .cpu ? .semibold : .medium))
                         .foregroundStyle(state.processSortMode == .cpu ? .primary : Color.readableSecondary)
                         .frame(width: 54, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -156,11 +156,11 @@ struct ProcessesTabView: View {
                             Text(state.t("processes.sort.ram"))
                             if state.processSortMode == .ram {
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
                             }
                         }
-                        .font(.system(size: 11, weight: state.processSortMode == .ram ? .semibold : .medium))
+                        .font(.caption.weight(state.processSortMode == .ram ? .semibold : .medium))
                         .foregroundStyle(state.processSortMode == .ram ? .primary : Color.readableSecondary)
                         .frame(width: 64, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -172,9 +172,7 @@ struct ProcessesTabView: View {
                 .padding(.horizontal, 6)
                 .padding(.bottom, 2)
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(height: 0.7)
+                Divider()
 
                 LazyVStack(alignment: .leading, spacing: 2) {
                     let expandedLabel = state.t("common.expanded")
@@ -194,6 +192,26 @@ struct ProcessesTabView: View {
                             onToggleInspect: { state.toggleProcessInspected(pid: row.id) }
                         )
                         .equatable()
+                        .contextMenu {
+                            if !row.executablePath.isEmpty && row.executablePath.hasPrefix("/") {
+                                Button(state.t("processes.reveal_finder")) {
+                                    SystemActions.revealInFinder(path: row.executablePath)
+                                }
+                            }
+                            if let entry = state.ancestorChainByPID[row.id]?.last {
+                                Button(state.t("processes.copy_cmd")) {
+                                    SystemActions.copyToClipboard(entry.commandLine)
+                                    state.actionFeedback = state.t("feedback.cmd_copied")
+                                    state.actionFeedbackIsError = false
+                                }
+                                if entry.isOwnedByCurrentUser {
+                                    Divider()
+                                    Button(state.t("processes.terminate"), role: .destructive) {
+                                        processPendingTermination = state.prepareProcessTermination(pid: entry.pid, name: entry.name)
+                                    }
+                                }
+                            }
+                        }
 
                         if row.isInspected, let entry = display.inspectedEntry, entry.pid == row.id {
                             ProcessInspectorDrawer(
@@ -207,9 +225,7 @@ struct ProcessesTabView: View {
                         }
 
                         if row.showDividerAfter {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.06))
-                                .frame(height: 0.7)
+                            Divider()
                                 .padding(.leading, 40)
                         }
                     }
@@ -220,11 +236,11 @@ struct ProcessesTabView: View {
 
     private var emptyStateCard: some View {
         SurfaceCard(padding: 14) {
-            Text(state.t("processes.empty"))
-                .font(.system(size: 12))
-                .foregroundStyle(Color.readableSecondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+            ContentUnavailableView(
+                state.t("processes.empty"),
+                systemImage: "magnifyingglass"
+            )
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -256,7 +272,7 @@ private struct ProcessRowCell: View, Equatable {
             if row.hasChildren {
                 Button(action: onToggleExpand) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
                         .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: row.isExpanded)
@@ -279,12 +295,12 @@ private struct ProcessRowCell: View, Equatable {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(row.title)
-                                .font(.system(size: 12.5, weight: row.depth == 0 ? .semibold : .regular))
+                                .font(.callout.weight(row.depth == 0 ? .semibold : .regular))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                             if let childBadge = row.childBadge {
                                 Text("· \(childBadge)")
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                                     .lineLimit(1)
@@ -292,14 +308,14 @@ private struct ProcessRowCell: View, Equatable {
                             }
                             if let hotBadge = row.hotBadge {
                                 Text(hotBadge)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(.orange)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SaumPalette.warning)
                                     .lineLimit(1)
                                     .fixedSize()
                             }
                         }
                         Text(row.subtitle)
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -308,13 +324,13 @@ private struct ProcessRowCell: View, Equatable {
                     Spacer(minLength: 4)
 
                     Text(row.cpuText)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.callout.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(row.isHighCPU ? .orange : .primary)
+                        .foregroundStyle(row.isHighCPU ? SaumPalette.warning : .primary)
                         .frame(width: 54, alignment: .trailing)
 
                     Text(row.rssText)
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .font(.callout.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(Color.readableSecondary)
                         .frame(width: 64, alignment: .trailing)
@@ -357,26 +373,26 @@ private struct ProcessInspectorDrawer: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.lineage"))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
                 Text(lineageText)
-                    .font(.system(size: 11.5))
+                    .font(.subheadline)
                     .textSelection(.enabled)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.command"))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
                 Text(entry.commandLine)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.caption.monospaced())
                     .lineLimit(3)
                     .textSelection(.enabled)
             }
 
             HStack(spacing: 8) {
                 Text(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid))
-                    .font(.system(size: 11.5))
+                    .font(.subheadline)
                     .foregroundStyle(Color.readableSecondary)
                     .monospacedDigit()
 

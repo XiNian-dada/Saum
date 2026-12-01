@@ -68,11 +68,12 @@ struct PowerFlowView: View {
             } else if isDischargingMode {
                 singleCircuit(
                     sourceIcon: "battery.75",
-                    sourceColor: .orange,
+                    sourceColor: SaumPalette.warning,
                     sourceValue: "\(telemetry.chargePercent)%",
                     sourceNumericValue: Double(telemetry.chargePercent),
                     sourceCaption: batteryTitle,
-                    pulseColor: .orange,
+                    pulseColor: SaumPalette.warning,
+                    nsPulseColor: .systemOrange,
                     systemWatts: liveDischargeWatts
                 )
                 .transition(reduceMotion ? .opacity : .appleCardSwap)
@@ -86,7 +87,8 @@ struct PowerFlowView: View {
                     sourceValue: liveInputW.map { String(format: "%.0f\u{00A0}W", $0) } ?? "—",
                     sourceNumericValue: liveInputW?.rounded(),
                     sourceCaption: adapterSourceCaption(hasLiveInput: liveInputW != nil),
-                    pulseColor: Color(red: 0.25, green: 0.68, blue: 0.98),
+                    pulseColor: SaumPalette.info,
+                    nsPulseColor: .systemBlue,
                     systemWatts: liveSystemW
                 )
                 .transition(reduceMotion ? .opacity : .appleCardSwap)
@@ -120,8 +122,8 @@ struct PowerFlowView: View {
         }()
         let totalW = max(0.1, chargeW + (systemW ?? 0))
 
-        let chargeColor = Color(red: 0.24, green: 0.82, blue: 0.44)
-        let systemColor = Color(red: 0.25, green: 0.68, blue: 0.98)
+        let chargeColor = SaumPalette.normal
+        let systemColor = SaumPalette.info
 
         return HStack(spacing: 0) {
             sourceTile(
@@ -135,8 +137,8 @@ struct PowerFlowView: View {
 
             PowerConduitView(
                 isDual: true,
-                upperColor: NSColor(red: 0.24, green: 0.82, blue: 0.44, alpha: 1.0),
-                lowerColor: NSColor(red: 0.25, green: 0.68, blue: 0.98, alpha: 1.0),
+                upperColor: .systemGreen,
+                lowerColor: .systemBlue,
                 upperWatts: chargeW,
                 lowerWatts: systemW ?? 0,
                 isDark: colorScheme == .dark,
@@ -172,13 +174,10 @@ struct PowerFlowView: View {
         sourceNumericValue: Double?,
         sourceCaption: String,
         pulseColor: Color,
+        nsPulseColor: NSColor,
         systemWatts: Double?
     ) -> some View {
-        let nsPulseColor: NSColor = (sourceColor == .orange)
-            ? NSColor(red: 0.98, green: 0.58, blue: 0.16, alpha: 1.0)
-            : NSColor(red: 0.25, green: 0.68, blue: 0.98, alpha: 1.0)
-
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             sourceTile(
                 icon: sourceIcon,
                 iconColor: sourceColor,
@@ -219,23 +218,24 @@ struct PowerFlowView: View {
     ) -> some View {
         VStack(spacing: 3) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.headline.weight(.semibold))
                 .foregroundStyle(iconColor)
                 .contentTransition(.symbolEffect(.replace))
             if let numericValue {
                 Text(value)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.headline.bold())
+                    .monospacedDigit()
                     .appleNumericRoll(value: numericValue)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             } else {
                 Text(value)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.headline.bold())
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
             }
             Text(caption)
-                .font(.system(size: 10.5))
+                .font(.caption)
                 .foregroundStyle(Color.readableSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -243,9 +243,9 @@ struct PowerFlowView: View {
         .padding(.horizontal, 4)
         .frame(width: 86, height: height)
         .background(tileFill)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
                 .stroke(tileStroke, lineWidth: 0.8)
         )
     }
@@ -260,24 +260,25 @@ struct PowerFlowView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(accentColor)
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
                 if let watts {
                     Text(String(format: "%.1f\u{00A0}W", watts))
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .font(.callout.bold())
+                        .monospacedDigit()
                         .appleNumericRoll(value: (watts * 10).rounded() / 10)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .fixedSize()
                 } else {
                     Text("—")
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .font(.callout.bold())
                         .foregroundStyle(Color.readableSecondary)
                         .lineLimit(1)
                         .fixedSize()
@@ -290,9 +291,9 @@ struct PowerFlowView: View {
         .frame(height: 49)
         .frame(maxWidth: .infinity)
         .background(tileFill)
-        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
+            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
                 .stroke(tileStroke, lineWidth: colorSchemeContrast == .increased ? 1.1 : 0.8)
         )
     }
@@ -306,23 +307,24 @@ struct PowerFlowView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(accentColor)
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
             }
             if let watts {
                 Text(String(format: "%.1f\u{00A0}W", watts))
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .font(.title3.bold())
+                    .monospacedDigit()
                     .appleNumericRoll(value: (watts * 10).rounded() / 10)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .fixedSize()
             } else {
                 Text("—")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .font(.title3.bold())
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
                     .fixedSize()
@@ -332,9 +334,9 @@ struct PowerFlowView: View {
         .frame(height: 66)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(tileFill)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
                 .stroke(tileStroke, lineWidth: colorSchemeContrast == .increased ? 1.1 : 0.8)
         )
     }
@@ -342,15 +344,13 @@ struct PowerFlowView: View {
     private var tileFill: Color {
         let isHighContrast = (colorSchemeContrast == .increased)
         return colorScheme == .dark
-            ? Color.white.opacity(isHighContrast ? 0.095 : 0.065)
-            : Color.white.opacity(isHighContrast ? 0.88 : 0.62)
+            ? Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.65 : 0.48)
+            : Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.90 : 0.68)
     }
 
     private var tileStroke: Color {
         let isHighContrast = (colorSchemeContrast == .increased)
-        return colorScheme == .dark
-            ? Color.white.opacity(isHighContrast ? 0.34 : 0.15)
-            : Color.black.opacity(isHighContrast ? 0.28 : 0.09)
+        return Color.primary.opacity(isHighContrast ? 0.34 : 0.12)
     }
 }
 

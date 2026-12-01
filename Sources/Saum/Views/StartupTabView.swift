@@ -18,10 +18,10 @@ struct StartupTabView: View {
                     Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues)
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .font(.system(size: 12.5))
+                        .font(.callout)
                     Spacer()
                     Text(state.f("startup.count_summary_fmt", items.count, issueCount))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
                 }
@@ -29,23 +29,19 @@ struct StartupTabView: View {
 
             if state.lastStartupAuditAt == nil || state.startupAuditIncomplete {
                 Text(state.t(state.lastStartupAuditAt == nil ? "audit.pending" : "audit.incomplete"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(state.startupAuditIncomplete ? Color.orange : Color.readableSecondary)
+                    .font(.callout)
+                    .foregroundStyle(state.startupAuditIncomplete ? SaumPalette.warning : Color.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if items.isEmpty, state.lastStartupAuditAt != nil, !state.startupAuditIncomplete {
                 SurfaceCard(padding: 16) {
-                    VStack(spacing: 8) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.title3)
-                            .foregroundStyle(.green)
-                        Text(state.showOnlyStartupIssues ? state.t("startup.empty_issues") : state.t("startup.empty_all"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
+                    ContentUnavailableView(
+                        state.showOnlyStartupIssues ? state.t("startup.empty_issues") : state.t("startup.empty_all"),
+                        systemImage: "checkmark.seal.fill"
+                    )
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 6)
                 }
             } else if !items.isEmpty {
                 SurfaceCard(padding: 10) {
@@ -53,9 +49,7 @@ struct StartupTabView: View {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             startupRow(item, identity: identities[item.id])
                             if index < items.count - 1 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.06))
-                                    .frame(height: 0.7)
+                                Divider()
                                     .padding(.leading, 28)
                             }
                         }
@@ -125,7 +119,7 @@ struct StartupTabView: View {
                 } label: {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
@@ -133,13 +127,13 @@ struct StartupTabView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(titleInfo.title)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.callout.weight(.medium))
                                 .foregroundStyle(item.isDisabled ? Color.readableSecondary : .primary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
 
                             Text(subtitle)
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(Color.readableSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -174,7 +168,7 @@ struct StartupTabView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(Color.readableSecondary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
@@ -187,14 +181,14 @@ struct StartupTabView: View {
 
             if case .brokenPlist(let reason) = item.issue {
                 Text(reason)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.orange)
+                    .font(.subheadline)
+                    .foregroundStyle(SaumPalette.warning)
                     .lineLimit(2)
                     .padding(.leading, 26)
             } else if case .missingExecutable(let path) = item.issue {
                 Text(state.f("startup.missing_binary_fmt", path))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.orange)
+                    .font(.subheadline)
+                    .foregroundStyle(SaumPalette.warning)
                     .lineLimit(1)
                     .padding(.leading, 26)
             }
@@ -203,7 +197,7 @@ struct StartupTabView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if let fullIdentifier = titleInfo.identifier {
                         Text(fullIdentifier)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.caption.monospaced())
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -212,7 +206,7 @@ struct StartupTabView: View {
 
                     if let exec = item.executablePath {
                         Text(exec)
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(2)
                             .truncationMode(.middle)
@@ -223,13 +217,13 @@ struct StartupTabView: View {
                         HStack(spacing: 10) {
                             if let pid = item.pid {
                                 Text(state.f("startup.pid_fmt", pid))
-                                    .font(.system(size: 11.5))
+                                    .font(.subheadline)
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                             }
                             if let runs = item.runs {
                                 Text(state.f("startup.runs_fmt", runs))
-                                    .font(.system(size: 11.5))
+                                    .font(.subheadline)
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                             }
@@ -285,6 +279,23 @@ struct StartupTabView: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 6)
         .interactiveRow(cornerRadius: 10)
+        .contextMenu {
+            Button(state.t("startup.reveal_plist")) {
+                SystemActions.revealInFinder(path: item.plistPath)
+            }
+            if item.canToggleInUserDomain {
+                Divider()
+                if item.isDisabled {
+                    Button(state.t("startup.enable")) {
+                        itemPendingToggle = item
+                    }
+                } else {
+                    Button("\(state.t("startup.disable"))…", role: .destructive) {
+                        itemPendingToggle = item
+                    }
+                }
+            }
+        }
     }
 
     private func problemBadge(for item: StartupItem) -> (text: String, color: Color)? {

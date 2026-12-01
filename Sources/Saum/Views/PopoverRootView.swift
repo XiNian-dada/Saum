@@ -65,16 +65,12 @@ struct PopoverRootView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
 
-            Rectangle()
-                .fill(Color.primary.opacity(dividerOpacity))
-                .frame(height: colorSchemeContrast == .increased ? 1.0 : 0.5)
+            Divider()
 
             AppKitTabDeckView(state: state)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Rectangle()
-                .fill(Color.primary.opacity(dividerOpacity))
-                .frame(height: colorSchemeContrast == .increased ? 1.0 : 0.5)
+            Divider()
 
             PopoverFooterBar(state: state) {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) {
@@ -102,7 +98,7 @@ private struct PopoverHeaderBar: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 20, height: 20)
                 Text(state.t("app.title"))
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.headline)
             }
             .help("\(state.t("app.title")) — \(state.t("app.tagline"))")
 
@@ -123,7 +119,7 @@ private struct PopoverHeaderBar: View {
                         showProfilesPopover.toggle()
                     } label: {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                             .contentTransition(.symbolEffect(.replace))
                     }
@@ -135,7 +131,7 @@ private struct PopoverHeaderBar: View {
                     .popover(isPresented: $showProfilesPopover, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(state.t("settings.section.profiles"))
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(Color.readableSecondary)
                                 .padding(.horizontal, 8)
                                 .padding(.top, 2)
@@ -148,21 +144,21 @@ private struct PopoverHeaderBar: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         Image(systemName: profile.symbolName)
-                                            .font(.system(size: 12, weight: .semibold))
+                                            .font(.callout.weight(.semibold))
                                             .foregroundStyle(selected ? Color.accentColor : Color.readableSecondary)
                                             .frame(width: 16)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(state.t(profile.titleKey))
-                                                .font(.system(size: 12, weight: .medium))
+                                                .font(.callout.weight(.medium))
                                                 .foregroundStyle(.primary)
                                             Text(state.t(profile.subtitleKey))
-                                                .font(.system(size: 10.5))
+                                                .font(.caption)
                                                 .foregroundStyle(Color.readableSecondary)
                                         }
                                         Spacer(minLength: 8)
                                         if selected {
                                             Image(systemName: "checkmark")
-                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .font(.caption.weight(.semibold))
                                                 .foregroundStyle(Color.accentColor)
                                         }
                                     }
@@ -170,15 +166,15 @@ private struct PopoverHeaderBar: View {
                                     .padding(.vertical, 6)
                                     .background(
                                         ZStack {
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                                                 .fill(selected ? Color.accentColor.opacity(0.12) : Color.clear)
-                                            HoverHighlightBackdrop(cornerRadius: 7, hoverAlpha: 0.075)
+                                            HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverAlpha: 0.075)
                                         }
                                     )
-                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(8)
@@ -194,7 +190,7 @@ private struct PopoverHeaderBar: View {
                         state.refreshAllNow()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                             .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
                     }
@@ -211,7 +207,7 @@ private struct PopoverHeaderBar: View {
                         }
                     } label: {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                     }
                     .buttonStyle(.bordered)
@@ -262,7 +258,7 @@ private struct PopoverBannersView: View {
                     .font(.subheadline)
                     .foregroundStyle(accentColor)
                 Text(text)
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -298,7 +294,7 @@ private struct PopoverBannersView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                     Text(state.t(titleKey))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(.primary)
                 }
                 HStack(spacing: 8) {
@@ -349,15 +345,15 @@ private struct PopoverTabBar: View {
                 } label: {
                     HStack(spacing: 3) {
                         Text(tabTitle(for: tab))
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.80)
 
                         if let alertLevel {
                             Image(systemName: alertLevel == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                .font(.system(size: 7.5, weight: .bold))
-                                .foregroundStyle(alertLevel == .critical ? Color.red : Color.orange)
+                                .font(.footnote.weight(.bold))
+                                .foregroundStyle(alertLevel == .critical ? SaumPalette.critical : SaumPalette.warning)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -391,7 +387,7 @@ private struct PopoverTabBar: View {
         .padding(4)
         .background(
             Color.clear
-                .liquidGlassSurface(in: Capsule(), tint: nil, interactive: true)
+                .liquidGlassSurface(in: Capsule(), tint: nil, interactive: false)
                 .allowsHitTesting(false)
         )
         .overlay(
@@ -821,7 +817,7 @@ private struct PopoverFooterBar: View {
                             Image(systemName: "doc.text")
                             Text(state.t("report.preview"))
                         }
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.primary)
                     }
                     .buttonStyle(.bordered)
@@ -839,7 +835,7 @@ private struct PopoverFooterBar: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .frame(width: 14, height: 14)
                     }
                     .menuStyle(.borderlessButton)
@@ -876,7 +872,7 @@ private struct DiagnosticReportView: View {
             Toggle(state.t("report.hide_identifiers"), isOn: $redacted)
             ScrollView {
                 Text(redacted ? summary : full)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.caption.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -914,12 +910,12 @@ private struct FooterTimestampLabel: View {
     var body: some View {
         if let updated = timestamp {
             Text(state.f("footer.updated", updated.formatted(date: .omitted, time: .standard)))
-                .font(.system(size: 11.5))
+                .font(.subheadline)
                 .foregroundStyle(Color.readableSecondary)
                 .monospacedDigit()
         } else {
             Text(state.t("footer.sampling"))
-                .font(.system(size: 11.5))
+                .font(.subheadline)
                 .foregroundStyle(Color.readableSecondary)
         }
     }

@@ -28,7 +28,7 @@ struct BatteryTabView: View {
                 } else {
                     SurfaceCard(padding: 14) {
                         Text(state.t("battery.unsupported"))
-                            .font(.system(size: 12))
+                            .font(.callout)
                             .foregroundStyle(Color.readableSecondary)
                     }
                 }
@@ -42,16 +42,11 @@ struct BatteryTabView: View {
                 healthAndDetailsCard(bat)
             } else {
                 SurfaceCard(padding: 16) {
-                    VStack(spacing: 8) {
-                        Image(systemName: "battery.0")
-                            .font(.title3)
-                            .foregroundStyle(Color.readableSecondary)
-                        Text(state.t("battery.not_present"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
+                    ContentUnavailableView(
+                        state.t("battery.not_present"),
+                        systemImage: "battery.0"
+                    )
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
                 }
             }
         }
@@ -86,9 +81,9 @@ struct BatteryTabView: View {
         SurfaceCard(padding: 14, tint: .orange) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(SaumPalette.warning)
                 Text(state.t("battery.aldente_conflict"))
-                    .font(.system(size: 11.5))
+                    .font(.subheadline)
                     .foregroundStyle(.primary)
             }
         }
@@ -98,12 +93,12 @@ struct BatteryTabView: View {
         SurfaceCard(padding: 14) {
             HStack(spacing: 10) {
                 Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(SaumPalette.warning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.callout.weight(.semibold))
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade_subtitle") : state.t("battery.msg.limit_requires_helper"))
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                 }
                 Spacer()
@@ -181,24 +176,25 @@ struct BatteryTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 10) {
                     Text("\(bat.chargePercent)%")
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .font(.largeTitle.bold())
+                        .monospacedDigit()
                         .appleNumericRoll(value: Double(bat.chargePercent))
                         .fixedSize()
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(statusText)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(statusColor == .secondary ? Color.readableSecondary : statusColor)
                             .lineLimit(1)
 
                         if state.prefs.chargeLimitEnabled {
                             HStack(spacing: 4) {
                                 Image(systemName: "shield.lefthalf.filled")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                                 Text(state.f("battery.limit.pill_fmt", state.prefs.chargeLimitPercent))
                                     .monospacedDigit()
                             }
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(1)
                             .fixedSize()
@@ -213,7 +209,7 @@ struct BatteryTabView: View {
                     ))
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .fixedSize()
                     .disabled(state.isApplyingBattery || state.isManagingHelper || ((state.isAlDenteRunning || !state.helperIsReady) && !state.prefs.chargeLimitEnabled))
                 }
@@ -254,7 +250,6 @@ struct BatteryTabView: View {
                                         )
                                 )
                                 .frame(width: 3.5, height: 20)
-                                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.18), radius: 1.5, y: 0.5)
                                 .offset(x: max(0, min(w - 3.5, w * limitRatio - 1.75)))
                         }
                     }
@@ -273,7 +268,7 @@ struct BatteryTabView: View {
                         HStack(spacing: 5) {
                             Text(state.t("battery.limit.adjust"))
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.caption2.weight(.semibold))
                                 .rotationEffect(.degrees(editorExpanded ? 180 : 0))
                         }
                     }
@@ -304,9 +299,7 @@ struct BatteryTabView: View {
 
                 if editorExpanded {
                     VStack(alignment: .leading, spacing: 10) {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
+                        Divider()
 
                         HStack(spacing: 10) {
                             Slider(
@@ -333,7 +326,7 @@ struct BatteryTabView: View {
                         if state.prefs.chargeLimitEnabled {
                             let resumePct = max(20, state.prefs.chargeLimitPercent - state.prefs.chargeHysteresisPercent)
                             Text(state.f("battery.limit.hysteresis_fmt", state.prefs.chargeLimitPercent, resumePct))
-                                .font(.system(size: 11.5))
+                                .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                         }
                     }
@@ -342,8 +335,8 @@ struct BatteryTabView: View {
 
                 if let msg = state.batteryActionMessage {
                     Text(msg)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(state.batteryActionIsError ? .red : .green)
+                        .font(.subheadline)
+                        .foregroundStyle(state.batteryActionIsError ? SaumPalette.critical : SaumPalette.normal)
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
@@ -355,7 +348,7 @@ struct BatteryTabView: View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("battery.power.title"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
 
                 PowerFlowView(
@@ -368,9 +361,7 @@ struct BatteryTabView: View {
                     systemTitle: state.t("battery.power.system")
                 )
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.06))
-                    .frame(height: 0.7)
+                Divider()
 
                 highEnergyAppsSection
             }
@@ -384,11 +375,11 @@ struct BatteryTabView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(state.t("battery.energy.title"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
 
                 if !items.isEmpty {
-                    StatusBadge(text: "\(items.count)", color: .orange)
+                    StatusBadge(text: "\(items.count)", color: SaumPalette.warning)
                 }
 
                 Spacer()
@@ -406,9 +397,9 @@ struct BatteryTabView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "line.3.horizontal.decrease.circle")
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                         Text(thresholdShortLabel(state.prefs.highEnergyThreshold))
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                     }
                     .foregroundStyle(Color.readableSecondary)
                     .padding(.horizontal, 7)
@@ -422,10 +413,10 @@ struct BatteryTabView: View {
             if items.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.green)
+                        .font(.callout)
+                        .foregroundStyle(SaumPalette.normal)
                     Text(state.f("battery.energy.empty_fmt", thresholdValue))
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(Color.readableSecondary)
                 }
                 .padding(.vertical, 4)
@@ -441,7 +432,7 @@ struct BatteryTabView: View {
                                     .frame(width: 17, height: 17)
 
                                 Text(item.displayName)
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .font(.callout.weight(.medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
 
@@ -452,9 +443,9 @@ struct BatteryTabView: View {
                                 Spacer()
 
                                 Text(state.f("battery.energy.impact_fmt", item.energyImpact))
-                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .font(.callout.weight(.semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(item.energyImpact >= 80 ? .red : (item.energyImpact >= 40 ? .orange : .primary))
+                                    .foregroundStyle(item.energyImpact >= 40 ? SaumPalette.warning : .primary)
 
                                 Image(systemName: "chevron.right")
                                     .font(.caption2)
@@ -462,14 +453,12 @@ struct BatteryTabView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
-                            .interactiveRow(cornerRadius: 10)
+                            .interactiveRow(cornerRadius: SaumRadius.tile)
                         }
                         .buttonStyle(.plain)
 
                         if index < items.count - 1 {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.06))
-                                .frame(height: 0.7)
+                            Divider()
                                 .padding(.leading, 32)
                         }
                     }
@@ -504,7 +493,7 @@ struct BatteryTabView: View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("battery.health.title"))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
 
                 HStack(spacing: 8) {
@@ -529,18 +518,18 @@ struct BatteryTabView: View {
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(state.prefs.batteryShowDetailedStats ? 90 : 0))
                         Text(state.t("battery.health.details_toggle"))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                         Spacer()
                     }
                     .contentShape(Rectangle())
                     .padding(.vertical, 6)
                     .padding(.horizontal, 6)
-                    .interactiveRow(cornerRadius: 10)
+                    .interactiveRow(cornerRadius: SaumRadius.tile)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(state.t("battery.health.details_toggle"))
@@ -548,9 +537,7 @@ struct BatteryTabView: View {
 
                 if state.prefs.batteryShowDetailedStats {
                     VStack(spacing: 6) {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
+                        Divider()
                             .padding(.vertical, 2)
 
                         detailRow(state.t("battery.health.design_cap"), "\(bat.designCapacityMah) mAh (100%)")
@@ -563,9 +550,7 @@ struct BatteryTabView: View {
                             detailRow(state.t("battery.health.serial"), serial)
                         }
 
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.06))
-                            .frame(height: 0.7)
+                        Divider()
                             .padding(.vertical, 2)
 
                         detailRow(state.t("battery.elec.current"), String(format: "%.2f A", Double(bat.batteryAmperageMa) / 1000.0))
@@ -575,9 +560,7 @@ struct BatteryTabView: View {
                         detailRow(state.t("battery.elec.low_power"), bat.isLowPowerModeEnabled ? state.t("battery.elec.low_power_on") : state.t("battery.elec.low_power_off"))
 
                         if bat.isExternalConnected {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.06))
-                                .frame(height: 0.7)
+                            Divider()
                                 .padding(.vertical, 2)
 
                             if let watts = bat.adapterWatts {
@@ -611,32 +594,32 @@ struct BatteryTabView: View {
     private func healthSummaryTile(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 11.5))
+                .font(.subheadline)
                 .foregroundStyle(Color.readableSecondary)
             Text(value)
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .font(.title3.weight(.semibold))
                 .monospacedDigit()
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(colorScheme == .dark ? 0.055 : 0.45))
+            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.45 : 0.65))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.40), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
         )
     }
 
     private func detailRow(_ title: String, _ value: String) -> some View {
         HStack {
             Text(title)
-                .font(.system(size: 11.5))
+                .font(.subheadline)
                 .foregroundStyle(Color.readableSecondary)
             Spacer()
             Text(value)
-                .font(.system(size: 11.5).monospacedDigit())
+                .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
         }

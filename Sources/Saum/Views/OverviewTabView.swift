@@ -51,12 +51,12 @@ private struct OverviewAnomaliesSection: View {
                     if !state.suppressedAnomalies.isEmpty {
                         HStack(spacing: 6) {
                             Text(state.t("overview.alerts"))
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Color.readableSecondary)
 
                             if !summaryBreakdown.isEmpty {
                                 Text("· \(summaryBreakdown)")
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundStyle(Color.readableSecondary)
                                     .monospacedDigit()
                             }
@@ -69,7 +69,7 @@ private struct OverviewAnomaliesSection: View {
                                 }
                             } label: {
                                 Text(state.f("alerts.muted_badge_fmt", state.suppressedAnomalies.count))
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.caption.weight(.medium))
                                     .foregroundStyle(Color.readableSecondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
@@ -89,9 +89,7 @@ private struct OverviewAnomaliesSection: View {
                     }
 
                     if showSuppressed && !state.suppressedAnomalies.isEmpty {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.08))
-                            .frame(height: 0.7)
+                        Divider()
                             .padding(.top, 2)
 
                         SuppressedAnomaliesList(state: state)
@@ -145,7 +143,7 @@ private struct OverviewAnomaliesSection: View {
 
     private func anomalyRow(_ anomaly: Anomaly, currentUser: String) -> some View {
         let isExpanded = expandedAnomalyID == anomaly.id
-        let dotColor: Color = anomaly.severity == .critical ? .red : .orange
+        let dotColor: Color = anomaly.severity == .critical ? SaumPalette.critical : SaumPalette.warning
 
         return VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -155,23 +153,23 @@ private struct OverviewAnomaliesSection: View {
             } label: {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(dotColor)
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(anomaly.title)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(isExpanded ? 2 : 1)
                         Text(anomaly.detail)
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(isExpanded ? 2 : 1)
                             .truncationMode(.middle)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
@@ -188,7 +186,7 @@ private struct OverviewAnomaliesSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if !anomaly.advice.isEmpty {
                         Text(anomaly.advice)
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -390,14 +388,14 @@ private struct OverviewSuppressedFooter: View {
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "bell.slash")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                         Text(state.f("alerts.suppressed_footer_fmt", state.suppressedAnomalies.count))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     }
@@ -427,13 +425,13 @@ private struct SuppressedAnomaliesList: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(state.t("alerts.suppressed_header"))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
                 Spacer()
                 Button(state.t("alerts.restore_all")) {
                     state.restoreAllSuppressedAnomalies()
                 }
-                .font(.system(size: 11, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(Color.accentColor)
                 .buttonStyle(.plain)
             }
@@ -442,16 +440,16 @@ private struct SuppressedAnomaliesList: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(anomaly.title)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(1)
                         if let remaining = state.snoozeRemaining(for: anomaly.muteKey) {
                             Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(remaining, language: state.language)))
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(Color.readableSecondary.opacity(0.8))
                         } else {
                             Text(state.t("alerts.muted_permanently"))
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(Color.readableSecondary.opacity(0.8))
                         }
                     }
@@ -535,13 +533,13 @@ private struct OverviewPrimaryVitalsSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.cpu"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let temp = state.vitals?.socPeakTempC {
                         Text(state.f("overview.soc_temp_fmt", temp))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(temp >= 85 ? .red : (temp >= 70 ? .orange : Color.readableSecondary))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(temp >= 95 ? SaumPalette.critical : (temp >= 75 ? SaumPalette.warning : Color.readableSecondary))
                             .monospacedDigit()
                     }
                 }
@@ -550,11 +548,11 @@ private struct OverviewPrimaryVitalsSection: View {
                 Group {
                     if let v = state.vitals {
                         Text(String(format: "%.1f%%", v.cpuTotalPercent))
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .font(.title2.weight(.semibold))
                             .monospacedDigit()
                     } else {
                         Text("—")
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .font(.title2.weight(.semibold))
                     }
                 }
                 .frame(height: 24, alignment: .leading)
@@ -564,12 +562,15 @@ private struct OverviewPrimaryVitalsSection: View {
                         SparklineView(
                             values: state.cpuHistory,
                             maxValue: 100,
-                            color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                            color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor
                         )
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(state.t("overview.cpu"))
+                        .accessibilityValue(state.vitals.map { String(format: "%.1f%%", $0.cpuTotalPercent) } ?? "—")
                     } else {
                         AnimatedGaugeBar(
                             progress: (state.vitals?.cpuTotalPercent ?? 0) / 100.0,
-                            tint: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? .orange : .accentColor
+                            tint: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor
                         )
                     }
                 }
@@ -578,13 +579,13 @@ private struct OverviewPrimaryVitalsSection: View {
                 Group {
                     if let v = state.vitals {
                         Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
                     } else {
                         Text("—")
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                     }
                 }
@@ -598,12 +599,12 @@ private struct OverviewPrimaryVitalsSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.memory"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let v = state.vitals {
                         Text(v.memoryPressure.localizedLabel(language: state.language))
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(v.memoryPressure == .normal ? Color.readableSecondary : pressureColor(v.memoryPressure))
                     }
                 }
@@ -613,16 +614,16 @@ private struct OverviewPrimaryVitalsSection: View {
                     if let v = state.vitals {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(SaumFormat.bytes(v.memoryUsedBytes))
-                                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                                .font(.title2.weight(.semibold))
                                 .monospacedDigit()
                             Text("/ \(SaumFormat.bytes(v.memoryTotalBytes))")
-                                .font(.system(size: 11.5))
+                                .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                                 .lineLimit(1)
                         }
                     } else {
                         Text("—")
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .font(.title2.weight(.semibold))
                     }
                 }
                 .frame(height: 24, alignment: .leading)
@@ -634,6 +635,9 @@ private struct OverviewPrimaryVitalsSection: View {
                             maxValue: 100,
                             color: pressureColor(state.vitals?.memoryPressure ?? .normal)
                         )
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(state.t("overview.memory"))
+                        .accessibilityValue(state.vitals.map { String(format: "%.0f%%", $0.memoryUsedPercent) } ?? "—")
                     } else {
                         AnimatedGaugeBar(
                             progress: (state.vitals?.memoryUsedPercent ?? 0) / 100.0,
@@ -646,13 +650,13 @@ private struct OverviewPrimaryVitalsSection: View {
                 Group {
                     if let v = state.vitals {
                         Text(state.f("overview.comp_swap_fmt", SaumFormat.bytes(v.memoryCompressedBytes), SaumFormat.bytes(v.swapUsedBytes)))
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
                     } else {
                         Text("—")
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                     }
                 }
@@ -666,12 +670,12 @@ private struct OverviewPrimaryVitalsSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.disk"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let v = state.vitals {
                         Text(state.f("overview.used_of_fmt", v.diskUsedPercent, SaumFormat.bytes(v.diskTotalBytes)))
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
@@ -682,32 +686,32 @@ private struct OverviewPrimaryVitalsSection: View {
                 Group {
                     if let v = state.vitals {
                         Text(state.f("overview.free_fmt", SaumFormat.bytes(v.diskFreeBytes)))
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .font(.title2.weight(.semibold))
                             .monospacedDigit()
                             .lineLimit(1)
                     } else {
                         Text("—")
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .font(.title2.weight(.semibold))
                     }
                 }
                 .frame(height: 24, alignment: .leading)
 
                 AnimatedGaugeBar(
                     progress: (state.vitals?.diskUsedPercent ?? 0) / 100.0,
-                    tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? .orange : .accentColor
+                    tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? SaumPalette.warning : .accentColor
                 )
                 .frame(height: 10, alignment: .center)
 
                 Group {
                     if let v = state.vitals {
                         Text(state.f("overview.disk_io_fmt", SaumFormat.rate(v.diskReadBytesPerSec), SaumFormat.rate(v.diskWriteBytesPerSec)))
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
                     } else {
                         Text("—")
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
                     }
                 }
@@ -760,11 +764,11 @@ private struct OverviewPrimaryVitalsSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(state.t("overview.battery"))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                         Spacer()
                         Text(statusText)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(statusTextColor)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -773,12 +777,12 @@ private struct OverviewPrimaryVitalsSection: View {
 
                     HStack(alignment: .firstTextBaseline) {
                         Text("\(bat.chargePercent)%")
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .font(.title2.weight(.semibold))
                             .monospacedDigit()
                         Spacer()
                         if let sysW = bat.systemPowerW {
                             Text(state.f("overview.power_fmt", sysW))
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.callout.weight(.medium))
                                 .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
                         }
@@ -794,18 +798,18 @@ private struct OverviewPrimaryVitalsSection: View {
                     Group {
                         if state.prefs.chargeLimitEnabled {
                             Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
-                                .font(.system(size: 11.5))
+                                .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                                 .lineLimit(1)
                         } else if let temp = bat.batteryTempC {
                             Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
-                                .font(.system(size: 11.5))
+                                .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
                                 .lineLimit(1)
                         } else {
                             Text(verbatim: "\(bat.cycleCount)")
-                                .font(.system(size: 11.5))
+                                .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
                         }
@@ -840,31 +844,55 @@ private struct OverviewNetAndFansSection: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                         Text(state.t("overview.net_fans"))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                     }
 
                     if let v = state.vitals {
-                        HStack(spacing: 4) {
-                            Text("↓ \(SaumFormat.rate(v.netRxBytesPerSec))")
-                                .monospacedDigit()
+                        HStack(spacing: 6) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.readableSecondary)
+                                Text(SaumFormat.rate(v.netRxBytesPerSec))
+                                    .monospacedDigit()
+                            }
                             Text("·")
                                 .foregroundStyle(Color.readableSecondary)
-                            Text("↑ \(SaumFormat.rate(v.netTxBytesPerSec))")
-                                .monospacedDigit()
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.up")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.readableSecondary)
+                                Text(SaumFormat.rate(v.netTxBytesPerSec))
+                                    .monospacedDigit()
+                            }
                         }
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .font(.callout.weight(.medium))
                         .lineLimit(1)
                     } else {
-                        Text("↓ — · ↑ —")
-                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        HStack(spacing: 6) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.readableSecondary)
+                                Text("—")
+                            }
+                            Text("·")
+                                .foregroundStyle(Color.readableSecondary)
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.up")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.readableSecondary)
+                                Text("—")
+                            }
+                        }
+                        .font(.callout.weight(.medium))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(width: 1, height: 30)
+                Divider()
+                    .frame(height: 30)
 
                 Button {
                     if state.prefs.showFansTab {
@@ -876,15 +904,15 @@ private struct OverviewNetAndFansSection: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "fan")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(state.hasManualFans ? .orange : Color.readableSecondary)
+                                    .foregroundStyle(state.hasManualFans ? SaumPalette.warning : Color.readableSecondary)
                                 if !state.fans.isEmpty {
                                     Text((state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(state.hasManualFans ? .orange : Color.readableSecondary)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(state.hasManualFans ? SaumPalette.warning : Color.readableSecondary)
                                 }
                             }
                             Text(fanSummaryText)
-                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .font(.callout.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .monospacedDigit()
                                 .lineLimit(1)
@@ -928,7 +956,7 @@ private struct OverviewTopGroupsSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Text(state.t("overview.top_groups"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     Picker("", selection: $state.processSortMode) {
@@ -945,9 +973,9 @@ private struct OverviewTopGroupsSection: View {
                             HStack(spacing: 3) {
                                 Text(state.t("overview.view_all"))
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                             }
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -959,7 +987,7 @@ private struct OverviewTopGroupsSection: View {
 
                 if topRoots.isEmpty {
                     Text(state.t("overview.collecting_processes"))
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(Color.readableSecondary)
                         .padding(.vertical, 6)
                 } else {
@@ -967,9 +995,7 @@ private struct OverviewTopGroupsSection: View {
                         ForEach(Array(topRoots.enumerated()), id: \.element.id) { index, node in
                             groupRow(node)
                             if index < topRoots.count - 1 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.06))
-                                    .frame(height: 0.7)
+                                Divider()
                                     .padding(.leading, 32)
                             }
                         }
@@ -982,7 +1008,7 @@ private struct OverviewTopGroupsSection: View {
     private func groupRow(_ node: ProcessNode) -> some View {
         let title = node.entry.appGroupName ?? node.entry.name
         let hottestChildContext = node.children.first?.entry.contextDetail ?? node.children.first?.entry.name
-        let subtitle = node.entry.contextDetail ?? hottestChildContext ?? "PID \(node.entry.pid)"
+        let subtitle = node.entry.contextDetail ?? hottestChildContext ?? "PID \(SaumFormat.pid(node.entry.pid))"
 
         return Button {
             state.inspectProcessTree(pid: node.entry.pid)
@@ -995,7 +1021,7 @@ private struct OverviewTopGroupsSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(title)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         if node.totalProcessCount > 1 {
@@ -1006,7 +1032,7 @@ private struct OverviewTopGroupsSection: View {
                         }
                     }
                     Text(subtitle)
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1015,13 +1041,13 @@ private struct OverviewTopGroupsSection: View {
                 Spacer()
 
                 Text(String(format: "%.1f%%", node.totalCPUPercent))
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.callout.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(node.totalCPUPercent >= 85 ? .orange : .primary)
+                    .foregroundStyle(node.totalCPUPercent >= 85 ? SaumPalette.warning : .primary)
                     .frame(width: 48, alignment: .trailing)
 
                 Text(SaumFormat.bytes(node.totalRSSBytes))
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .font(.callout.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(Color.readableSecondary)
                     .frame(width: 60, alignment: .trailing)

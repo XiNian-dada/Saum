@@ -65,9 +65,6 @@ struct SparklineView: View {
                     style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
                 )
 
-                let haloRect = CGRect(x: last.x - 3.5, y: last.y - 3.5, width: 7, height: 7)
-                context.fill(Path(ellipseIn: haloRect), with: .color(color.opacity(0.25)))
-
                 let dotRect = CGRect(x: last.x - 1.75, y: last.y - 1.75, width: 3.5, height: 3.5)
                 context.fill(Path(ellipseIn: dotRect), with: .color(color))
             }

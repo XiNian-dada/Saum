@@ -112,27 +112,25 @@ struct SurfaceCard<Content: View>: View {
                 return tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
             }
             return colorScheme == .dark
-                ? Color.white.opacity(isHighContrast ? 0.11 : 0.075)
-                : Color.white.opacity(isHighContrast ? 0.84 : 0.62)
+                ? Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.72 : 0.56)
+                : Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.92 : 0.78)
         }()
 
         let strokeColor: Color = {
             if let tint {
                 return tint.opacity(isHighContrast ? 0.72 : 0.42)
             }
-            return colorScheme == .dark
-                ? Color.white.opacity(isHighContrast ? 0.42 : 0.09)
-                : Color.black.opacity(isHighContrast ? 0.38 : 0.10)
+            return Color.primary.opacity(isHighContrast ? 0.36 : 0.09)
         }()
 
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
                     .fill(fillColor)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
                             .strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.15 : 0.8)
                     )
             )
@@ -173,9 +171,9 @@ struct HealthPill: View {
     }
 
     private var containerColor: Color {
-        if criticalCount > 0 { return .red }
-        if warningCount > 0 { return .orange }
-        return .green
+        if criticalCount > 0 { return SaumPalette.critical }
+        if warningCount > 0 { return SaumPalette.warning }
+        return SaumPalette.normal
     }
 
     var body: some View {
@@ -184,55 +182,55 @@ struct HealthPill: View {
             if !hasAlerts {
                 HStack(spacing: 4.5) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.green)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SaumPalette.normal)
                         .contentTransition(.symbolEffect(.replace))
                     Text(state.t("health.healthy"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.green)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SaumPalette.normal)
                 }
             } else if criticalCount > 0 && warningCount > 0 {
                 HStack(spacing: 4) {
                     Image(systemName: "exclamationmark.octagon.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.red)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SaumPalette.critical)
                     Text(state.f("health.critical_short_fmt", criticalCount))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.red)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SaumPalette.critical)
                         .appleNumericRoll(value: Double(criticalCount))
                 }
                 Text("·")
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color.readableSecondary.opacity(0.65))
                 HStack(spacing: 4) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SaumPalette.warning)
                     Text(state.f("health.warning_short_fmt", warningCount))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SaumPalette.warning)
                         .appleNumericRoll(value: Double(warningCount))
                 }
             } else if criticalCount > 0 {
                 HStack(spacing: 4.5) {
                     Image(systemName: "exclamationmark.octagon.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.red)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SaumPalette.critical)
                         .contentTransition(.symbolEffect(.replace))
                     Text(state.f("health.critical_count", criticalCount))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.red)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SaumPalette.critical)
                         .appleNumericRoll(value: Double(criticalCount))
                 }
             } else {
                 HStack(spacing: 4.5) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SaumPalette.warning)
                         .contentTransition(.symbolEffect(.replace))
                     Text(state.f("health.warning_count", warningCount))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SaumPalette.warning)
                         .appleNumericRoll(value: Double(warningCount))
                 }
             }
@@ -260,7 +258,7 @@ struct HealthPill: View {
             Button(action: onTap) {
                 content
             }
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
+            .buttonStyle(.plain)
             .help(state.t("header.alerts_pill.help"))
         } else {
             content
@@ -293,14 +291,6 @@ struct AnimatedGaugeBar: View {
                             endPoint: .trailing
                         )
                     )
-                    .overlay(alignment: .trailing) {
-                        LinearGradient(
-                            colors: [.clear, Color.white.opacity(0.32)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: 12)
-                    }
                     .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
                     .animation(reduceMotion ? nil : SaumMotion.metric, value: clampedProgress)
                     .clipShape(Capsule())
@@ -351,7 +341,7 @@ private struct CompactPillButtonBody: View {
 
     var body: some View {
         configuration.label
-            .font(.system(size: 12, weight: tone == .neutral ? .medium : .semibold))
+            .font(.callout.weight(tone == .neutral ? .medium : .semibold))
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, 12)
             .padding(.vertical, 5.5)
@@ -373,10 +363,10 @@ private struct CompactPillButtonBody: View {
                         .stroke(borderColor, lineWidth: (isHighContrast || tone == .positive) ? 1.0 : 0.75)
                 }
             }
+            .clipShape(Capsule())
             .contentShape(Capsule())
-            .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1.0)
-            .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.28), value: configuration.isPressed)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1.0) : 0.45)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 
     private var foregroundColor: Color {
@@ -386,9 +376,7 @@ private struct CompactPillButtonBody: View {
         case .prominent, .destructive:
             return .white
         case .positive:
-            return colorScheme == .dark
-                ? Color(red: 0.36, green: 0.90, blue: 0.56)
-                : Color(red: 0.05, green: 0.45, blue: 0.22)
+            return SaumPalette.normal
         }
     }
 
@@ -399,9 +387,9 @@ private struct CompactPillButtonBody: View {
         case .prominent:
             return Color.accentColor.opacity(isHighContrast ? 0.96 : 0.88)
         case .destructive:
-            return Color(red: 0.84, green: 0.19, blue: 0.19).opacity(isHighContrast ? 0.96 : 0.90)
+            return SaumPalette.critical.opacity(isHighContrast ? 0.96 : 0.90)
         case .positive:
-            return Color(red: 0.14, green: 0.65, blue: 0.35).opacity(isHighContrast ? 0.32 : 0.25)
+            return SaumPalette.normal.opacity(isHighContrast ? 0.30 : 0.18)
         }
     }
 
@@ -410,7 +398,7 @@ private struct CompactPillButtonBody: View {
         case .neutral:
             return Color.primary.opacity(isHighContrast ? 0.48 : 0.22)
         case .positive:
-            return Color(red: 0.22, green: 0.80, blue: 0.45).opacity(isHighContrast ? 0.85 : 0.65)
+            return SaumPalette.normal.opacity(isHighContrast ? 0.85 : 0.55)
         case .prominent, .destructive:
             return Color.white.opacity(isHighContrast ? 0.45 : (colorScheme == .dark ? 0.18 : 0.28))
         }
