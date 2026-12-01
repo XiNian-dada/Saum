@@ -138,6 +138,7 @@ final class NotchIslandModel {
     var audioPlacementSteps: [NotchAudioNotice.Placement] = []
     var audioWingWidth: CGFloat?
     var audioDetailsRevealed = false
+    var audioSeamlessFromShowcase = false
     var reduceAudioPreviewMotion = false
     var airPodsShowcase: AirPodsProximityMonitor.ShowcaseUpdate?
     var airPodsShowcaseMorphing = false

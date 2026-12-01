@@ -137,7 +137,7 @@ struct NotchIslandSurfaceView: View {
                         )
                         .frame(height: height, alignment: .top)
                         .id(notice.id)
-                        .transition(audioReduceMotion ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3))
+                        .transition((audioReduceMotion || model.audioSeamlessFromShowcase) ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3))
                     }
                 case .airPodsShowcase:
                     if let showcase = model.airPodsShowcase {
@@ -158,7 +158,7 @@ struct NotchIslandSurfaceView: View {
                             onFrontAlignedForHandoff: onAirPodsShowcaseFrontAligned
                         )
                         .frame(height: height, alignment: .top)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
+                        .transition((reduceMotion || model.airPodsShowcaseMorphing) ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
                     }
                 case .weatherGreeting:
                     if let notice = model.weatherNotice {

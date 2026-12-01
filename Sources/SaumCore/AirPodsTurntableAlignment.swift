@@ -51,11 +51,15 @@ public enum AirPodsTurntableAlignment: Sendable {
         return forward
     }
 
-    /// Calm, unhurried rotation duration (`0.42 s`–`0.96 s`) scaled by normalized loop/angle distance.
+    /// Calm, critically-damped duration (seconds) for the AirPods showcase shrink-and-glide to the left wing.
+    public static let morphFlightDuration: Double = 0.96
+
+    /// Calm, unhurried rotation duration (`0.38 s`–`0.76 s`) scaled by normalized loop/angle distance,
+    /// completing comfortably ahead of wing arrival so the mid-to-late flight glides cleanly into 2D.
     public static func turnDuration(forNormalizedDistance fraction: Double) -> Double {
-        guard fraction.isFinite else { return 0.42 }
+        guard fraction.isFinite else { return 0.38 }
         let f = min(max(abs(fraction), 0), 1.0)
-        return min(0.96, max(0.42, 0.42 + 0.85 * f))
+        return min(0.76, max(0.38, 0.38 + 0.58 * f))
     }
 
     /// Smooth ease-out playback rate for driving `AVQueuePlayer.rate` toward the front-facing frame,
@@ -79,8 +83,30 @@ public enum AirPodsTurntableAlignment: Sendable {
         let u = min(max(elapsed / max(0.15, plannedDuration), 0), 0.96)
         let remTime = max(0.08, plannedDuration - elapsed)
         let shape = 1.55 * (1.0 - 0.55 * u)
-        let speed = min(3.2, max(0.45, (remainingDistance / remTime) * shape))
+        let speed = min(3.6, max(0.45, (remainingDistance / remTime) * shape))
         return (direction >= 0 ? 1.0 : -1.0) * speed
+    }
+
+    /// Continuous mid-flight cross-morph progress (`0` = pure 3D model, `1` = crisp 2D vector glyph).
+    /// Remains `0` near center (`flight < 0.24`), never reveals front-facing 2D over a rear-facing 3D
+    /// angle (`front < 0.42`), blends across the shrink flight (`24%..82%`), and reaches `1` before wing arrival.
+    public static func morph2DBlend(flightProgress: Double, frontAlignmentProgress: Double) -> Double {
+        guard flightProgress.isFinite, frontAlignmentProgress.isFinite else { return 0 }
+        let flightWindow = smoothstep(edge0: 0.24, edge1: 0.82, x: flightProgress)
+        let frontWindow = smoothstep(edge0: 0.42, edge1: 0.95, x: frontAlignmentProgress)
+        return min(1.0, max(0.0, flightWindow * frontWindow))
+    }
+
+    /// Perceptually even opacity curves over pure black so the 3D-to-2D mid-flight morph never dims.
+    public static func videoAndVectorOpacities(for blend: Double) -> (video: Double, vector: Double) {
+        guard blend.isFinite else { return (1.0, 0.0) }
+        let b = min(1.0, max(0.0, blend))
+        return (video: pow(1.0 - b, 1.15), vector: pow(b, 0.82))
+    }
+
+    private static func smoothstep(edge0: Double, edge1: Double, x: Double) -> Double {
+        let t = min(1.0, max(0.0, (x - edge0) / max(0.0001, edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
     }
 
     private static func positiveModulo(_ value: Double, modulus: Double) -> Double {

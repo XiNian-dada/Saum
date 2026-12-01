@@ -634,7 +634,8 @@ extension NotchIslandController {
         _ notice: NotchAudioNotice,
         initialPose: NotchAudioNotice.Placement? = nil,
         steps: [NotchAudioNotice.Placement]? = nil,
-        startDetailsRevealed: Bool = false
+        startDetailsRevealed: Bool = false,
+        seamlessFromShowcase: Bool = false
     ) {
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
@@ -660,7 +661,10 @@ extension NotchIslandController {
             wingWidth = nil
         }
         let immediateReveal = reduceMotion || startDetailsRevealed
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.38, bounce: 0.22)) {
+        let transitionAnim: Animation = (reduceMotion || seamlessFromShowcase)
+            ? .easeOut(duration: 0.16)
+            : .spring(duration: 0.38, bounce: 0.22)
+        withAnimation(transitionAnim) {
             model.usbNotice = nil
             model.weatherNotice = nil
             model.volumeState = nil
@@ -668,11 +672,14 @@ extension NotchIslandController {
             model.focusHUD = nil
             model.previewEvent = nil
             model.airPodsShowcase = nil
-            model.airPodsShowcaseMorphing = false
-            model.airPodsShowcaseConnecting = false
-            model.airPodsShowcaseTargetWingWidth = nil
+            if !seamlessFromShowcase {
+                model.airPodsShowcaseMorphing = false
+                model.airPodsShowcaseConnecting = false
+                model.airPodsShowcaseTargetWingWidth = nil
+            }
             model.audioWingWidth = wingWidth
             model.audioDetailsRevealed = immediateReveal
+            model.audioSeamlessFromShowcase = seamlessFromShowcase
             model.audioInitialPose = initialPose ?? notice.previousPlacement
             model.audioPlacementSteps = resolvedSteps
             model.audioNotice = notice
@@ -720,6 +727,7 @@ extension NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
             model.usbNotice = nil
             model.audioNotice = nil
+            model.audioSeamlessFromShowcase = false
             model.weatherNotice = nil
             model.volumeState = nil
             model.systemEvent = nil
@@ -751,7 +759,7 @@ extension NotchIslandController {
             NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
         }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: 0.72, bounce: 0.08)) {
+        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.05)) {
             model.airPodsShowcase = update
             model.airPodsShowcaseTargetWingWidth = targetWing
             model.airPodsShowcaseMorphing = true
@@ -770,7 +778,7 @@ extension NotchIslandController {
         pendingAirPodsHandoffNotice = notice
         airPodsMorphStartedAt = ContinuousClock.now
 
-        let fallbackMs = rm ? 140 : 1280
+        let fallbackMs = rm ? 140 : 1220
         airPodsMorphTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(fallbackMs), clock: .continuous)
             guard !Task.isCancelled, let self else { return }
@@ -791,7 +799,7 @@ extension NotchIslandController {
                 + Double(elapsedDur.components.attoseconds) / 1e15
         )
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let waitMs = rm ? 110 : max(200, 540 - elapsedMs)
+        let waitMs = rm ? 110 : max(80, 920 - elapsedMs)
         airPodsMorphTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(waitMs), clock: .continuous)
             guard !Task.isCancelled, let self else { return }
@@ -810,7 +818,8 @@ extension NotchIslandController {
             notice,
             initialPose: notice.placement,
             steps: [notice.placement],
-            startDetailsRevealed: true
+            startDetailsRevealed: true,
+            seamlessFromShowcase: true
         )
     }
 

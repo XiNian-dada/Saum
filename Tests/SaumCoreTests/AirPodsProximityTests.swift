@@ -218,8 +218,8 @@ final class AirPodsProximityTests: XCTestCase {
         let dShort = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: 0.05)
         let dMid = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: 0.35)
         let dLong = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: 0.90)
-        XCTAssertGreaterThanOrEqual(dShort, 0.42)
-        XCTAssertLessThanOrEqual(dLong, 0.96)
+        XCTAssertGreaterThanOrEqual(dShort, 0.38)
+        XCTAssertLessThanOrEqual(dLong, 0.76)
         XCTAssertLessThan(dShort, dMid)
         XCTAssertLessThan(dMid, dLong)
 
@@ -248,5 +248,34 @@ final class AirPodsProximityTests: XCTestCase {
             ),
             0
         )
+    }
+
+    func testTurntableAlignmentMidFlightMorph2DBlendAndOpacities() {
+        // Stays 100% pure 3D near center even if already facing front
+        XCTAssertEqual(AirPodsTurntableAlignment.morph2DBlend(flightProgress: 0.15, frontAlignmentProgress: 1.0), 0, accuracy: 0.0001)
+
+        // Never reveals front-facing 2D icon over rear-facing 3D model
+        XCTAssertEqual(AirPodsTurntableAlignment.morph2DBlend(flightProgress: 0.50, frontAlignmentProgress: 0.30), 0, accuracy: 0.0001)
+
+        // Smooth continuous blend mid-flight as it glides & shrinks toward the left wing
+        let midBlend = AirPodsTurntableAlignment.morph2DBlend(flightProgress: 0.55, frontAlignmentProgress: 0.85)
+        XCTAssertGreaterThan(midBlend, 0.30)
+        XCTAssertLessThan(midBlend, 0.75)
+
+        // Arrives 100% 2D cleanly before wing landing
+        XCTAssertEqual(AirPodsTurntableAlignment.morph2DBlend(flightProgress: 0.85, frontAlignmentProgress: 1.0), 1.0, accuracy: 0.0001)
+
+        // Luminance-compensated opacity curves
+        let atStart = AirPodsTurntableAlignment.videoAndVectorOpacities(for: 0.0)
+        XCTAssertEqual(atStart.video, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(atStart.vector, 0.0, accuracy: 0.0001)
+
+        let atEnd = AirPodsTurntableAlignment.videoAndVectorOpacities(for: 1.0)
+        XCTAssertEqual(atEnd.video, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(atEnd.vector, 1.0, accuracy: 0.0001)
+
+        let atMid = AirPodsTurntableAlignment.videoAndVectorOpacities(for: 0.5)
+        XCTAssertGreaterThan(atMid.video, 0.40)
+        XCTAssertGreaterThan(atMid.vector, 0.50)
     }
 }
