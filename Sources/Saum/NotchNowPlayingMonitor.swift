@@ -29,6 +29,7 @@ final class NotchNowPlayingMonitor {
     private let urlSession: URLSession
     private var desktopSessions: [NowPlayingSource: pid_t] = [:]
     private var desktopSnapshots: [NowPlayingSource: NowPlayingTrack] = [:]
+    private var windowlessDesktopSources: Set<NowPlayingSource> = []
     private var desktopClockCalibrator = DesktopClockCalibrator()
     private var missingDesktopSince: [NowPlayingSource: Date] = [:]
     private var desktopRead: Task<Void, Never>?
@@ -113,6 +114,7 @@ final class NotchNowPlayingMonitor {
                     if let pid = self.desktopSessions[source] { self.removeDesktopObserver(pid) }
                     self.desktopSessions[source] = nil
                     self.desktopSnapshots[source] = nil
+                    self.windowlessDesktopSources.remove(source)
                     self.desktopClockCalibrator.reset(source: source)
                     self.missingDesktopSince[source] = nil
                     if source == .qqMusic {
@@ -150,6 +152,7 @@ final class NotchNowPlayingMonitor {
         desktopFallbackRetry = nil
         desktopSessions.removeAll()
         desktopSnapshots.removeAll()
+        windowlessDesktopSources.removeAll()
         desktopClockCalibrator.resetAll()
         clearTrack(notify: false)
     }
@@ -201,6 +204,7 @@ final class NotchNowPlayingMonitor {
             )
             guard !Task.isCancelled, let self, isRunning else { return }
             desktopRead = nil
+            windowlessDesktopSources = readings.windowlessSources
             for source in [NowPlayingSource.qqMusic, .netEase] where sessions[source] != nil && sessions[source] == desktopSessions[source] {
                 let previous = desktopSnapshots[source]
                 let reading = readings.tracks[source]
@@ -308,6 +312,18 @@ final class NotchNowPlayingMonitor {
 
     private func desktopControl(_ command: DesktopPlayerCommand, track: NowPlayingTrack) {
         guard let pid = desktopSessions[track.source] else { return }
+        if (command == .next || command == .previous), windowlessDesktopSources.contains(track.source) {
+            // When QQ Music's main window is closed, macOS Accessibility exposes no new song title/clock;
+            // invalidate the retained previous track immediately so we never keep singing the old song's lyrics.
+            desktopSnapshots[track.source] = nil
+            desktopClockCalibrator.reset(source: track.source)
+            missingDesktopSince[track.source] = nil
+            desktopFallbackRetry?.cancel()
+            desktopFallbackRetry = nil
+            if currentTrack?.source == track.source {
+                clearTrack()
+            }
+        }
         Task { [weak self, desktopReader] in
             await desktopReader.press(command, source: track.source, pid: pid)
             guard let self, isRunning, desktopSessions[track.source] == pid else { return }

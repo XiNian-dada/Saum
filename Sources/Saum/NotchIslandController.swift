@@ -5021,14 +5021,15 @@ private struct NotchIslandSurfaceView: View {
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek:
             if model.hasCollapsedLyricContent { return 15 }
-            if model.hasScheduleBadge || model.hasTimerBadge { return 16 }
-            return model.showsNowPlayingArtworkOnLeftEar ? 14 : 13
+            let hoverBand = model.notchHeight + 7
+            if model.hasScheduleBadge || model.hasTimerBadge { return min(19.5, hoverBand * 0.5) }
+            return model.showsNowPlayingArtworkOnLeftEar ? min(16.5, hoverBand * 0.5) : 14
         case .focusHUD, .volumeHUD: return 14
         case .collapsed:
             if model.hasCollapsedLyricContent { return 14 }
             // True Apple concentric outer radius: matches inner circular ring (r=11 + inset=5 => 16)
             // or rounded album cover squircle (r=7 + inset=6 => 13).
-            if model.hasScheduleBadge || model.hasTimerBadge { return 15.5 }
+            if model.hasScheduleBadge || model.hasTimerBadge { return min(15.5, model.notchHeight * 0.5) }
             if model.showsNowPlayingArtworkOnLeftEar { return 13 }
             return 11
         }
@@ -5422,13 +5423,18 @@ private struct NotchIslandSurfaceView: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             } else {
                 let baseWing = model.restingLayout(isHovering: false).wingWidth
+                let earBandHeight: CGFloat = (!layout.showsBadgesBelowNotch && !model.hasCollapsedLyricContent)
+                    ? model.currentHeight
+                    : model.notchHeight
                 let ringSize: CGFloat = min(22, max(19, floor(min(baseWing - 10, model.notchHeight - 10))))
-                let ringConcentricInset = max(4.5, (model.notchHeight - ringSize) * 0.5)
+                let ringConcentricInset = max(4.5, (earBandHeight - ringSize) * 0.5)
                 let artSize: CGFloat = min(20, max(16, floor(min(baseWing - 12, model.notchHeight - 12))))
-                let artConcentricInset = max(5.0, (model.notchHeight - artSize) * 0.5)
+                let artConcentricInset = max(5.0, (earBandHeight - artSize) * 0.5)
                 let leftOuterInset: CGFloat = model.showsNowPlayingArtworkOnLeftEar ? artConcentricInset : ringConcentricInset
+                let badgeHoverScale: CGFloat = (isHovering && !reduceMotion) ? 1.04 : 1.0
                 HStack(spacing: 0) {
-                    // Keep schedule and system badges on their original sides, nestled concentrically into the outer corners.
+                    // Keep schedule and system badges on their original sides, nestled concentrically into the outer corners
+                    // in both collapsed and hover-peek states (scale around the badge's own center, never shifting toward the wall).
                     ZStack(alignment: layout.showsBadgesBelowNotch ? .center : .leading) {
                         Color.clear
                         if let urgent = model.scheduleDigest.urgentEvent {
@@ -5483,6 +5489,7 @@ private struct NotchIslandSurfaceView: View {
                                 .fixedSize()
                             }
                             .frame(width: ringSize, height: ringSize)
+                            .scaleEffect(badgeHoverScale)
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
                             .help(tooltipText)
                             .accessibilityLabel(tooltipText)
@@ -5511,6 +5518,7 @@ private struct NotchIslandSurfaceView: View {
                                 .fixedSize()
                             }
                             .frame(width: ringSize, height: ringSize)
+                            .scaleEffect(badgeHoverScale)
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
                             .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
                             .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
@@ -5524,7 +5532,7 @@ private struct NotchIslandSurfaceView: View {
                                 size: artSize,
                                 cornerRadius: concentricRadius
                             )
-                            .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.92)
+                            .scaleEffect((track.isPlaying || reduceMotion ? 1.0 : 0.92) * badgeHoverScale)
                             .opacity(track.isPlaying ? 1.0 : 0.64)
                             .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.16), value: track.isPlaying)
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
@@ -5533,7 +5541,6 @@ private struct NotchIslandSurfaceView: View {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         }
                     }
-                    .scaleEffect((isHovering && !reduceMotion) ? 1.10 : 1.0)
                     .frame(width: layout.showsBadgesBelowNotch
                         ? (model.hasLeftEarContent ? (model.hasRightEarContent ? model.notchWidth / 2 : model.notchWidth) : 0)
                         : layout.wingWidth)
@@ -5543,13 +5550,16 @@ private struct NotchIslandSurfaceView: View {
                     }
 
                     let rightOuterInset: CGFloat = {
+                        let maxSafeInset = max(6.0, layout.wingWidth - 20.0)
+                        let ideal: CGFloat
                         if model.showsNowPlayingSpectrumOnRightEar {
-                            return max(6.0, (model.notchHeight - 16) * 0.5)
+                            ideal = max(6.0, (earBandHeight - 16) * 0.5)
+                        } else if model.showsPrivacyDotOnRightEar {
+                            ideal = max(8.0, (earBandHeight - 10) * 0.5)
+                        } else {
+                            ideal = max(7.0, (earBandHeight - 14) * 0.5)
                         }
-                        if model.showsPrivacyDotOnRightEar {
-                            return max(8.0, (model.notchHeight - 12) * 0.5)
-                        }
-                        return max(7.0, (model.notchHeight - 14) * 0.5)
+                        return min(ideal, maxSafeInset)
                     }()
                     ZStack(alignment: layout.showsBadgesBelowNotch ? .center : .trailing) {
                         Color.clear
@@ -5562,6 +5572,7 @@ private struct NotchIslandSurfaceView: View {
                                 .fill(dotColor)
                                 .frame(width: 6.5, height: 6.5)
                                 .shadow(color: dotColor.opacity(0.65), radius: 3, x: 0, y: 0)
+                                .scaleEffect(badgeHoverScale)
                                 .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         } else if model.showsCapsLockOnRightEar {
@@ -5569,6 +5580,7 @@ private struct NotchIslandSurfaceView: View {
                                 .symbolRenderingMode(.monochrome)
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(Color(red: 0.30, green: 0.88, blue: 0.50))
+                                .scaleEffect(badgeHoverScale)
                                 .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         } else if model.showsFocusOnRightEar {
@@ -5576,6 +5588,7 @@ private struct NotchIslandSurfaceView: View {
                                 .symbolRenderingMode(.monochrome)
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
+                                .scaleEffect(badgeHoverScale)
                                 .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         } else if model.showsNowPlayingSpectrumOnRightEar {
@@ -5595,18 +5608,18 @@ private struct NotchIslandSurfaceView: View {
                                 lyrics: activeLyrics
                             )
                             .frame(width: 16, height: 14)
+                            .scaleEffect(badgeHoverScale)
                             .opacity(playing ? 1.0 : 0.48)
                             .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.24), value: playing)
                             .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         }
                     }
-                    .scaleEffect((isHovering && !reduceMotion) ? 1.10 : 1.0)
                     .frame(width: layout.showsBadgesBelowNotch
                         ? (model.hasRightEarContent ? (model.hasLeftEarContent ? model.notchWidth / 2 : model.notchWidth) : 0)
                         : layout.wingWidth)
                 }
-                .frame(height: layout.showsBadgesBelowNotch ? 29 : model.notchHeight)
+                .frame(height: layout.showsBadgesBelowNotch ? 29 : earBandHeight)
                 .padding(.top, layout.showsBadgesBelowNotch ? model.notchHeight : 0)
                 .frame(height: model.currentHeight, alignment: .top)
             }
