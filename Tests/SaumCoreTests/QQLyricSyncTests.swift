@@ -78,4 +78,34 @@ final class QQLyricSyncTests: XCTestCase {
         // Distant repeated chorus outside window does not falsely match.
         XCTAssertTrue(lyrics.matchedWords(displaying: "副歌", at: 30.0, near: nil).isEmpty)
     }
+
+    func testProvisionalElapsedAnchorsProgressBarImmediatelyAndDisambiguatesRepeatedChorus() throws {
+        let text = "[00:08]前奏\n[00:12]风起\n[00:16]听见\n[00:22]远方\n[00:40]风起\n[00:45]听见\n[00:50]山河"
+        let timeline = PlayerLyricTimeline(lyrics: try XCTUnwrap(SongLyrics(synced: text, plain: nil)), duration: 65)
+        func sample(_ row: Int, _ line: String, previous: String?, next: String?) -> NowPlayingTrack {
+            .init(source: .qqMusic, trackID: "song", title: "歌", artist: "人", duration: 0, elapsedAtSnapshot: 0,
+                  snapshotDate: Date(timeIntervalSinceReferenceDate: 10), isPlaying: true,
+                  liveLyric: .init(index: row, text: line, previous: previous, next: next))
+        }
+
+        // Single opening sample with no previous transition still resolves line time via Traditional->Simplified folding.
+        let firstChorus = sample(10, "聽見", previous: "風起", next: "遠方")
+        XCTAssertNil(timeline.elapsed(previous: nil, current: firstChorus))
+        XCTAssertEqual(try XCTUnwrap(timeline.provisionalElapsed(for: firstChorus)), 16.0, accuracy: 0.001)
+
+        // Repeated chorus with identical surrounding lines disambiguates using row proximity (row 5 vs row 1).
+        let repeatedText = "[00:12]风起\n[00:16]副歌\n[00:22]落幕\n[00:40]风起\n[00:46]副歌\n[00:52]落幕"
+        let repeatedTimeline = PlayerLyricTimeline(lyrics: try XCTUnwrap(SongLyrics(synced: repeatedText, plain: nil)), duration: 70)
+        XCTAssertEqual(
+            try XCTUnwrap(repeatedTimeline.provisionalElapsed(for: sample(5, "副歌", previous: "风起", next: "落幕"))),
+            46.0, accuracy: 0.001
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(repeatedTimeline.provisionalElapsed(for: sample(1, "副歌", previous: "风起", next: "落幕"))),
+            16.0, accuracy: 0.001
+        )
+
+        // Mismatched lyric context returns nil cleanly.
+        XCTAssertNil(timeline.provisionalElapsed(for: sample(2, "不存在的歌词", previous: "风起", next: "山河")))
+    }
 }

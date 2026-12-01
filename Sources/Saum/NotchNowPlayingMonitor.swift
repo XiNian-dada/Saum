@@ -15,8 +15,17 @@ final class NotchNowPlayingMonitor {
     func setLyricTimeline(_ timeline: PlayerLyricTimeline, for id: String) {
         guard currentTrack?.trackID == id, shouldReadDesktopLyrics?() == true else { return }
         lyricTimeline = (id, timeline)
-        if currentTrack?.duration == 0 {
-            sampleDesktopPlayers()
+        if let cur = currentTrack, cur.duration == 0 {
+            if let est = timeline.provisionalElapsed(for: cur) {
+                accept(cur.updating(
+                    elapsed: est,
+                    snapshotDate: cur.snapshotDate,
+                    duration: timeline.duration,
+                    usesLyricClock: true
+                ))
+            } else {
+                sampleDesktopPlayers()
+            }
         }
     }
 
@@ -337,13 +346,28 @@ final class NotchNowPlayingMonitor {
                 let cueElapsed: TimeInterval? = if reading.duration == 0, let lyricTimeline, lyricTimeline.id == reading.trackID {
                     lyricTimeline.timeline.elapsed(previous: previous, current: reading)
                 } else { nil }
+                let provisionalElapsed: TimeInterval? = if reading.duration == 0,
+                                                           cueElapsed == nil,
+                                                           let lyricTimeline,
+                                                           lyricTimeline.id == reading.trackID,
+                                                           (active == nil || !isSameActive || active?.duration == 0
+                                                            || (active?.usesLyricClock == true && previous?.liveLyric?.index != reading.liveLyric?.index)) {
+                    lyricTimeline.timeline.provisionalElapsed(for: reading)
+                } else { nil }
                 let correctedClock = isSameActive && reading.duration > 0
                     && (active?.duration != reading.duration || active?.usesLyricClock == true || calibration.shouldSnap)
-                guard changed || correctedClock || (active == nil && reading.isPlaying) else { continue }
+                guard changed || correctedClock || provisionalElapsed != nil || (active == nil && reading.isPlaying) else { continue }
                 guard reading.isPlaying || currentTrack?.source == source else { continue }
-                if let cueElapsed, let lyricTimeline, isSameActive, active?.duration == 0 || active?.usesLyricClock == true {
-                    accept(reading.updating(elapsed: cueElapsed, snapshotDate: reading.snapshotDate, album: active?.album,
-                                            duration: lyricTimeline.timeline.duration, usesLyricClock: true))
+                if let anchoredElapsed = cueElapsed ?? provisionalElapsed,
+                   let lyricTimeline,
+                   (!isSameActive || active?.duration == 0 || active?.usesLyricClock == true) {
+                    accept(reading.updating(
+                        elapsed: anchoredElapsed,
+                        snapshotDate: reading.snapshotDate,
+                        album: isSameActive ? active?.album : nil,
+                        duration: lyricTimeline.timeline.duration,
+                        usesLyricClock: true
+                    ))
                 } else if reading.duration == 0, let active, isSameActive, active.duration > 0,
                           !active.usesLyricClock || (reading.liveLyric != nil && previous?.liveLyric?.index == reading.liveLyric?.index) {
                     accept(active.updating(isPlaying: reading.isPlaying, snapshotDate: reading.snapshotDate,

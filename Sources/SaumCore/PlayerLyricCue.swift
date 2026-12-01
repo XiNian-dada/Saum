@@ -52,4 +52,47 @@ package struct PlayerLyricTimeline: Sendable {
         let time = lyrics.lines[i].time + interval / 2
         return time < duration ? time : nil
     }
+
+    /// Estimates initial position from the active 3-line lyric window (`previous` / `text` / `next`)
+    /// before a line transition edge has been observed (or after a manual seek in windowless/album view),
+    /// so the progress bar appears immediately and tightens onto the exact edge on the next line flip.
+    package func provisionalElapsed(for current: NowPlayingTrack) -> TimeInterval? {
+        guard let cue = current.liveLyric else { return nil }
+        let text = Self.key(cue.text)
+        guard !text.isEmpty else { return nil }
+
+        var matches = normalized.indices.filter { normalized[$0] == text }
+        guard !matches.isEmpty else { return nil }
+
+        if let prev = cue.previous {
+            let prevKey = Self.key(prev)
+            if !prevKey.isEmpty {
+                matches = matches.filter { i in
+                    i > 0 && normalized[..<i].last(where: { !$0.isEmpty }) == prevKey
+                }
+            }
+        }
+        guard !matches.isEmpty else { return nil }
+
+        if let next = cue.next {
+            let nextKey = Self.key(next)
+            if !nextKey.isEmpty {
+                matches = matches.filter { i in
+                    normalized.dropFirst(i + 1).first(where: { !$0.isEmpty }) == nextKey
+                }
+            }
+        }
+        guard !matches.isEmpty else { return nil }
+
+        let resolvedIndex: Int? = if matches.count == 1 {
+            matches[0]
+        } else if matches.contains(cue.index) {
+            cue.index
+        } else {
+            matches.min(by: { abs($0 - cue.index) < abs($1 - cue.index) })
+        }
+        guard let i = resolvedIndex else { return nil }
+        let time = lyrics.lines[i].time
+        return time < duration ? time : nil
+    }
 }
