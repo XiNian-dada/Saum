@@ -1,0 +1,183 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Gesture-Aware Non-Activating Notch Panel
+
+@MainActor
+final class NotchGesturePanel: NSPanel {
+    var onVerticalSwipeDelta: ((CGFloat) -> Void)?
+    var onHorizontalDayStep: ((Int) -> Void)?
+    var isExpandedProvider: (() -> Bool)?
+    var onDirectNotchClick: (() -> Void)?
+    var onRightClickDismiss: (() -> Void)?
+
+    private var horizontalAccumulatedX: CGFloat = 0
+    private var horizontalConsumedInGesture = false
+    private var lastHorizontalStepAt: CFAbsoluteTime = 0
+
+    // Allow placing flush with the absolute top edge of the display above the menu bar.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onDirectNotchClick?()
+        super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onRightClickDismiss?()
+        super.rightMouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let isExpanded = isExpandedProvider?() ?? false
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+
+        if isExpanded && abs(dx) > abs(dy) && abs(dx) > 0.5 {
+            // Trackpad gesture phase handling: ignore inertia momentum so 1 swipe strictly steps 1 day.
+            if event.momentumPhase != [] {
+                return
+            }
+            if event.phase == .began {
+                horizontalAccumulatedX = 0
+                horizontalConsumedInGesture = false
+            }
+            if event.phase == .ended || event.phase == .cancelled {
+                horizontalAccumulatedX = 0
+                horizontalConsumedInGesture = false
+                return
+            }
+            if !horizontalConsumedInGesture {
+                horizontalAccumulatedX += dx
+                let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 26 : 2.5
+                let now = CFAbsoluteTimeGetCurrent()
+                if abs(horizontalAccumulatedX) >= threshold && (now - lastHorizontalStepAt) > 0.22 {
+                    horizontalConsumedInGesture = event.phase != []
+                    horizontalAccumulatedX = 0
+                    lastHorizontalStepAt = now
+                    // Natural scrolling: swipe fingers left (dx < 0) advances to next day (+1); right (dx > 0) goes back (-1).
+                    onHorizontalDayStep?(dx < 0 ? 1 : -1)
+                }
+            }
+            return
+        }
+
+        if event.phase == .ended || event.phase == .cancelled {
+            horizontalAccumulatedX = 0
+            horizontalConsumedInGesture = false
+        }
+
+        super.scrollWheel(with: event)
+        if !isExpanded && abs(dy) > abs(dx) {
+            onVerticalSwipeDelta?(dy)
+        }
+    }
+}
+
+/// Lightweight borderless sensor panel strictly sized to the physical hardware camera cutout.
+/// Always accepts native CoreDrag hit-testing without obstructing any menu bar or app pixels.
+@MainActor
+final class NotchDropSensorPanel: NSPanel {
+    var onDirectNotchClick: (() -> Void)?
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onDirectNotchClick?()
+        super.mouseDown(with: event)
+    }
+}
+
+// MARK: - Circular Schedule Countdown Ring
+
+struct ScheduleCountdownRing: View {
+    let remainingFraction: Double
+    let color: Color
+    let size: CGFloat
+    let lineWidth: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let clamped = CGFloat(min(max(remainingFraction, 0.04), 1.0))
+        // Inset by half the stroke width so the outer ring edge stays strictly inside `size × size`
+        // and never clips against ScrollView or tight wing bounds.
+        let strokeInset = lineWidth * 0.5
+        ZStack {
+            Circle()
+                .inset(by: strokeInset)
+                .stroke(color.opacity(0.24), lineWidth: lineWidth)
+            Circle()
+                .inset(by: strokeInset)
+                .trim(from: 0, to: clamped)
+                .stroke(
+                    color,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.06), value: clamped)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+// MARK: - Apple-Style Concave-Ear Peninsula Shape
+
+struct NotchPeninsulaShape: Shape {
+    var topEarRadius: CGFloat
+    var bottomCornerRadius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(topEarRadius, bottomCornerRadius) }
+        set {
+            topEarRadius = newValue.first
+            bottomCornerRadius = newValue.second
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let ear = min(topEarRadius, rect.width * 0.14, rect.height * 0.45)
+        let br = min(bottomCornerRadius, (rect.width - ear * 2) * 0.45, rect.height * 0.65)
+        // Smooth Apple-style cubic Bézier handle factor (eliminates quadratic corner kink).
+        let k: CGFloat = 0.58
+        var p = Path()
+
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        // Top-left concave flare into vertical wall
+        p.addCurve(
+            to: CGPoint(x: rect.minX + ear, y: rect.minY + ear),
+            control1: CGPoint(x: rect.minX + ear * k, y: rect.minY),
+            control2: CGPoint(x: rect.minX + ear, y: rect.minY + ear * (1 - k))
+        )
+        p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - br))
+        // Bottom-left smooth continuous corner
+        p.addCurve(
+            to: CGPoint(x: rect.minX + ear + br, y: rect.maxY),
+            control1: CGPoint(x: rect.minX + ear, y: rect.maxY - br * (1 - k)),
+            control2: CGPoint(x: rect.minX + ear + br * (1 - k), y: rect.maxY)
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - ear - br, y: rect.maxY))
+        // Bottom-right smooth continuous corner
+        p.addCurve(
+            to: CGPoint(x: rect.maxX - ear, y: rect.maxY - br),
+            control1: CGPoint(x: rect.maxX - ear - br * (1 - k), y: rect.maxY),
+            control2: CGPoint(x: rect.maxX - ear, y: rect.maxY - br * (1 - k))
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
+        // Top-right concave flare back to screen bezel
+        p.addCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY),
+            control1: CGPoint(x: rect.maxX - ear, y: rect.minY + ear * (1 - k)),
+            control2: CGPoint(x: rect.maxX - ear * k, y: rect.minY)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+

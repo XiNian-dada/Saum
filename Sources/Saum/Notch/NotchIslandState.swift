@@ -1,0 +1,417 @@
+import AppKit
+import Observation
+import SwiftUI
+import SaumCore
+
+/// Transient Focus HUD payload shown symmetrically in the Notch Island ear wings.
+struct NotchFocusHUD: Equatable {
+    let id: UUID
+    let symbolName: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    let motionKind: NotchHUDMotionKind
+    let preferredWingWidth: CGFloat
+
+    static let iconWidth: CGFloat = 20
+    static let spacing: CGFloat = 6
+    static let outerInset: CGFloat = 22
+    static let cutoutInset: CGFloat = 10
+    static let fontSize: CGFloat = 11.5
+
+    init(
+        id: UUID,
+        symbolName: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        motionKind: NotchHUDMotionKind = .focusOn
+    ) {
+        self.id = id
+        self.symbolName = symbolName
+        self.tint = tint
+        self.title = title
+        self.subtitle = subtitle
+        self.motionKind = motionKind
+        let titleWidth = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: Self.fontSize, weight: .semibold)]).width
+        let valueWidth = (subtitle as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .medium)]).width
+        preferredWingWidth = ceil(max(titleWidth + Self.iconWidth + Self.spacing, valueWidth) + Self.outerInset + Self.cutoutInset)
+    }
+}
+
+/// Presentation phase of the minimalist Notch Island.
+enum NotchIslandPhase: Equatable {
+    /// Flush with the physical hardware notch (plus optional ultra-compact left/right live ear wings).
+    case collapsed
+    /// Subtle gentle enlargement when the cursor rests on the notch, inviting an intentional click (prevents accidental expansion).
+    case hoverPeek
+    /// Symmetrical ear-wing toast when entering/exiting a Focus mode.
+    case focusHUD
+    /// Compact drop-down card just below the notch announcing an imminent calendar event with full title & countdown.
+    case schedulePeek
+    case usbConnection
+    case audioConnection
+    /// Interactive AirPods case-open proximity showcase that shrinks & glides into `.audioConnection` on in-ear detection.
+    case airPodsShowcase
+    /// Gentle daily morning / midday / afternoon-evening weather greeting card.
+    case weatherGreeting
+    /// Apple liquid volume & mute capsule strip anchored around the hardware notch.
+    case volumeHUD
+    /// Unified concentric system event card (battery milestones, Bluetooth HID peripherals, network/hotspot, focus timer complete).
+    case systemEvent
+    /// Vertically expanding Apple-style notification stack anchored seamlessly beneath the hardware notch.
+    case notificationStack
+    /// Zero-overhead file drop shelf for stowing and dragging files across windows.
+    case dropShelf
+    /// Sanctioned, zero-polling Now Playing music controller card (Apple Music & Spotify).
+    case nowPlaying
+    /// Full breathing-room minimalist expanded peninsula.
+    case expanded
+}
+
+enum NotchPreviewEffect: String, CaseIterable {
+    case hover, expand, collapse
+    case focusWork, focusDND, focusOff
+    case notification, notificationPair, notificationBurst, alert
+    case schedule, countdown
+    case powerConnected, powerDisconnected, batteryLimitReached, batteryLow
+    case capsOn, capsOff
+    case usbDrive, usbIPhone, usbIPad, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
+    case headphonesConnect, airPodsConnect, airPodsCaseOpen, airPodsGen4Connect, airPodsMaxConnect, beatsConnect, airPodsListeningMode
+    case bluetoothKeyboard, bluetoothMouse
+    case volumeUp, volumeMute, brightnessDisplay
+    case privacyCamera, privacyMic
+    case networkHotspot, networkOffline
+    case weatherSunny, weatherRainCold
+    case timerComplete
+    case dropShelf
+    case nowPlaying
+
+    var titleKey: String {
+        switch self {
+        case .expand: "settings.notch.preview_expand"
+        case .focusWork: "notch.focus.work"
+        case .focusDND: "notch.focus.dnd"
+        case .notification: "settings.notch.preview_notif_single"
+        case .notificationBurst: "settings.notch.preview_notif_stack"
+        case .schedule: "settings.notch.preview_schedule"
+        case .powerConnected: "notch.power.connected"
+        case .powerDisconnected: "notch.power.battery"
+        default: "settings.notch.preview.\(rawValue)"
+        }
+    }
+}
+
+struct NotchNotificationRow: Identifiable {
+    let item: NotchNotificationItem
+    var icon: NSImage?
+    var id: String { item.id }
+}
+
+/// Observable view model driving the SwiftUI Notch Island surface with minimal redraw surface.
+@MainActor
+@Observable
+final class NotchIslandModel {
+    var hasHardwareNotch: Bool = true
+    var notchWidth: CGFloat = 185
+    var notchHeight: CGFloat = 32
+    /// Exact subpixel offset between the physical hardware notch center (`(auxLeft.maxX + auxRight.minX)/2`)
+    /// and the integer-aligned panel center (`cachedPanelMidX`), eliminating even 0.5pt Retina misalignment.
+    var hardwareNotchCenterOffset: CGFloat = 0
+    var restingSideClearance: CGFloat = .greatestFiniteMagnitude
+    var phase: NotchIslandPhase = .collapsed
+    var focusState: FocusModeState = .inactive
+    var isCapsLockActive: Bool = false
+    var privacySensorSnapshot: PrivacySensorSnapshot = PrivacySensorSnapshot()
+    var scheduleDigest: NotchScheduleDigest = .empty
+    /// Complete 7-day recent agendas (`-1...5`: yesterday through +5 days) for vertical & horizontal browsing.
+    var dayAgendas: [NotchDayAgenda] = []
+    /// Active day offset currently viewed inside the expanded Notch Island (`0` = today; resets to `0` on collapse).
+    var selectedDayOffset: Int = 0
+    /// Horizontal slide direction (`+1` moving forward in days, `-1` moving backward) for directional day transitions.
+    var daySlideDirection: Int = 1
+    var calendarAccess: CalendarAccessStatus = .notDetermined
+    var usbLayout: NotchUSBLayout?
+    var usbNotice: USBConnectionNotice?
+    var audioNotice: NotchAudioNotice?
+    var audioInitialPose: NotchAudioNotice.Placement?
+    var audioPlacementSteps: [NotchAudioNotice.Placement] = []
+    var audioWingWidth: CGFloat?
+    var audioDetailsRevealed = false
+    var reduceAudioPreviewMotion = false
+    var airPodsShowcase: AirPodsProximityMonitor.ShowcaseUpdate?
+    var airPodsShowcaseMorphing = false
+    var airPodsShowcaseConnecting = false
+    var airPodsShowcaseTargetWingWidth: CGFloat?
+    var weatherNotice: WeatherGreetingNotice?
+    var weatherWingWidth: CGFloat?
+    var weatherDetailsRevealed = false
+    var volumeState: NotchVolumeState?
+    var volumeBoundaryImpulse: Int = 0
+    var systemEvent: NotchSystemEventPayload?
+    var systemEventWingWidth: CGFloat?
+    var systemEventDetailsRevealed = false
+    var activeTimer: NotchTimerState?
+    var showTimerPresetBar: Bool = false
+    var dropShelfItems: [NotchDropItem] = []
+    var dropShelfIcons: [UUID: NSImage] = [:]
+    var dropShelfThumbnailIDs: Set<UUID> = []
+    var isDropTargeted: Bool = false
+    var showLyrics = false
+    var showCollapsedLyrics = false
+    var nowPlayingTrack: NowPlayingTrack?
+    var nowPlayingArtwork: NSImage?
+    var nowPlayingAccentColor: NSColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
+    var nowPlayingSkipDirection: Int = 1
+    var nowPlayingLyrics: (id: MusicRecordingKey, lyrics: SongLyrics?)?
+    var nowPlayingLyricsFailed = false
+    var holdCollapsedLyricChin = false
+    var benchLyrics: SongLyrics?
+    var focusHUD: NotchFocusHUD?
+    var previewEvent: CalendarEventSummary?
+    /// True while `.schedulePeek` is continuously pinned for the final 3 minutes before an event starts.
+    var isPersistentSchedulePeek: Bool = false
+    var showCalendarSection: Bool = true
+    var visibleEventCount: Int = 0
+    /// Updated on 60s schedule ticks, expansion, and 1s ticks ONLY while the persistent 3-minute countdown strip is visible.
+    var clockTick: Date = Date()
+    /// Top-most active notifications rendered vertically beneath the notch (newest first, max 3 visible).
+    var visibleNotifications: [NotchNotificationRow] = []
+    /// Number of queued burst notifications beyond the visible 3-row cap.
+    var notificationOverflowCount: Int = 0
+    /// True while the cursor rests on the notification stack (pauses auto-dismiss and reveals privacy-hidden previews).
+    var isNotificationStackHovered: Bool = false
+    /// Mirrors `prefs.notchNotificationHidePreview` so height estimation adapts cleanly without cross-store churn.
+    var hideNotificationPreview: Bool = false
+    var notificationPrivacyMode = false
+
+    /// Resolved agenda for the currently selected day offset, falling back cleanly if empty.
+    var currentDayAgenda: NotchDayAgenda {
+        if let found = dayAgendas.first(where: { $0.dayOffset == selectedDayOffset }) {
+            return found
+        }
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: clockTick)
+        let targetDate = cal.date(byAdding: .day, value: selectedDayOffset, to: todayStart) ?? todayStart
+        return NotchDayAgenda(dayOffset: selectedDayOffset, date: targetDate, primaryEvents: [], completedEvents: [])
+    }
+
+    /// Schedule (or active Focus Timer when no urgent event is present) stays on the left. Caps Lock and Focus share the right wing.
+    var hasScheduleBadge: Bool {
+        scheduleDigest.urgentEvent != nil
+    }
+
+    var hasTimerBadge: Bool {
+        guard let activeTimer else { return false }
+        return !activeTimer.isFinished(at: clockTick)
+    }
+
+    var showsPrivacyDotOnRightEar: Bool {
+        privacySensorSnapshot.cameraActive || privacySensorSnapshot.microphoneActive
+    }
+
+    var showsCapsLockOnRightEar: Bool {
+        isCapsLockActive && !showsPrivacyDotOnRightEar
+    }
+
+    var showsFocusOnRightEar: Bool {
+        focusState.isActive && !isCapsLockActive && !showsPrivacyDotOnRightEar && nowPlayingTrack?.isPlaying != true
+    }
+
+    var showsNowPlayingArtworkOnLeftEar: Bool {
+        !hasScheduleBadge && !hasTimerBadge && nowPlayingTrack != nil
+    }
+
+    var showsNowPlayingSpectrumOnRightEar: Bool {
+        guard !showsPrivacyDotOnRightEar, !showsCapsLockOnRightEar, let track = nowPlayingTrack else { return false }
+        return track.isPlaying || !focusState.isActive
+    }
+
+    var hasCollapsedLyricContent: Bool {
+        guard showCollapsedLyrics, let track = nowPlayingTrack else { return false }
+        if track.liveLyric != nil { return true }
+        if track.duration > 1.0 {
+            let key = MusicRecordingKey(track)
+            if let loaded = nowPlayingLyrics, loaded.id == key, let lyrics = loaded.lyrics, !lyrics.lines.isEmpty {
+                return true
+            }
+        }
+        return holdCollapsedLyricChin
+    }
+
+    var hasLeftEarContent: Bool {
+        hasScheduleBadge || hasTimerBadge || showsNowPlayingArtworkOnLeftEar
+    }
+
+    var hasRightEarContent: Bool {
+        showsPrivacyDotOnRightEar || showsCapsLockOnRightEar || showsFocusOnRightEar || showsNowPlayingSpectrumOnRightEar
+    }
+
+    func restingLayout(isHovering: Bool) -> NotchRestingLayout {
+        let isCompactMusicOnlyLeft = !hasScheduleBadge && !hasTimerBadge && showsNowPlayingArtworkOnLeftEar
+        return NotchRestingLayout(
+            notchWidth: notchWidth, hasSchedule: hasLeftEarContent,
+            hasSystemHint: hasRightEarContent, isHovering: isHovering,
+            sideClearance: restingSideClearance, compactLeftBadge: isCompactMusicOnlyLeft,
+            notchHeight: notchHeight
+        )
+    }
+
+    var isResting: Bool { phase == .collapsed || phase == .hoverPeek }
+
+    var currentEarRadius: CGFloat {
+        switch phase {
+        case .expanded, .dropShelf, .nowPlaying: return 13
+        case .airPodsShowcase: return airPodsShowcaseMorphing ? 10 : 13
+        case .notificationStack: return 11
+        case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
+        case .focusHUD, .volumeHUD: return 8
+        case .collapsed, .hoverPeek: return restingLayout(isHovering: phase == .hoverPeek).earRadius
+        }
+    }
+
+    /// Logical island width in points for the current presentation phase.
+    var currentWidth: CGFloat {
+        switch phase {
+        case .expanded:
+            // Wide enough to flank the hardware notch with symmetrical ~118pt ears + 10pt bezel clearance even at 100%.
+            return max(492, notchWidth + 298)
+        case .dropShelf:
+            return max(464, notchWidth + 270)
+        case .nowPlaying:
+            return max(418, notchWidth + 228)
+        case .notificationStack:
+            // Refined Apple notification card width anchored seamlessly to the physical notch.
+            return max(396, notchWidth + 206)
+        case .usbConnection: return notchWidth + 2 * (usbLayout?.wing ?? 8)
+        case .audioConnection:
+            // Keep the menu-bar strip aligned with the camera even as the card extends below it.
+            return notchWidth + 2 * ((audioWingWidth ?? 0) + currentEarRadius)
+        case .airPodsShowcase:
+            if airPodsShowcaseMorphing {
+                return notchWidth + 2 * ((airPodsShowcaseTargetWingWidth ?? 0) + 10)
+            }
+            return max(NotchAirPodsShowcaseCard.expandedWidth, notchWidth + 112)
+        case .weatherGreeting:
+            return notchWidth + 2 * ((weatherWingWidth ?? 0) + currentEarRadius)
+        case .systemEvent:
+            return notchWidth + 2 * ((systemEventWingWidth ?? 0) + currentEarRadius)
+        case .volumeHUD:
+            return min(NotchIslandController.canvasWidth, notchWidth + 2 * 116)
+        case .schedulePeek:
+            return max(336, notchWidth + 144)
+        case .focusHUD:
+            return min(NotchIslandController.canvasWidth, notchWidth + 2 * max(96, focusHUD?.preferredWingWidth ?? 0))
+        case .collapsed, .hoverPeek:
+            return restingLayout(isHovering: phase == .hoverPeek).shapeWidth
+        }
+    }
+
+    /// The panel origin is rounded to a whole point. Keep the artwork centered on the actual cutout.
+    var currentHorizontalOffset: CGFloat {
+        hasHardwareNotch ? hardwareNotchCenterOffset : 0
+    }
+
+    /// Scrollable viewport height inside the expanded calendar card for the currently selected day.
+    var expandedEventListHeight: CGFloat {
+        let agenda = currentDayAgenda
+        let count = agenda.totalCount
+        if count <= 0 { return 34 }
+        let dividerExtra: CGFloat = (!agenda.primaryEvents.isEmpty && !agenda.completedEvents.isEmpty) ? 20 : 0
+        if count == 1 { return 46 }
+        if count == 2 { return 88 + dividerExtra }
+        if count == 3 { return 128 + dividerExtra }
+        return 154
+    }
+
+    /// Estimated compact row height for a notification item using CJK/ASCII visual width so the
+    /// bottom curve hugs 1-line and 2-line stacks cleanly with zero excess black void.
+    func estimatedNotificationRowHeight(_ item: NotchNotificationItem) -> CGFloat {
+        if notificationPrivacyMode || (hideNotificationPreview && !isNotificationStackHovered) {
+            return 46
+        }
+        let body = item.displayBody
+        if body.isEmpty {
+            return 42
+        }
+        var visualUnits: Double = 0
+        for scalar in body.unicodeScalars {
+            visualUnits += scalar.isASCII ? 1.0 : 1.8
+        }
+        return visualUnits > 46 ? 62 : 47
+    }
+
+    /// Logical island height in points for the current presentation phase.
+    var currentHeight: CGFloat {
+        switch phase {
+        case .expanded:
+            // Top bar lives directly in the left/right ears flanking the hardware notch (zero wasted top void).
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            let footerAndChrome: CGFloat = 58
+            let calendarHeight: CGFloat = {
+                guard showCalendarSection else { return 0 }
+                if calendarAccess != .authorized {
+                    return 46
+                }
+                // Day-strip header (34pt) + card padding (20pt) + adaptive scrollable event list height.
+                return 54 + expandedEventListHeight
+            }()
+            return topBarHeight + footerAndChrome + calendarHeight
+        case .dropShelf:
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            let bodyHeight: CGFloat = dropShelfItems.isEmpty ? 104 : 138
+            return topBarHeight + bodyHeight
+        case .nowPlaying:
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 124 : 102
+            return topBarHeight + bodyHeight + (showLyrics ? 68 : 0)
+        case .notificationStack:
+            let topBarHeight: CGFloat = max(notchHeight, 32)
+            let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
+                acc + estimatedNotificationRowHeight(item.item)
+            }
+            let dividersHeight = CGFloat(max(0, visibleNotifications.count - 1)) * 5
+            let overflowHeight: CGFloat = notificationOverflowCount > 0 ? 22 : 0
+            let bottomPad: CGFloat = 14
+            return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(48, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
+        case .usbConnection:
+            let detailsHeight: CGFloat = usbLayout?.usesWings == true ? 34 : 52
+            return notchHeight + detailsHeight + (usbNotice?.usage == nil ? 0 : 5)
+        case .audioConnection:
+            guard audioDetailsRevealed else { return notchHeight }
+            if audioWingWidth != nil { return notchHeight + NotchAudioConnectionCard.wideDetailsHeight }
+            return notchHeight + (audioNotice?.battery?.hasEarReadings == true
+                ? NotchAudioConnectionCard.crowdedEarDetailsHeight
+                : NotchAudioConnectionCard.crowdedCompactDetailsHeight)
+        case .airPodsShowcase:
+            if airPodsShowcaseMorphing {
+                if airPodsShowcaseTargetWingWidth != nil {
+                    return notchHeight + NotchAudioConnectionCard.wideDetailsHeight
+                }
+                return notchHeight + NotchAudioConnectionCard.crowdedEarDetailsHeight
+            }
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            return topBarHeight + NotchAirPodsShowcaseCard.bodyHeight
+        case .weatherGreeting:
+            if weatherWingWidth != nil { return notchHeight + NotchWeatherGreetingCard.wideDetailsHeight }
+            return notchHeight + NotchWeatherGreetingCard.crowdedDetailsHeight
+        case .systemEvent:
+            if systemEventWingWidth != nil { return notchHeight + NotchSystemEventCard.wideDetailsHeight }
+            return notchHeight + NotchSystemEventCard.crowdedDetailsHeight
+        case .volumeHUD:
+            return max(notchHeight + 4, 38)
+        case .schedulePeek:
+            let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
+            return topPad + 50
+        case .focusHUD:
+            return max(notchHeight + 4, 38)
+        case .collapsed, .hoverPeek:
+            let isHovering = phase == .hoverPeek
+            let badgeRow: CGFloat = restingLayout(isHovering: isHovering).showsBadgesBelowNotch ? 30 : 0
+            let lyricChin: CGFloat = hasCollapsedLyricContent ? 24 : 0
+            let hoverBreath: CGFloat = isHovering ? (hasCollapsedLyricContent ? 4 : 7) : 0
+            return notchHeight + badgeRow + lyricChin + hoverBreath
+        }
+    }
+}
+

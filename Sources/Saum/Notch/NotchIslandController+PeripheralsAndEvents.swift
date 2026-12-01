@@ -1,0 +1,926 @@
+import AppKit
+import SwiftUI
+import SaumCore
+
+extension NotchIslandController {
+    func syncUSBMonitor() {
+        if appState.prefs.notchShowUSBConnections {
+            usbMonitor.start()
+        } else {
+            usbMonitor.stop()
+            clearDeferredEjections()
+            pendingUSB.clear(displayEvents: false)
+            if model.phase == .usbConnection, model.usbNotice?.kind.isDisplay == false { collapse() }
+        }
+        if !appState.prefs.notchShowDisplayConnections {
+            pendingUSB.clear(displayEvents: true)
+            if model.phase == .usbConnection, model.usbNotice?.kind.isDisplay == true { collapse() }
+        }
+    }
+
+    func syncAudioMonitor() {
+        if appState.prefs.notchShowAudioConnections {
+            if !appState.suppressPreferencesPersistence { audioMonitor.start() }
+        } else {
+            audioMonitor.stop()
+            pendingAudio = nil
+            if model.phase == .audioConnection { collapse() }
+        }
+        if appState.prefs.notchAirPodsCaseOpenPopup {
+            if !appState.suppressPreferencesPersistence { airPodsProximityMonitor.start() }
+        } else {
+            airPodsProximityMonitor.stop()
+            airPodsMorphTask?.cancel()
+            airPodsMorphTask = nil
+            if model.phase == .airPodsShowcase { collapse() }
+        }
+    }
+
+    func syncWeatherMonitor() {
+        weatherMonitor.updateConfiguration(
+            mode: appState.prefs.weatherLocationMode,
+            manualCity: appState.prefs.weatherManualCity,
+            cadence: appState.prefs.weatherGreetingCadence,
+            changeAlertsEnabled: appState.prefs.notchWeatherChangeAlerts,
+            language: appState.language
+        )
+        if appState.prefs.notchShowWeatherGreeting {
+            if !appState.suppressPreferencesPersistence {
+                weatherMonitor.start()
+            }
+        } else {
+            weatherMonitor.stop()
+            pendingWeather = nil
+            if model.phase == .weatherGreeting { collapse() }
+        }
+    }
+
+    @discardableResult
+    func receiveWeatherGreeting(_ notice: WeatherGreetingNotice, forceImmediate: Bool = false) -> Bool {
+        guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchShowWeatherGreeting else { return false }
+        if forceImmediate || (settingsPreview == nil && (model.phase == .collapsed || model.phase == .hoverPeek)) {
+            showWeatherGreeting(notice)
+        } else {
+            pendingWeather = (notice, .now)
+        }
+        return true
+    }
+
+    @discardableResult
+    func showNextPendingWeather() -> Bool {
+        guard let pendingWeather else { return false }
+        self.pendingWeather = nil
+        guard isPreviewSurface || appState.prefs.notchShowWeatherGreeting,
+              pendingWeather.receivedAt.duration(to: .now) <= .seconds(90) else { return false }
+        showWeatherGreeting(pendingWeather.notice)
+        return true
+    }
+
+    func showWeatherGreeting(_ notice: WeatherGreetingNotice) {
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let start = ContinuousClock.now
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let wingWidth: CGFloat?
+        if let geometry = peripheralMenuBarGeometry() {
+            wingWidth = NotchWeatherGreetingCard.wingWidth(
+                cutout: geometry.cutout,
+                bar: geometry.bar,
+                statusFrames: geometry.statusFrames
+            )
+        } else {
+            wingWidth = nil
+        }
+
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
+            model.usbNotice = nil
+            model.audioNotice = nil
+            model.audioInitialPose = nil
+            model.audioPlacementSteps = []
+            model.focusHUD = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.weatherWingWidth = wingWidth
+            model.weatherDetailsRevealed = reduceMotion
+            model.weatherNotice = notice
+            model.phase = .weatherGreeting
+        }
+        syncPanelMousePassThrough()
+
+        let noticeID = notice.id
+        hudDismissTask = Task { [weak self] in
+            if !reduceMotion {
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(90)), clock: .continuous)
+                guard !Task.isCancelled, let self,
+                      self.model.phase == .weatherGreeting,
+                      self.model.weatherNotice?.id == noticeID else { return }
+                withAnimation(.spring(duration: 0.34, bounce: 0.16)) {
+                    self.model.weatherDetailsRevealed = true
+                }
+            }
+            guard let self, !self.isPreviewSurface else { return }
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(5400)), clock: .continuous)
+            guard !Task.isCancelled,
+                  self.model.phase == .weatherGreeting,
+                  self.model.weatherNotice?.id == noticeID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
+    func scheduleWeatherAutoDismiss(afterSeconds seconds: Double) {
+        guard !isPreviewSurface else { return }
+        hudDismissTask?.cancel()
+        let noticeID = model.weatherNotice?.id
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self,
+                  self.model.phase == .weatherGreeting,
+                  self.model.weatherNotice?.id == noticeID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
+    // MARK: - Zero-Polling System Monitors (Volume HUD, Bluetooth HID, Network, Battery Milestones, Focus Timer)
+
+    func syncSystemEventMonitors() {
+        let lyricsToggled = model.showLyrics != appState.prefs.notchShowLyrics
+        model.showLyrics = appState.prefs.notchShowLyrics
+        let nextCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
+        if model.showCollapsedLyrics != nextCollapsedLyrics {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.showCollapsedLyrics = nextCollapsedLyrics
+                if !nextCollapsedLyrics { model.holdCollapsedLyricChin = false }
+            }
+            syncNowPlayingLyricsIfNeeded()
+            syncNowPlayingTick()
+            syncPanelMousePassThrough()
+        } else if lyricsToggled {
+            syncNowPlayingLyricsIfNeeded()
+        }
+        let allowLiveMonitors = !appState.suppressPreferencesPersistence && !isPreviewSurface
+
+        if appState.prefs.notchShowVolumeHUD && allowLiveMonitors {
+            volumeMonitor.start()
+        } else {
+            volumeMonitor.stop()
+            if !appState.prefs.notchShowVolumeHUD, model.phase == .volumeHUD, model.volumeState?.kind == .volume {
+                collapse()
+            }
+        }
+
+        if appState.prefs.notchShowBrightnessHUD && allowLiveMonitors {
+            brightnessMonitor.start()
+        } else {
+            brightnessMonitor.stop()
+            if !appState.prefs.notchShowBrightnessHUD,
+               model.phase == .volumeHUD,
+               model.volumeState?.kind == .displayBrightness || model.volumeState?.kind == .keyboardBacklight {
+                collapse()
+            }
+        }
+
+        if appState.prefs.notchShowPrivacyIndicators && allowLiveMonitors {
+            privacySensorMonitor.start()
+        } else {
+            privacySensorMonitor.stop()
+            if model.privacySensorSnapshot != PrivacySensorSnapshot() {
+                model.privacySensorSnapshot = PrivacySensorSnapshot()
+                syncPanelMousePassThrough()
+            }
+            if !appState.prefs.notchShowPrivacyIndicators {
+                if case .privacy = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                if model.phase == .systemEvent, case .privacy = model.systemEvent { collapse() }
+            }
+        }
+
+        if appState.prefs.notchShowNetworkStatus && allowLiveMonitors {
+            networkMonitor.start()
+        } else {
+            networkMonitor.stop()
+            if !appState.prefs.notchShowNetworkStatus {
+                if case .network = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                if model.phase == .systemEvent, case .network = model.systemEvent { collapse() }
+            }
+        }
+
+        if appState.prefs.notchShowBluetoothPeripherals && allowLiveMonitors {
+            bluetoothHIDMonitor.start()
+        } else {
+            bluetoothHIDMonitor.stop()
+            if !appState.prefs.notchShowBluetoothPeripherals {
+                if case .bluetooth = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                if model.phase == .systemEvent, case .bluetooth = model.systemEvent { collapse() }
+            }
+        }
+
+        if !appState.prefs.notchShowBatteryMilestones {
+            batteryMilestoneTracker.reset()
+            if case .battery = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+            if model.phase == .systemEvent, case .battery = model.systemEvent { collapse() }
+        }
+
+        if !appState.prefs.notchDropShelfEnabled {
+            cancelDropShelfThumbnailTasks()
+            dropShelfQueue.clear()
+            model.dropShelfItems = []
+            model.dropShelfIcons.removeAll(keepingCapacity: false)
+            model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
+            sensorDropTargeted = false
+            panelDropTargeted = false
+            dropUntargetTask?.cancel()
+            dropUntargetTask = nil
+            model.isDropTargeted = false
+            if model.phase == .dropShelf {
+                collapse()
+            }
+        }
+        syncDropSensorPanel()
+
+        if appState.prefs.notchShowNowPlaying && allowLiveMonitors {
+            nowPlayingMonitor.desktopArtworkEnabled = appState.prefs.notchOnlineArtwork
+            nowPlayingMonitor.start()
+            appState.onMusicSamplingTick = { [weak self] in self?.nowPlayingMonitor.sampleDesktopPlayers() }
+        } else {
+            nowPlayingMonitor.stop()
+            if !isPreviewSurface { appState.onMusicSamplingTick = nil }
+            nowPlayingTickTask?.cancel()
+            nowPlayingTickTask = nil
+            if !appState.prefs.notchShowNowPlaying {
+                lyricsLoadTask?.cancel()
+                lyricsLoadTask = nil
+                lyricsLoadingKey = nil
+                if model.nowPlayingTrack != nil || model.nowPlayingLyrics != nil {
+                    model.nowPlayingTrack = nil
+                    model.nowPlayingArtwork = nil
+                    model.nowPlayingLyrics = nil
+                    model.nowPlayingLyricsFailed = false
+                    syncPanelMousePassThrough()
+                }
+                if model.phase == .nowPlaying {
+                    collapse()
+                }
+            }
+        }
+    }
+
+
+    func presentVolumeHUD(_ next: NotchVolumeState) {
+        let allowed = switch next.kind {
+        case .volume: isPreviewSurface || appState.prefs.notchShowVolumeHUD
+        case .displayBrightness, .keyboardBacklight: isPreviewSurface || appState.prefs.notchShowBrightnessHUD
+        }
+        guard isSurfaceActive, allowed else { return }
+        guard [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase) else { return }
+        hudDismissTask?.cancel()
+
+        let alreadyVisible = (model.phase == .volumeHUD)
+        let sameKind = alreadyVisible && (model.volumeState?.kind == next.kind)
+        let hitMax = !next.isMuted && next.level >= 0.995
+        let hitMin = next.isMuted || next.level <= 0.005
+        var nextImpulse = model.volumeBoundaryImpulse
+        if hitMax {
+            volumeBoundaryStep += 1
+            nextImpulse = volumeBoundaryStep
+        } else if hitMin {
+            volumeBoundaryStep += 1
+            nextImpulse = -volumeBoundaryStep
+        }
+
+        if sameKind {
+            // Container geometry is unchanged; mutate directly so the single-pass Animatable
+            // liquid bar, speaker/sun glyphs, and numeric roll animate with zero conflicting parent transactions.
+            model.volumeState = next
+            model.volumeBoundaryImpulse = nextImpulse
+        } else {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.12) : (alreadyVisible ? Self.morphSpring : Self.hudSpring)) {
+                model.previewEvent = nil
+                model.isPersistentSchedulePeek = false
+                model.weatherNotice = nil
+                model.focusHUD = nil
+                model.systemEvent = nil
+                model.volumeState = next
+                model.volumeBoundaryImpulse = nextImpulse
+                model.phase = .volumeHUD
+            }
+        }
+        syncPanelMousePassThrough()
+
+        guard !isPreviewSurface else { return }
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1450))
+            guard !Task.isCancelled, let self, self.model.phase == .volumeHUD else { return }
+            self.collapse()
+        }
+    }
+
+    func handlePrivacySensorUpdate(snapshot: PrivacySensorSnapshot, notices: [PrivacySensorNotice]) {
+        guard isSurfaceActive, appState.prefs.notchShowPrivacyIndicators else { return }
+        let changedRestingDot = (model.showsPrivacyDotOnRightEar != (snapshot.cameraActive || snapshot.microphoneActive))
+            || (model.privacySensorSnapshot.cameraActive != snapshot.cameraActive)
+        if changedRestingDot {
+            refreshRestingSideClearance(animated: false)
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+                model.privacySensorSnapshot = snapshot
+            }
+        } else {
+            model.privacySensorSnapshot = snapshot
+        }
+        syncPanelMousePassThrough()
+        if let primary = notices.first(where: { $0.kind == .camera }) ?? notices.first {
+            receiveSystemEvent(.privacy(primary))
+        }
+    }
+
+    func receiveSystemEvent(_ payload: NotchSystemEventPayload, forceImmediate: Bool = false) {
+        guard isSurfaceActive else { return }
+        let canInterruptImmediately: Bool = {
+            if forceImmediate { return true }
+            if case .timerComplete = payload {
+                return model.phase != .expanded
+            }
+            if case .listeningMode = payload {
+                if model.phase == .systemEvent, case .listeningMode = model.systemEvent {
+                    return settingsPreview == nil
+                }
+            }
+            return settingsPreview == nil
+                && [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase)
+        }()
+        if canInterruptImmediately {
+            showSystemEvent(payload)
+        } else {
+            pendingSystemEvent = (payload, .now)
+        }
+    }
+
+    @discardableResult
+    func showNextPendingSystemEvent() -> Bool {
+        guard let pending = pendingSystemEvent else { return false }
+        pendingSystemEvent = nil
+        let maxAge: Duration = {
+            if case .timerComplete = pending.payload { return .seconds(60) }
+            return .seconds(12)
+        }()
+        guard pending.receivedAt.duration(to: .now) <= maxAge else { return false }
+        showSystemEvent(pending.payload)
+        return true
+    }
+
+    func showSystemEvent(_ payload: NotchSystemEventPayload) {
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let start = ContinuousClock.now
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let isInPlaceModeMorph: Bool = {
+            guard model.phase == .systemEvent,
+                  case .listeningMode(let current) = model.systemEvent,
+                  case .listeningMode(let incoming) = payload else { return false }
+            return current.deviceKey == incoming.deviceKey
+        }()
+        let wingWidth: CGFloat? = isInPlaceModeMorph
+            ? model.systemEventWingWidth
+            : peripheralMenuBarGeometry().flatMap {
+                NotchSystemEventCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+            }
+
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : (isInPlaceModeMorph ? Self.morphSpring : Self.hudSpring)) {
+            model.visibleNotifications = []
+            model.notificationOverflowCount = 0
+            model.isNotificationStackHovered = false
+            model.usbNotice = nil
+            model.audioNotice = nil
+            model.audioInitialPose = nil
+            model.audioPlacementSteps = []
+            model.weatherNotice = nil
+            model.focusHUD = nil
+            model.volumeState = nil
+            model.previewEvent = nil
+            model.isPersistentSchedulePeek = false
+            model.systemEventWingWidth = wingWidth
+            model.systemEventDetailsRevealed = reduceMotion || isInPlaceModeMorph
+            model.systemEvent = payload
+            model.phase = .systemEvent
+        }
+        syncPanelMousePassThrough()
+
+        let stableID = payload.stableID
+        let holdMs: Int = switch payload {
+        case .timerComplete: 12_000
+        case .listeningMode: 2_600
+        default: 4_200
+        }
+        hudDismissTask = Task { [weak self] in
+            if !reduceMotion && !isInPlaceModeMorph {
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(90)), clock: .continuous)
+                guard !Task.isCancelled, let self,
+                      self.model.phase == .systemEvent,
+                      self.model.systemEvent?.stableID == stableID else { return }
+                withAnimation(.spring(duration: 0.34, bounce: 0.16)) {
+                    self.model.systemEventDetailsRevealed = true
+                }
+            }
+            guard let self, !self.isPreviewSurface else { return }
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(holdMs)), clock: .continuous)
+            guard !Task.isCancelled,
+                  self.model.phase == .systemEvent,
+                  self.model.systemEvent?.stableID == stableID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
+    func scheduleSystemEventAutoDismiss(afterSeconds seconds: Double) {
+        guard !isPreviewSurface else { return }
+        hudDismissTask?.cancel()
+        let stableID = model.systemEvent?.stableID
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self,
+                  self.model.phase == .systemEvent,
+                  self.model.systemEvent?.stableID == stableID else { return }
+            if !self.isPointerInsideIsland {
+                self.collapse()
+            }
+        }
+    }
+
+    func toggleDefaultFocusTimer() {
+        guard isSurfaceActive else { return }
+        if model.activeTimer != nil {
+            toggleTimerPause()
+        } else {
+            startTimer(duration: 25 * 60)
+        }
+    }
+
+    func startTimer(duration: TimeInterval) {
+        guard isSurfaceActive else { return }
+        let now = Date()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            model.clockTick = now
+            model.activeTimer = NotchTimerState(totalDuration: duration, startedAt: now)
+            model.showTimerPresetBar = false
+            if model.phase == .systemEvent {
+                model.systemEvent = nil
+                model.phase = .collapsed
+            }
+        }
+        syncPanelMousePassThrough()
+        scheduleNextTimerTick()
+    }
+
+    func toggleTimerPause() {
+        guard let current = model.activeTimer else { return }
+        let now = Date()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
+            model.clockTick = now
+            model.activeTimer = current.isPaused ? current.resumed(at: now) : current.paused(at: now)
+        }
+        scheduleNextTimerTick()
+    }
+
+    func cancelTimer() {
+        timerTickTask?.cancel()
+        timerTickTask = nil
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            model.activeTimer = nil
+            model.showTimerPresetBar = false
+        }
+        syncPanelMousePassThrough()
+    }
+
+    func toggleTimerPresetBar() {
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
+            model.showTimerPresetBar.toggle()
+        }
+    }
+
+    /// Low-CPU smart timer scheduler: wakes once per minute while collapsed (>60s),
+    /// and ticks at 1Hz only while expanded or during the final 60 seconds.
+    func scheduleNextTimerTick() {
+        timerTickTask?.cancel()
+        timerTickTask = nil
+        guard isSurfaceActive, let timer = model.activeTimer, !timer.isPaused else { return }
+        let timerID = timer.id
+        let totalDuration = timer.totalDuration
+        let now = Date()
+        let remaining = timer.remainingSeconds(at: now)
+        if remaining <= 0.2 {
+            model.activeTimer = nil
+            syncPanelMousePassThrough()
+            if !isPreviewSurface {
+                NSSound(named: NSSound.Name("Glass"))?.play()
+            }
+            receiveSystemEvent(.timerComplete(id: UUID(), duration: totalDuration), forceImmediate: true)
+            return
+        }
+
+        let sleepSeconds: TimeInterval
+        if model.phase == .expanded || remaining <= 60.5 {
+            let frac = remaining - floor(remaining)
+            sleepSeconds = max(0.15, min(1.0, frac > 0.05 ? frac : 1.0))
+        } else {
+            let currentMinuteBucket = ceil(remaining / 60.0)
+            let nextBoundaryRemaining = max(60.0, (currentMinuteBucket - 1.0) * 60.0)
+            sleepSeconds = max(0.5, remaining - nextBoundaryRemaining + 0.05)
+        }
+
+        timerTickTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(sleepSeconds))
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.activeTimer?.id == timerID else { return }
+            self.model.clockTick = Date()
+            self.scheduleNextTimerTick()
+        }
+    }
+
+    func receiveAudioEvent(_ notice: NotchAudioNotice) {
+        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections,
+              model.audioNotice?.id != notice.id else { return }
+        if settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .weatherGreeting {
+            showAudio(notice, initialPose: notice.previousPlacement, steps: [notice.placement])
+        } else {
+            pendingAudio = (notice, notice.previousPlacement, [notice.placement], .now)
+        }
+    }
+
+    func updateAudioEvent(_ notice: NotchAudioNotice) {
+        guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections else { return }
+        if model.phase == .audioConnection, model.audioNotice?.id == notice.id {
+            audioDisconnectGraceTask?.cancel()
+            audioDisconnectGraceTask = nil
+            let isNewPlacementStep = notice.placement != model.audioPlacementSteps.last
+            if notice.previousPlacement != nil || isNewPlacementStep {
+                let queuedAfterAppend = model.audioPlacementSteps.count + (isNewPlacementStep ? 1 : 0)
+                let minHoldMs = notice.showsCaseReturn && queuedAfterAppend >= 2 ? 1150 : 900
+                let candidateHold = ContinuousClock.now.advanced(by: .milliseconds(minHoldMs))
+                audioHoldUntil = max(audioHoldUntil ?? candidateHold, candidateHold)
+                if notice.previousPlacement != nil {
+                    audioReturning = notice.showsCaseReturn
+                }
+            }
+            let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.14)) {
+                if isNewPlacementStep {
+                    model.audioPlacementSteps.append(notice.placement)
+                }
+                model.audioNotice = notice
+            }
+        } else if var pending = pendingAudio, pending.notice.id == notice.id {
+            if notice.placement != pending.steps.last {
+                pending.steps.append(notice.placement)
+            }
+            pendingAudio = (notice, pending.initialPose, pending.steps, pending.receivedAt)
+        } else if notice.previousPlacement != nil {
+            receiveAudioEvent(notice)
+        }
+    }
+
+    func removeAudioEvent(id: String) {
+        if pendingAudio?.notice.id == id, pendingAudio?.notice.showsCaseReturn != true { pendingAudio = nil }
+        if model.phase == .audioConnection, model.audioNotice?.id == id {
+            if audioReturning {
+                if let audioHoldUntil, audioHoldUntil > .now { return }
+                // One ear already returned and the other is still tracked outside: Core Audio often
+                // drops the HAL endpoint right as the second ear enters the case, ~150-600ms before
+                // powerd confirms charging. Briefly hold the live card so the second ear animates
+                // continuously on the same surface instead of collapsing and re-opening.
+                if model.audioNotice?.placement.hasOutsideEar == true {
+                    scheduleAudioDisconnectGraceCollapse(for: id)
+                    return
+                }
+            }
+            collapse()
+        }
+    }
+
+    func scheduleAudioDisconnectGraceCollapse(for id: String) {
+        audioDisconnectGraceTask?.cancel()
+        audioDisconnectGraceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(950), clock: .continuous)
+            guard !Task.isCancelled, let self,
+                  model.phase == .audioConnection, model.audioNotice?.id == id else { return }
+            audioDisconnectGraceTask = nil
+            collapse()
+        }
+    }
+
+    func showAudio(
+        _ notice: NotchAudioNotice,
+        initialPose: NotchAudioNotice.Placement? = nil,
+        steps: [NotchAudioNotice.Placement]? = nil,
+        startDetailsRevealed: Bool = false
+    ) {
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+        audioDisconnectGraceTask?.cancel()
+        audioDisconnectGraceTask = nil
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
+        let start = ContinuousClock.now
+        audioShownAt = start
+        audioReturning = notice.showsCaseReturn
+        let resolvedSteps = steps ?? [notice.placement]
+        let initialHoldMs = notice.showsCaseReturn && resolvedSteps.count >= 2 ? 1150 : 900
+        audioHoldUntil = notice.previousPlacement != nil ? start.advanced(by: .milliseconds(initialHoldMs)) : nil
+        let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let wingWidth: CGFloat?
+        if let geometry = peripheralMenuBarGeometry() {
+            wingWidth = NotchAudioConnectionCard.wingWidth(
+                cutout: geometry.cutout, bar: geometry.bar, statusFrames: geometry.statusFrames
+            )
+        } else {
+            wingWidth = nil
+        }
+        let immediateReveal = reduceMotion || startDetailsRevealed
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.38, bounce: 0.22)) {
+            model.usbNotice = nil
+            model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.airPodsShowcase = nil
+            model.airPodsShowcaseMorphing = false
+            model.airPodsShowcaseConnecting = false
+            model.airPodsShowcaseTargetWingWidth = nil
+            model.audioWingWidth = wingWidth
+            model.audioDetailsRevealed = immediateReveal
+            model.audioInitialPose = initialPose ?? notice.previousPlacement
+            model.audioPlacementSteps = resolvedSteps
+            model.audioNotice = notice
+            model.phase = .audioConnection
+        }
+        if !notificationQueue.isEmpty { scheduleNotificationsAfterPeripheral() }
+        syncPanelMousePassThrough()
+        hudDismissTask = Task { [weak self] in
+            if !immediateReveal {
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(130)), clock: .continuous)
+                guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+                withAnimation(.spring(duration: 0.36, bounce: 0.20)) {
+                    model.audioDetailsRevealed = true
+                }
+            }
+            if self?.isEmbeddedShowcase == true { return }
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(2800)), clock: .continuous)
+            guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+            while let deadline = audioHoldUntil, deadline > .now {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                guard !Task.isCancelled, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+            }
+            collapse()
+        }
+    }
+
+    // MARK: - AirPods Case-Open Proximity Showcase & Seamless Shrink-to-Wing Handoff
+
+    func presentAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate, forceImmediate: Bool = false) {
+        guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchAirPodsCaseOpenPopup else { return }
+        guard forceImmediate || model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .airPodsShowcase else { return }
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
+
+        let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
+            NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
+            model.usbNotice = nil
+            model.audioNotice = nil
+            model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.focusHUD = nil
+            model.previewEvent = nil
+            model.airPodsShowcase = update
+            model.airPodsShowcaseMorphing = false
+            model.airPodsShowcaseConnecting = false
+            model.airPodsShowcaseTargetWingWidth = targetWing
+            model.phase = .airPodsShowcase
+        }
+        syncPanelMousePassThrough()
+    }
+
+    func updateAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate) {
+        guard isSurfaceActive, model.phase == .airPodsShowcase, !model.airPodsShowcaseMorphing else { return }
+        model.airPodsShowcase = update
+    }
+
+    func handoffAirPodsShowcaseToConnected(
+        _ update: AirPodsProximityMonitor.ShowcaseUpdate,
+        overrideNotice: NotchAudioNotice? = nil
+    ) {
+        guard isSurfaceActive, model.phase == .airPodsShowcase else { return }
+        airPodsMorphTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
+            NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: 0.52, bounce: 0.14)) {
+            model.airPodsShowcase = update
+            model.airPodsShowcaseTargetWingWidth = targetWing
+            model.airPodsShowcaseMorphing = true
+        }
+        syncPanelMousePassThrough()
+
+        let notice = overrideNotice ?? NotchAudioNotice(
+            id: "proximity-\(update.packet.model.rawValue)-\(update.packet.lidOpenCounter)",
+            kind: .airPods,
+            model: update.packet.model,
+            productID: update.packet.productID,
+            displayName: update.displayName ?? defaultDisplayName(for: update.packet.model),
+            battery: update.packet.audioBattery,
+            placement: update.packet.audioPlacement
+        )
+        let morphDurationMs = rm ? 120 : 380
+        airPodsMorphTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(morphDurationMs), clock: .continuous)
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .airPodsShowcase else { return }
+            self.airPodsMorphTask = nil
+            self.showAudio(
+                notice,
+                initialPose: notice.placement,
+                steps: [notice.placement],
+                startDetailsRevealed: true
+            )
+        }
+    }
+
+    func dismissAirPodsShowcase() {
+        guard model.phase == .airPodsShowcase else { return }
+        collapse()
+    }
+
+    func connectAirPodsFromShowcase() {
+        guard model.phase == .airPodsShowcase, let showcase = model.airPodsShowcase else { return }
+        model.airPodsShowcaseConnecting = true
+        if !isPreviewSurface {
+            airPodsProximityMonitor.connectPairedDevice(model: showcase.packet.model)
+        } else {
+            handoffAirPodsShowcaseToConnected(showcase)
+        }
+    }
+
+    func defaultDisplayName(for model: AirPodsModel) -> String {
+        switch model {
+        case .airPodsGen1_2: "AirPods"
+        case .airPodsGen3: "AirPods (3)"
+        case .airPodsGen4: "AirPods 4"
+        case .airPodsPro1: "AirPods Pro"
+        case .airPodsPro2: "AirPods Pro 2"
+        case .airPodsPro3: "AirPods Pro 3"
+        case .airPodsMax: "AirPods Max"
+        case .beatsEarbuds: "Beats"
+        case .beatsHeadphones: "Beats"
+        }
+    }
+
+    @discardableResult
+    func showNextPendingUSB() -> Bool {
+        guard let entry = pendingUSB.takeNext() else { return false }
+        showUSB(entry.first)
+        if let ready = entry.ready { presentUSBConnection(ready) }
+        return true
+    }
+
+    @discardableResult
+    func showNextPendingPeripheral() -> Bool {
+        if showNextPendingUSB() { return true }
+        guard let pendingAudio else { return false }
+        self.pendingAudio = nil
+        guard isPreviewSurface || appState.prefs.notchShowAudioConnections,
+              pendingAudio.receivedAt.duration(to: .now) <= .seconds(5) else { return false }
+        showAudio(pendingAudio.notice, initialPose: pendingAudio.initialPose, steps: pendingAudio.steps)
+        return true
+    }
+
+    func showPendingPeripheralIfPossible() {
+        guard settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek else { return }
+        showNextPendingPeripheral()
+    }
+
+    func clearDeferredEjections() {
+        for task in deferredEjections.values { task.cancel() }
+        deferredEjections.removeAll()
+    }
+
+    func receiveUSBEvent(_ notice: USBConnectionNotice) {
+        deferredEjections.removeValue(forKey: notice.id)?.cancel()
+        guard notice.kind == .ejected else { presentUSBConnection(notice); return }
+        pendingUSB.invalidate(id: notice.id)
+        if model.usbNotice?.id == notice.id { usbUpdateTask?.cancel() }
+        deferredEjections[notice.id] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            deferredEjections[notice.id] = nil
+            presentUSBConnection(notice)
+        }
+    }
+
+    func presentUSBConnection(_ notice: USBConnectionNotice) {
+        let enabled = notice.kind.isDisplay ? appState.prefs.notchShowDisplayConnections : appState.prefs.notchShowUSBConnections
+        guard isSurfaceActive, isPreviewSurface || enabled else { return }
+        if !notice.kind.isDeparture {
+            pendingUSB.discardDisconnect(on: notice.port)
+            if settingsPreview == nil, model.phase == .usbConnection, model.usbNotice?.kind.isDeparture == true {
+                showUSB(notice)
+                return
+            }
+        }
+        if settingsPreview == nil, model.phase == .usbConnection, model.usbNotice?.id == notice.id {
+            guard model.usbNotice != notice else { return }
+            usbUpdateTask?.cancel()
+            if notice.kind.isDeparture {
+                pendingUSB.invalidate(id: notice.id)
+                showUSB(notice)
+                return
+            }
+            guard notice.isVolume else { return }
+            let earliest = (usbShownAt ?? .now).advanced(by: .milliseconds(1000))
+            if ContinuousClock.now < earliest {
+                usbUpdateTask = Task { [weak self] in
+                    try? await Task.sleep(until: earliest, clock: .continuous)
+                    guard !Task.isCancelled, let self else { return }
+                    presentUSBConnection(notice)
+                }
+            } else {
+                showUSB(notice)
+            }
+        } else if settingsPreview == nil, [.collapsed, .hoverPeek, .weatherGreeting].contains(model.phase) {
+            showUSB(notice)
+        } else {
+            pendingUSB.enqueue(notice)
+            NotchUSBMonitor.log.notice("Deferred id=\(notice.id) state=\(String(describing: notice.kind), privacy: .public)")
+        }
+    }
+
+    func showUSB(_ notice: USBConnectionNotice) {
+        hudDismissTask?.cancel()
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        usbUpdateTask?.cancel()
+        usbShownAt = .now
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let updating = model.phase == .usbConnection && model.usbNotice?.id == notice.id
+        let animation: Animation = reduceMotion ? .easeOut(duration: 0.14)
+            : (updating ? Self.morphSpring : Self.hudSpring)
+        // One metadata query per presentation; keep the same geometry for all stages of the attachment.
+        let layout = updating ? model.usbLayout : peripheralMenuBarGeometry().map {
+            NotchUSBLayout(cutout: $0.cutout, menuBar: $0.bar, statusFrames: $0.statusFrames)
+        }
+        withAnimation(animation) {
+            model.audioNotice = nil
+            model.audioInitialPose = nil
+            model.audioPlacementSteps = []
+            model.weatherNotice = nil
+            model.volumeState = nil
+            model.systemEvent = nil
+            model.usbLayout = layout
+            model.usbNotice = notice
+            model.phase = .usbConnection
+        }
+        if !notificationQueue.isEmpty { scheduleNotificationsAfterPeripheral() }
+        NotchUSBMonitor.log.notice("Shown id=\(notice.id) state=\(String(describing: notice.kind), privacy: .public) updated=\(updating)")
+        syncPanelMousePassThrough()
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: notice.kind == .unsafeRemoval ? .seconds(6) : .seconds(5))
+            guard !Task.isCancelled, let self, model.phase == .usbConnection, model.usbNotice == notice else { return }
+            collapse()
+        }
+    }
+
+}

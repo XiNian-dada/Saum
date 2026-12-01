@@ -1,0 +1,291 @@
+import AppKit
+import SwiftUI
+import SaumCore
+
+extension NotchIslandSurfaceView {
+    // MARK: - Apple-Style Vertically Expanding Notification Stack
+
+    var notificationStackContent: some View {
+        let items = model.visibleNotifications
+        let totalCount = items.count + model.notificationOverflowCount
+        let topBarHeight: CGFloat = max(model.notchHeight, 32)
+        let hidePreview = model.notificationPrivacyMode || (model.hideNotificationPreview && !model.isNotificationStackHovered)
+        let headerBellColor: Color = {
+            if !model.notificationPrivacyMode, let sev = items.first?.item.severity {
+                return sev == .critical ? .red : (sev == .warning ? .orange : .accentColor)
+            }
+            return .white.opacity(0.84)
+        }()
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    NotchBellGlyph(
+                        symbolName: "bell.badge.fill",
+                        color: headerBellColor,
+                        triggerID: items.first?.id ?? "",
+                        shouldSwing: !items.isEmpty
+                    )
+                    if totalCount >= 2 {
+                        Text("\(totalCount)")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .appleNumericRoll(value: Double(totalCount))
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, earRadius + 14)
+
+                Spacer()
+                    .frame(width: model.hasHardwareNotch ? model.notchWidth : 0)
+
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Button(action: onDismissAllNotifications) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .frame(width: 18, height: 18)
+                            .background(
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.12))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .help(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
+                    .accessibilityLabel(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, earRadius + 11)
+            }
+            .frame(height: topBarHeight)
+
+            VStack(spacing: 0) {
+                ForEach(items) { row in
+                    NotchNotificationRowView(
+                        item: row.item,
+                        icon: row.icon,
+                        justNowLabel: appState.t("notch.notif.just_now"),
+                        hiddenPreviewLabel: appState.t("notch.notif.hidden_preview"),
+                        dismissLabel: appState.t("notch.notif.dismiss_one"),
+                        hidePreview: hidePreview,
+                        privateTitle: model.notificationPrivacyMode ? appState.t("notch.notif.private_title") : nil,
+                        onOpen: { onOpenNotification(row.item) },
+                        onDismiss: { onDismissNotification(row.id) }
+                    )
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .notchMorph(offsetY: 6, scale: 0.95, blurRadius: 3)
+                    )
+
+                    if row.id != items.last?.id {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.08))
+                            .frame(height: 0.6)
+                            .padding(.leading, 52)
+                            .padding(.trailing, 8)
+                            .padding(.vertical, 2)
+                    }
+                }
+
+                if model.notificationOverflowCount > 0 {
+                    Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.50))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
+                }
+            }
+            .padding(.top, model.hasHardwareNotch ? 2 : 8)
+            .padding(.horizontal, earRadius + 6)
+            .padding(.bottom, 10)
+        }
+    }
+
+}
+
+/// Single Apple-style notification row rendered inside the Notch Island vertical stack.
+struct NotchNotificationRowView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var alertSettled = false
+    let item: NotchNotificationItem
+    let icon: NSImage?
+    let justNowLabel: String
+    let hiddenPreviewLabel: String
+    let dismissLabel: String
+    let hidePreview: Bool
+    let privateTitle: String?
+    let onOpen: () -> Void
+    let onDismiss: () -> Void
+
+
+    private var fallbackTint: Color {
+        if let severity = item.severity {
+            return severity == .critical ? .red : (severity == .warning ? .orange : .accentColor)
+        }
+        // Tasteful deterministic Apple palette tint per app name so fallback monograms feel distinct yet calm.
+        let palette: [Color] = [
+            Color(red: 0.24, green: 0.58, blue: 0.96),
+            Color(red: 0.94, green: 0.44, blue: 0.56),
+            Color(red: 0.30, green: 0.76, blue: 0.54),
+            Color(red: 0.58, green: 0.44, blue: 0.94),
+            Color(red: 0.94, green: 0.62, blue: 0.24)
+        ]
+        let key = item.appName.isEmpty ? item.displayHeadline : item.appName
+        let hash = key.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return palette[Int(hash.magnitude % UInt(palette.count))]
+    }
+
+    private var fallbackMonogram: String? {
+        guard item.source != .saum else { return nil }
+        let sourceText = item.appName.isEmpty ? item.displayHeadline : item.appName
+        guard let first = sourceText.trimmingCharacters(in: .whitespacesAndNewlines).first else { return nil }
+        return String(first).uppercased()
+    }
+
+    private var fallbackGlyph: String {
+        if item.source == .saum {
+            return item.severity == .critical ? "exclamationmark.octagon.fill" : "waveform.path.ecg"
+        }
+        return "app.badge.fill"
+    }
+
+    var body: some View {
+        Button(action: onOpen) {
+            notificationContent
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
+        .contextMenu { Button(dismissLabel, action: onDismiss) }
+        .accessibilityAction(named: Text(dismissLabel), onDismiss)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(HoverHighlightBackdrop(cornerRadius: 11, hoverColor: .white, hoverAlpha: 0.085))
+    }
+
+    private var notificationContent: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if privateTitle != nil {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 34, height: 34)
+                    } else if let icon {
+                        // Native macOS `.icns` icons already carry Apple's squircle mask & margin; render centered
+                        // with `.fit` and no conflicting outer border box so icons align cleanly with text baselines.
+                        Image(nsImage: icon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 34, height: 34)
+                            .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [fallbackTint.opacity(0.92), fallbackTint.opacity(0.62)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            if let monogram = fallbackMonogram {
+                                Text(monogram)
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.96))
+                            } else {
+                                Image(systemName: fallbackGlyph)
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.95))
+                            }
+                        }
+                        .frame(width: 32, height: 32)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                        )
+                    }
+                }
+
+                if privateTitle == nil && item.isMirroredFromPhone {
+                    ZStack {
+                        Circle()
+                            .fill(Color(white: 0.24))
+                            .frame(width: 14, height: 14)
+                        Image(systemName: "iphone")
+                            .font(.system(size: 7.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                    .overlay(
+                        Circle()
+                            .stroke(Color.black, lineWidth: 1.6)
+                    )
+                    .offset(x: 3, y: 3)
+                }
+            }
+            .frame(width: 34, height: 34)
+            .modifier(ErrorShakeEffect(
+                progress: (!reduceMotion && alertSettled && (item.severity == .warning || item.severity == .critical)) ? 1 : 0,
+                amplitude: 3.8
+            ))
+            .onAppear {
+                guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
+                withAnimation(.linear(duration: 0.44).delay(0.11)) {
+                    alertSettled = true
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(privateTitle ?? item.displayHeadline)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.96))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 4)
+
+                    if privateTitle == nil {
+                        Text(item.secondaryAppTag ?? justNowLabel)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.46))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+
+                Group {
+                    if hidePreview {
+                        Text(hiddenPreviewLabel)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
+                    } else if !item.displayBody.isEmpty {
+                        Text(item.displayBody)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.76))
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
+                    }
+                }
+                .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08), value: hidePreview)
+            }
+        }
+    }
+}
