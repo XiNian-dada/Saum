@@ -307,6 +307,7 @@ final class NotchNowPlayingMonitor {
                 desktopSnapshots[source] = reading
                 let changed = previous?.trackID != reading.trackID
                     || previous?.isPlaying != reading.isPlaying
+                    || previous?.playbackRate != reading.playbackRate
                     || previous?.canSeek != reading.canSeek
                     || previous?.liveLyric != reading.liveLyric
                 let active = currentTrack
@@ -407,13 +408,13 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    /// Keeps a windowless QQ snapshot fresh without repeatedly launching the Perl/MediaRemote
-    /// adapter. Position is interpolated locally between samples; transport-key actions explicitly
-    /// invalidate the cache and trigger an immediate sample.
+    /// Keeps a windowless QQ transport state fresh between MediaRemote reads. The reader still
+    /// throttles the Perl adapter to one query per five seconds; these one-second retries use the
+    /// cached snapshot and native Accessibility menu state, so pause/resume does not wait for it.
     private func scheduleDesktopFallbackRetry() {
         guard desktopFallbackRetry == nil else { return }
         desktopFallbackRetry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, let self, isRunning else { return }
             desktopFallbackRetry = nil
             sampleDesktopPlayers()

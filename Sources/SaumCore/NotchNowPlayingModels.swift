@@ -46,6 +46,7 @@ public struct NowPlayingTrack: Equatable, Sendable {
     public let elapsedAtSnapshot: TimeInterval
     public let snapshotDate: Date
     public let isPlaying: Bool
+    public let playbackRate: Double
     public let artworkURL: URL?
     public let liveLyric: PlayerLyricCue?
     public let usesLyricClock: Bool
@@ -61,6 +62,7 @@ public struct NowPlayingTrack: Equatable, Sendable {
         elapsedAtSnapshot: TimeInterval,
         snapshotDate: Date = Date(),
         isPlaying: Bool,
+        playbackRate: Double = 1,
         artworkURL: URL? = nil,
         canSeek: Bool? = nil,
         liveLyric: PlayerLyricCue? = nil,
@@ -76,6 +78,7 @@ public struct NowPlayingTrack: Equatable, Sendable {
         self.elapsedAtSnapshot = self.duration > 0 ? min(safeElapsed, self.duration) : safeElapsed
         self.snapshotDate = snapshotDate
         self.isPlaying = isPlaying
+        self.playbackRate = playbackRate.isFinite && playbackRate > 0 ? min(playbackRate, 16) : 1
         self.artworkURL = artworkURL
         self.liveLyric = liveLyric
         self.usesLyricClock = usesLyricClock
@@ -92,7 +95,7 @@ public struct NowPlayingTrack: Equatable, Sendable {
     }
 
     public func estimatedElapsed(at now: Date) -> TimeInterval {
-        let delta = isPlaying ? max(0, now.timeIntervalSince(snapshotDate)) : 0
+        let delta = isPlaying ? max(0, now.timeIntervalSince(snapshotDate)) * playbackRate : 0
         let raw = max(0, elapsedAtSnapshot + delta)
         return duration > 0 ? min(raw, duration) : raw
     }
@@ -109,6 +112,7 @@ public struct NowPlayingTrack: Equatable, Sendable {
 
     public func updating(
         isPlaying: Bool? = nil,
+        playbackRate: Double? = nil,
         elapsed: TimeInterval? = nil,
         snapshotDate: Date = Date(),
         artworkURL: URL?? = nil,
@@ -128,6 +132,7 @@ public struct NowPlayingTrack: Equatable, Sendable {
             elapsedAtSnapshot: elapsed ?? estimatedElapsed(at: snapshotDate),
             snapshotDate: snapshotDate,
             isPlaying: isPlaying ?? self.isPlaying,
+            playbackRate: playbackRate ?? self.playbackRate,
             artworkURL: artworkURL ?? self.artworkURL,
             canSeek: canSeek ?? self.canSeek,
             liveLyric: liveLyric ?? self.liveLyric,

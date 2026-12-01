@@ -164,6 +164,8 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertEqual(track.elapsedAtSnapshot, 32, accuracy: 0.001)
         XCTAssertEqual(track.snapshotDate, sampleDate)
         XCTAssertTrue(track.isPlaying)
+        XCTAssertEqual(track.playbackRate, 1.5, accuracy: 0.001)
+        XCTAssertEqual(track.estimatedElapsed(at: sampleDate.addingTimeInterval(2)), 35, accuracy: 0.001)
         XCTAssertFalse(track.canSeek)
 
         let nextSnapshot = DesktopNowPlayingSnapshot(
@@ -229,6 +231,36 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertNil(DesktopPlayerMetadata.qqWindowlessTrack(
             from: malformed, expectedProcessIdentifier: 1234, sampledAt: sampleDate
         ))
+    }
+
+    func testQQWindowlessTransportEdgesFreezeAndResumeClockAcrossInterruption() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = DesktopNowPlayingSnapshot(
+            bundleIdentifier: NowPlayingSource.qqMusic.bundleIdentifier, processIdentifier: 1234,
+            title: "Song", artist: "Artist", album: "", duration: 250,
+            elapsedTime: 20, playbackRate: 1.5, timestamp: start.timeIntervalSince1970
+        )
+        let playing = try XCTUnwrap(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: snapshot, expectedProcessIdentifier: 1234, sampledAt: start,
+            playbackState: true
+        ))
+        let pauseAt = start.addingTimeInterval(2)
+        let paused = try XCTUnwrap(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: snapshot, expectedProcessIdentifier: 1234, sampledAt: pauseAt,
+            playbackState: false, previous: playing
+        ))
+        XCTAssertFalse(paused.isPlaying)
+        XCTAssertEqual(paused.elapsedAtSnapshot, 23, accuracy: 0.001)
+        XCTAssertEqual(paused.estimatedElapsed(at: pauseAt.addingTimeInterval(30)), 23, accuracy: 0.001)
+
+        let resumeAt = pauseAt.addingTimeInterval(8)
+        let resumed = try XCTUnwrap(DesktopPlayerMetadata.qqWindowlessTrack(
+            from: snapshot, expectedProcessIdentifier: 1234, sampledAt: resumeAt,
+            playbackState: true, previous: paused
+        ))
+        XCTAssertTrue(resumed.isPlaying)
+        XCTAssertEqual(resumed.elapsedAtSnapshot, 23, accuracy: 0.001)
+        XCTAssertEqual(resumed.estimatedElapsed(at: resumeAt.addingTimeInterval(2)), 26, accuracy: 0.001)
     }
 
     func testQQPlaybackStateRequiresAnUnambiguousTransportLabel() {

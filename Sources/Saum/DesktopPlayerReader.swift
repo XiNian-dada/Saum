@@ -52,7 +52,9 @@ actor DesktopPlayerReader {
 
             guard source == .qqMusic else { continue }
             windowlessSources.insert(source)
-            switch await readWindowlessQQ(pid: pid) {
+            let playbackLabels = root.map { playbackMenu($0).map { string($0, "AXTitle") } } ?? []
+            let playbackState = DesktopPlayerMetadata.qqPlaybackState(from: playbackLabels)
+            switch await readWindowlessQQ(pid: pid, playbackState: playbackState) {
             case .mediaRemote(let track):
                 results[source] = track
                 mediaRemoteSources.insert(source)
@@ -63,7 +65,7 @@ actor DesktopPlayerReader {
                 if let previous = previousTracks[source],
                    let track = DesktopPlayerMetadata.windowlessQQTrack(
                        from: previous,
-                       playbackLabels: root.map { playbackMenu($0).map { string($0, "AXTitle") } } ?? [],
+                       playbackLabels: playbackLabels,
                        sampledAt: Date()
                    ) {
                     // Keep the existing grace-path if this macOS version does not expose MediaRemote.
@@ -78,7 +80,7 @@ actor DesktopPlayerReader {
         )
     }
 
-    private func readWindowlessQQ(pid: pid_t) async -> WindowlessQQReadResult {
+    private func readWindowlessQQ(pid: pid_t, playbackState: Bool?) async -> WindowlessQQReadResult {
         if mediaRemoteProcessIdentifier != pid {
             mediaRemoteProcessIdentifier = pid
             mediaRemoteLastAttemptUptime = nil
@@ -88,12 +90,15 @@ actor DesktopPlayerReader {
         let uptime = ProcessInfo.processInfo.systemUptime
         if let mediaRemoteLastAttemptUptime,
            uptime - mediaRemoteLastAttemptUptime < mediaRemoteMinimumRefreshInterval {
-            guard let cachedMediaRemoteTrack else { return .unavailable }
+            guard let cachedTrack = cachedMediaRemoteTrack else { return .unavailable }
             let now = Date()
-            return .mediaRemote(cachedMediaRemoteTrack.updating(
-                elapsed: cachedMediaRemoteTrack.estimatedElapsed(at: now),
+            let cached = cachedTrack.updating(
+                isPlaying: playbackState ?? cachedTrack.isPlaying,
+                elapsed: cachedTrack.estimatedElapsed(at: now),
                 snapshotDate: now
-            ))
+            )
+            cachedMediaRemoteTrack = cached
+            return .mediaRemote(cached)
         }
         mediaRemoteLastAttemptUptime = uptime
 
@@ -139,7 +144,9 @@ actor DesktopPlayerReader {
                   let track = DesktopPlayerMetadata.qqWindowlessTrack(
                       from: snapshot,
                       expectedProcessIdentifier: pid,
-                      sampledAt: Date()
+                      sampledAt: Date(),
+                      playbackState: playbackState,
+                      previous: cachedMediaRemoteTrack
                   ) else {
                 cachedMediaRemoteTrack = nil
                 return .unavailable

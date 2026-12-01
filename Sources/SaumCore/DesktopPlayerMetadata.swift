@@ -18,7 +18,9 @@ public enum DesktopPlayerMetadata {
     package static func qqWindowlessTrack(
         from snapshot: DesktopNowPlayingSnapshot,
         expectedProcessIdentifier: Int32,
-        sampledAt: Date
+        sampledAt: Date,
+        playbackState: Bool? = nil,
+        previous: NowPlayingTrack? = nil
     ) -> NowPlayingTrack? {
         let title = snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = snapshot.artist.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,10 +37,21 @@ public enum DesktopPlayerMetadata {
               sampledAt.timeIntervalSince1970.isFinite else { return nil }
 
         let age = max(0, sampledAt.timeIntervalSince1970 - snapshot.timestamp)
-        let currentElapsed = snapshot.elapsedTime + age * snapshot.playbackRate
+        let isPlaying = playbackState ?? (snapshot.playbackRate > 0)
+        let playbackRate = snapshot.playbackRate > 0 ? snapshot.playbackRate : 1
+        let trackID = "\(NowPlayingSource.qqMusic.rawValue):\(title.utf8.count):\(title)\(artist)"
+        let currentElapsed: TimeInterval
+        if let previous, previous.trackID == trackID, let playbackState,
+           !playbackState || !previous.isPlaying {
+            // AX's app-menu transport label changes without a player window. Use the locally
+            // observed pause/resume edge to freeze or resume the clock instead of extrapolating
+            // stale MediaRemote data across an interruption.
+            currentElapsed = previous.estimatedElapsed(at: sampledAt)
+        } else {
+            currentElapsed = snapshot.elapsedTime + (isPlaying ? age * playbackRate : 0)
+        }
         guard currentElapsed.isFinite else { return nil }
         let elapsed = snapshot.duration > 0 ? min(currentElapsed, snapshot.duration) : currentElapsed
-        let trackID = "\(NowPlayingSource.qqMusic.rawValue):\(title.utf8.count):\(title)\(artist)"
         return NowPlayingTrack(
             source: .qqMusic,
             trackID: trackID,
@@ -48,7 +61,8 @@ public enum DesktopPlayerMetadata {
             duration: snapshot.duration,
             elapsedAtSnapshot: elapsed,
             snapshotDate: sampledAt,
-            isPlaying: snapshot.playbackRate > 0,
+            isPlaying: isPlaying,
+            playbackRate: playbackRate,
             canSeek: false
         )
     }
