@@ -346,28 +346,19 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
 
     /// Compact countdown text suited for expanded notch rings (e.g. `1h12`, `42m`, `<1m` in EN; `1时12`, `42分`, `<1分` in ZH).
     public func compactRemainingLabel(at now: Date, language: AppLanguage = .en) -> String {
-        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
-        let minUnit = isZh ? "分" : "m"
-        let hourUnit = isZh ? "时" : "h"
         let secs = Int(ceil(remainingSeconds(at: now)))
         if secs <= 60 {
-            return "<1\(minUnit)"
+            return L10n.string("duration.compact_under_one_min", language: language)
         }
         let totalMins = (secs + 59) / 60
-        if totalMins < 60 {
-            return "\(totalMins)\(minUnit)"
-        }
-        let hours = totalMins / 60
-        let mins = totalMins % 60
-        return mins == 0 ? "\(hours)\(hourUnit)" : "\(hours)\(hourUnit)\(mins)"
+        return SaumFormat.compactCountdown(minutes: totalMins, language: language)
     }
 
     /// Value + explicit unit tuple designed to sit cleanly inside the collapsed `24pt` notch countdown ring
     /// (e.g. `("42", "分")` / `("2", "时")` in ZH, `("42", "m")` / `("2", "h")` in EN) so units are never ambiguous.
     public func ringInsideRemainingComponents(at now: Date, language: AppLanguage = .en) -> (value: String, unit: String) {
-        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
-        let minUnit = isZh ? "分" : "m"
-        let hourUnit = isZh ? "时" : "h"
+        let minUnit = L10n.string("duration.compact_min_unit", language: language)
+        let hourUnit = L10n.string("duration.compact_hour_unit", language: language)
         let secs = Int(ceil(remainingSeconds(at: now)))
         if secs <= 60 {
             return ("<1", minUnit)
@@ -388,9 +379,8 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
 
     /// Value + explicit unit tuple for an imminent upcoming event inside the collapsed `24pt` notch ring.
     public func ringInsideUpcomingComponents(at now: Date, language: AppLanguage = .en) -> (value: String, unit: String) {
-        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
-        let minUnit = isZh ? "分" : "m"
-        let hourUnit = isZh ? "时" : "h"
+        let minUnit = L10n.string("duration.compact_min_unit", language: language)
+        let hourUnit = L10n.string("duration.compact_hour_unit", language: language)
         let mins = max(0, minutesUntilStart(at: now))
         if mins <= 1 {
             return ("1", minUnit)

@@ -698,8 +698,7 @@ extension NotchIslandSurfaceView {
                 }
             } else if isSoonToday {
                 let mins = max(1, minsUntil)
-                let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"
-                Text(verbatim: isZh ? "\(mins)分" : "\(mins)m")
+                Text(verbatim: SaumFormat.compactCountdown(minutes: mins, language: appState.language))
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(color)
                     .monospacedDigit()

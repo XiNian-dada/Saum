@@ -279,6 +279,12 @@
 "duration.hour" = "%dh";
 "duration.minute" = "%dm";
 "duration.second" = "%ds";
+"duration.compact_min_unit" = "m";
+"duration.compact_hour_unit" = "h";
+"duration.compact_min_fmt" = "%dm";
+"duration.compact_hour_fmt" = "%dh";
+"duration.compact_hour_min_fmt" = "%dh%d";
+"duration.compact_under_one_min" = "<1m";
 
 "tab.battery" = "Battery";
 "quit_guard.battery_title" = "Battery discharge mode is active. Restore normal AC power before quitting?";
@@ -298,7 +304,7 @@
 "settings.alerts.thresholds_note" = "These thresholds apply to both in-app alerts and notifications.";
 "settings.disk_write_threshold" = "Disk Write Rate";
 
-"settings.menubar.dot_only" = "Icon / Dot Only";
+"settings.menubar.dot_only" = "Compact Dot Only";
 "settings.menubar.cpu" = "CPU Usage";
 "settings.menubar.memory" = "Memory Usage";
 "settings.menubar.battery" = "Battery";
@@ -511,13 +517,13 @@
 "settings.section.shelf" = "Menu Bar Shelf";
 "settings.shelf.trigger_badge" = "Force Click / Right-Click";
 "settings.shelf.mode.off" = "Off";
-"settings.shelf.mode.yield" = "Temp Yield";
+"settings.shelf.mode.yield" = "Temporary Yield";
 "settings.shelf.mode.bartender" = "Overflow Bar";
-"settings.shelf.layout_style" = "Top Bar Style";
+"settings.shelf.layout_style" = "Menu Bar Style";
 "settings.shelf.style.append" = "Append";
 "settings.shelf.style.clean" = "Clean Bar";
-"settings.shelf.style.desc.append" = "Keep your existing top bar layout and collect only icons hidden by the notch or outside the right safe zone.";
-"settings.shelf.style.desc.clean" = "Auto-anchor Saum beside macOS system icons and tuck all other third-party app icons into the floating bar for a minimal top bar.";
+"settings.shelf.style.desc.append" = "Keep your existing menu bar layout and collect only icons hidden by the notch or outside the right safe zone.";
+"settings.shelf.style.desc.clean" = "Auto-anchor Saum beside macOS system icons and tuck all other third-party app icons into the overflow bar for a cleaner menu bar.";
 "settings.shelf.clean_ready" = "Clean Bar active: only system icons & Saum remain on top; third-party icons live in the overflow bar";
 "settings.shelf.clean_needs_align" = "Divider shifted out of position — click Re-align to snap back beside system icons";
 "settings.shelf.realign" = "Re-align";
@@ -974,7 +980,7 @@
 "profile.travel.subtitle" = "Full charge · Auto fan";
 "settings.section.hotkeys" = "Global Shortcuts";
 "settings.hotkeys.enable" = "Enable Global Shortcuts";
-"settings.hotkeys.subtitle" = "Zero Accessibility permissions required (native Carbon shortcuts).";
+"settings.hotkeys.subtitle" = "System-wide shortcuts that work immediately without Accessibility permissions.";
 "settings.hotkeys.toggle_popover" = "Toggle Saum Panel";
 "settings.hotkeys.toggle_shelf" = "Toggle Overflow Bar";
 "settings.hotkeys.toggle_timer" = "Start / Pause 25m Focus Timer";
@@ -1016,7 +1022,7 @@
 "onboarding.permissions.location.reason" = "On-demand city-level lookup for weather greetings and shift alerts; never tracked continuously.";
 "onboarding.permissions.reassurance" = "Status updates automatically when you return from System Settings, and can be changed anytime.";
 "onboarding.ready.title" = "Ready at the Edge";
-"onboarding.ready.subtitle" = "Saum now lives quietly along your top bar, keeping your Mac’s pulse a glance away.";
+"onboarding.ready.subtitle" = "Saum now lives quietly in your menu bar, keeping your Mac’s pulse a glance away.";
 "onboarding.ready.login_hint" = "Starts silently on login with near-zero idle CPU and memory overhead.";
 "onboarding.ready.gesture.click.badge" = "Click Menu Bar";
 "onboarding.ready.gesture.click.detail" = "Open live telemetry, process tree, battery, and thermal controls";

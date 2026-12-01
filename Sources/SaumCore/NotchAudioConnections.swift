@@ -26,26 +26,34 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
     /// Official macOS SF Symbol representing the matching charging case (or headset for over-ear models).
     public var caseSymbolName: String {
         switch self {
-        case .airPodsGen1_2: "airpods.chargingcase.wireless"
-        case .airPodsGen3: "airpods.gen3.chargingcase.wireless"
-        case .airPodsGen4: "airpods.gen4.chargingcase.wireless"
-        case .airPodsPro1, .airPodsPro2, .airPodsPro3: "airpodspro.chargingcase.wireless"
-        case .airPodsMax: "airpodsmax"
-        case .beatsEarbuds: "beats.studiobuds.chargingcase"
-        case .beatsHeadphones: "beats.headphones"
+        case .airPodsGen1_2: return "airpods.chargingcase.wireless"
+        case .airPodsGen3: return "airpods.gen3.chargingcase.wireless"
+        case .airPodsGen4:
+            if #available(macOS 15.2, *) {
+                return "airpods.gen4.chargingcase.wireless"
+            }
+            return "airpods.gen3.chargingcase.wireless"
+        case .airPodsPro1, .airPodsPro2, .airPodsPro3: return "airpodspro.chargingcase.wireless"
+        case .airPodsMax: return "airpodsmax"
+        case .beatsEarbuds: return "beats.studiobuds.chargingcase"
+        case .beatsHeadphones: return "beats.headphones"
         }
     }
 
     /// Official macOS SF Symbol representing the headset itself.
     public var deviceSymbolName: String {
         switch self {
-        case .airPodsGen1_2: "airpods"
-        case .airPodsGen3: "airpods.gen3"
-        case .airPodsGen4: "airpods.gen4"
-        case .airPodsPro1, .airPodsPro2, .airPodsPro3: "airpodspro"
-        case .airPodsMax: "airpodsmax"
-        case .beatsEarbuds: "beats.earphones"
-        case .beatsHeadphones: "beats.headphones"
+        case .airPodsGen1_2: return "airpods"
+        case .airPodsGen3: return "airpods.gen3"
+        case .airPodsGen4:
+            if #available(macOS 15.2, *) {
+                return "airpods.gen4"
+            }
+            return "airpods.gen3"
+        case .airPodsPro1, .airPodsPro2, .airPodsPro3: return "airpodspro"
+        case .airPodsMax: return "airpodsmax"
+        case .beatsEarbuds: return "beats.earphones"
+        case .beatsHeadphones: return "beats.headphones"
         }
     }
 

@@ -115,10 +115,12 @@ struct StartupTabView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Button {
-                    if isExpanded {
-                        expandedItemIDs.remove(item.id)
-                    } else {
-                        expandedItemIDs.insert(item.id)
+                    withAnimation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion)) {
+                        if isExpanded {
+                            expandedItemIDs.remove(item.id)
+                        } else {
+                            expandedItemIDs.insert(item.id)
+                        }
                     }
                 } label: {
                     HStack(alignment: .center, spacing: 6) {

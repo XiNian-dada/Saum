@@ -279,6 +279,12 @@
 "duration.hour" = "%d小时";
 "duration.minute" = "%d分";
 "duration.second" = "%d秒";
+"duration.compact_min_unit" = "分";
+"duration.compact_hour_unit" = "时";
+"duration.compact_min_fmt" = "%d分";
+"duration.compact_hour_fmt" = "%d时";
+"duration.compact_hour_min_fmt" = "%d时%d";
+"duration.compact_under_one_min" = "<1分";
 
 "tab.battery" = "电池";
 "quit_guard.battery_title" = "电池强制放电模式正在运行，退出前是否恢复交流供电？";
@@ -490,12 +496,12 @@
 "alerts.rule.cpu_fmt" = "高 CPU 进程：%@";
 "alerts.rule.log_fmt" = "大日志：%@";
 
-"overflow.yield.tooltip" = "Saum 已折叠让出顶栏空间 — 点击恢复完整显示";
-"overflow.barrier.tooltip_expanded" = "点击重新收起左侧顶栏图标";
-"overflow.barrier.tooltip_place_left" = "按住 ⌘ 将此图标拖到 Saum 左侧，即可自动隐藏左侧顶栏图标";
-"overflow.loading" = "正在扫描溢出顶栏图标...";
-"overflow.empty" = "当前没有超出右侧保留区的顶栏图标";
-"overflow.action.yield_native" = "临时让位露出原生顶栏";
+"overflow.yield.tooltip" = "Saum 已折叠让出菜单栏空间 — 点击恢复完整显示";
+"overflow.barrier.tooltip_expanded" = "点击重新收起左侧菜单栏图标";
+"overflow.barrier.tooltip_place_left" = "按住 ⌘ 将此图标拖到 Saum 左侧，即可自动隐藏左侧菜单栏图标";
+"overflow.loading" = "正在扫描溢出菜单栏图标...";
+"overflow.empty" = "当前没有超出右侧保留区的菜单栏图标";
+"overflow.action.yield_native" = "临时让位露出原生菜单栏";
 "overflow.action.open_original" = "打开原始菜单";
 "overflow.action.close" = "关闭扩展栏";
 "overflow.action.refresh" = "重新扫描图标";
@@ -509,21 +515,21 @@
 "overflow.feedback.menu_action_failed" = "无法执行 %@ 的所选菜单操作。";
 
 "settings.section.shelf" = "菜单栏收纳";
-"settings.shelf.trigger_badge" = "重按 / 右键";
+"settings.shelf.trigger_badge" = "用力点按 / 右键";
 "settings.shelf.mode.off" = "关闭";
 "settings.shelf.mode.yield" = "临时让位";
 "settings.shelf.mode.bartender" = "扩展栏";
-"settings.shelf.layout_style" = "顶栏收纳风格";
+"settings.shelf.layout_style" = "菜单栏收纳风格";
 "settings.shelf.style.append" = "追加模式";
-"settings.shelf.style.clean" = "简洁顶栏";
-"settings.shelf.style.desc.append" = "保留现有顶栏图标顺序，仅收纳被刘海遮挡或超出右侧保留区的图标。";
-"settings.shelf.style.desc.clean" = "自动将 Saum 对齐至系统图标旁并隐藏其余第三方图标，顶栏仅保留系统图标与 Saum，所有第三方应用统一收进扩展栏。";
-"settings.shelf.clean_ready" = "简洁顶栏已生效：顶栏仅保留系统图标与 Saum，第三方图标已收入扩展栏";
+"settings.shelf.style.clean" = "简洁菜单栏";
+"settings.shelf.style.desc.append" = "保留现有菜单栏图标顺序，仅收纳被刘海遮挡或超出右侧保留区的图标。";
+"settings.shelf.style.desc.clean" = "自动将 Saum 对齐至系统图标旁并隐藏其余第三方图标，菜单栏仅保留系统图标与 Saum，所有第三方应用统一收进扩展栏。";
+"settings.shelf.clean_ready" = "简洁菜单栏已生效：菜单栏仅保留系统图标与 Saum，第三方图标已收入扩展栏";
 "settings.shelf.clean_needs_align" = "隐藏推杆位置已偏移，点击「重新对齐」即可自动归位至系统图标左侧";
 "settings.shelf.realign" = "重新对齐";
 "settings.shelf.desc.off" = "关闭菜单栏收纳。轻按图标正常打开主面板。";
-"settings.shelf.desc.yield" = "重按或右键点击菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
-"settings.shelf.desc.bartender" = "重按或右键点击 Saum 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
+"settings.shelf.desc.yield" = "用力点按或右键点击菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
+"settings.shelf.desc.bartender" = "用力点按或右键点击 Saum 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
 "settings.shelf.auto_hide" = "闲置后收起";
 "settings.shelf.auto_restore" = "自动恢复";
 "settings.shelf.restore.5s" = "5 秒";
@@ -534,20 +540,20 @@
 "settings.shelf.hide_barrier.subtitle" = "隐藏左侧菜单栏图标，避免与刘海重叠";
 "settings.shelf.hide_barrier.help" = "零系统权限。可防止左侧菜单栏图标与刘海或 Atoll 等工具重叠。";
 "settings.shelf.barrier_ready" = "⇤ 推杆已就绪（位于 Saum 左侧），常态自动隐藏左侧图标";
-"settings.shelf.barrier_place_hint" = "请按住 ⌘ 将顶栏中的 ⇤ 推杆图标拖到 Saum 左侧即可生效（放右侧不会误隐藏）";
+"settings.shelf.barrier_place_hint" = "请按住 ⌘ 将菜单栏中的 ⇤ 推杆图标拖到 Saum 左侧即可生效（放右侧不会误隐藏）";
 "settings.shelf.right_zone_fmt" = "距右边界收纳阈值：%d pt";
 "settings.shelf.notch_ref_fmt" = "刘海右侧 %d pt";
 "settings.shelf.auto_fit" = "自动避让";
-"settings.shelf.right_zone.subtitle" = "距离屏幕右边界超过此宽度（或被刘海/推杆遮挡）的其他顶栏图标，都会自动收入扩展栏。";
+"settings.shelf.right_zone.subtitle" = "距离屏幕右边界超过此宽度（或被刘海/推杆遮挡）的其他菜单栏图标，都会自动收入扩展栏。";
 "settings.shelf.perm.screen" = "屏幕录制";
 "settings.shelf.perm.screen.subtitle" = "授权后可在扩展栏中显示真实图标";
 "settings.shelf.perm.accessibility" = "辅助功能";
 "settings.shelf.perm.accessibility.subtitle" = "授权后可在扩展栏内直接展开菜单或触发隐藏图标。";
 "settings.shelf.perm.granted" = "已授权";
-"settings.shelf.perm.authorize" = "去授权";
+"settings.shelf.perm.authorize" = "打开系统设置…";
 "settings.shelf.preview_bar" = "预览扩展栏";
 "settings.shelf.test_yield" = "测试让位";
-"settings.shelf.restore_now" = "恢复顶栏";
+"settings.shelf.restore_now" = "恢复菜单栏";
 "settings.shelf.refresh_perms" = "刷新权限";
 
 "notch.focus.dnd" = "勿扰模式";
@@ -588,8 +594,8 @@
 "notch.calendar.join" = "入会";
 "notch.action.open_saum" = "打开 Saum";
 "notch.action.collapse" = "收起灵动半岛";
-"notch.action.overflow_bar" = "扩展顶栏";
-"notch.action.yield_bar" = "顶栏让位";
+"notch.action.overflow_bar" = "扩展菜单栏";
+"notch.action.yield_bar" = "菜单栏让位";
 "notch.notif.just_now" = "刚刚";
 "notch.notif.hidden_preview" = "收到 1 条通知 · 悬停查看";
 "notch.notif.more_fmt" = "还有 +%d 条通知";
@@ -736,7 +742,7 @@
 "settings.login_requires_approval" = "请在系统设置 → 登录项与扩展中批准 Saum。";
 "settings.group.general" = "通用";
 "settings.group.monitoring" = "监控";
-"settings.group.menubar" = "顶栏";
+"settings.group.menubar" = "菜单栏";
 "settings.group.notch" = "灵动半岛";
 
 "settings.group.appearance" = "外观";
@@ -780,7 +786,7 @@
 "notch.notif.private_title" = "新通知";
 "settings.notch.perm.notif_ax_unavailable" = "暂时无法连接通知中心。连接恢复后会继续镜像通知。";
 "overflow.action.back_to_settings" = "返回设置";
-"overflow.action.accessible" = "显示隐藏的顶栏项目";
+"overflow.action.accessible" = "显示隐藏的菜单栏项目";
 "processes.visible_summary_fmt" = "显示 %d 个 · 全部 %d 个";
 "battery.msg.topup_requires_adapter" = "请接通电源后再开始临时充满。";
 "fans.mode_status.saum_curve" = "Saum 风扇曲线";
@@ -976,7 +982,7 @@
 "settings.hotkeys.enable" = "启用全局快捷键";
 "settings.hotkeys.subtitle" = "走原生系统接口，无需辅助功能权限，空闲零占用。";
 "settings.hotkeys.toggle_popover" = "呼出 / 收起主面板";
-"settings.hotkeys.toggle_shelf" = "展开 / 收起扩展顶栏";
+"settings.hotkeys.toggle_shelf" = "展开 / 收起扩展菜单栏";
 "settings.hotkeys.toggle_timer" = "开始 / 暂停 25 分钟专注";
 "settings.hotkeys.toggle_collapsed_lyrics" = "显示 / 隐藏刘海单行歌词";
 
@@ -988,16 +994,16 @@
 "onboarding.action.get_started" = "开始配置";
 "onboarding.action.next" = "下一步";
 "onboarding.action.finish" = "开始使用 Saum";
-"onboarding.welcome.subtitle" = "原生 Swift 打造的 macOS 顶栏脉搏、智能收纳与灵动半岛。\n化繁为简，将屏幕边缘打磨得克制而从容。";
-"onboarding.welcome.pillar.edge.title" = "顶栏脉搏与收纳";
-"onboarding.welcome.pillar.edge.detail" = "自定义硬件读数、让位折叠与仿 Bartender 扩展顶栏。";
+"onboarding.welcome.subtitle" = "原生 Swift 打造的 macOS 菜单栏脉搏、智能收纳与灵动半岛。\n化繁为简，将屏幕边缘打磨得克制而从容。";
+"onboarding.welcome.pillar.edge.title" = "菜单栏脉搏与收纳";
+"onboarding.welcome.pillar.edge.detail" = "自定义硬件读数、让位折叠与扩展菜单栏。";
 "onboarding.welcome.pillar.notch.title" = "灵动半岛";
 "onboarding.welcome.pillar.notch.detail" = "贴合硬件刘海的歌词、耳机电量、天气突变与文件暂存。";
 "onboarding.welcome.pillar.privacy.title" = "零权限起步";
 "onboarding.welcome.pillar.privacy.detail" = "核心遥测本地原生采集，高级权限完全按需开启。";
-"onboarding.menubar.title" = "定制你的顶栏与收纳";
-"onboarding.menubar.subtitle" = "勾选需要常驻的实时指标或切换收纳策略，上方顶栏将即时演练真实效果。";
-"onboarding.menubar.metrics" = "顶栏实时指标";
+"onboarding.menubar.title" = "定制你的菜单栏与收纳";
+"onboarding.menubar.subtitle" = "勾选需要常驻的实时指标或切换收纳策略，上方菜单栏将即时演练真实效果。";
+"onboarding.menubar.metrics" = "菜单栏实时指标";
 "onboarding.menubar.stage.live_hint" = "即时生效 · 所见即所得";
 "onboarding.menubar.stage.yield_hint" = "右键或点击即可收缩让位，为长应用菜单留出空间";
 "onboarding.notch.title" = "探索灵动半岛";
@@ -1010,18 +1016,18 @@
 "onboarding.permissions.title" = "按需开启系统权限";
 "onboarding.permissions.subtitle" = "不授权也可直接使用全部核心监控。每一项系统权限仅对应下方所列的特定增强能力。";
 "onboarding.permissions.optional_badge" = "可选";
-"onboarding.permissions.screen.reason" = "仅用于在仿 Bartender 扩展收纳栏中预览被隐藏的第三方顶栏图标。";
+"onboarding.permissions.screen.reason" = "仅用于在扩展菜单栏中预览被隐藏的第三方菜单栏图标。";
 "onboarding.permissions.accessibility.reason" = "用于点击扩展栏隐藏图标、识别桌面音乐播放器与镜像系统通知。";
 "onboarding.permissions.calendar.reason" = "仅在灵动半岛中温和提醒即将开始的日程与会议倒计时。";
 "onboarding.permissions.location.reason" = "按需单次获取所在城市天气与突变预警，不常驻后台追踪位置。";
 "onboarding.permissions.reassurance" = "授权后返回此窗口将自动更新状态；也可随时在「设置」中调整。";
 "onboarding.ready.title" = "一切就绪";
-"onboarding.ready.subtitle" = "Saum 已就位于屏幕顶栏边缘，随时为你静默守护系统脉搏。";
+"onboarding.ready.subtitle" = "Saum 已就位于屏幕菜单栏边缘，随时为你静默守护系统脉搏。";
 "onboarding.ready.login_hint" = "每次开机自动静默常驻，空闲占用接近零。";
-"onboarding.ready.gesture.click.badge" = "左键顶栏";
+"onboarding.ready.gesture.click.badge" = "左键菜单栏";
 "onboarding.ready.gesture.click.detail" = "打开实时系统脉搏、进程树、电池与温控面板";
-"onboarding.ready.gesture.shelf.badge" = "右键 / 用力按压";
-"onboarding.ready.gesture.shelf.detail" = "一键收缩让位，或展开仿 Bartender 扩展收纳栏";
+"onboarding.ready.gesture.shelf.badge" = "右键 / 用力点按";
+"onboarding.ready.gesture.shelf.detail" = "一键收缩让位，或展开扩展菜单栏";
 "onboarding.ready.gesture.lyrics.detail" = "随时显示或隐藏刘海下方的单行灵动歌词";
 
 /* AirPods Case-Open Proximity Showcase */

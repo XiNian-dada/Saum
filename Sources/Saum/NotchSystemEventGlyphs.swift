@@ -931,7 +931,7 @@ private struct NotchBluetoothPeripheralGlyph: View {
         let symbolName: String = switch kind {
         case .keyboard: "keyboard.fill"
         case .mouse: "computermouse.fill"
-        case .trackpad: "trackpad.fill"
+        case .trackpad: "rectangle.and.hand.point.up.left.fill"
         case .gamepad: "gamecontroller.fill"
         }
 

@@ -6,12 +6,20 @@ import SaumCore
 
 /// Resolves optional user-supplied looping transparent video (`.mov`/`.mp4`) or 3D model (`.usdz`) assets
 /// for AirPods / Beats case-open showcases, falling back gracefully to Saum's built-in calibrated vector hero stage.
+@MainActor
 enum AirPodsShowcaseAssetResolver {
     enum Asset: Equatable {
         case video(URL)
         case usdz(URL)
         case procedural
     }
+
+    private struct CacheEntry {
+        let asset: Asset
+        let expiresAt: ContinuousClock.Instant
+    }
+
+    private static var cache: [AirPodsModel: CacheEntry] = [:]
 
     static var userAssetsDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -22,12 +30,23 @@ enum AirPodsShowcaseAssetResolver {
     }
 
     static func openUserAssetsFolder() {
+        cache.removeAll()
         let dir = userAssetsDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dir)
     }
 
     static func resolve(for model: AirPodsModel) -> Asset {
+        let now = ContinuousClock.now
+        if let entry = cache[model], now < entry.expiresAt {
+            return entry.asset
+        }
+        let resolved = lookupAsset(for: model)
+        cache[model] = CacheEntry(asset: resolved, expiresAt: now.advanced(by: .seconds(15)))
+        return resolved
+    }
+
+    private static func lookupAsset(for model: AirPodsModel) -> Asset {
         let candidates = candidateNames(for: model)
         var searchDirs: [URL] = [userAssetsDirectory]
         if let bundleAssets = Bundle.main.resourceURL?.appendingPathComponent("AirPodsAssets", isDirectory: true) {
@@ -232,7 +251,7 @@ struct NotchAirPodsShowcaseCard: View {
                 if isPairedToThisMac {
                     Button(action: onConnect) {
                         HStack(spacing: 5) {
-                            Image(systemName: isConnecting ? "waveform" : "airpodspro")
+                            Image(systemName: isConnecting ? "waveform" : packet.model.deviceSymbolName)
                                 .font(.system(size: 10, weight: .semibold))
                             Text(L10n.string(isConnecting ? "notch.airpods.connecting" : "notch.airpods.connect", language: language))
                                 .font(.system(size: 11, weight: .semibold))

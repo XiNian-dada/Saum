@@ -131,4 +131,18 @@ public enum SaumFormat {
         }
         return L10n.format("duration.minute", language: language, totalMinutes)
     }
+
+    /// Ultra-compact hours/minutes label for sub-notch schedule badges & countdown rings (e.g. `42m` / `1h12` / `42分` / `1时12`).
+    public static func compactCountdown(minutes totalMinutes: Int, language: AppLanguage = .system) -> String {
+        let clamped = max(1, totalMinutes)
+        if clamped < 60 {
+            return L10n.format("duration.compact_min_fmt", language: language, clamped)
+        }
+        let hours = clamped / 60
+        let mins = clamped % 60
+        if mins == 0 {
+            return L10n.format("duration.compact_hour_fmt", language: language, hours)
+        }
+        return L10n.format("duration.compact_hour_min_fmt", language: language, hours, mins)
+    }
 }

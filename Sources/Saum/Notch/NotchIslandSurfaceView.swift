@@ -785,7 +785,6 @@ struct NotchIslandSurfaceView: View {
             return "\(timeRange) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
         }()
 
-        let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"
         let badgeText: String = {
             if event.isAllDay {
                 return appState.t("notch.calendar.alarm_badge")
@@ -798,15 +797,7 @@ struct NotchIslandSurfaceView: View {
             if event.isInProgress(at: now) || mins <= 1 {
                 return appState.t("notch.calendar.now_short")
             }
-            if mins >= 60 {
-                let h = mins / 60
-                let m = mins % 60
-                if isZh {
-                    return m == 0 ? "\(h)时" : "\(h)时\(m)"
-                }
-                return m == 0 ? "\(h)h" : "\(h)h\(m)"
-            }
-            return isZh ? "\(mins)分" : "\(mins)m"
+            return SaumFormat.compactCountdown(minutes: mins, language: appState.language)
         }()
 
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
