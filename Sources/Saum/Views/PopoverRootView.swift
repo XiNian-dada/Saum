@@ -43,16 +43,12 @@ struct PopoverRootView: View {
                     }
                 }
                 .transition(overlayTransition)
-            } else if state.showSettings {
-                SettingsView(state: state)
-                    .transition(overlayTransition)
             } else {
                 mainBody
                     .transition(mainTransition)
             }
         }
         .clipped()
-        .animation(reduceMotion ? nil : SaumMotion.panel, value: state.showSettings)
         .animation(reduceMotion ? nil : SaumMotion.panel, value: showingReport)
         .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
     }
@@ -202,9 +198,7 @@ private struct PopoverHeaderBar: View {
                     .accessibilityLabel(state.t("header.refresh.help"))
 
                     Button {
-                        withAnimation(reduceMotion ? nil : SaumMotion.panel) {
-                            state.showSettings = true
-                        }
+                        state.showSettings = true
                     } label: {
                         Image(systemName: "gearshape")
                             .font(.callout.weight(.medium))
@@ -825,9 +819,7 @@ private struct PopoverFooterBar: View {
 
                     Menu {
                         Button(state.t("settings.title")) {
-                            withAnimation(reduceMotion ? nil : SaumMotion.panel) {
-                                state.showSettings = true
-                            }
+                            state.showSettings = true
                         }
                         Divider()
                         Button(state.t("footer.quit"), role: .destructive) {

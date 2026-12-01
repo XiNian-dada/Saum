@@ -77,10 +77,11 @@ final class UIBenchmarkRunner {
         let notchMenuBarClearanceProvider: () -> (islandMinX: CGFloat, islandMaxX: CGFloat, statusMinX: CGFloat, statusMaxX: CGFloat)?
         let openOnboarding: (OnboardingStep) -> Void
         let selectOnboardingStep: (OnboardingStep) -> Void
-        let selectOnboardingShowcase: (OnboardingNotchShowcase) -> Void
         let closeOnboarding: () -> Void
         let onboardingWindowProvider: () -> NSWindow?
         let isOnboardingAlive: () -> Bool
+        let settingsWindowProvider: () -> NSWindow?
+        let isSettingsWindowAlive: () -> Bool
     }
 
     private let appState: AppState
@@ -572,17 +573,19 @@ final class UIBenchmarkRunner {
                 }
 
                 appState.showSettings = true
-                try? await Task.sleep(for: .milliseconds(280))
+                try? await Task.sleep(for: .milliseconds(320))
                 appState.prefs.notchIslandEnabled = true
                 appState.prefs.menuBarShelfMode = .bartenderBar
                 appState.prefs.menuBarUseHideBarrier = true
                 featureHooks?.syncNotchState()
                 try? await Task.sleep(for: .milliseconds(250))
 
-                let settingsVerified = popoverProvider()?.isShown == true &&
-                    appState.showSettings && popoverProvider()?.contentViewController?.view.window != nil
+                let settingsWindow = featureHooks?.settingsWindowProvider()
+                let settingsVerified = settingsWindow?.isVisible == true && appState.showSettings
                 if !settingsVerified { exitStatus = 2 }
-                await capturePopoverSnapshot(filename: "02_settings_shelf_notch.png")
+                if let settingsWindow {
+                    await captureWindowSnapshot(settingsWindow, filename: "02_settings_shelf_notch.png")
+                }
 
                 let savedSection = appState.selectedSettingsSection
                 appState.selectedSettingsSection = .notch
@@ -610,8 +613,8 @@ final class UIBenchmarkRunner {
                         while hooks.settingsPreviewPhase() != expected, ContinuousClock.now < deadline {
                             try? await Task.sleep(for: .milliseconds(12))
                         }
-                        if hooks.settingsPreviewPhase() != expected || !appState.showSettings || popoverProvider()?.isShown != true {
-                            log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) shown=\(popoverProvider()?.isShown == true)")
+                        if hooks.settingsPreviewPhase() != expected || !appState.showSettings || hooks.settingsWindowProvider()?.isVisible != true {
+                            log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) settingsWinVisible=\(hooks.settingsWindowProvider()?.isVisible == true)")
                             exitStatus = 2
                         }
                         if [.weatherSunny, .weatherRainCold].contains(effect), let preview = hooks.settingsPreviewController() {
@@ -736,7 +739,9 @@ final class UIBenchmarkRunner {
                     appState.prefs.notchShowWeatherGreeting = true
                     appState.prefs.weatherManualCity = SavedWeatherCity(name: appState.t("notch.weather.sample_city"), admin1: appState.t("notch.weather.sample_city"), country: "China", latitude: 31.2304, longitude: 121.4737)
                     try? await Task.sleep(for: .milliseconds(120))
-                    await capturePopoverSnapshot(filename: "02b_settings_animation_previews.png")
+                    if let settingsWindow = hooks.settingsWindowProvider() {
+                        await captureWindowSnapshot(settingsWindow, filename: "02b_settings_animation_previews.png")
+                    }
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
                     while let phase = hooks.settingsPreviewPhase(),
                           phase == .usbConnection || phase == .audioConnection || phase == .airPodsShowcase || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent || phase == .dropShelf || phase == .nowPlaying,
@@ -744,14 +749,15 @@ final class UIBenchmarkRunner {
                         try? await Task.sleep(for: .milliseconds(80))
                     }
                     let usbDismissed = hooks.settingsPreviewPhase() == nil || hooks.settingsPreviewPhase() == .collapsed
-                    log("USB_PREVIEW dismissed=\(usbDismissed) settingsOpen=\(appState.showSettings && popoverProvider()?.isShown == true)")
-                    if !usbDismissed || !appState.showSettings || popoverProvider()?.isShown != true { exitStatus = 2 }
+                    let settingsOpen = appState.showSettings && hooks.settingsWindowProvider()?.isVisible == true
+                    log("USB_PREVIEW dismissed=\(usbDismissed) settingsOpen=\(settingsOpen)")
+                    if !usbDismissed || !settingsOpen { exitStatus = 2 }
                 }
                 appState.selectedSettingsSection = savedSection
                 appState.onPreviewOverflowBar?()
                 appState.onToggleYieldSpace?()
                 try? await Task.sleep(for: .milliseconds(200))
-                if popoverProvider()?.isShown != true || !appState.showSettings || !appState.isYieldingMenuBarSpace {
+                if featureHooks?.settingsWindowProvider()?.isVisible != true || !appState.showSettings || !appState.isYieldingMenuBarSpace {
                     log("UI_BENCH_ASSERT_FAIL menu bar previews closed settings or failed to yield")
                     exitStatus = 2
                 }
@@ -772,7 +778,9 @@ final class UIBenchmarkRunner {
                 appState.prefs = savedPrefs
                 featureHooks?.syncNotchState()
                 try? await Task.sleep(for: .milliseconds(200))
-                return "alertOps=\(alertOps) langSwitch=ok settingsVerified=\(settingsVerified)"
+                let settingsClosed = !(featureHooks?.isSettingsWindowAlive() ?? false)
+                if !settingsClosed { exitStatus = 2 }
+                return "alertOps=\(alertOps) langSwitch=ok settingsVerified=\(settingsVerified) settingsClosed=\(settingsClosed)"
             }
         }
 
@@ -1415,78 +1423,16 @@ final class UIBenchmarkRunner {
                 }
 
                 appState.language = .zhHans
-                hooks.selectOnboardingStep(.menuBar)
-                appState.prefs.menuBarShelfMode = .off
-                appState.prefs.showMenuBarCPU = true
-                appState.prefs.showMenuBarMemory = true
-                appState.prefs.showMenuBarGPU = false
-                appState.prefs.showMenuBarBattery = false
-                appState.prefs.showMenuBarPowerWatts = false
-                appState.prefs.showMenuBarTemp = false
-                appState.prefs.showMenuBarFanRPM = false
-                appState.prefs.showMenuBarNetwork = false
-                try? await Task.sleep(for: .milliseconds(280))
-                if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_02_menubar.png")
-                }
-
-                appState.prefs.menuBarShelfMode = .bartenderBar
-                appState.prefs.menuBarLayoutStyle = .append
-                appState.prefs.showMenuBarGPU = true
-                appState.prefs.showMenuBarBattery = true
-                appState.prefs.showMenuBarFanRPM = true
-                appState.prefs.showMenuBarNetwork = true
+                hooks.selectOnboardingStep(.permissions)
                 try? await Task.sleep(for: .milliseconds(320))
                 if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_02b_menubar_six_metrics.png")
-                }
-
-                if appState.hasHardwareNotchScreen {
-                    hooks.selectOnboardingStep(.notch)
-                    appState.prefs.notchIslandEnabled = true
-                    appState.prefs.notchShowLyrics = true
-                    appState.prefs.notchShowCollapsedLyrics = true
-                    hooks.selectOnboardingShowcase(.music)
-                    try? await Task.sleep(for: .milliseconds(450))
-                    if let win = hooks.onboardingWindowProvider() {
-                        await captureWindowSnapshot(win, filename: "onboarding_03_notch_music.png")
-                    }
-
-                    hooks.selectOnboardingShowcase(.airpods)
-                    try? await Task.sleep(for: .milliseconds(500))
-                    if let win = hooks.onboardingWindowProvider() {
-                        await captureWindowSnapshot(win, filename: "onboarding_03b_notch_airpods.png")
-                    }
-
-                    hooks.selectOnboardingShowcase(.volume)
-                    try? await Task.sleep(for: .milliseconds(420))
-                    if let win = hooks.onboardingWindowProvider() {
-                        await captureWindowSnapshot(win, filename: "onboarding_03c_notch_hud.png")
-                    }
-
-                    hooks.selectOnboardingShowcase(.weather)
-                    try? await Task.sleep(for: .milliseconds(420))
-                    if let win = hooks.onboardingWindowProvider() {
-                        await captureWindowSnapshot(win, filename: "onboarding_03d_notch_weather.png")
-                    }
-
-                    hooks.selectOnboardingShowcase(.dropShelf)
-                    try? await Task.sleep(for: .milliseconds(420))
-                    if let win = hooks.onboardingWindowProvider() {
-                        await captureWindowSnapshot(win, filename: "onboarding_03e_notch_dropshelf.png")
-                    }
-                }
-
-                hooks.selectOnboardingStep(.permissions)
-                try? await Task.sleep(for: .milliseconds(300))
-                if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_04_permissions.png")
+                    await captureWindowSnapshot(win, filename: "onboarding_02_permissions.png")
                 }
 
                 hooks.selectOnboardingStep(.ready)
-                try? await Task.sleep(for: .milliseconds(300))
+                try? await Task.sleep(for: .milliseconds(320))
                 if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_05_ready.png")
+                    await captureWindowSnapshot(win, filename: "onboarding_03_ready.png")
                 }
 
                 hooks.closeOnboarding()
@@ -2096,12 +2042,11 @@ final class UIBenchmarkRunner {
         prefs.showMenuBarTemp = false
         prefs.showMenuBarFanRPM = false
         appState.prefs = prefs
-        openAction()
         appState.showSettings = true
         appState.selectedSettingsSection = .menuBar
-        try? await Task.sleep(for: .milliseconds(350))
+        try? await Task.sleep(for: .milliseconds(400))
         guard let button = hooks.statusBarButton(),
-              let window = popoverProvider()?.contentViewController?.view.window else {
+              let window = hooks.settingsWindowProvider() else {
             return (false, "missing menu bar button or settings window")
         }
 
@@ -2125,7 +2070,7 @@ final class UIBenchmarkRunner {
                 if appState.vitals != sample { appState.vitals = sample }
                 try? await Task.sleep(for: .milliseconds(15))
                 guard let help = button.accessibilityHelp(), help.contains(cpu), help.contains(memory) else { continue }
-                guard popoverProvider()?.isShown == true, appState.showSettings, window.isVisible,
+                guard appState.showSettings, window.isVisible,
                       let width = button.image?.size.width, width > 0 else { return (false, "settings closed or missing readout") }
                 widths.append(width)
                 positions.append(window.frame.minX)
@@ -2135,7 +2080,7 @@ final class UIBenchmarkRunner {
             guard frames == 8 else { return (false, "readouts did not update to \(n)%") }
             if n == 100, captureDirectory != nil {
                 captureViewSnapshot(button, filename: "02c_menubar_readouts.png")
-                await capturePopoverSnapshot(filename: "02d_menubar_settings.png")
+                await captureWindowSnapshot(window, filename: "02d_menubar_settings.png")
             }
         }
         let widthDelta = widths.max()! - widths.min()!
@@ -2306,12 +2251,12 @@ final class UIBenchmarkRunner {
         prefs.menuBarIcons = .init()
         appState.prefs = prefs
         appState.language = .zhHans
-        openAction()
         appState.showSettings = true
         appState.selectedSettingsSection = .appearance
-        try? await Task.sleep(for: .milliseconds(350))
-        guard let button = hooks.statusBarButton(), let popover = popoverProvider(),
-              let root = popover.contentViewController?.view, let window = root.window else {
+        try? await Task.sleep(for: .milliseconds(450))
+        guard let button = hooks.statusBarButton(),
+              let window = hooks.settingsWindowProvider(),
+              let root = window.contentView else {
             return (false, "missing appearance window")
         }
         func findPickers(in view: NSView) -> [NSControl] {
@@ -2326,7 +2271,7 @@ final class UIBenchmarkRunner {
         let gpuSample = appState.vitals?.gpuUtilizationPercent
         let controls = findPickers(in: root)
         var selected = 0
-        // Changing the visible readings on entry can reposition an AppKit popover.
+        // Changing the visible readings on entry can reposition a window.
         // Measure style changes after the new status item's anchor has settled.
         var previousFrame = window.frame
         var previousWidth = button.image?.size.width
@@ -2363,9 +2308,9 @@ final class UIBenchmarkRunner {
                 }
                 _ = control.sendAction(control.action, to: control.target)
                 try? await Task.sleep(for: .milliseconds(50))
-                guard appState.prefs.menuBarIcons[metric] == metric.icons[index], popover.isShown,
+                guard appState.prefs.menuBarIcons[metric] == metric.icons[index], window.isVisible,
                       abs(window.frame.minX - originalX) <= 1 / window.backingScaleFactor else {
-                    return (false, "metric=\(metric) index=\(index) stored=\(appState.prefs.menuBarIcons[metric]) open=\(popover.isShown) xDelta=\(window.frame.minX - originalX)")
+                    return (false, "metric=\(metric) index=\(index) stored=\(appState.prefs.menuBarIcons[metric]) visible=\(window.isVisible) xDelta=\(window.frame.minX - originalX)")
                 }
                 if index > 0, metric == .cpu || metric == .memory || (metric == .gpu && gpuSample != nil), button.image === prior {
                     return (false, "status item did not update for \(metric)")
@@ -2375,25 +2320,21 @@ final class UIBenchmarkRunner {
         }
         if captureDirectory != nil {
             let priorWindowAppearance = window.appearance
-            let priorPopoverAppearance = popover.appearance
             defer {
-                popover.appearance = priorPopoverAppearance
                 window.appearance = priorWindowAppearance
             }
             appState.prefs.menuBarIcons[.cpu] = .cpuLabel
             appState.prefs.menuBarIcons[.memory] = .ramLabel
             appState.prefs.menuBarIcons[.gpu] = .gpuLabel
-            popover.appearance = NSAppearance(named: .aqua)
-            window.appearance = popover.appearance
+            window.appearance = NSAppearance(named: .aqua)
             try? await Task.sleep(for: .milliseconds(200))
-            await capturePopoverSnapshot(filename: "appearance_zh.png")
+            await captureWindowSnapshot(window, filename: "appearance_zh.png")
             appState.prefs.menuBarIcons[.cpu] = .cpuBadge
             appState.prefs.menuBarIcons[.memory] = .ramBadge
             appState.language = .en
-            popover.appearance = NSAppearance(named: .darkAqua)
-            window.appearance = popover.appearance
+            window.appearance = NSAppearance(named: .darkAqua)
             try? await Task.sleep(for: .milliseconds(250))
-            await capturePopoverSnapshot(filename: "appearance_en.png")
+            await captureWindowSnapshot(window, filename: "appearance_en.png")
         }
         return (true, "pickers=\(MenuBarMetric.allCases.count) gpu=\(gpuSample.map { String(format: "%.0f%%", $0) } ?? "unavailable") selections=\(selected) distinctAt1xAnd2x=true fixedWindow=true")
     }
@@ -2811,21 +2752,38 @@ final class UIBenchmarkRunner {
         appState.language = .zhHans
         appState.selectedSettingsSection = .general
         setAppearance(lightApp)
-        await capturePopover("va_07_settings_light_zh.png", bg: lightBg, delayMs: 480)
+        try? await Task.sleep(for: .milliseconds(480))
+        if let settingsWin = featureHooks?.settingsWindowProvider() {
+            settingsWin.appearance = lightApp
+            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_light_zh.png")
+        }
         appState.language = .en
         setAppearance(darkApp)
-        await capturePopover("va_07_settings_dark_en.png", bg: darkBg)
-        appState.selectedSettingsSection = .monitoring
-        await capturePopover("va_07_settings_monitoring_en.png", bg: darkBg)
-        appState.selectedSettingsSection = .menuBar
-        await capturePopover("va_07_settings_menubar_en.png", bg: darkBg)
-        appState.selectedSettingsSection = .notch
-        await capturePopover("va_07_settings_notch_en.png", bg: darkBg)
-        if let rootView = popoverProvider()?.contentViewController?.view {
-            let scrolled = scrollActiveScrollViewToBottom(in: rootView)
-            log("AUDIT_SCROLL tab=settings scrolled=\(scrolled)")
+        try? await Task.sleep(for: .milliseconds(280))
+        if let settingsWin = featureHooks?.settingsWindowProvider() {
+            settingsWin.appearance = darkApp
+            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_dark_en.png")
         }
-        await capturePopover("va_07_settings_bottom.png", bg: darkBg)
+        appState.selectedSettingsSection = .monitoring
+        try? await Task.sleep(for: .milliseconds(280))
+        if let settingsWin = featureHooks?.settingsWindowProvider() {
+            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_monitoring_en.png")
+        }
+        appState.selectedSettingsSection = .menuBar
+        try? await Task.sleep(for: .milliseconds(280))
+        if let settingsWin = featureHooks?.settingsWindowProvider() {
+            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_menubar_en.png")
+        }
+        appState.selectedSettingsSection = .notch
+        try? await Task.sleep(for: .milliseconds(280))
+        if let settingsWin = featureHooks?.settingsWindowProvider() {
+            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_notch_en.png")
+            if let rootView = settingsWin.contentView {
+                let scrolled = scrollActiveScrollViewToBottom(in: rootView)
+                log("AUDIT_SCROLL tab=settings scrolled=\(scrolled)")
+            }
+            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_bottom.png")
+        }
 
         // 8. Notch Island: 57m collapsed in ZH & EN + Expanded with long `>>` hierarchical location + Grayscale
         if let hooks = featureHooks {

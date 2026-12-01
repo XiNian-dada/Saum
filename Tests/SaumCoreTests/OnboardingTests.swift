@@ -2,27 +2,22 @@ import XCTest
 @testable import SaumCore
 
 final class OnboardingTests: XCTestCase {
-    func testOrderedStepsWithAndWithoutHardwareNotch() {
+    func testOrderedStepsStreamlinedThreeStepFlow() {
         let withNotch = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: true)
-        XCTAssertEqual(withNotch, [.welcome, .menuBar, .notch, .permissions, .ready])
+        XCTAssertEqual(withNotch, [.welcome, .permissions, .ready])
 
         let withoutNotch = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: false)
-        XCTAssertEqual(withoutNotch, [.welcome, .menuBar, .permissions, .ready])
+        XCTAssertEqual(withoutNotch, [.welcome, .permissions, .ready])
     }
 
     func testStepNavigationBoundaries() {
         let steps = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: true)
         XCTAssertNil(OnboardingStepPlanner.previousStep(before: .welcome, in: steps))
-        XCTAssertEqual(OnboardingStepPlanner.nextStep(after: .welcome, in: steps), .menuBar)
-        XCTAssertEqual(OnboardingStepPlanner.nextStep(after: .menuBar, in: steps), .notch)
-        XCTAssertEqual(OnboardingStepPlanner.previousStep(before: .notch, in: steps), .menuBar)
+        XCTAssertEqual(OnboardingStepPlanner.nextStep(after: .welcome, in: steps), .permissions)
+        XCTAssertEqual(OnboardingStepPlanner.previousStep(before: .permissions, in: steps), .welcome)
         XCTAssertEqual(OnboardingStepPlanner.nextStep(after: .permissions, in: steps), .ready)
+        XCTAssertEqual(OnboardingStepPlanner.previousStep(before: .ready, in: steps), .permissions)
         XCTAssertNil(OnboardingStepPlanner.nextStep(after: .ready, in: steps))
-
-        // Unknown step gracefully returns nil
-        let nonNotchSteps = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: false)
-        XCTAssertNil(OnboardingStepPlanner.nextStep(after: .notch, in: nonNotchSteps))
-        XCTAssertNil(OnboardingStepPlanner.previousStep(before: .notch, in: nonNotchSteps))
     }
 
     func testShouldPresentOnLaunchMatrix() {

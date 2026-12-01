@@ -93,13 +93,18 @@ enum MenuBarReading {
                 overlay = "bolt.slash.circle.fill"
                 tone = .orange
             case .charging:
-                tone = .green
+                tone = .monochrome
                 if icon == .battery { symbol = "battery.100percent.bolt" } else { overlay = "bolt.fill" }
             case .paused:
                 overlay = "pause.circle.fill"
-                tone = .cyan
+                tone = .monochrome
             case .plugged: overlay = "powerplug.fill"
-            case .onBattery: tone = percent <= 15 ? .red : (percent <= 25 ? .orange : .monochrome)
+            case .onBattery:
+                switch HealthLevel.battery(percent: percent, isCharging: false) {
+                case .critical: tone = .red
+                case .warning: tone = .orange
+                case .healthy: tone = .monochrome
+                }
             }
             mark = icon == .battery ? .symbol(symbol) : .artwork(icon, fraction: Double(percent) / 100)
             format = .percent

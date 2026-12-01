@@ -192,7 +192,12 @@ public final class AppState {
     public var selectedPortsSection: PortsSubSection = .ports
     public var hideExpectedSystemPorts = true
     enum SettingsSection { case general, monitoring, menuBar, appearance, notch }
-    var selectedSettingsSection: SettingsSection = .general
+    var selectedSettingsSection: SettingsSection = .general {
+        didSet {
+            guard selectedSettingsSection != oldValue else { return }
+            onSettingsSectionChanged?(selectedSettingsSection)
+        }
+    }
     public var showSettings = false {
         didSet {
             guard showSettings != oldValue else { return }
@@ -258,6 +263,7 @@ public final class AppState {
     @ObservationIgnored public var onAutoFitRightZone: (() -> Void)?
     @ObservationIgnored public var onRealignCleanMenuBar: (() -> Void)?
     @ObservationIgnored var onSettingsVisibilityChanged: ((Bool) -> Void)?
+    @ObservationIgnored var onSettingsSectionChanged: ((SettingsSection) -> Void)?
     @ObservationIgnored var onPreviewNotchEffect: ((NotchPreviewEffect) -> Void)?
     @ObservationIgnored public var onNotchAlertNotification: ((Anomaly) -> Void)?
     @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
@@ -471,7 +477,7 @@ public final class AppState {
             inFlightFullProcessTask?.cancel()
             inFlightFullProcessTask = nil
             rescheduleProcessLoop()
-            if !preservingSettings { showSettings = false }
+            _ = preservingSettings
             showQuitFanGuard = false
         }
     }

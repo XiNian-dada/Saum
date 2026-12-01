@@ -11,260 +11,111 @@ struct SettingsView: View {
     @State var weatherSearchNoResults = false
     @State var weatherSearchTask: Task<Void, Never>?
     @State var isNotchPreviewExpanded = false
-    @State private var sectionSlideDirection: CGFloat = 1
-
-    private func sectionOrder(_ section: AppState.SettingsSection) -> Int {
-        switch section {
-        case .general: return 0
-        case .monitoring: return 1
-        case .menuBar: return 2
-        case .appearance: return 3
-        case .notch: return 4
-        }
-    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(state.t("settings.title"))
-                    .font(.system(size: 14.5, weight: .semibold))
-                Spacer()
-                Button(state.t("settings.done")) {
-                    if reduceMotion {
-                        state.showSettings = false
-                    } else {
-                        withAnimation(SaumMotion.panel) {
-                            state.showSettings = false
-                        }
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            Picker(
-                state.t("settings.title"),
-                selection: reduceMotion
-                    ? $state.selectedSettingsSection
-                    : $state.selectedSettingsSection.animation(SaumMotion.panel)
-            ) {
-                Text(state.t("settings.group.general")).tag(AppState.SettingsSection.general)
-                Text(state.t("settings.group.monitoring")).tag(AppState.SettingsSection.monitoring)
-                Text(state.t("settings.group.menubar")).tag(AppState.SettingsSection.menuBar)
-                Text(state.t("settings.group.appearance")).tag(AppState.SettingsSection.appearance)
-                Text(state.t("settings.group.notch")).tag(AppState.SettingsSection.notch)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-
-            let sectionTransition: AnyTransition = reduceMotion
-                ? .opacity
-                : .asymmetric(
-                    insertion: .opacity
-                        .combined(with: .offset(x: sectionSlideDirection * 14))
-                        .combined(with: .scale(scale: 0.985)),
-                    removal: .opacity
-                        .combined(with: .offset(x: -sectionSlideDirection * 10))
-                        .combined(with: .scale(scale: 0.99))
-                        .animation(.easeOut(duration: 0.14))
-                )
-
-            ScrollView {
-                VStack(spacing: 14) {
-                    switch state.selectedSettingsSection {
-                    case .general:
-                        generalCard
-                        profilesCard
-                        hotkeysCard
-                    case .monitoring:
-                        alertsCard
-                        if state.totalSavedSuppressionRulesCount > 0 {
-                            suppressedAlertsCard
-                        }
-                        energyCard
-                        interfaceDisplayCard
-                    case .menuBar:
-                        menuBarCard
-                        menuBarShelfCard
-                    case .appearance:
-                        MenuBarAppearanceView(state: state)
-                    case .notch:
-                        notchCoreCard
-                        if state.prefs.notchIslandEnabled {
-                            notchEventsCard
-                            notchMusicCard
-                            notchWeatherCard
-                            notchNotificationsCard
-                            if hasVisibleNotchPermissions {
-                                notchPermissionsCard
-                            }
-                        }
-                        notchPreviewCard
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .id(state.selectedSettingsSection)
-            .transition(sectionTransition)
-            .clipped()
-            .animation(reduceMotion ? nil : SaumMotion.panel, value: state.selectedSettingsSection)
-            .onChange(of: state.selectedSettingsSection) { oldVal, newVal in
-                sectionSlideDirection = sectionOrder(newVal) >= sectionOrder(oldVal) ? 1 : -1
+        Form {
+            switch state.selectedSettingsSection {
+            case .general:
+                generalSections
+            case .monitoring:
+                monitoringSections
+            case .menuBar:
+                menuBarFormSections
+            case .appearance:
+                MenuBarAppearanceView(state: state)
+            case .notch:
+                notchFormSections
             }
         }
+        .formStyle(.grouped)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             state.onRefreshOverflowPermissions?()
             state.onRefreshNotchStatus?()
+        }
+        .onChange(of: state.language) { _, _ in
+            state.onSettingsSectionChanged?(state.selectedSettingsSection)
         }
         .task { await state.refreshNotificationAuthorization() }
     }
 
     // MARK: - General
 
-    private var generalCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader(state.t("settings.section.general"), symbol: "gearshape")
+    @ViewBuilder
+    private var generalSections: some View {
+        Section(state.t("settings.section.general")) {
+            Picker(state.t("settings.language"), selection: $state.language) {
+                Text(state.t("settings.language.system")).tag(AppLanguage.system)
+                Text(state.t("settings.language.zhHans")).tag(AppLanguage.zhHans)
+                Text(state.t("settings.language.en")).tag(AppLanguage.en)
+            }
+            .pickerStyle(.menu)
 
-                HStack(spacing: 8) {
-                    Text(state.t("settings.language"))
-                        .font(.system(size: 12.5))
-                    Spacer(minLength: 8)
-                    Picker(state.t("settings.language"), selection: $state.language) {
-                        Text(state.t("settings.language.system")).tag(AppLanguage.system)
-                        Text(state.t("settings.language.zhHans")).tag(AppLanguage.zhHans)
-                        Text(state.t("settings.language.en")).tag(AppLanguage.en)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 210)
-                }
+            Toggle(state.t("settings.launch_at_login"), isOn: Binding(
+                get: { state.launchAtLogin },
+                set: { state.setLaunchAtLogin($0) }
+            ))
+            if let message = state.launchAtLoginMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(SaumPalette.warning)
+            }
 
-                alignedSwitchRow(
-                    state.t("settings.launch_at_login"),
-                    isOn: Binding(
-                        get: { state.launchAtLogin },
-                        set: { state.setLaunchAtLogin($0) }
-                    )
-                )
-                if let message = state.launchAtLoginMessage {
-                    Text(message).font(.system(size: 11.5)).foregroundStyle(Color.orange)
-                }
-
-                Divider()
-
-                HStack(spacing: 8) {
-                    Text(state.t("settings.general.onboarding"))
-                        .font(.system(size: 12.5))
-                    Spacer(minLength: 8)
-                    Button {
-                        state.onShowOnboarding?()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 10.5))
-                            Text(state.t("settings.general.replay_onboarding"))
-                        }
-                    }
-                    .compactPillButton(.neutral)
+            LabeledContent(state.t("settings.general.onboarding")) {
+                Button(state.t("settings.general.replay_onboarding")) {
+                    state.onShowOnboarding?()
                 }
             }
         }
-    }
 
-    // MARK: - Power & Thermal Profiles
-
-    private var profilesCard: some View {
-        let active = state.activeSystemProfile
-        return SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader(state.t("settings.section.profiles"), symbol: "gauge.with.dots.needle.67percent")
-                Text(state.t("settings.profiles.subtitle"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color.readableSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-                LazyVGrid(columns: cols, spacing: 8) {
-                    ForEach(SystemProfile.allCases) { profile in
-                        let isSelected = (active == profile)
-                        Button {
-                            state.applySystemProfile(profile)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: profile.symbolName)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(isSelected ? Color.accentColor : Color.readableSecondary)
-                                    .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 1.5) {
-                                    Text(state.t(profile.titleKey))
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(state.t(profile.subtitleKey))
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(Color.readableSecondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(isSelected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.04))
-                                    HoverHighlightBackdrop(cornerRadius: 9, hoverAlpha: 0.065)
-                                }
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.06), lineWidth: 0.8)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .contentShape(Rectangle())
-                            .animation(reduceMotion ? nil : SaumMotion.snappy, value: isSelected)
+        Section {
+            ForEach(SystemProfile.allCases) { profile in
+                let isSelected = (state.activeSystemProfile == profile)
+                Button {
+                    state.applySystemProfile(profile)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: profile.symbolName)
+                            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(state.t(profile.titleKey))
+                                .foregroundStyle(.primary)
+                            Text(state.t(profile.subtitleKey))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.96))
+                        Spacer(minLength: 8)
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
+        } header: {
+            Text(state.t("settings.section.profiles"))
+        } footer: {
+            Text(state.t("settings.profiles.subtitle"))
         }
-    }
 
-    // MARK: - Zero-Permission Global Hotkeys
+        Section(state.t("settings.section.hotkeys")) {
+            alignedSwitchRow(
+                state.t("settings.hotkeys.enable"),
+                subtitle: state.t("settings.hotkeys.subtitle"),
+                isOn: reduceMotion
+                    ? $state.prefs.globalHotkeysEnabled
+                    : $state.prefs.globalHotkeysEnabled.animation(SaumMotion.smooth)
+            )
 
-    private var hotkeysCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader(state.t("settings.section.hotkeys"), symbol: "keyboard")
-
-                alignedSwitchRow(
-                    state.t("settings.hotkeys.enable"),
-                    subtitle: state.t("settings.hotkeys.subtitle"),
-                    isOn: reduceMotion
-                        ? $state.prefs.globalHotkeysEnabled
-                        : $state.prefs.globalHotkeysEnabled.animation(SaumMotion.smooth)
-                )
-
-                if state.prefs.globalHotkeysEnabled {
-                    VStack(alignment: .leading, spacing: 8) {
-                        rowDivider
-                        hotkeyRow(.togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
-                        hotkeyRow(.toggleOverflowShelf, isOn: $state.prefs.hotkeyToggleShelf)
-                        hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
-                        hotkeyRow(.toggleCollapsedLyrics, isOn: $state.prefs.hotkeyToggleCollapsedLyrics)
-                    }
-                    .transition(reduceMotion ? .opacity : .appleReveal)
-                }
+            if state.prefs.globalHotkeysEnabled {
+                hotkeyRow(.togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
+                hotkeyRow(.toggleOverflowShelf, isOn: $state.prefs.hotkeyToggleShelf)
+                hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
+                hotkeyRow(.toggleCollapsedLyrics, isOn: $state.prefs.hotkeyToggleCollapsedLyrics)
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.globalHotkeysEnabled)
@@ -274,174 +125,136 @@ struct SettingsView: View {
         Toggle(isOn: isOn) {
             HStack(spacing: 8) {
                 Text(state.t(action.titleKey))
-                    .font(.system(size: 12))
                 Spacer(minLength: 8)
                 Text(verbatim: action.shortcutBadge)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.readableSecondary)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
     }
 
-    // MARK: - Alerts & Notifications
+    // MARK: - Monitoring
 
-    private var alertsCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader(state.t("settings.section.alerts"), symbol: "bell.and.waves.left.and.right")
-
-                alignedSwitchRow(
-                    state.t("settings.notifications"),
-                    subtitle: state.t("settings.notifications.subtitle"),
-                    isOn: Binding(
-                        get: { state.prefs.notificationsEnabled },
-                        set: { state.setNotificationsEnabled($0) }
-                    )
+    @ViewBuilder
+    private var monitoringSections: some View {
+        Section {
+            alignedSwitchRow(
+                state.t("settings.notifications"),
+                subtitle: state.t("settings.notifications.subtitle"),
+                isOn: Binding(
+                    get: { state.prefs.notificationsEnabled },
+                    set: { state.setNotificationsEnabled($0) }
                 )
-                .disabled(state.isRequestingNotificationAuthorization)
-                if let message = state.notificationAuthorizationMessage {
-                    Text(message).font(.system(size: 11.5)).foregroundStyle(Color.orange)
-                }
+            )
+            .disabled(state.isRequestingNotificationAuthorization)
 
-                rowDivider
-
-                HStack(spacing: 8) {
-                    Text(state.t("settings.runaway_threshold"))
-                        .font(.system(size: 12.5))
-                    Spacer(minLength: 8)
-                    Picker(state.t("settings.runaway_threshold"), selection: $state.prefs.runawayThresholdSeconds) {
-                        Text(state.t("settings.runaway_threshold.1m")).tag(TimeInterval(60))
-                        Text(state.t("settings.runaway_threshold.3m")).tag(TimeInterval(180))
-                        Text(state.t("settings.runaway_threshold.10m")).tag(TimeInterval(600))
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-
-                HStack(spacing: 8) {
-                    Text(state.t("settings.disk_write_threshold"))
-                        .font(.system(size: 12.5))
-                    Spacer(minLength: 8)
-                    Picker(state.t("settings.disk_write_threshold"), selection: $state.prefs.highDiskWriteAlertMBPerSec) {
-                        Text("80 MB/s").tag(80.0)
-                        Text("120 MB/s").tag(120.0)
-                        Text("250 MB/s").tag(250.0)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-
-                Text(state.t("settings.alerts.thresholds_note"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.readableSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let message = state.notificationAuthorizationMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(SaumPalette.warning)
             }
+
+            Picker(state.t("settings.runaway_threshold"), selection: $state.prefs.runawayThresholdSeconds) {
+                Text(state.t("settings.runaway_threshold.1m")).tag(TimeInterval(60))
+                Text(state.t("settings.runaway_threshold.3m")).tag(TimeInterval(180))
+                Text(state.t("settings.runaway_threshold.10m")).tag(TimeInterval(600))
+            }
+            .pickerStyle(.menu)
+
+            Picker(state.t("settings.disk_write_threshold"), selection: $state.prefs.highDiskWriteAlertMBPerSec) {
+                Text("80 MB/s").tag(80.0)
+                Text("120 MB/s").tag(120.0)
+                Text("250 MB/s").tag(250.0)
+            }
+            .pickerStyle(.menu)
+        } header: {
+            Text(state.t("settings.section.alerts"))
+        } footer: {
+            Text(state.t("settings.alerts.thresholds_note"))
         }
-    }
 
-    // MARK: - Energy List
+        if state.totalSavedSuppressionRulesCount > 0 {
+            let now = Date()
+            let activeSnoozes = state.prefs.snoozedAnomalyUntil
+                .filter { $0.value > now }
+                .sorted { $0.key < $1.key }
+            let mutedKeys = state.prefs.mutedAnomalyKeys
 
-    private var energyCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader(state.t("settings.section.energy"), symbol: "bolt.fill")
-
-                HStack(spacing: 8) {
-                    Text(state.t("settings.energy_threshold"))
-                        .font(.system(size: 12.5))
-                    Spacer(minLength: 8)
-                    Picker(state.t("settings.energy_threshold"), selection: $state.prefs.highEnergyThreshold) {
-                        Text(state.t("battery.energy.threshold.low")).tag(HighEnergyThreshold.low)
-                        Text(state.t("battery.energy.threshold.medium")).tag(HighEnergyThreshold.medium)
-                        Text(state.t("battery.energy.threshold.high")).tag(HighEnergyThreshold.high)
+            Section {
+                ForEach(mutedKeys, id: \.self) { key in
+                    LabeledContent {
+                        Button(state.t("alerts.restore")) {
+                            state.unmuteAnomalyKey(key)
+                        }
+                    } label: {
+                        Text(readableLabel(forMuteKey: key))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(state.t("alerts.muted_permanently"))
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .fixedSize()
                 }
 
-                alignedSwitchRow(
-                    state.t("settings.energy_include_system"),
-                    subtitle: state.t("settings.energy_include_system.subtitle"),
-                    isOn: $state.prefs.includeSystemInHighEnergy
-                )
-            }
-        }
-    }
-
-    // MARK: - Suppressed Alerts
-
-    private var suppressedAlertsCard: some View {
-        let now = Date()
-        let activeSnoozes = state.prefs.snoozedAnomalyUntil
-            .filter { $0.value > now }
-            .sorted { $0.key < $1.key }
-        let mutedKeys = state.prefs.mutedAnomalyKeys
-
-        return SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
+                ForEach(activeSnoozes, id: \.key) { entry in
+                    LabeledContent {
+                        Button(state.t("alerts.restore")) {
+                            state.unmuteAnomalyKey(entry.key)
+                        }
+                    } label: {
+                        Text(readableLabel(forMuteKey: entry.key))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(entry.value.timeIntervalSince(now), language: state.language)))
+                    }
+                }
+            } header: {
                 HStack {
-                    sectionHeader(state.t("settings.section.suppressed_alerts"), symbol: "bell.slash")
+                    Text(state.t("settings.section.suppressed_alerts"))
                     Spacer()
                     Button(state.t("alerts.restore_all")) {
                         state.restoreAllSuppressedAnomalies()
                     }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plain)
-                }
-
-                VStack(spacing: 6) {
-                    ForEach(mutedKeys, id: \.self) { key in
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(readableLabel(forMuteKey: key))
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(state.t("alerts.muted_permanently"))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color.readableSecondary)
-                            }
-                            Spacer()
-                            Button(state.t("alerts.restore")) {
-                                state.unmuteAnomalyKey(key)
-                            }
-                            .compactPillButton(.neutral)
-                        }
-                    }
-
-                    ForEach(activeSnoozes, id: \.key) { entry in
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(readableLabel(forMuteKey: entry.key))
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(entry.value.timeIntervalSince(now), language: state.language)))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color.readableSecondary)
-                            }
-                            Spacer()
-                            Button(state.t("alerts.restore")) {
-                                state.unmuteAnomalyKey(entry.key)
-                            }
-                            .compactPillButton(.neutral)
-                        }
-                    }
+                    .buttonStyle(.link)
                 }
             }
+        }
+
+        Section(state.t("settings.section.energy")) {
+            Picker(state.t("settings.energy_threshold"), selection: $state.prefs.highEnergyThreshold) {
+                Text(state.t("battery.energy.threshold.low")).tag(HighEnergyThreshold.low)
+                Text(state.t("battery.energy.threshold.medium")).tag(HighEnergyThreshold.medium)
+                Text(state.t("battery.energy.threshold.high")).tag(HighEnergyThreshold.high)
+            }
+            .pickerStyle(.menu)
+
+            alignedSwitchRow(
+                state.t("settings.energy_include_system"),
+                subtitle: state.t("settings.energy_include_system.subtitle"),
+                isOn: $state.prefs.includeSystemInHighEnergy
+            )
+        }
+
+        Section(state.t("settings.section.tabs")) {
+            Toggle(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
+            Toggle(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
+            Toggle(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
+            Toggle(state.t("settings.tabs.startup"), isOn: $state.prefs.showStartupTab)
+            Toggle(state.t("settings.tabs.ports"), isOn: $state.prefs.showPortsTab)
+            if state.prefs.showPortsTab {
+                Toggle(state.t("settings.overview.caches"), isOn: $state.prefs.showCacheScannerInPorts)
+            }
+        }
+
+        Section(state.t("settings.section.overview")) {
+            Toggle(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
+            Toggle(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
+            Toggle(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
+            Toggle(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
+            Toggle(state.t("settings.overview.net_fans"), isOn: $state.prefs.showOverviewNetFans)
+            Toggle(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)
+            Toggle(state.t("settings.overview.sparklines"), isOn: $state.prefs.showOverviewSparklines)
         }
     }
 
@@ -476,89 +289,15 @@ struct SettingsView: View {
         return key
     }
 
-    // MARK: - Interface Display (Tabs + Overview Cards)
-
-    private var interfaceDisplayCard: some View {
-        let cols = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
-        return SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader(state.t("settings.section.interface"), symbol: "square.grid.2x2")
-
-                subsectionLabel(state.t("settings.section.tabs"))
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                    checkboxRow(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
-                    checkboxRow(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
-                    checkboxRow(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
-                    checkboxRow(state.t("settings.tabs.startup"), isOn: $state.prefs.showStartupTab)
-                    checkboxRow(state.t("settings.tabs.ports"), isOn: $state.prefs.showPortsTab)
-                }
-
-                if state.prefs.showPortsTab {
-                    checkboxRow(state.t("settings.overview.caches"), isOn: $state.prefs.showCacheScannerInPorts)
-                        .padding(.top, 2)
-                }
-
-                rowDivider
-
-                subsectionLabel(state.t("settings.section.overview"))
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-                    checkboxRow(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
-                    checkboxRow(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
-                    checkboxRow(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
-                    checkboxRow(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
-                    checkboxRow(state.t("settings.overview.net_fans"), isOn: $state.prefs.showOverviewNetFans)
-                    checkboxRow(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)
-                }
-
-                checkboxRow(state.t("settings.overview.sparklines"), isOn: $state.prefs.showOverviewSparklines)
-                    .padding(.top, 2)
-            }
-        }
-    }
-
-    // MARK: - Shared Aligned Controls
-
-    func sectionHeader(_ title: String, symbol: String? = nil) -> some View {
-        HStack(spacing: 6) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.readableSecondary)
-                    .frame(width: 14, alignment: .center)
-            }
-            Text(title)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.86))
-        }
-    }
-
-    func subsectionLabel(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Color.readableSecondary)
-            .padding(.top, 1)
-    }
-
-    var rowDivider: some View {
-        Divider()
-    }
+    // MARK: - Shared Controls
 
     func alignedSwitchRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 12.5))
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color.readableSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            Text(title)
+            if let subtitle {
+                Text(subtitle)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
         .accessibilityLabel(title)
         .accessibilityHint(subtitle ?? "")
     }
@@ -579,19 +318,7 @@ struct SettingsView: View {
                 }
                 Text(title)
             }
-            .font(.system(size: 12))
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-    }
-
-    func checkboxRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(title, isOn: isOn)
-            .toggleStyle(.checkbox)
-            .controlSize(.small)
-            .font(.system(size: 12))
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     func capabilityPermissionRow(
@@ -601,30 +328,18 @@ struct SettingsView: View {
         optional: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Image(systemName: granted ? "checkmark.circle.fill" : (optional ? "info.circle" : "exclamationmark.circle"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(granted ? Color.green : (optional ? Color.readableSecondary : Color.orange))
-                .contentTransition(.symbolEffect(.replace))
-                .scaleEffect(granted ? 1.0 : 0.96)
-                .animation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.22), value: granted)
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                Text(subtitle)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color.readableSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 6)
+        LabeledContent {
             if granted {
-                Text(state.t("settings.shelf.perm.granted"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.readableSecondary)
+                Label(state.t("settings.shelf.perm.granted"), systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(SaumPalette.normal)
             } else {
                 Button(state.t("settings.shelf.perm.authorize"), action: action)
-                    .compactPillButton(.neutral)
+                    .controlSize(.small)
             }
+        } label: {
+            Text(title)
+            Text(subtitle)
         }
     }
 }

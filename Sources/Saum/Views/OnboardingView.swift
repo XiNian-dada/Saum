@@ -9,7 +9,6 @@ import SaumCore
 final class OnboardingModel {
     var currentStep: OnboardingStep = .welcome
     var slideDirection: CGFloat = 1
-    var selectedShowcase: OnboardingNotchShowcase = .music
 }
 
 /// Manages the lazily-created first-run onboarding `NSWindow`.
@@ -147,7 +146,6 @@ struct OnboardingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.displayScale) private var displayScale
 
     @State private var revealStage: Int = 0
     @State private var entranceTask: Task<Void, Never>?
@@ -168,7 +166,6 @@ struct OnboardingView: View {
         ZStack {
             onboardingWindowSurface
 
-            // Subtle Apple Keynote studio rim aura behind Welcome & Finale steps
             keynoteBackdropAura
                 .allowsHitTesting(false)
 
@@ -191,10 +188,6 @@ struct OnboardingView: View {
                     switch model.currentStep {
                     case .welcome:
                         welcomeStep
-                    case .menuBar:
-                        menuBarStep
-                    case .notch:
-                        notchStep
                     case .permissions:
                         permissionsStep
                     case .ready:
@@ -231,9 +224,8 @@ struct OnboardingView: View {
     private var onboardingWindowSurface: some View {
         let dark = (colorScheme == .dark)
         return ZStack {
-            (dark
-                ? Color(red: 0.092, green: 0.098, blue: 0.118).opacity(reduceTransparency ? 1.0 : 0.88)
-                : Color(red: 0.968, green: 0.971, blue: 0.982).opacity(reduceTransparency ? 1.0 : 0.92))
+            Color(nsColor: .windowBackgroundColor)
+                .opacity(reduceTransparency ? 1.0 : (dark ? 0.88 : 0.92))
 
             LinearGradient(
                 colors: dark
@@ -251,8 +243,8 @@ struct OnboardingView: View {
         let dark = (colorScheme == .dark)
         return RadialGradient(
             colors: [
-                Color.accentColor.opacity(dark ? 0.15 : 0.08),
-                Color(red: 0.56, green: 0.66, blue: 0.84).opacity(dark ? 0.06 : 0.035),
+                Color.accentColor.opacity(dark ? 0.14 : 0.08),
+                Color.accentColor.opacity(dark ? 0.04 : 0.025),
                 Color.clear
             ],
             center: UnitPoint(x: 0.5, y: 0.28),
@@ -300,8 +292,8 @@ struct OnboardingView: View {
                         onSkip()
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color.readableSecondary)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .contentShape(Rectangle())
@@ -336,8 +328,8 @@ struct OnboardingView: View {
             Spacer()
 
             Text(verbatim: "\(currentStepIndex + 1) / \(steps.count)")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.readableSecondary)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
                 .monospacedDigit()
 
             if let next = OnboardingStepPlanner.nextStep(after: model.currentStep, in: steps) {
@@ -375,28 +367,26 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Step 1: Apple Keynote Curtain Opening
+    // MARK: - Step 1: Welcome
 
     private var welcomeStep: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 10)
 
-            // Precision miniature MacBook Pro top-edge aluminum horizon with dead-center breathing Notch
             WelcomeEdgeHorizon(reduceMotion: reduceMotion)
                 .opacity(revealStage >= 1 ? 1 : 0)
                 .offset(y: revealStage >= 1 ? 0 : -6)
 
             Spacer(minLength: 18)
 
-            // Icon + Keynote Display Typography
             VStack(spacing: 10) {
                 ZStack {
                     Circle()
                         .fill(
                             RadialGradient(
                                 colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.15 : 0.45),
-                                    Color.accentColor.opacity(colorScheme == .dark ? 0.12 : 0.06),
+                                    Color.white.opacity(colorScheme == .dark ? 0.14 : 0.42),
+                                    Color.accentColor.opacity(colorScheme == .dark ? 0.10 : 0.06),
                                     Color.clear
                                 ],
                                 center: .center,
@@ -412,7 +402,7 @@ struct OnboardingView: View {
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 92, height: 92)
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.48 : 0.18), radius: 16, y: 7)
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 14, y: 6)
                 }
                 .frame(height: 98)
                 .scaleEffect(revealStage >= 1 ? 1.0 : 0.94)
@@ -420,27 +410,17 @@ struct OnboardingView: View {
 
                 VStack(spacing: 5) {
                     Text(state.t("app.title"))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .tracking(-0.7)
+                        .font(.largeTitle.bold())
                     Text(state.t("app.tagline"))
-                        .font(.system(size: 15.5, weight: .medium))
-                        .tracking(0.25)
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: colorScheme == .dark
-                                    ? [Color.white.opacity(0.92), Color.white.opacity(0.56)]
-                                    : [Color.primary.opacity(0.86), Color.primary.opacity(0.52)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
                 .opacity(revealStage >= 2 ? 1.0 : 0.0)
                 .offset(y: revealStage >= 2 ? 0 : 7)
 
                 Text(state.t("onboarding.welcome.subtitle"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.readableSecondary)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .lineSpacing(3.5)
                     .frame(maxWidth: 480)
@@ -451,35 +431,32 @@ struct OnboardingView: View {
 
             Spacer(minLength: 22)
 
-            // Airy, borderless Apple "What's New" 3-column keynote feature highlights with subtle hairline dividers
             HStack(alignment: .top, spacing: 0) {
                 welcomeKeynoteColumn(
                     symbol: "menubar.rectangle",
-                    accent: Color(red: 0.25, green: 0.62, blue: 1.0),
+                    accent: Color.accentColor,
                     title: state.t("onboarding.welcome.pillar.edge.title"),
                     detail: state.t("onboarding.welcome.pillar.edge.detail")
                 )
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 1, height: 76)
+                Divider()
+                    .frame(height: 76)
                     .padding(.top, 6)
 
                 welcomeKeynoteColumn(
                     symbol: "macbook",
-                    accent: Color(red: 0.68, green: 0.56, blue: 1.0),
+                    accent: Color.accentColor,
                     title: state.t("onboarding.welcome.pillar.notch.title"),
                     detail: state.t("onboarding.welcome.pillar.notch.detail")
                 )
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 1, height: 76)
+                Divider()
+                    .frame(height: 76)
                     .padding(.top, 6)
 
                 welcomeKeynoteColumn(
                     symbol: "lock.shield",
-                    accent: Color(red: 0.24, green: 0.80, blue: 0.48),
+                    accent: SaumPalette.normal,
                     title: state.t("onboarding.welcome.pillar.privacy.title"),
                     detail: state.t("onboarding.welcome.pillar.privacy.detail")
                 )
@@ -495,19 +472,19 @@ struct OnboardingView: View {
     private func welcomeKeynoteColumn(symbol: String, accent: Color, title: String, detail: String) -> some View {
         VStack(alignment: .center, spacing: 7) {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(accent)
                 .frame(width: 32, height: 32)
-                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
 
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.headline)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
 
             Text(detail)
-                .font(.system(size: 11.5))
-                .foregroundStyle(Color.readableSecondary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -516,303 +493,7 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Step 2: Menu Bar & Overflow Shelf (Live Real-Engine Preview)
-
-    private var menuBarStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            stepHeader(
-                title: state.t("onboarding.menubar.title"),
-                subtitle: state.t("onboarding.menubar.subtitle")
-            )
-
-            // Isolated live stage (owns its own yield pulse so ambient ticks never touch the chip grid below)
-            LiveMenuBarStage(
-                prefs: state.prefs,
-                liveHint: state.t("onboarding.menubar.stage.live_hint"),
-                yieldHint: state.t("onboarding.menubar.stage.yield_hint"),
-                reduceMotion: reduceMotion
-            )
-
-            SurfaceCard(padding: 16) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(state.t("onboarding.menubar.metrics"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.readableSecondary)
-                        Spacer()
-                        HStack(spacing: 8) {
-                            Text(state.t("settings.menubar.dot_only"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.readableSecondary)
-                            Toggle("", isOn: $state.prefs.menuBarDotOnly)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                        }
-                    }
-
-                    let cols = [
-                        GridItem(.flexible(), spacing: 9),
-                        GridItem(.flexible(), spacing: 9),
-                        GridItem(.flexible(), spacing: 9),
-                        GridItem(.flexible(), spacing: 9)
-                    ]
-                    LazyVGrid(columns: cols, spacing: 9) {
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.cpu"),
-                            metric: .cpu,
-                            iconStyle: state.prefs.menuBarIcons[.cpu],
-                            isOn: $state.prefs.showMenuBarCPU,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.memory"),
-                            metric: .memory,
-                            iconStyle: state.prefs.menuBarIcons[.memory],
-                            isOn: $state.prefs.showMenuBarMemory,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.gpu"),
-                            metric: .gpu,
-                            iconStyle: state.prefs.menuBarIcons[.gpu],
-                            isOn: $state.prefs.showMenuBarGPU,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.battery"),
-                            metric: .battery,
-                            iconStyle: state.prefs.menuBarIcons[.battery],
-                            isOn: $state.prefs.showMenuBarBattery,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.power"),
-                            metric: .power,
-                            iconStyle: state.prefs.menuBarIcons[.power],
-                            isOn: $state.prefs.showMenuBarPowerWatts,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.temp"),
-                            metric: .temp,
-                            iconStyle: state.prefs.menuBarIcons[.temp],
-                            isOn: $state.prefs.showMenuBarTemp,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.fan"),
-                            metric: .fan,
-                            iconStyle: state.prefs.menuBarIcons[.fan],
-                            isOn: $state.prefs.showMenuBarFanRPM,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                        OnboardingMetricChip(
-                            title: state.t("settings.menubar.network"),
-                            metric: .network,
-                            iconStyle: state.prefs.menuBarIcons[.network],
-                            isOn: $state.prefs.showMenuBarNetwork,
-                            displayScale: displayScale,
-                            reduceMotion: reduceMotion
-                        )
-                    }
-                    .opacity(state.prefs.menuBarDotOnly ? 0.42 : 1.0)
-                    .disabled(state.prefs.menuBarDotOnly)
-
-                    Divider()
-
-                    HStack(spacing: 10) {
-                        Text(state.t("settings.section.shelf"))
-                            .font(.system(size: 12.5, weight: .medium))
-                        Spacer()
-                        Picker(
-                            state.t("settings.section.shelf"),
-                            selection: reduceMotion
-                                ? $state.prefs.menuBarShelfMode
-                                : $state.prefs.menuBarShelfMode.animation(SaumMotion.smooth)
-                        ) {
-                            Text(state.t("settings.shelf.mode.off")).tag(MenuBarShelfMode.off)
-                            Text(state.t("settings.shelf.mode.yield")).tag(MenuBarShelfMode.yieldSpace)
-                            Text(state.t("settings.shelf.mode.bartender")).tag(MenuBarShelfMode.bartenderBar)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .controlSize(.small)
-                        .fixedSize()
-                    }
-
-                    if state.prefs.menuBarShelfMode != .off {
-                        HStack(spacing: 10) {
-                            Text(state.t("settings.shelf.layout_style"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.readableSecondary)
-                            Spacer()
-                            Picker(
-                                state.t("settings.shelf.layout_style"),
-                                selection: reduceMotion
-                                    ? $state.prefs.menuBarLayoutStyle
-                                    : $state.prefs.menuBarLayoutStyle.animation(SaumMotion.smooth)
-                            ) {
-                                Text(state.t("settings.shelf.style.append")).tag(MenuBarLayoutStyle.append)
-                                Text(state.t("settings.shelf.style.clean")).tag(MenuBarLayoutStyle.cleanMinimal)
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .controlSize(.small)
-                            .fixedSize()
-                        }
-                        .transition(reduceMotion ? .opacity : .appleReveal)
-                    }
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 32)
-        .padding(.top, 8)
-    }
-
-    // MARK: - Step 3: Notch Island Keynote Interactive Stage
-
-    private var notchStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            stepHeader(
-                title: state.t("onboarding.notch.title"),
-                subtitle: state.t("onboarding.notch.subtitle")
-            )
-
-            LiveNotchStage(
-                state: state,
-                selectedShowcase: $model.selectedShowcase,
-                reduceMotion: reduceMotion,
-                onSelectShowcase: { item in
-                    selectShowcase(item, playOnHardwareNotch: true)
-                }
-            )
-
-            SurfaceCard(padding: 15) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Text(state.t("settings.notch.enable"))
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Spacer(minLength: 8)
-                        Toggle(
-                            "",
-                            isOn: reduceMotion
-                                ? $state.prefs.notchIslandEnabled
-                                : $state.prefs.notchIslandEnabled.animation(SaumMotion.smooth)
-                        )
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                    }
-
-                    if state.prefs.notchIslandEnabled {
-                        Divider()
-                        let cols = [GridItem(.flexible(), spacing: 20), GridItem(.flexible(), spacing: 20)]
-                        LazyVGrid(columns: cols, alignment: .leading, spacing: 9) {
-                            onboardingFeatureToggle(
-                                state.t("settings.notch.collapsed_lyrics"),
-                                showcase: .music,
-                                isOn: Binding(
-                                    get: { state.prefs.notchShowNowPlaying && state.prefs.notchShowCollapsedLyrics },
-                                    set: { enabled in
-                                        if enabled { state.prefs.notchShowNowPlaying = true }
-                                        state.prefs.notchShowCollapsedLyrics = enabled
-                                    }
-                                )
-                            )
-                            onboardingFeatureToggle(
-                                state.t("settings.notch.audio"),
-                                showcase: .airpods,
-                                isOn: $state.prefs.notchShowAudioConnections
-                            )
-                            onboardingFeatureToggle(
-                                state.t("settings.notch.volume_hud"),
-                                showcase: .volume,
-                                isOn: Binding(
-                                    get: { state.prefs.notchShowVolumeHUD || state.prefs.notchShowBrightnessHUD },
-                                    set: { enabled in
-                                        state.prefs.notchShowVolumeHUD = enabled
-                                        state.prefs.notchShowBrightnessHUD = enabled
-                                    }
-                                )
-                            )
-                            onboardingFeatureToggle(
-                                state.t("settings.notch.weather"),
-                                showcase: .weather,
-                                isOn: $state.prefs.notchShowWeatherGreeting
-                            )
-                            onboardingFeatureToggle(
-                                state.t("settings.notch.drop_shelf"),
-                                showcase: .dropShelf,
-                                isOn: $state.prefs.notchDropShelfEnabled
-                            )
-                            onboardingFeatureToggle(
-                                state.t("settings.notch.hover_expand"),
-                                showcase: nil,
-                                isOn: $state.prefs.notchHoverToExpand
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 32)
-        .padding(.top, 8)
-    }
-
-    private func onboardingFeatureToggle(_ title: String, showcase: OnboardingNotchShowcase?, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 6)
-            Toggle("", isOn: Binding(
-                get: { isOn.wrappedValue },
-                set: { next in
-                    isOn.wrappedValue = next
-                    if next, let showcase {
-                        selectShowcase(showcase, playOnHardwareNotch: false)
-                    }
-                }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.small)
-        }
-    }
-
-    private func selectShowcase(_ item: OnboardingNotchShowcase, playOnHardwareNotch: Bool) {
-        if reduceMotion {
-            model.selectedShowcase = item
-        } else {
-            withAnimation(SaumMotion.smooth) {
-                model.selectedShowcase = item
-            }
-        }
-        guard playOnHardwareNotch, state.hasHardwareNotchScreen, state.prefs.notchIslandEnabled else { return }
-        let effect: NotchPreviewEffect = switch item {
-        case .music: .nowPlaying
-        case .airpods: .airPodsConnect
-        case .volume: .volumeUp
-        case .weather: state.prefs.notchWeatherChangeAlerts ? .weatherRainCold : .weatherSunny
-        case .dropShelf: .dropShelf
-        }
-        state.onPreviewNotchEffect?(effect)
-    }
-
-    // MARK: - Step 4: Optional Permissions (Apple Privacy & Transparency)
+    // MARK: - Step 2: Optional Permissions
 
     private var permissionsStep: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -859,22 +540,18 @@ struct OnboardingView: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Color.green)
+                    .font(.callout)
+                    .foregroundStyle(SaumPalette.normal)
                 Text(state.t("onboarding.permissions.reassurance"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color.readableSecondary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 Button {
                     state.onRefreshNotchStatus?()
                     state.onRefreshOverflowPermissions?()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10.5))
-                        Text(state.t("settings.notch.refresh_status"))
-                    }
+                    Label(state.t("settings.notch.refresh_status"), systemImage: "arrow.clockwise")
                 }
                 .compactPillButton(.neutral)
             }
@@ -895,42 +572,37 @@ struct OnboardingView: View {
     ) -> some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(granted ? Color.green : Color.accentColor)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(granted ? SaumPalette.normal : Color.accentColor)
                 .frame(width: 30, height: 30)
                 .background(
-                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                        .fill((granted ? Color.green : Color.accentColor).opacity(0.12))
+                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                        .fill((granted ? SaumPalette.normal : Color.accentColor).opacity(0.12))
                 )
 
             VStack(alignment: .leading, spacing: 2.5) {
                 HStack(spacing: 6) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.headline)
                     Text(state.t("onboarding.permissions.optional_badge"))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.readableSecondary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 1.5)
                         .background(Color.primary.opacity(0.065), in: Capsule())
                 }
                 Text(reason)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color.readableSecondary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 8)
 
             if granted {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Color.green)
-                    Text(state.t("settings.shelf.perm.granted"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color.green)
-                }
+                Label(state.t("settings.shelf.perm.granted"), systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(SaumPalette.normal)
             } else {
                 Button(state.t("settings.shelf.perm.authorize"), action: action)
                     .compactPillButton(.neutral)
@@ -938,7 +610,7 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Step 5: Keynote Finale ("Ready at the Edge")
+    // MARK: - Step 3: Ready
 
     private var readyStep: some View {
         VStack(spacing: 0) {
@@ -949,7 +621,7 @@ struct OnboardingView: View {
                     .fill(
                         RadialGradient(
                             colors: [
-                                Color.green.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                                SaumPalette.normal.opacity(colorScheme == .dark ? 0.16 : 0.10),
                                 Color.clear
                             ],
                             center: .center,
@@ -965,10 +637,10 @@ struct OnboardingView: View {
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 84, height: 84)
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.44 : 0.16), radius: 14, y: 6)
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 14, y: 6)
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white, Color.green)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.white, SaumPalette.normal)
                         .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
                         .offset(x: 5, y: 3)
                 }
@@ -976,11 +648,10 @@ struct OnboardingView: View {
 
             VStack(spacing: 6) {
                 Text(state.t("onboarding.ready.title"))
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                    .tracking(-0.4)
+                    .font(.largeTitle.bold())
                 Text(state.t("onboarding.ready.subtitle"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.readableSecondary)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
                     .fixedSize(horizontal: false, vertical: true)
@@ -994,13 +665,13 @@ struct OnboardingView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2.5) {
                             Text(state.t("settings.launch_at_login"))
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.headline)
                             Text(state.t("onboarding.ready.login_hint"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color.readableSecondary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 10)
-                        Toggle("", isOn: Binding(
+                        Toggle(state.t("settings.launch_at_login"), isOn: Binding(
                             get: { state.launchAtLogin },
                             set: { state.setLaunchAtLogin($0) }
                         ))
@@ -1019,10 +690,6 @@ struct OnboardingView: View {
                         badge: state.t("onboarding.ready.gesture.shelf.badge"),
                         detail: state.t("onboarding.ready.gesture.shelf.detail")
                     )
-                    readyGestureRow(
-                        badge: "⌥⌘L",
-                        detail: state.t("onboarding.ready.gesture.lyrics.detail")
-                    )
                 }
             }
             .padding(.horizontal, 32)
@@ -1034,22 +701,22 @@ struct OnboardingView: View {
     private func readyGestureRow(badge: String, detail: String) -> some View {
         HStack(spacing: 12) {
             Text(badge)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
                         .fill(Color.primary.opacity(0.075))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.7)
                 )
                 .frame(minWidth: 118, alignment: .center)
             Text(detail)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Color.readableSecondary)
+                .font(.callout)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -1058,17 +725,16 @@ struct OnboardingView: View {
     private func stepHeader(title: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .tracking(-0.35)
+                .font(.largeTitle.bold())
             Text(subtitle)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Color.readableSecondary)
+                .font(.body)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-// MARK: - Isolated Subviews (Zero-Flicker Ambient & Per-Chip State)
+// MARK: - Isolated Subviews
 
 /// Self-contained Step 1 MacBook Pro aluminum top-edge horizon with dead-center breathing Notch Peninsula.
 private struct WelcomeEdgeHorizon: View {
@@ -1082,8 +748,8 @@ private struct WelcomeEdgeHorizon: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.14, green: 0.17, blue: 0.24),
-                            Color(red: 0.08, green: 0.10, blue: 0.15)
+                            Color(white: 0.14),
+                            Color(white: 0.08)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -1092,7 +758,7 @@ private struct WelcomeEdgeHorizon: View {
                 .overlay(
                     RadialGradient(
                         colors: [
-                            Color(red: 0.36, green: 0.58, blue: 0.96).opacity(expanded ? 0.20 : 0.12),
+                            Color.accentColor.opacity(expanded ? 0.20 : 0.12),
                             Color.clear
                         ],
                         center: UnitPoint(x: 0.5, y: 0.15),
@@ -1122,13 +788,13 @@ private struct WelcomeEdgeHorizon: View {
             VStack(spacing: 0) {
                 HStack(spacing: 7) {
                     Image(systemName: "apple.logo")
-                        .font(.system(size: 8.5, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.65))
                     RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.26)).frame(width: 24, height: 3.5)
                     RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.16)).frame(width: 18, height: 3.5)
                     Spacer()
                     HStack(spacing: 4) {
-                        Circle().fill(Color.green.opacity(0.85)).frame(width: 4.5, height: 4.5)
+                        Circle().fill(SaumPalette.normal.opacity(0.85)).frame(width: 4.5, height: 4.5)
                         RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.32)).frame(width: 28, height: 3.5)
                     }
                     RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.22)).frame(width: 16, height: 3.5)
@@ -1145,15 +811,14 @@ private struct WelcomeEdgeHorizon: View {
             let shape = NotchPeninsulaShape(topEarRadius: ear, bottomCornerRadius: 10)
             HStack(spacing: 0) {
                 Circle()
-                    .fill(Color(red: 0.36, green: 0.72, blue: 1.0))
+                    .fill(Color.accentColor)
                     .frame(width: 6, height: 6)
-                    .shadow(color: Color(red: 0.36, green: 0.72, blue: 1.0).opacity(0.6), radius: 3)
                     .opacity(expanded ? 1 : 0.45)
                 Spacer(minLength: 0)
                 HStack(spacing: 1.8) {
                     ForEach(0..<4, id: \.self) { idx in
                         Capsule()
-                            .fill(Color(red: 0.98, green: 0.66, blue: 0.34))
+                            .fill(SaumPalette.warning)
                             .frame(width: 1.8, height: expanded ? CGFloat([5, 10, 7, 4][idx]) : CGFloat([3, 5, 4, 3][idx]))
                     }
                 }
@@ -1162,7 +827,7 @@ private struct WelcomeEdgeHorizon: View {
             .padding(.horizontal, ear + 10)
             .frame(width: expanded ? 174 : 126, height: expanded ? 27 : 22)
             .background(Color.black, in: shape)
-            .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 0.6))
+            .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 0.6))
             .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
         }
         .frame(width: 468, height: 66)
@@ -1176,496 +841,6 @@ private struct WelcomeEdgeHorizon: View {
                     expanded.toggle()
                 }
             }
-        }
-    }
-}
-
-/// Self-contained Step 2 metric toggle chip with cached `NSImage` specimen and strictly local transition
-/// so clicking one chip never re-animates or flickers sibling chips.
-private struct OnboardingMetricChip: View {
-    let title: String
-    let metric: MenuBarMetric
-    let iconStyle: MenuBarIcon
-    @Binding var isOn: Bool
-    let displayScale: CGFloat
-    let reduceMotion: Bool
-
-    var body: some View {
-        let active = isOn
-        let specimen = MenuBarRenderer.specimen(
-            MenuBarReading.example(for: metric).item(icon: iconStyle),
-            scale: displayScale
-        )
-        Button {
-            isOn.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(nsImage: specimen)
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 14, height: 14)
-                    .foregroundStyle(active ? Color.accentColor : Color.readableSecondary)
-                    .transaction { $0.animation = nil }
-                Text(title)
-                    .font(.system(size: 11.5, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? .primary : Color.readableSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.045))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(active ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.06), lineWidth: 0.8)
-            )
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
-        }
-        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
-    }
-}
-
-/// Isolated Step 2 live MacBook menu bar preview stage:
-/// - Dead-center miniature hardware notch flush at the top edge
-/// - Symmetric 3-zone menu bar layout so right-side metrics NEVER cross or touch the notch
-/// - Renders ALL enabled metrics via real `MenuBarRenderer.render`, scaling smoothly to fit
-/// - Owns its own yield pulse timer so it never causes sibling controls to re-render
-private struct LiveMenuBarStage: View {
-    let prefs: UserPreferences
-    let liveHint: String
-    let yieldHint: String
-    let reduceMotion: Bool
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.displayScale) private var displayScale
-    @State private var yieldPulse = false
-
-    private var enabledMetrics: [MenuBarMetric] {
-        guard !prefs.menuBarDotOnly else { return [] }
-        var list: [MenuBarMetric] = []
-        if prefs.showMenuBarCPU { list.append(.cpu) }
-        if prefs.showMenuBarMemory { list.append(.memory) }
-        if prefs.showMenuBarGPU { list.append(.gpu) }
-        if prefs.showMenuBarBattery { list.append(.battery) }
-        if prefs.showMenuBarPowerWatts { list.append(.power) }
-        if prefs.showMenuBarTemp { list.append(.temp) }
-        if prefs.showMenuBarFanRPM { list.append(.fan) }
-        if prefs.showMenuBarNetwork { list.append(.network) }
-        return list
-    }
-
-    private var renderedStrip: NSImage {
-        let icons = prefs.menuBarIcons
-        let items = enabledMetrics.map { metric in
-            MenuBarReading.example(for: metric).item(icon: icons[metric])
-        }
-        return MenuBarRenderer.render(
-            statusSymbol: items.isEmpty ? "gauge.with.dots.needle.33percent" : nil,
-            tone: .monochrome,
-            alertSummary: nil,
-            items: items,
-            appearance: NSAppearance(named: .darkAqua),
-            scale: displayScale
-        )
-    }
-
-    var body: some View {
-        let isClean = prefs.menuBarShelfMode != .off && prefs.menuBarLayoutStyle == .cleanMinimal
-        let showsFloatingBar = prefs.menuBarShelfMode == .bartenderBar
-        let isYield = prefs.menuBarShelfMode == .yieldSpace && yieldPulse
-        let strip = renderedStrip
-        let showThirdPartyInTopBar = !isClean && enabledMetrics.count <= 3
-
-        return ZStack(alignment: .top) {
-            // macOS Sequoia/Tahoe atmospheric desktop bezel canvas
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.13, green: 0.17, blue: 0.27),
-                            Color(red: 0.08, green: 0.10, blue: 0.17),
-                            Color(red: 0.11, green: 0.13, blue: 0.21)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.34, green: 0.56, blue: 0.96).opacity(0.18),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.74, y: 0.28),
-                        startRadius: 12,
-                        endRadius: 240
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                )
-                .overlay(
-                    VStack(spacing: 0) {
-                        LinearGradient(
-                            colors: [.white.opacity(0.05), .white.opacity(0.24), .white.opacity(0.05)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(height: 1)
-                        Spacer()
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
-                )
-
-            VStack(spacing: 10) {
-                // Symmetric 3-zone MacBook menu bar: Left menus | Dead-center notch | Right live status
-                ZStack(alignment: .top) {
-                    HStack(spacing: 0) {
-                        // Left wing (strictly confined left of center notch)
-                        HStack(spacing: 6) {
-                            Image(systemName: "apple.logo")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.88))
-                            Text(verbatim: "Finder")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.88))
-                            Text(verbatim: "File")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.55))
-                            Text(verbatim: "Edit")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.55))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        // Reserved dead-center channel matching the hardware notch cutout
-                        Color.clear.frame(width: 64)
-
-                        // Right wing (strictly confined right of center notch — NEVER overlaps notch)
-                        HStack(spacing: 5) {
-                            if showThirdPartyInTopBar {
-                                HStack(spacing: 4.5) {
-                                    Image(systemName: "cloud.fill")
-                                    Image(systemName: "music.note")
-                                }
-                                .font(.system(size: 9))
-                                .foregroundStyle(.white.opacity(0.50))
-                                .fixedSize()
-                                .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                            }
-
-                            // Real-engine MenuBarRenderer live readout showing ALL selected metrics
-                            Group {
-                                if isYield {
-                                    Image(systemName: "chevron.right.2")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(Color(red: 0.34, green: 0.78, blue: 0.98))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(Color(red: 0.34, green: 0.78, blue: 0.98).opacity(0.16), in: Capsule())
-                                        .fixedSize()
-                                } else {
-                                    Image(nsImage: strip)
-                                        .renderingMode(.template)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .aspectRatio(contentMode: .fit)
-                                        .frame(maxHeight: 19)
-                                        .foregroundStyle(.white.opacity(0.95))
-                                        .padding(.horizontal, 5)
-                                        .frame(height: 21)
-                                        .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                        .transaction { $0.animation = nil }
-                                }
-                            }
-                            .layoutPriority(1)
-
-                            HStack(spacing: 5) {
-                                Image(systemName: "wifi")
-                                Text(verbatim: "13:40")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .monospacedDigit()
-                            }
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.white.opacity(0.82))
-                            .fixedSize()
-                        }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background(Color.black.opacity(0.46))
-
-                    // Dead-center miniature hardware MacBook notch flush with top edge
-                    NotchPeninsulaShape(topEarRadius: 5, bottomCornerRadius: 7)
-                        .fill(Color.black)
-                        .frame(width: 58, height: 18)
-                }
-                .frame(height: 28)
-
-                // Floating Bartender-style Liquid Glass shelf when `.bartenderBar` is selected
-                if showsFloatingBar {
-                    HStack(spacing: 8) {
-                        ForEach(["paperplane.fill", "cloud.fill", "music.note", "lock.shield.fill", "display"], id: \.self) { sym in
-                            Image(systemName: sym)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.88))
-                                .frame(width: 28, height: 24)
-                                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
-                    )
-                    .shadow(color: .black.opacity(0.38), radius: 10, y: 5)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 20)
-                    .transition(reduceMotion ? .opacity : .appleReveal)
-                } else {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(prefs.menuBarShelfMode == .yieldSpace ? Color(red: 0.34, green: 0.78, blue: 0.98) : Color.green)
-                            .frame(width: 6, height: 6)
-                        Text(prefs.menuBarShelfMode == .yieldSpace ? yieldHint : liveHint)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.72))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.07), in: Capsule())
-                    .padding(.top, 18)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .frame(height: 124)
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.14), radius: 12, y: 5)
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: prefs.menuBarShelfMode)
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: prefs.menuBarLayoutStyle)
-        .task(id: prefs.menuBarShelfMode) {
-            yieldPulse = false
-            guard prefs.menuBarShelfMode == .yieldSpace, !reduceMotion else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(1800))
-                guard !Task.isCancelled else { return }
-                withAnimation(SaumMotion.smooth) {
-                    yieldPulse.toggle()
-                }
-            }
-        }
-    }
-}
-
-/// Isolated Step 3 Notch Island Keynote studio stage mounting the **exact production**
-/// `NotchIslandSurfaceView` via `NotchIslandController(appState:isEmbeddedShowcase: true)`.
-/// Every glyph, layout, spring, and multi-step choreography shown inside the stage is 100%
-/// identical to what plays on the physical MacBook notch.
-private struct LiveNotchStage: View {
-    @Bindable var state: AppState
-    @Binding var selectedShowcase: OnboardingNotchShowcase
-    let reduceMotion: Bool
-    let onSelectShowcase: (OnboardingNotchShowcase) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var embeddedController: NotchIslandController?
-    @State private var replayNonce: Int = 0
-
-    private var activeEffect: NotchPreviewEffect {
-        switch selectedShowcase {
-        case .music: return .nowPlaying
-        case .airpods: return .airPodsConnect
-        case .volume: return .volumeUp
-        case .weather: return state.prefs.notchWeatherChangeAlerts ? .weatherRainCold : .weatherSunny
-        case .dropShelf: return .dropShelf
-        }
-    }
-
-    private var showcaseStudioTint: Color {
-        switch selectedShowcase {
-        case .music:
-            return Color(red: 0.96, green: 0.44, blue: 0.30)
-        case .airpods:
-            return Color(red: 0.24, green: 0.82, blue: 0.46)
-        case .volume:
-            return Color(red: 0.72, green: 0.80, blue: 0.96)
-        case .weather:
-            return state.prefs.notchWeatherChangeAlerts
-                ? Color(red: 0.34, green: 0.68, blue: 1.0)
-                : Color(red: 0.98, green: 0.74, blue: 0.26)
-        case .dropShelf:
-            return Color(red: 0.28, green: 0.64, blue: 1.0)
-        }
-    }
-
-    /// Fits tall expanded cards (Now Playing with lyrics / Drop Shelf) cleanly above the
-    /// bottom selector strip without clipping, while keeping compact HUDs near 1:1 native scale.
-    private var stageScale: CGFloat {
-        guard let ctrl = embeddedController else { return 0.92 }
-        let h = ctrl.model.currentHeight
-        if h > 190 { return 0.78 }
-        if h > 150 { return 0.88 }
-        return 0.96
-    }
-
-    var body: some View {
-        let stageRadius: CGFloat = 16
-        let stageShape = RoundedRectangle(cornerRadius: stageRadius, style: .continuous)
-
-        // Anchor layout strictly to `height: 228` so the 544×336 production `NotchIslandSurfaceView`
-        // placed in `.overlay(alignment: .top)` never expands the stage's layout frame.
-        stageShape
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.11, green: 0.13, blue: 0.18),
-                        Color(red: 0.06, green: 0.07, blue: 0.10)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .overlay(
-                RadialGradient(
-                    colors: [
-                        showcaseStudioTint.opacity(state.prefs.notchIslandEnabled ? 0.20 : 0.04),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.5, y: 0.08),
-                    startRadius: 16,
-                    endRadius: 240
-                )
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.40), value: selectedShowcase)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.30), value: state.prefs.notchIslandEnabled)
-            )
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [.white.opacity(0.06), .white.opacity(0.30), .white.opacity(0.06)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(height: 1)
-            }
-            .overlay(alignment: .top) {
-                // Real production NotchIslandSurfaceView mounted dead-center flush with the top bezel
-                if let ctrl = embeddedController {
-                    ctrl.makeEmbeddedSurfaceView()
-                        .scaleEffect(stageScale, anchor: .top)
-                        .animation(reduceMotion ? nil : SaumMotion.smooth, value: stageScale)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                // Frosted interactive showcase switcher strip anchored cleanly inside the stage bottom
-                HStack(spacing: 6) {
-                    ForEach(OnboardingNotchShowcase.allCases) { item in
-                        let selected = (selectedShowcase == item)
-                        Button {
-                            onSelectShowcase(item)
-                            replayNonce &+= 1
-                        } label: {
-                            HStack(spacing: 4.5) {
-                                Image(systemName: showcaseSymbol(item))
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text(state.t(showcaseTitleKey(item)))
-                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                            }
-                            .foregroundStyle(selected ? .white : .white.opacity(0.74))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                Capsule()
-                                    .fill(selected ? Color.accentColor.opacity(0.92) : Color.white.opacity(0.11))
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(Color.white.opacity(selected ? 0.26 : 0.08), lineWidth: 0.6)
-                            )
-                        }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.96))
-                    }
-                }
-                .padding(.bottom, 12)
-            }
-            .clipShape(stageShape)
-            .overlay(
-                stageShape
-                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
-            )
-            .frame(height: 228)
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.16), radius: 14, y: 6)
-        .onAppear {
-            if embeddedController == nil {
-                embeddedController = NotchIslandController(appState: state, isEmbeddedShowcase: true)
-            }
-            syncEmbeddedStage()
-        }
-        .onDisappear {
-            embeddedController?.teardownEmbeddedShowcase()
-            embeddedController = nil
-        }
-        .onChange(of: selectedShowcase) { _, _ in
-            syncEmbeddedStage()
-        }
-        .onChange(of: replayNonce) { _, _ in
-            syncEmbeddedStage()
-        }
-        .onChange(of: state.prefs.notchIslandEnabled) { _, _ in
-            syncEmbeddedStage()
-        }
-        .onChange(of: state.prefs.notchShowLyrics) { _, _ in
-            embeddedController?.syncEmbeddedMusicLyrics()
-        }
-        .onChange(of: state.prefs.notchShowCollapsedLyrics) { _, _ in
-            embeddedController?.syncEmbeddedMusicLyrics()
-        }
-        .onChange(of: state.prefs.notchWeatherChangeAlerts) { _, _ in
-            if selectedShowcase == .weather {
-                syncEmbeddedStage()
-            }
-        }
-        .onChange(of: state.language) { _, _ in
-            syncEmbeddedStage()
-        }
-    }
-
-    private func syncEmbeddedStage() {
-        guard let ctrl = embeddedController else { return }
-        if state.prefs.notchIslandEnabled {
-            ctrl.playEmbeddedShowcase(activeEffect)
-        } else {
-            ctrl.showEmbeddedDisabledNotch()
-        }
-    }
-
-    private func showcaseSymbol(_ item: OnboardingNotchShowcase) -> String {
-        switch item {
-        case .music: return "music.note"
-        case .airpods: return "airpodspro"
-        case .volume: return "speaker.wave.2.fill"
-        case .weather: return "cloud.sun.fill"
-        case .dropShelf: return "tray.and.arrow.down.fill"
-        }
-    }
-
-    private func showcaseTitleKey(_ item: OnboardingNotchShowcase) -> String {
-        switch item {
-        case .music: return "onboarding.notch.tab.music"
-        case .airpods: return "onboarding.notch.tab.audio"
-        case .volume: return "onboarding.notch.tab.hud"
-        case .weather: return "onboarding.notch.tab.weather"
-        case .dropShelf: return "onboarding.notch.tab.drop"
         }
     }
 }

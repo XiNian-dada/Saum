@@ -9,59 +9,49 @@ struct MenuBarAppearanceView: View {
         let icons = state.prefs.menuBarIcons
         let samples = MenuBarMetric.allCases.map { MenuBarReading.example(for: $0).item(icon: icons[$0]) }
 
-        VStack(spacing: 14) {
-            SurfaceCard(padding: 14) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(state.t("settings.appearance.preview"))
-                            .font(.system(size: 12, weight: .semibold))
-                        Spacer()
-                        Text(state.t("settings.appearance.example"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        previewStrip(samples)
-                        VStack(spacing: 3) {
-                            previewStrip(Array(samples.prefix(4)))
-                            previewStrip(Array(samples.dropFirst(4)))
-                        }
-                    }
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                    .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
-                    .accessibilityLabel(samples.map {
-                            state.t($0.metric.titleKey) + " " + state.t(icons[$0.metric].titleKey) + " " + $0.text
-                        }.joined(separator: ", "))
-                }
-            }
-
-            SurfaceCard(padding: 14) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(state.t("settings.appearance.icons"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                        .padding(.bottom, 5)
-
-                    ForEach(MenuBarMetric.allCases, id: \.self) { metric in
-                        HStack(spacing: 8) {
-                            Text(state.t(metric.titleKey))
-                                .font(.system(size: 12.5))
-                                .frame(width: 92, alignment: .leading)
-                            iconPicker(for: metric)
-                        }
-                        .padding(.vertical, 7)
-                        if metric != MenuBarMetric.allCases.last { Divider() }
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    previewStrip(samples)
+                    VStack(spacing: 3) {
+                        previewStrip(Array(samples.prefix(4)))
+                        previewStrip(Array(samples.dropFirst(4)))
                     }
                 }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                .accessibilityLabel(samples.map {
+                    state.t($0.metric.titleKey) + " " + state.t(icons[$0.metric].titleKey) + " " + $0.text
+                }.joined(separator: ", "))
             }
+        } header: {
+            HStack {
+                Text(state.t("settings.appearance.preview"))
+                Spacer()
+                Text(state.t("settings.appearance.example"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
 
+        Section(state.t("settings.appearance.icons")) {
+            ForEach(MenuBarMetric.allCases, id: \.self) { metric in
+                LabeledContent(state.t(metric.titleKey)) {
+                    iconPicker(for: metric)
+                        .frame(maxWidth: 340, alignment: .trailing)
+                }
+            }
+        }
+
+        Section {
             HStack {
                 Spacer()
-                Button(state.t("settings.appearance.reset")) { state.prefs.menuBarIcons = .init() }
-                    .accessibilityIdentifier("appearance.reset")
-                    .disabled(icons == .init())
-                    .controlSize(.small)
+                Button(state.t("settings.appearance.reset")) {
+                    state.prefs.menuBarIcons = .init()
+                }
+                .accessibilityIdentifier("appearance.reset")
+                .disabled(icons == .init())
             }
         }
     }
@@ -76,11 +66,11 @@ struct MenuBarAppearanceView: View {
         if metric.icons.count > 3 {
             IconMenu(metric: metric, language: state.language, selection: selection, scale: displayScale)
                 .frame(maxWidth: .infinity)
-                .frame(height: 28)
+                .frame(height: 26)
         } else {
             IconPicker(metric: metric, language: state.language, selection: selection, scale: displayScale)
                 .frame(maxWidth: .infinity)
-                .frame(height: 28)
+                .frame(height: 26)
         }
     }
 }

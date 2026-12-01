@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var mainStatusMoveObserver: NSObjectProtocol?
     private var overflowController: MenuBarOverflowController?
     private var notchIslandController: NotchIslandController?
+    private var settingsWindowController: SettingsWindowController?
     private var onboardingController: OnboardingWindowController?
     private let hotkeyManager = GlobalHotkeyManager()
     private var yieldRestoreTask: Task<Void, Never>?
@@ -124,10 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.setBarrierTemporarilyUnfolded(unfolded)
         }
         overflow.onOpenOverflowSettings = { [weak self] in
-            guard let self, let st = self.appState else { return }
+            guard let st = self?.appState else { return }
             st.selectedSettingsSection = .menuBar
             st.showSettings = true
-            self.openPopoverProgrammatically(activateApp: true)
         }
         self.overflowController = overflow
 
@@ -160,9 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.openPopoverProgrammatically(activateApp: true)
         }
         notch.onOpenSettings = { [weak self] in
-            guard let self, let st = self.appState else { return }
+            guard let st = self?.appState else { return }
             st.showSettings = true
-            self.openPopoverProgrammatically(activateApp: true)
         }
         notch.onTriggerMenuBarShelf = { [weak self] in
             self?.handleSecondaryStatusBarClick()
@@ -194,8 +193,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         state.onSettingsVisibilityChanged = { [weak self] visible in
             guard let self else { return }
-            self.popover?.behavior = visible || self.isBenchMode ? .applicationDefined : .transient
-            if !visible { self.notchIslandController?.endSettingsPreview() }
+            if visible {
+                self.presentSettingsWindow(activateApp: !self.isBenchMode)
+            } else {
+                self.settingsWindowController?.close()
+                self.settingsWindowController = nil
+                self.notchIslandController?.endSettingsPreview()
+            }
+        }
+        state.onSettingsSectionChanged = { [weak self] section in
+            self?.settingsWindowController?.syncSelectedSection(section)
+            self?.settingsWindowController?.refreshLocalizedTitles()
         }
         state.onPreviewNotchEffect = { [weak notch] effect in
             notch?.playSettingsPreview(effect)
@@ -333,9 +341,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     selectOnboardingStep: { [weak self] step in
                         self?.onboardingController?.model.currentStep = step
                     },
-                    selectOnboardingShowcase: { [weak self] showcase in
-                        self?.onboardingController?.model.selectedShowcase = showcase
-                    },
                     closeOnboarding: { [weak self] in
                         self?.onboardingController?.dismiss(markCompleted: false, completedNormally: false)
                     },
@@ -344,6 +349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     },
                     isOnboardingAlive: { [weak self] in
                         self?.onboardingController?.isWindowAlive ?? false
+                    },
+                    settingsWindowProvider: { [weak self] in
+                        self?.settingsWindowController?.windowForBench
+                    },
+                    isSettingsWindowAlive: { [weak self] in
+                        self?.settingsWindowController?.isWindowAlive ?? false
                     }
                 )
                 let runner = UIBenchmarkRunner(
@@ -372,6 +383,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.presentOnboarding(initialStep: .welcome, activateApp: true)
             }
         }
+    }
+
+    private func presentSettingsWindow(activateApp: Bool = true) {
+        guard let state = appState else { return }
+        if !isBenchMode, let pop = popover, pop.isShown {
+            pop.performClose(nil)
+        }
+        let controller: SettingsWindowController
+        if let existing = settingsWindowController {
+            controller = existing
+        } else {
+            let created = SettingsWindowController(appState: state)
+            created.onClose = { [weak self] in
+                self?.settingsWindowController = nil
+                self?.notchIslandController?.endSettingsPreview()
+            }
+            settingsWindowController = created
+            controller = created
+        }
+        controller.show(activateApp: activateApp)
     }
 
     private func presentOnboarding(initialStep: OnboardingStep = .welcome, activateApp: Bool = true) {
@@ -423,6 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController = nil
         notchIslandController?.stop()
         notchIslandController = nil
+        settingsWindowController?.close()
+        settingsWindowController = nil
         onboardingController?.dismiss(markCompleted: false, completedNormally: false)
         onboardingController = nil
         hotkeyManager.stop()
@@ -453,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let pop = NSPopover()
         pop.contentSize = NSSize(width: 480, height: 610)
-        pop.behavior = isBenchMode || appState?.showSettings == true ? .applicationDefined : .transient
+        pop.behavior = isBenchMode ? .applicationDefined : .transient
         pop.animates = true
         pop.delegate = self
         self.popover = pop
@@ -481,10 +514,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             handlePrimaryStatusBarClick()
         case .yieldSpace:
             overflowController?.close()
-            if !state.showSettings { popover?.performClose(nil) }
+            popover?.performClose(nil)
             toggleYieldMenuBarSpace()
         case .bartenderBar:
-            if !state.showSettings { popover?.performClose(nil) }
+            popover?.performClose(nil)
             if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
                 isBarrierTemporarilyUnfolded = false
                 setYieldMenuBarSpace(false, scheduleAutoRestore: false)
@@ -510,7 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         yieldRestoreTask = nil
 
         if active {
-            if !state.showSettings { popover?.performClose(nil) }
+            popover?.performClose(nil)
         } else {
             isBarrierTemporarilyUnfolded = false
         }
@@ -1028,6 +1061,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appState?.setPopoverOpen(true)
     }
 
+    func popoverDidShow(_ notification: Notification) {
+        statusItem?.button?.highlight(true)
+    }
+
     func popoverWillClose(_ notification: Notification) {
         // Prevent `.transient` auto-close on status bar click from immediately re-opening the popover.
         if let event = NSApp.currentEvent,
@@ -1040,6 +1077,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        statusItem?.button?.highlight(false)
         appState?.setPopoverOpen(false, preservingSettings: reopenAfterMenuBarLayout)
 
         // Keep popover warm for 12s for quick re-opens, then destroy `_NSPopoverWindow` (reclaiming ~5MB IOSurfaces),
