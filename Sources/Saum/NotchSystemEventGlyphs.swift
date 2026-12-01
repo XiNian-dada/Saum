@@ -979,21 +979,20 @@ private struct NotchMiniBatteryRing: View {
 
     var body: some View {
         let progress = (filled || reduceMotion) ? max(0.05, CGFloat(percent) / 100.0) : 0
-        let ringColor: Color = percent <= 10 ? .red : (percent <= 20 ? .orange : Color(red: 0.22, green: 0.86, blue: 0.44))
-        ZStack {
-            Circle()
-                .strokeBorder(.white.opacity(0.22), lineWidth: 2)
-            Circle()
-                .inset(by: 1)
-                .trim(from: 0, to: progress)
-                .stroke(ringColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
+        let ringColor = NotchBatteryRingView<EmptyView>.ringColor(percent: percent)
+        NotchBatteryRingView(
+            percent: percent,
+            isCharging: false,
+            size: 24,
+            lineWidth: 2,
+            trackOpacity: 0.22,
+            progressOverride: progress
+        ) {
             Text(verbatim: "\(percent)")
                 .font(.system(size: percent == 100 ? 7.8 : 8.8, weight: .semibold, design: .rounded))
-                .foregroundStyle(percent <= 20 ? ringColor : .white)
+                .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
                 .appleNumericRoll(value: Double(percent))
         }
-        .frame(width: 24, height: 24)
         .scaleEffect((filled || reduceMotion) ? 1.0 : 0.94)
         .onAppear {
             guard !reduceMotion else {

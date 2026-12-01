@@ -246,7 +246,6 @@ struct NotchDropShelfContentView: View {
 
     @State private var isDragAllPressed = false
 
-    private static let accentBlue = Color(red: 0.30, green: 0.64, blue: 1.0)
 
     var body: some View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
@@ -257,7 +256,7 @@ struct NotchDropShelfContentView: View {
                 HStack(spacing: 6) {
                     Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "tray.full.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isDropTargeted ? Self.accentBlue : .white.opacity(0.86))
+                        .foregroundStyle(isDropTargeted ? Color.accentColor : .white.opacity(0.86))
                         .contentTransition(.symbolEffect(.replace))
                     Text(verbatim: L10n.string("notch.drop.title", language: language))
                         .font(.system(size: 11.5, weight: .semibold))
@@ -327,7 +326,7 @@ struct NotchDropShelfContentView: View {
                 VStack(spacing: 6) {
                     Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down")
                         .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(isDropTargeted ? Self.accentBlue : .white.opacity(0.62))
+                        .foregroundStyle(isDropTargeted ? Color.accentColor : .white.opacity(0.62))
                         .contentTransition(.symbolEffect(.replace))
                         .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1.0)
                         .offset(y: isDropTargeted && !reduceMotion ? 2.5 : 0)
@@ -342,10 +341,10 @@ struct NotchDropShelfContentView: View {
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isDropTargeted ? Self.accentBlue.opacity(0.12) : Color.white.opacity(0.05))
+                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.white.opacity(0.05))
                         if isDropTargeted {
                             LinearGradient(
-                                colors: [Self.accentBlue.opacity(0.18), .clear],
+                                colors: [Color.accentColor.opacity(0.18), .clear],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -356,7 +355,7 @@ struct NotchDropShelfContentView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            isDropTargeted ? Self.accentBlue.opacity(0.76) : Color.white.opacity(0.16),
+                            isDropTargeted ? Color.accentColor.opacity(0.76) : Color.white.opacity(0.16),
                             style: StrokeStyle(lineWidth: isDropTargeted ? 1.25 : 1.05, dash: [5, 4])
                         )
                 )
@@ -397,10 +396,10 @@ struct NotchDropShelfContentView: View {
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isDropTargeted ? Self.accentBlue.opacity(0.12) : Color.white.opacity(0.045))
+                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.white.opacity(0.045))
                         if isDropTargeted {
                             LinearGradient(
-                                colors: [Self.accentBlue.opacity(0.14), .clear],
+                                colors: [Color.accentColor.opacity(0.14), .clear],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -411,7 +410,7 @@ struct NotchDropShelfContentView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            isDropTargeted ? Self.accentBlue.opacity(0.72) : Color.white.opacity(0.10),
+                            isDropTargeted ? Color.accentColor.opacity(0.72) : Color.white.opacity(0.10),
                             lineWidth: isDropTargeted ? 1.15 : 0.6
                         )
                 )
@@ -431,14 +430,14 @@ struct NotchDropShelfContentView: View {
                             Text(verbatim: "AirDrop")
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
-                        .foregroundStyle(Self.accentBlue)
+                        .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(
                             ZStack {
-                                Capsule().fill(Self.accentBlue.opacity(0.16))
+                                Capsule().fill(Color.accentColor.opacity(0.16))
                                 HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                             }
                         )
@@ -505,7 +504,6 @@ private struct DropShelfItemTile: View {
     @State private var isPressed = false
     @State private var sheenProgress: CGFloat = 0
 
-    private static let accentBlue = Color(red: 0.30, green: 0.64, blue: 1.0)
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -528,7 +526,7 @@ private struct DropShelfItemTile: View {
                     } else {
                         Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
                             .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(item.isDirectory ? Self.accentBlue : .white.opacity(0.84))
+                            .foregroundStyle(item.isDirectory ? Color.accentColor : .white.opacity(0.84))
                             .frame(width: 34, height: 34)
                     }
                 }

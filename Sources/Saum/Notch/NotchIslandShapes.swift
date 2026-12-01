@@ -144,8 +144,10 @@ struct NotchPeninsulaShape: Shape {
     func path(in rect: CGRect) -> Path {
         let ear = min(topEarRadius, rect.width * 0.14, rect.height * 0.45)
         let br = min(bottomCornerRadius, (rect.width - ear * 2) * 0.45, rect.height * 0.65)
-        // Smooth Apple-style cubic Bézier handle factor (eliminates quadratic corner kink).
+        let lead = min(br * 1.18, (rect.width - ear * 2) * 0.45, max(br, (rect.height - ear) * 0.82))
+        // Smooth Apple-style cubic Bézier handle factor (symmetric left & right for exact pixel symmetry).
         let k: CGFloat = 0.58
+        let ck: CGFloat = 0.60
         var p = Path()
 
         p.move(to: CGPoint(x: rect.minX, y: rect.minY))
@@ -155,19 +157,19 @@ struct NotchPeninsulaShape: Shape {
             control1: CGPoint(x: rect.minX + ear * k, y: rect.minY),
             control2: CGPoint(x: rect.minX + ear, y: rect.minY + ear * (1 - k))
         )
-        p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - br))
-        // Bottom-left smooth continuous corner
+        p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - lead))
+        // Bottom-left continuous-curvature corner
         p.addCurve(
-            to: CGPoint(x: rect.minX + ear + br, y: rect.maxY),
-            control1: CGPoint(x: rect.minX + ear, y: rect.maxY - br * (1 - k)),
-            control2: CGPoint(x: rect.minX + ear + br * (1 - k), y: rect.maxY)
+            to: CGPoint(x: rect.minX + ear + lead, y: rect.maxY),
+            control1: CGPoint(x: rect.minX + ear, y: rect.maxY - lead * (1 - ck)),
+            control2: CGPoint(x: rect.minX + ear + lead * (1 - ck), y: rect.maxY)
         )
-        p.addLine(to: CGPoint(x: rect.maxX - ear - br, y: rect.maxY))
-        // Bottom-right smooth continuous corner
+        p.addLine(to: CGPoint(x: rect.maxX - ear - lead, y: rect.maxY))
+        // Bottom-right continuous-curvature corner (exact horizontal reflection)
         p.addCurve(
-            to: CGPoint(x: rect.maxX - ear, y: rect.maxY - br),
-            control1: CGPoint(x: rect.maxX - ear - br * (1 - k), y: rect.maxY),
-            control2: CGPoint(x: rect.maxX - ear, y: rect.maxY - br * (1 - k))
+            to: CGPoint(x: rect.maxX - ear, y: rect.maxY - lead),
+            control1: CGPoint(x: rect.maxX - ear - lead * (1 - ck), y: rect.maxY),
+            control2: CGPoint(x: rect.maxX - ear, y: rect.maxY - lead * (1 - ck))
         )
         p.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
         // Top-right concave flare back to screen bezel

@@ -4,16 +4,8 @@ import SaumCore
 
 enum NotchLyricHighlightColor {
     static func resolve(_ accent: NSColor) -> NSColor {
-        guard let color = accent.usingColorSpace(.sRGB),
-              LyricHighlightColorPolicy.shouldUseAccent(
-                red: color.redComponent,
-                green: color.greenComponent,
-                blue: color.blueComponent,
-                alpha: color.alphaComponent
-              ) else {
-            return .white
-        }
-        return NSColor(srgbRed: color.redComponent, green: color.greenComponent, blue: color.blueComponent, alpha: 1)
+        _ = accent
+        return .white
     }
 }
 
@@ -56,8 +48,8 @@ struct NotchTimedLyricLine: View {
     private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: Color) {
         let font = Font.system(size: layout.fontSize, weight: .bold)
         let originXOffset = (size.width - layout.containerWidth) * 0.5
-        let auraColor = Color(nsColor: NSColor.white.blended(withFraction: 0.62, of: accentNSColor) ?? accentNSColor)
-        let crestColor = Color(nsColor: NSColor.white.blended(withFraction: 0.25, of: accentNSColor) ?? .white)
+        let auraColor = Color.white
+        let crestColor = Color.white
 
         let prepared: [(item: LyricLineLayout.PlacedWord, rect: CGRect, motion: SongLyrics.Word.Motion)] = layout.items.map { item in
             let motion = reduceMotion
@@ -90,13 +82,13 @@ struct NotchTimedLyricLine: View {
                 highlightColor: highlightColor,
                 liftPoints: 1.65,
                 sustainScaleFactor: 0.095,
-                auraBaseRadius: 4.8,
-                auraGlowRadius: 1.6,
-                auraAlpha: 0.22,
-                auraLayerOpacity: 0.38,
-                coreHaloBaseRadius: 1.4,
-                coreHaloGlowRadius: 0.5,
-                coreHaloAlpha: 0.18,
+                auraBaseRadius: 0,
+                auraGlowRadius: 0,
+                auraAlpha: 0,
+                auraLayerOpacity: 0,
+                coreHaloBaseRadius: 0,
+                coreHaloGlowRadius: 0,
+                coreHaloAlpha: 0,
                 reduceMotion: reduceMotion
             )
         }
@@ -133,8 +125,8 @@ struct NotchCompactTimedLyricLine: View {
     private func drawCompactLine(ctx: GraphicsContext, size: CGSize, elapsed: TimeInterval, highlightColor: Color) {
         let layout = CompactSingleLineLayout.compute(words: words, availableWidth: max(80, size.width), canvasHeight: size.height)
         let font = Font.system(size: layout.fontSize, weight: .semibold)
-        let auraColor = Color(nsColor: NSColor.white.blended(withFraction: 0.58, of: accentNSColor) ?? accentNSColor)
-        let crestColor = Color(nsColor: NSColor.white.blended(withFraction: 0.22, of: accentNSColor) ?? .white)
+        let auraColor = Color.white
+        let crestColor = Color.white
 
         let overflow = max(0, layout.totalWidth - size.width)
         let scrollX: CGFloat = {
@@ -192,13 +184,13 @@ struct NotchCompactTimedLyricLine: View {
                     highlightColor: highlightColor,
                     liftPoints: 0.95,
                     sustainScaleFactor: 0.045,
-                    auraBaseRadius: 3.2,
-                    auraGlowRadius: 1.0,
-                    auraAlpha: 0.18,
-                    auraLayerOpacity: 0.34,
-                    coreHaloBaseRadius: 1.0,
-                    coreHaloGlowRadius: 0.4,
-                    coreHaloAlpha: 0.15,
+                    auraBaseRadius: 0,
+                    auraGlowRadius: 0,
+                    auraAlpha: 0,
+                    auraLayerOpacity: 0,
+                    coreHaloBaseRadius: 0,
+                    coreHaloGlowRadius: 0,
+                    coreHaloAlpha: 0,
                     reduceMotion: reduceMotion
                 )
             }
@@ -386,7 +378,7 @@ private func drawSyllable(
                 .font(font)
                 .foregroundStyle(highlightColor.opacity(0.95 + 0.05 * min(1, glowAmt)))
         )
-        if glowAmt > 0.02 {
+        if glowAmt > 0.02, auraAlpha > 0, auraLayerOpacity > 0 {
             wordCtx.drawLayer { auraLayer in
                 auraLayer.blendMode = .plusLighter
                 auraLayer.addFilter(.shadow(
@@ -397,6 +389,8 @@ private func drawSyllable(
                 auraLayer.opacity = auraLayerOpacity
                 auraLayer.draw(lit, at: drawPoint, anchor: .topLeading)
             }
+        }
+        if glowAmt > 0.02, coreHaloAlpha > 0 {
             wordCtx.drawLayer { coreLayer in
                 coreLayer.addFilter(.shadow(
                     color: crestColor.opacity(coreHaloAlpha * glowAmt),
@@ -423,7 +417,7 @@ private func drawSyllable(
     let activeGlow = min(1.15, max(motion.glow, wave.glow))
     let fullCanvasRect = CGRect(origin: .zero, size: size)
 
-    if activeGlow > 0.02 {
+    if activeGlow > 0.02, auraAlpha > 0, auraLayerOpacity > 0 {
         wordCtx.drawLayer { auraLayer in
             auraLayer.blendMode = .plusLighter
             auraLayer.drawLayer { inner in
@@ -449,7 +443,7 @@ private func drawSyllable(
     }
 
     wordCtx.drawLayer { layer in
-        if activeGlow > 0.02 {
+        if activeGlow > 0.02, coreHaloAlpha > 0 {
             layer.addFilter(.shadow(
                 color: crestColor.opacity(coreHaloAlpha * activeGlow),
                 radius: coreHaloBaseRadius + coreHaloGlowRadius * CGFloat(activeGlow),

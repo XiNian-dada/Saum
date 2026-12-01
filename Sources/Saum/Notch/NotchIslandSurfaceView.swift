@@ -8,6 +8,7 @@ struct NotchIslandSurfaceView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.displayScale) var displayScale
     @Namespace var dayPillNamespace
+    @Namespace var nowPlayingNamespace
     let previewMusic: Bool
     let appState: AppState
     let model: NotchIslandModel
@@ -71,10 +72,10 @@ struct NotchIslandSurfaceView: View {
 
     var strokeOpacity: Double {
         switch model.phase {
-        case .collapsed: return model.hasCollapsedLyricContent ? 0.08 : 0.0
-        case .hoverPeek: return 0.14
-        case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.14
-        case .expanded, .dropShelf, .nowPlaying, .airPodsShowcase: return 0.12
+        case .collapsed: return model.hasCollapsedLyricContent ? 0.04 : 0.0
+        case .hoverPeek: return 0.07
+        case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.07
+        case .expanded, .dropShelf, .nowPlaying, .airPodsShowcase: return 0.06
         }
     }
 
@@ -250,6 +251,7 @@ struct NotchIslandSurfaceView: View {
                             hasHardwareNotch: model.hasHardwareNotch,
                             earRadius: earRadius,
                             reduceMotion: reduceMotion,
+                            matchedNamespace: reduceMotion ? nil : nowPlayingNamespace,
                             onTogglePlayPause: onToggleNowPlayingPlayPause,
                             onPreviousTrack: onPreviousNowPlayingTrack,
                             onNextTrack: onNextNowPlayingTrack,
@@ -471,7 +473,7 @@ struct NotchIslandSurfaceView: View {
                     .opacity(track.isPlaying ? 1.0 : 0.50)
                 }
                 .padding(.horizontal, 10)
-                .scaleEffect((isHovering && !reduceMotion) ? 1.04 : 1.0)
+                .scaleEffect((isHovering && !reduceMotion) ? 1.018 : 1.0)
                 .frame(width: model.notchWidth, height: 29)
                 .padding(.top, model.notchHeight)
                 .frame(height: model.currentHeight, alignment: .top)
@@ -486,7 +488,7 @@ struct NotchIslandSurfaceView: View {
                 let artSize: CGFloat = min(20, max(16, floor(min(baseWing - 12, model.notchHeight - 12))))
                 let artConcentricInset = max(5.0, (earBandHeight - artSize) * 0.5)
                 let leftOuterInset: CGFloat = model.showsNowPlayingArtworkOnLeftEar ? artConcentricInset : ringConcentricInset
-                let badgeHoverScale: CGFloat = (isHovering && !reduceMotion) ? 1.04 : 1.0
+                let badgeHoverScale: CGFloat = (isHovering && !reduceMotion) ? 1.018 : 1.0
                 HStack(spacing: 0) {
                     // Keep schedule and system badges on their original sides, nestled concentrically into the outer corners
                     // in both collapsed and hover-peek states (scale around the badge's own center, never shifting toward the wall).
@@ -587,7 +589,8 @@ struct NotchIslandSurfaceView: View {
                                 size: artSize,
                                 cornerRadius: concentricRadius
                             )
-                            .scaleEffect((track.isPlaying || reduceMotion ? 1.0 : 0.92) * badgeHoverScale)
+                            .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: reduceMotion ? nil : nowPlayingNamespace))
+                            .scaleEffect((track.isPlaying || reduceMotion ? 1.0 : 0.94) * badgeHoverScale)
                             .opacity(track.isPlaying ? 1.0 : 0.64)
                             .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.16), value: track.isPlaying)
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
@@ -663,6 +666,7 @@ struct NotchIslandSurfaceView: View {
                                 lyrics: activeLyrics
                             )
                             .frame(width: 16, height: 14)
+                            .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.spectrum", namespace: reduceMotion ? nil : nowPlayingNamespace))
                             .scaleEffect(badgeHoverScale)
                             .opacity(playing ? 1.0 : 0.48)
                             .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.24), value: playing)
@@ -701,7 +705,7 @@ struct NotchIslandSurfaceView: View {
                     accentNSColor: model.nowPlayingAccentColor,
                     reduceMotion: reduceMotion
                 )
-                .scaleEffect((isHovering && !reduceMotion) ? 1.06 : 1.0, anchor: .center)
+                .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0, anchor: .center)
                 .offset(y: (isHovering && !reduceMotion) ? 2.0 : 0)
                 .padding(.horizontal, max(14, earRadius + 14))
                 .padding(.top, model.notchHeight + badgeRow)

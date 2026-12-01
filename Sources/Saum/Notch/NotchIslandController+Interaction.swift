@@ -388,9 +388,6 @@ extension NotchIslandController {
 
     func enterHoverPeek() {
         guard isSurfaceActive else { return }
-        if model.phase == .collapsed && !isPreviewSurface && !appState.suppressPreferencesPersistence {
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-        }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hoverPeekSpring) {
             model.phase = .hoverPeek

@@ -215,19 +215,18 @@ struct NotchAudioConnectionCard: View {
             }
         } else if let main {
             let trimProgress = (reduceMotion || batteryRingAppeared) ? CGFloat(main) / 100 : 0
-            ZStack {
-                Circle().strokeBorder(.white.opacity(0.22), lineWidth: 2)
-                Circle()
-                    .inset(by: 1)
-                    .trim(from: 0, to: trimProgress)
-                    .stroke(main <= 10 ? Color.red : (main <= 20 ? .orange : .green),
-                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: trimProgress)
+            NotchBatteryRingView(
+                percent: main,
+                isCharging: false,
+                size: 25,
+                lineWidth: 2,
+                trackOpacity: 0.22,
+                progressOverride: trimProgress
+            ) {
                 percentage(main)
                     .font(.system(size: main == 100 ? 8 : 9, weight: .semibold, design: .rounded))
             }
-            .frame(width: 25, height: 25)
+            .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: trimProgress)
         } else if resolvedModel.hasChargingCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
             Image(systemName: caseSymbol)
                 .font(.system(size: 17, weight: .medium))
@@ -254,10 +253,11 @@ struct NotchAudioConnectionCard: View {
     }
 
     private func percentage(_ level: Int) -> some View {
-        Text(Double(level) / 100, format: .percent.precision(.fractionLength(0)))
+        let tint = NotchBatteryRingView<EmptyView>.ringColor(percent: level)
+        return Text(Double(level) / 100, format: .percent.precision(.fractionLength(0)))
             .monospacedDigit()
             .lineLimit(1)
-            .foregroundStyle(level <= 10 ? Color.red : (level <= 20 ? .orange : .white))
+            .foregroundStyle(tint == SaumPalette.normal ? .white : tint)
     }
 
     private var accessibilityDescription: String {

@@ -398,20 +398,16 @@ struct NotchAirPodsShowcaseCard: View {
 
     private func batteryBadge(label: String, percent: Int, charging: Bool, isCase: Bool = false) -> some View {
         let clamped = min(100, max(0, percent))
-        let tint: Color = clamped <= 20
-            ? Color(red: 1.0, green: 0.28, blue: 0.24)
-            : (clamped <= 35 ? Color(red: 1.0, green: 0.68, blue: 0.18) : Color(red: 0.24, green: 0.88, blue: 0.45))
+        let tint = NotchBatteryRingView<EmptyView>.ringColor(percent: clamped, isCharging: charging)
 
         return HStack(spacing: 5) {
-            ZStack {
-                Circle()
-                    .inset(by: 1.0)
-                    .stroke(.white.opacity(0.15), lineWidth: 2.0)
-                Circle()
-                    .inset(by: 1.0)
-                    .trim(from: 0, to: CGFloat(clamped) / 100.0)
-                    .stroke(tint, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+            NotchBatteryRingView(
+                percent: clamped,
+                isCharging: charging,
+                size: 20,
+                lineWidth: 2.0,
+                trackOpacity: 0.15
+            ) {
                 if isCase {
                     Image(systemName: packet.model.caseSymbolName)
                         .font(.system(size: 8.0, weight: .semibold))
@@ -422,12 +418,10 @@ struct NotchAirPodsShowcaseCard: View {
                         .foregroundStyle(.white.opacity(0.90))
                 }
             }
-            .frame(width: 20, height: 20)
 
             HStack(spacing: 2) {
                 Text(verbatim: "\(clamped)%")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                    .font(NotchType.caption)
                     .foregroundStyle(.white.opacity(0.90))
                 if charging {
                     Image(systemName: "bolt.fill")

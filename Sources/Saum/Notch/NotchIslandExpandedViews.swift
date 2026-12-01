@@ -177,16 +177,17 @@ extension NotchIslandSurfaceView {
                     Button(action: onOpenMainPopover) {
                         HStack(spacing: 4.5) {
                             Image(systemName: topAlert.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(topAlert.severity == .critical ? Color.red : Color.orange)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning)
+                                .symbolEffect(.bounce, value: reduceMotion ? "" : "\(topAlert.id)")
                             Text(alertSummaryText)
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(NotchType.caption)
                                 .foregroundStyle(.white.opacity(0.86))
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background((topAlert.severity == .critical ? Color.red : Color.orange).opacity(0.14))
+                        .background((topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning).opacity(0.14))
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -249,12 +250,12 @@ extension NotchIslandSurfaceView {
                                     .monospacedDigit()
                             }
                         }
-                        .foregroundStyle(model.dropShelfItems.isEmpty ? .white.opacity(0.76) : Color(red: 0.34, green: 0.68, blue: 1.0))
+                        .foregroundStyle(model.dropShelfItems.isEmpty ? .white.opacity(0.76) : Color.accentColor)
                         .padding(.horizontal, model.dropShelfItems.isEmpty ? 7 : 8)
                         .frame(height: 22)
                         .background(
                             ZStack {
-                                Capsule().fill(model.dropShelfItems.isEmpty ? Color.white.opacity(0.10) : Color(red: 0.34, green: 0.68, blue: 1.0).opacity(0.18))
+                                Capsule().fill(model.dropShelfItems.isEmpty ? Color.white.opacity(0.10) : Color.accentColor.opacity(0.18))
                                 HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                             }
                         )
@@ -497,13 +498,13 @@ extension NotchIslandSurfaceView {
                                         .foregroundStyle(
                                             isSelected
                                                 ? Color.black
-                                                : (isToday ? Color(red: 0.42, green: 0.74, blue: 1.0) : Color.white.opacity(item.isEmpty ? 0.40 : 0.78))
+                                                : (isToday ? SaumPalette.critical : Color.white.opacity(item.isEmpty ? 0.40 : 0.78))
                                         )
                                     Circle()
                                         .fill(
                                             item.isEmpty
                                                 ? Color.clear
-                                                : (isSelected ? Color.black.opacity(0.65) : (isToday ? Color(red: 0.42, green: 0.74, blue: 1.0) : Color.white.opacity(0.55)))
+                                                : (isSelected ? Color.black.opacity(0.65) : (isToday ? SaumPalette.critical : Color.white.opacity(0.55)))
                                         )
                                         .frame(width: 3, height: 3)
                                 }

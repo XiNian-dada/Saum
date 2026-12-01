@@ -365,7 +365,7 @@ final class NotchIslandModel {
         case .nowPlaying:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 124 : 102
-            return topBarHeight + bodyHeight + (showLyrics ? 68 : 0)
+            return topBarHeight + bodyHeight + (showLyrics ? 80 : 0)
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in
