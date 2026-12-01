@@ -177,6 +177,21 @@ PLIST
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_ID" "$CONTENTS_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$CONTENTS_DIR/Info.plist"
+if [ -d "$ROOT_DIR/Assets/AppIcon.icon" ] && command -v xcrun >/dev/null 2>&1; then
+    PARTIAL_ICON_PLIST="$(mktemp -t saum-actool-info.XXXXXX.plist)"
+    xcrun actool "$ROOT_DIR/Assets/AppIcon.icon" \
+        --compile "$RESOURCES_DIR" \
+        --app-icon AppIcon \
+        --include-all-app-icons \
+        --enable-on-demand-resources NO \
+        --development-region en \
+        --target-device mac \
+        --minimum-deployment-target 14.0 \
+        --platform macosx \
+        --output-partial-info-plist "$PARTIAL_ICON_PLIST"
+    rm -f "$PARTIAL_ICON_PLIST"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$CONTENTS_DIR/Info.plist"
+fi
 if [ -f "$ROOT_DIR/Assets/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$CONTENTS_DIR/Info.plist"

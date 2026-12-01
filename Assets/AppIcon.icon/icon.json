@@ -1,0 +1,100 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.09412,0.10196,0.12157,1.00000",
+          "srgb:0.21176,0.22745,0.26275,1.00000"
+        ],
+        "orientation": {
+          "start": { "x": 0.0, "y": 0.0 },
+          "stop": { "x": 0.9, "y": 1.0 }
+        }
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.05098,0.05882,0.07451,1.00000",
+          "srgb:0.13333,0.14510,0.17255,1.00000"
+        ],
+        "orientation": {
+          "start": { "x": 0.0, "y": 0.0 },
+          "stop": { "x": 0.9, "y": 1.0 }
+        }
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.11765,0.12549,0.14510,1.00000",
+          "srgb:0.23529,0.25098,0.28235,1.00000"
+        ],
+        "orientation": {
+          "start": { "x": 0.0, "y": 0.0 },
+          "stop": { "x": 0.9, "y": 1.0 }
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "lid-notch.svg",
+          "name": "lid-notch"
+        }
+      ],
+      "name": "LidNotch",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "foil-fold.svg",
+          "name": "foil-fold"
+        }
+      ],
+      "name": "FoilFold",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "body.svg",
+          "name": "body"
+        }
+      ],
+      "name": "Body",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
