@@ -139,6 +139,8 @@ extension NotchIslandController {
         pendingWeather = nil
         pendingSystemEvent = nil
         pendingAudio = nil
+        pendingAirPodsHandoffNotice = nil
+        airPodsMorphStartedAt = nil
         audioShownAt = nil
         clearDeferredEjections()
         pendingUSB = PendingUSBNotices()
@@ -341,6 +343,9 @@ extension NotchIslandController {
             onDismissAirPodsShowcase: { [weak self] in
                 self?.airPodsProximityMonitor.dismissManually()
                 self?.collapse(userInitiated: true)
+            },
+            onAirPodsShowcaseFrontAligned: { [weak self] in
+                self?.handleAirPodsShowcaseFrontAligned()
             },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)

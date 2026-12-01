@@ -85,9 +85,11 @@ struct NotchAirPodsShowcaseCard: View {
     let reduceMotion: Bool
     let onConnect: () -> Void
     let onDismiss: () -> Void
+    let onFrontAlignedForHandoff: () -> Void
 
     @State private var lidOpened = false
     @State private var appeared = false
+    @State private var isHeroFrontAligned = false
 
     static let expandedWidth: CGFloat = 324
     static let bodyHeight: CGFloat = 194
@@ -170,14 +172,14 @@ struct NotchAirPodsShowcaseCard: View {
             .opacity(isMorphingToWing ? 0 : 1)
             .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16), value: isMorphingToWing)
 
-            // Central rotating Hero AirPods stage — glides & shrinks smoothly into the left wing on in-ear handoff.
+            // Central rotating Hero AirPods stage — smoothly turns to front-facing while gliding into the left wing.
             heroStage
                 .frame(width: 176, height: 112)
                 .scaleEffect(isMorphingToWing ? targetGlyphScale : (appeared ? 1.0 : 0.94))
                 .offset(x: morphOffsetX, y: topBarHeight + 4 + morphOffsetY)
                 .opacity(isMorphingToWing ? 0.96 : (appeared ? 1.0 : 0))
                 .animation(
-                    reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.52, bounce: 0.14),
+                    reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.72, bounce: 0.08),
                     value: isMorphingToWing
                 )
 
@@ -258,41 +260,64 @@ struct NotchAirPodsShowcaseCard: View {
                 }
             }
         }
+        .onChange(of: isMorphingToWing) { _, morphing in
+            if !morphing {
+                isHeroFrontAligned = false
+            } else if reduceMotion {
+                isHeroFrontAligned = true
+                onFrontAlignedForHandoff()
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notch.airpods.showcase")
     }
 
+    private func handleHeroAlignedToFront() {
+        guard isMorphingToWing, !isHeroFrontAligned else { return }
+        withAnimation(.easeInOut(duration: reduceMotion ? 0.10 : 0.18)) {
+            isHeroFrontAligned = true
+        }
+        onFrontAlignedForHandoff()
+    }
+
     @ViewBuilder
     private var heroStage: some View {
+        let showVectorGlyph = isMorphingToWing && (reduceMotion || isHeroFrontAligned)
+        let dissolveAnimation: Animation = .easeInOut(duration: reduceMotion ? 0.10 : 0.18)
+
         ZStack {
             switch asset {
             case .video(let url):
-                let dissolveAnimation: Animation = reduceMotion
-                    ? .easeInOut(duration: 0.12)
-                    : (isMorphingToWing ? .easeInOut(duration: 0.22).delay(0.14) : .easeInOut(duration: 0.18))
                 ZStack {
-                    AirPodsAlphaVideoView(url: url, paused: reduceMotion)
-                        .opacity(isMorphingToWing ? 0 : 1)
-                    // Cross-dissolve into our exact calibrated vector glyph as the shrinking video reaches the left wing.
+                    AirPodsAlphaVideoView(
+                        url: url,
+                        paused: reduceMotion,
+                        alignToFront: isMorphingToWing && !reduceMotion,
+                        onAlignedToFront: handleHeroAlignedToFront
+                    )
+                    .opacity(showVectorGlyph ? 0 : 1)
+                    // Cross-dissolve only after the 3D turntable smoothly turns to dead-on front-facing.
                     AirPodsCaseGlyph(model: packet.model, pose: heroPose)
                         .frame(width: 54, height: 28)
                         .scaleEffect(Self.heroGlyphScale)
-                        .opacity(isMorphingToWing ? 1 : 0)
+                        .opacity(showVectorGlyph ? 1 : 0)
                 }
-                .animation(dissolveAnimation, value: isMorphingToWing)
+                .animation(dissolveAnimation, value: showVectorGlyph)
             case .usdz(let url):
-                let dissolveAnimation: Animation = reduceMotion
-                    ? .easeInOut(duration: 0.12)
-                    : (isMorphingToWing ? .easeInOut(duration: 0.22).delay(0.14) : .easeInOut(duration: 0.18))
                 ZStack {
-                    AirPodsUSDZStageView(url: url, reduceMotion: reduceMotion || isMorphingToWing)
-                        .opacity(isMorphingToWing ? 0 : 1)
+                    AirPodsUSDZStageView(
+                        url: url,
+                        reduceMotion: reduceMotion,
+                        alignToFront: isMorphingToWing && !reduceMotion,
+                        onAlignedToFront: handleHeroAlignedToFront
+                    )
+                    .opacity(showVectorGlyph ? 0 : 1)
                     AirPodsCaseGlyph(model: packet.model, pose: heroPose)
                         .frame(width: 54, height: 28)
                         .scaleEffect(Self.heroGlyphScale)
-                        .opacity(isMorphingToWing ? 1 : 0)
+                        .opacity(showVectorGlyph ? 1 : 0)
                 }
-                .animation(dissolveAnimation, value: isMorphingToWing)
+                .animation(dissolveAnimation, value: showVectorGlyph)
             case .procedural:
                 ZStack {
                     RadialGradient(
@@ -310,7 +335,9 @@ struct NotchAirPodsShowcaseCard: View {
                         model: packet.model,
                         pose: heroPose,
                         glyphScale: Self.heroGlyphScale,
-                        animateTurntable: !reduceMotion && !isMorphingToWing
+                        animateTurntable: !reduceMotion && !isMorphingToWing,
+                        alignToFront: isMorphingToWing && !reduceMotion,
+                        onAlignedToFront: handleHeroAlignedToFront
                     )
                 }
             }
@@ -361,19 +388,25 @@ struct NotchAirPodsShowcaseCard: View {
 }
 
 /// Built-in zero-dependency hero AirPods stage using our calibrated per-model vector charging case + earbuds
-/// with gentle Apple 3D-perspective turntable sway and smooth studio highlight depth.
+/// with gentle Apple 3D-perspective turntable sway that glides smoothly back to 0° when aligned for wing handoff.
 private struct AirPodsProceduralHeroView: View {
     let model: AirPodsModel
     let pose: AirPodsCasePose
     let glyphScale: CGFloat
     let animateTurntable: Bool
+    let alignToFront: Bool
+    let onAlignedToFront: () -> Void
+
+    @State private var settleBlend: Double = 1.0
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !animateTurntable)) { timeline in
-            let t = animateTurntable ? timeline.date.timeIntervalSinceReferenceDate : 0
-            let yaw = animateTurntable ? sin(t * 1.15) * 14.0 : 0.0
-            let pitch = animateTurntable ? cos(t * 0.85) * 3.5 : 0.0
-            let floatY = animateTurntable ? sin(t * 1.4) * 1.6 : 0.0
+        let running = animateTurntable || (alignToFront && settleBlend > 0.001)
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !running)) { timeline in
+            let t = running ? timeline.date.timeIntervalSinceReferenceDate : 0
+            let blend = alignToFront ? settleBlend : (animateTurntable ? 1.0 : 0.0)
+            let yaw = running ? sin(t * 1.15) * 14.0 * blend : 0.0
+            let pitch = running ? cos(t * 0.85) * 3.5 * blend : 0.0
+            let floatY = running ? sin(t * 1.4) * 1.6 * blend : 0.0
 
             AirPodsCaseGlyph(model: model, pose: pose)
                 .frame(width: 54, height: 28)
@@ -383,15 +416,33 @@ private struct AirPodsProceduralHeroView: View {
                 .offset(y: floatY)
                 .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 8)
         }
+        .onChange(of: alignToFront) { _, aligning in
+            if aligning {
+                withAnimation(.spring(duration: 0.42, bounce: 0.08)) {
+                    settleBlend = 0.0
+                }
+            } else {
+                settleBlend = 1.0
+            }
+        }
+        .task(id: alignToFront) {
+            guard alignToFront else { return }
+            try? await Task.sleep(for: .milliseconds(340), clock: .continuous)
+            guard !Task.isCancelled else { return }
+            onAlignedToFront()
+        }
     }
 }
 
 /// Hardware-accelerated muted looping `AVPlayerLayer` host for optional HEVC-with-Alpha `.mov`/`.mp4` showcase clips.
 /// Shows an isolated frame-0 `posterLayer` until `AVPlayerLayer.isReadyForDisplay` becomes true (hiding the poster immediately
-/// to prevent ghosting behind transparent rotating frames), and tears down decoder buffers immediately on dismantle.
+/// to prevent ghosting behind transparent rotating frames), smoothly rotates to the front-facing frame when `alignToFront` triggers,
+/// and tears down decoder buffers immediately on dismantle.
 private struct AirPodsAlphaVideoView: NSViewRepresentable {
     let url: URL
     let paused: Bool
+    let alignToFront: Bool
+    let onAlignedToFront: () -> Void
 
     @MainActor
     private static let posterCache: NSCache<NSURL, CGImage> = {
@@ -435,38 +486,175 @@ private struct AirPodsAlphaVideoView: NSViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator {
         var queuePlayer: AVQueuePlayer?
         var looper: AVPlayerLooper?
         var currentURL: URL?
         var readyObservation: NSKeyValueObservation?
         var posterTask: Task<Void, Never>?
+        var durationTask: Task<Void, Never>?
+        var assetDuration: Double = 4.0
+        var alignTimer: Timer?
+        var alignLastTime: Double = 0
+        var alignTraveled: Double = 0
+        var isAligningToFront = false
+        var hasAlignedToFront = false
+        var onAlignedToFront: (() -> Void)?
+
+        func resetAlignment() {
+            alignTimer?.invalidate()
+            alignTimer = nil
+            alignLastTime = 0
+            alignTraveled = 0
+            isAligningToFront = false
+            hasAlignedToFront = false
+        }
+
+        func beginFrontAlignment() {
+            guard !isAligningToFront, !hasAlignedToFront else { return }
+            guard let player = queuePlayer else {
+                hasAlignedToFront = true
+                onAlignedToFront?()
+                return
+            }
+
+            isAligningToFront = true
+            let itemDuration = player.currentItem?.duration.seconds
+            let dur = itemDuration.flatMap { ($0.isFinite && $0 > 0.2) ? $0 : nil } ?? assetDuration
+            let startTime = player.currentTime().seconds
+            guard startTime.isFinite else {
+                player.pause()
+                isAligningToFront = false
+                hasAlignedToFront = true
+                onAlignedToFront?()
+                return
+            }
+
+            let frontTime = AirPodsTurntableAlignment.defaultFrontFraction * dur
+            let delta = AirPodsTurntableAlignment.signedTimeDelta(from: startTime, duration: dur)
+            if abs(delta) <= 0.016 {
+                player.pause()
+                isAligningToFront = false
+                hasAlignedToFront = true
+                onAlignedToFront?()
+                return
+            }
+
+            let direction: Double = delta >= 0 ? 1.0 : -1.0
+            let totalDistance = abs(delta)
+            let plannedDuration = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: totalDistance / dur)
+            let startInstant = ContinuousClock.now
+            alignLastTime = startTime
+            alignTraveled = 0
+
+            let initialRate = AirPodsTurntableAlignment.easedPlaybackRate(
+                remainingDistance: totalDistance,
+                totalDistance: totalDistance,
+                elapsed: 0,
+                plannedDuration: plannedDuration,
+                direction: direction
+            )
+            player.rate = Float(initialRate)
+
+            let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isAligningToFront, let player = self.queuePlayer else {
+                        self?.alignTimer?.invalidate()
+                        self?.alignTimer = nil
+                        return
+                    }
+                    let nowTime = player.currentTime().seconds
+                    guard nowTime.isFinite else { return }
+                    var dt = nowTime - self.alignLastTime
+                    if dt < -dur * 0.5 {
+                        dt += dur
+                    } else if dt > dur * 0.5 {
+                        dt -= dur
+                    }
+                    self.alignLastTime = nowTime
+                    self.alignTraveled += dt * direction
+                    let remaining = totalDistance - self.alignTraveled
+                    let elapsedDur = startInstant.duration(to: .now)
+                    let elapsed = Double(elapsedDur.components.seconds)
+                        + Double(elapsedDur.components.attoseconds) / 1e18
+
+                    let nextRate = AirPodsTurntableAlignment.easedPlaybackRate(
+                        remainingDistance: remaining,
+                        totalDistance: totalDistance,
+                        elapsed: elapsed,
+                        plannedDuration: plannedDuration,
+                        direction: direction
+                    )
+
+                    if nextRate == 0 {
+                        self.alignTimer?.invalidate()
+                        self.alignTimer = nil
+                        player.pause()
+                        self.isAligningToFront = false
+                        self.hasAlignedToFront = true
+                        let residual = AirPodsTurntableAlignment.signedTimeDelta(from: nowTime, duration: dur)
+                        if abs(residual) > 0.025 {
+                            let targetCMTime = CMTime(seconds: frontTime, preferredTimescale: 600)
+                            player.seek(to: targetCMTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                                Task { @MainActor [weak self] in
+                                    self?.onAlignedToFront?()
+                                }
+                            }
+                        } else {
+                            self.onAlignedToFront?()
+                        }
+                    } else if abs(Float(nextRate) - player.rate) > 0.04 {
+                        player.rate = Float(nextRate)
+                    }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            alignTimer = timer
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> PlayerHostView {
         let host = PlayerHostView(frame: .zero)
+        context.coordinator.onAlignedToFront = onAlignedToFront
         configure(host: host, coordinator: context.coordinator)
         return host
     }
 
     func updateNSView(_ nsView: PlayerHostView, context: Context) {
+        context.coordinator.onAlignedToFront = onAlignedToFront
         if context.coordinator.currentURL != url {
             configure(host: nsView, coordinator: context.coordinator)
         }
         if paused {
+            context.coordinator.resetAlignment()
             context.coordinator.queuePlayer?.pause()
+        } else if alignToFront {
+            if !context.coordinator.isAligningToFront && !context.coordinator.hasAlignedToFront {
+                context.coordinator.beginFrontAlignment()
+            }
         } else {
-            context.coordinator.queuePlayer?.play()
+            if context.coordinator.isAligningToFront || context.coordinator.hasAlignedToFront {
+                context.coordinator.resetAlignment()
+                context.coordinator.queuePlayer?.rate = 1.0
+                context.coordinator.queuePlayer?.play()
+            } else if context.coordinator.queuePlayer?.rate == 0 {
+                context.coordinator.queuePlayer?.play()
+            }
         }
     }
 
     static func dismantleNSView(_ nsView: PlayerHostView, coordinator: Coordinator) {
+        coordinator.resetAlignment()
+        coordinator.onAlignedToFront = nil
         coordinator.readyObservation?.invalidate()
         coordinator.readyObservation = nil
         coordinator.posterTask?.cancel()
         coordinator.posterTask = nil
+        coordinator.durationTask?.cancel()
+        coordinator.durationTask = nil
         coordinator.queuePlayer?.pause()
         coordinator.looper?.disableLooping()
         coordinator.looper = nil
@@ -480,10 +668,14 @@ private struct AirPodsAlphaVideoView: NSViewRepresentable {
     }
 
     private func configure(host: PlayerHostView, coordinator: Coordinator) {
+        coordinator.resetAlignment()
         coordinator.readyObservation?.invalidate()
         coordinator.readyObservation = nil
         coordinator.posterTask?.cancel()
         coordinator.posterTask = nil
+        coordinator.durationTask?.cancel()
+        coordinator.durationTask = nil
+        coordinator.assetDuration = 4.0
         coordinator.queuePlayer?.pause()
         coordinator.looper?.disableLooping()
         coordinator.queuePlayer?.removeAllItems()
@@ -509,6 +701,16 @@ private struct AirPodsAlphaVideoView: NSViewRepresentable {
             }
         }
 
+        coordinator.durationTask = Task { @MainActor in
+            let asset = AVURLAsset(url: targetURL)
+            if let duration = try? await asset.load(.duration),
+               !Task.isCancelled,
+               duration.seconds.isFinite,
+               duration.seconds > 0.2 {
+                coordinator.assetDuration = duration.seconds
+            }
+        }
+
         let item = AVPlayerItem(url: url)
         let queue = AVQueuePlayer(playerItem: item)
         queue.isMuted = true
@@ -528,21 +730,27 @@ private struct AirPodsAlphaVideoView: NSViewRepresentable {
         coordinator.queuePlayer = queue
         coordinator.looper = looper
         coordinator.currentURL = url
-        if !paused {
+        if !paused && !alignToFront {
             queue.play()
         }
     }
 }
 
 /// Optional native `SceneKit` `.usdz` 3D turntable host for user-supplied Apple/CC AirPods `.usdz` models.
-/// Tears down its scene & renderer cleanly on dismantle to keep idle memory strictly at baseline.
+/// Smoothly rotates to `yaw == 0°` when `alignToFront` activates, and tears down its scene on dismantle.
 private struct AirPodsUSDZStageView: NSViewRepresentable {
     let url: URL
     let reduceMotion: Bool
+    let alignToFront: Bool
+    let onAlignedToFront: () -> Void
 
+    @MainActor
     final class Coordinator {
         var currentURL: URL?
         var pivotNode: SCNNode?
+        var isAligningToFront = false
+        var hasAlignedToFront = false
+        var onAlignedToFront: (() -> Void)?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -553,24 +761,74 @@ private struct AirPodsUSDZStageView: NSViewRepresentable {
         view.allowsCameraControl = false
         view.antialiasingMode = .multisampling4X
         view.autoenablesDefaultLighting = false
+        context.coordinator.onAlignedToFront = onAlignedToFront
         loadModel(into: view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: SCNView, context: Context) {
-        if context.coordinator.currentURL != url {
-            loadModel(into: nsView, coordinator: context.coordinator)
+        let coord = context.coordinator
+        coord.onAlignedToFront = onAlignedToFront
+        if coord.currentURL != url {
+            loadModel(into: nsView, coordinator: coord)
         }
         nsView.isPlaying = !reduceMotion
         if reduceMotion {
-            context.coordinator.pivotNode?.removeAction(forKey: "turntable")
-        } else if context.coordinator.pivotNode?.action(forKey: "turntable") == nil {
-            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7.5))
-            context.coordinator.pivotNode?.runAction(spin, forKey: "turntable")
+            coord.isAligningToFront = false
+            coord.hasAlignedToFront = false
+            coord.pivotNode?.removeAllActions()
+            return
+        }
+        if alignToFront {
+            guard !coord.isAligningToFront && !coord.hasAlignedToFront else { return }
+            coord.isAligningToFront = true
+            guard let pivot = coord.pivotNode else {
+                coord.isAligningToFront = false
+                coord.hasAlignedToFront = true
+                onAlignedToFront()
+                return
+            }
+            let liveYaw = Double(pivot.presentation.eulerAngles.y)
+            pivot.removeAction(forKey: "turntable")
+            pivot.removeAction(forKey: "alignToFront")
+            pivot.eulerAngles.y = CGFloat(liveYaw)
+            let delta = AirPodsTurntableAlignment.signedYawDelta(from: liveYaw)
+            if abs(delta) <= 0.015 {
+                pivot.eulerAngles.y = 0
+                coord.isAligningToFront = false
+                coord.hasAlignedToFront = true
+                onAlignedToFront()
+            } else {
+                let turnDuration = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: abs(delta) / (2.0 * .pi))
+                let rotate = SCNAction.rotateBy(x: 0, y: CGFloat(delta), z: 0, duration: turnDuration)
+                rotate.timingMode = .easeOut
+                pivot.runAction(rotate, forKey: "alignToFront") {
+                    Task { @MainActor [weak coord] in
+                        guard let coord, coord.isAligningToFront else { return }
+                        coord.pivotNode?.eulerAngles.y = 0
+                        coord.isAligningToFront = false
+                        coord.hasAlignedToFront = true
+                        coord.onAlignedToFront?()
+                    }
+                }
+            }
+        } else {
+            if coord.isAligningToFront || coord.hasAlignedToFront {
+                coord.isAligningToFront = false
+                coord.hasAlignedToFront = false
+                coord.pivotNode?.removeAction(forKey: "alignToFront")
+            }
+            if coord.pivotNode?.action(forKey: "turntable") == nil {
+                let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7.5))
+                coord.pivotNode?.runAction(spin, forKey: "turntable")
+            }
         }
     }
 
     static func dismantleNSView(_ nsView: SCNView, coordinator: Coordinator) {
+        coordinator.isAligningToFront = false
+        coordinator.hasAlignedToFront = false
+        coordinator.onAlignedToFront = nil
         coordinator.pivotNode?.removeAllActions()
         coordinator.pivotNode = nil
         coordinator.currentURL = nil

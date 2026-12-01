@@ -706,8 +706,8 @@ final class UIBenchmarkRunner {
                             } else if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_audio_airPodsCaseOpen.png")
                             }
-                            // Wait for the built-in showcase -> in-ear shrink-to-wing handoff to complete cleanly.
-                            let handoffDeadline = ContinuousClock.now.advanced(by: .seconds(3.6))
+                            // Wait for the built-in showcase -> slow turn-to-front -> shrink-to-wing handoff to complete cleanly.
+                            let handoffDeadline = ContinuousClock.now.advanced(by: .seconds(4.8))
                             while preview.model.phase != .audioConnection, ContinuousClock.now < handoffDeadline {
                                 try? await Task.sleep(for: .milliseconds(40))
                             }

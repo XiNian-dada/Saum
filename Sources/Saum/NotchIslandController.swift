@@ -41,6 +41,8 @@ final class NotchIslandController {
     let nowPlayingMonitor = NotchNowPlayingMonitor()
     let airPodsProximityMonitor = AirPodsProximityMonitor()
     var airPodsMorphTask: Task<Void, Never>?
+    var pendingAirPodsHandoffNotice: NotchAudioNotice?
+    var airPodsMorphStartedAt: ContinuousClock.Instant?
     var nowPlayingTickTask: Task<Void, Never>?
     var batteryMilestoneTracker = BatteryMilestoneTracker()
     var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?

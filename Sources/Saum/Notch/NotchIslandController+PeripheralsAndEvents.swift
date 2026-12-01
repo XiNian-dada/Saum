@@ -710,6 +710,8 @@ extension NotchIslandController {
         hudDismissTask?.cancel()
         airPodsMorphTask?.cancel()
         airPodsMorphTask = nil
+        pendingAirPodsHandoffNotice = nil
+        airPodsMorphStartedAt = nil
 
         let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
             NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
@@ -749,7 +751,7 @@ extension NotchIslandController {
             NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
         }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: 0.52, bounce: 0.14)) {
+        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: 0.72, bounce: 0.08)) {
             model.airPodsShowcase = update
             model.airPodsShowcaseTargetWingWidth = targetWing
             model.airPodsShowcaseMorphing = true
@@ -765,22 +767,57 @@ extension NotchIslandController {
             battery: update.packet.audioBattery,
             placement: update.packet.audioPlacement
         )
-        let morphDurationMs = rm ? 120 : 380
+        pendingAirPodsHandoffNotice = notice
+        airPodsMorphStartedAt = ContinuousClock.now
+
+        let fallbackMs = rm ? 140 : 1280
         airPodsMorphTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(morphDurationMs), clock: .continuous)
-            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .airPodsShowcase else { return }
-            self.airPodsMorphTask = nil
-            self.showAudio(
-                notice,
-                initialPose: notice.placement,
-                steps: [notice.placement],
-                startDetailsRevealed: true
-            )
+            try? await Task.sleep(for: .milliseconds(fallbackMs), clock: .continuous)
+            guard !Task.isCancelled, let self else { return }
+            self.completeAirPodsShowcaseHandoff()
         }
+    }
+
+    func handleAirPodsShowcaseFrontAligned() {
+        guard isSurfaceActive,
+              model.phase == .airPodsShowcase,
+              model.airPodsShowcaseMorphing,
+              pendingAirPodsHandoffNotice != nil else { return }
+        airPodsMorphTask?.cancel()
+
+        let elapsedDur = airPodsMorphStartedAt?.duration(to: .now) ?? .zero
+        let elapsedMs = Int(
+            Double(elapsedDur.components.seconds) * 1000.0
+                + Double(elapsedDur.components.attoseconds) / 1e15
+        )
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let waitMs = rm ? 110 : max(200, 540 - elapsedMs)
+        airPodsMorphTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(waitMs), clock: .continuous)
+            guard !Task.isCancelled, let self else { return }
+            self.completeAirPodsShowcaseHandoff()
+        }
+    }
+
+    func completeAirPodsShowcaseHandoff() {
+        guard isSurfaceActive,
+              model.phase == .airPodsShowcase,
+              let notice = pendingAirPodsHandoffNotice else { return }
+        pendingAirPodsHandoffNotice = nil
+        airPodsMorphStartedAt = nil
+        airPodsMorphTask = nil
+        showAudio(
+            notice,
+            initialPose: notice.placement,
+            steps: [notice.placement],
+            startDetailsRevealed: true
+        )
     }
 
     func dismissAirPodsShowcase() {
         guard model.phase == .airPodsShowcase else { return }
+        pendingAirPodsHandoffNotice = nil
+        airPodsMorphStartedAt = nil
         collapse()
     }
 

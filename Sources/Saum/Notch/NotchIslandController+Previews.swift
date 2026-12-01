@@ -184,6 +184,9 @@ extension NotchIslandController {
                     self?.airPodsProximityMonitor.dismissManually()
                     self?.collapse(userInitiated: true)
                 },
+                onAirPodsShowcaseFrontAligned: { [weak self] in
+                    self?.handleAirPodsShowcaseFrontAligned()
+                },
                 onCollapse: {}
             )
         )

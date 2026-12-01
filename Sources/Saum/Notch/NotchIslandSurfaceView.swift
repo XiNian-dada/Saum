@@ -40,6 +40,7 @@ struct NotchIslandSurfaceView: View {
     let onOpenAgendaFromMusic: () -> Void
     let onConnectAirPodsShowcase: () -> Void
     let onDismissAirPodsShowcase: () -> Void
+    let onAirPodsShowcaseFrontAligned: () -> Void
     let onCollapse: () -> Void
 
     var earRadius: CGFloat {
@@ -153,7 +154,8 @@ struct NotchIslandSurfaceView: View {
                             targetWingWidth: model.airPodsShowcaseTargetWingWidth,
                             reduceMotion: reduceMotion,
                             onConnect: onConnectAirPodsShowcase,
-                            onDismiss: onDismissAirPodsShowcase
+                            onDismiss: onDismissAirPodsShowcase,
+                            onFrontAlignedForHandoff: onAirPodsShowcaseFrontAligned
                         )
                         .frame(height: height, alignment: .top)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .top)))

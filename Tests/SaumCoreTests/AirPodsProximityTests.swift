@@ -175,4 +175,78 @@ final class AirPodsProximityTests: XCTestCase {
         XCTAssertEqual(machine.ingest(closed, pairedModels: paired, at: t0.addingTimeInterval(5.0)), .none)
         XCTAssertEqual(machine.tick(at: t0.addingTimeInterval(6.3)), .dismissShowcase)
     }
+
+    func testTurntableAlignmentSignedDeltaQuadrantsAndNoReverseZeroCrossing() {
+        let dur = 4.0
+        let front = AirPodsTurntableAlignment.defaultFrontFraction * dur // ~0.152789s
+
+        // 1. Already at front -> 0
+        XCTAssertEqual(AirPodsTurntableAlignment.signedTimeDelta(from: front, duration: dur), 0, accuracy: 0.001)
+        XCTAssertEqual(AirPodsTurntableAlignment.signedTimeDelta(from: front + 0.008, duration: dur), 0, accuracy: 0.001)
+
+        // 2. Shortly past front (0.8s > 0.1528s, backward <= 35% of loop) -> gentle negative reverse without crossing t=0
+        let pastDelta = AirPodsTurntableAlignment.signedTimeDelta(from: 0.8, duration: dur)
+        XCTAssertEqual(pastDelta, front - 0.8, accuracy: 0.001)
+        XCTAssertTrue(pastDelta < 0)
+
+        // 3. Backside / past 35% threshold (2.1s) -> positive forward wrap
+        let backDelta = AirPodsTurntableAlignment.signedTimeDelta(from: 2.1, duration: dur)
+        XCTAssertEqual(backDelta, dur - 2.1 + front, accuracy: 0.001)
+        XCTAssertTrue(backDelta > 0)
+
+        // 4. Approaching front (3.8s) -> short forward wrap across loop seam
+        let approachDelta = AirPodsTurntableAlignment.signedTimeDelta(from: 3.8, duration: dur)
+        XCTAssertEqual(approachDelta, dur - 3.8 + front, accuracy: 0.001)
+        XCTAssertTrue(approachDelta > 0)
+
+        // 5. Custom frontFraction = 0.0 never returns negative crossing t = 0 even at 0.3s
+        let zeroDelta = AirPodsTurntableAlignment.signedTimeDelta(from: 0.3, duration: dur, frontFraction: 0.0)
+        XCTAssertGreaterThan(zeroDelta, 0)
+    }
+
+    func testTurntableAlignmentYawDurationAndEasedRate() {
+        // Yaw quadrants
+        XCTAssertEqual(AirPodsTurntableAlignment.signedYawDelta(from: 0.01), 0, accuracy: 0.001)
+        let smallPos = AirPodsTurntableAlignment.signedYawDelta(from: 0.8)
+        XCTAssertEqual(smallPos, -0.8, accuracy: 0.001)
+        let backYaw = AirPodsTurntableAlignment.signedYawDelta(from: .pi)
+        XCTAssertEqual(backYaw, .pi, accuracy: 0.001)
+        let nearWrap = AirPodsTurntableAlignment.signedYawDelta(from: 2.0 * .pi - 0.5)
+        XCTAssertEqual(nearWrap, 0.5, accuracy: 0.001)
+
+        // Duration bounds & monotonic increase
+        let dShort = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: 0.05)
+        let dMid = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: 0.35)
+        let dLong = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: 0.90)
+        XCTAssertGreaterThanOrEqual(dShort, 0.42)
+        XCTAssertLessThanOrEqual(dLong, 0.96)
+        XCTAssertLessThan(dShort, dMid)
+        XCTAssertLessThan(dMid, dLong)
+
+        // Eased playback rate deceleration, arrival stop, timeout stop, and direction sign
+        let rateEarly = AirPodsTurntableAlignment.easedPlaybackRate(
+            remainingDistance: 1.8, totalDistance: 2.0, elapsed: 0.05, plannedDuration: 0.85, direction: 1.0
+        )
+        let rateLate = AirPodsTurntableAlignment.easedPlaybackRate(
+            remainingDistance: 0.15, totalDistance: 2.0, elapsed: 0.72, plannedDuration: 0.85, direction: 1.0
+        )
+        let rateReverse = AirPodsTurntableAlignment.easedPlaybackRate(
+            remainingDistance: 0.5, totalDistance: 0.65, elapsed: 0.10, plannedDuration: 0.55, direction: -1.0
+        )
+        XCTAssertGreaterThan(rateEarly, rateLate)
+        XCTAssertGreaterThan(rateLate, 0)
+        XCTAssertLessThan(rateReverse, 0)
+        XCTAssertEqual(
+            AirPodsTurntableAlignment.easedPlaybackRate(
+                remainingDistance: 0.015, totalDistance: 2.0, elapsed: 0.5, plannedDuration: 0.85, direction: 1.0
+            ),
+            0
+        )
+        XCTAssertEqual(
+            AirPodsTurntableAlignment.easedPlaybackRate(
+                remainingDistance: 0.5, totalDistance: 2.0, elapsed: 1.06, plannedDuration: 0.85, direction: 1.0
+            ),
+            0
+        )
+    }
 }
