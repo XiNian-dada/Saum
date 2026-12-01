@@ -51,6 +51,8 @@ final class NotchNowPlayingMonitor {
         }
     }
     private var commandConfirmation: Task<Void, Never>?
+    private var mediaKeyConfirmation: Task<Void, Never>?
+    private var mediaKeyMonitor: Any?
     private var eventRefresh: Task<Void, Never>?
     private var desktopObservers: [pid_t: AXObserver] = [:]
 
@@ -102,6 +104,7 @@ final class NotchNowPlayingMonitor {
             }
         }
         sampleDesktopPlayers()
+        installMediaKeyMonitor()
         terminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: nil,
@@ -142,6 +145,12 @@ final class NotchNowPlayingMonitor {
         launchObserver = nil
         commandConfirmation?.cancel()
         commandConfirmation = nil
+        mediaKeyConfirmation?.cancel()
+        mediaKeyConfirmation = nil
+        if let mediaKeyMonitor {
+            NSEvent.removeMonitor(mediaKeyMonitor)
+            self.mediaKeyMonitor = nil
+        }
         missingDesktopSince.removeAll()
         eventRefresh?.cancel()
         eventRefresh = nil
@@ -187,6 +196,65 @@ final class NotchNowPlayingMonitor {
     private func removeDesktopObserver(_ pid: pid_t) {
         if let observer = desktopObservers.removeValue(forKey: pid) {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+    }
+
+    /// Observes hardware media keys (F7/F8/F9) via public AppKit `.systemDefined` global monitoring
+    /// so desktop players (QQ Music / NetEase) react immediately to keyboard play/pause or skip —
+    /// and windowless QQ Music never keeps rolling stale lyrics after a hardware skip.
+    private func installMediaKeyMonitor() {
+        guard mediaKeyMonitor == nil else { return }
+        mediaKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
+            // NX_SUBTYPE_AUX_CONTROL_BUTTONS == 8
+            guard event.subtype.rawValue == 8 else { return }
+            let data1 = event.data1
+            let keyCode = (data1 & 0xFFFF0000) >> 16
+            let keyState = ((data1 & 0x0000FF00) >> 8)
+            // 0x0A == key down (ignore key up 0x0B)
+            guard keyState == 0x0A else { return }
+            let action: DesktopPlayerCommand?
+            switch keyCode {
+            case 16: action = .toggle     // NX_KEYTYPE_PLAY (F8)
+            case 17, 19: action = .next   // NX_KEYTYPE_NEXT / NX_KEYTYPE_FAST (F9)
+            case 18, 20: action = .previous // NX_KEYTYPE_PREVIOUS / NX_KEYTYPE_REWIND (F7)
+            default: action = nil
+            }
+            guard let action else { return }
+            MainActor.assumeIsolated {
+                self?.handleHardwareMediaKey(action)
+            }
+        }
+    }
+
+    private func handleHardwareMediaKey(_ action: DesktopPlayerCommand) {
+        guard isRunning, !desktopSessions.isEmpty else { return }
+        // Only act when a desktop player is active or retained (avoid interfering with Apple Music / Spotify).
+        if let current = currentTrack, !current.source.usesAccessibility { return }
+
+        if (action == .next || action == .previous), windowlessDesktopSources.contains(.qqMusic) {
+            // Hardware skip while QQ Music's window is closed: immediately drop stale retained track/lyrics.
+            desktopSnapshots[.qqMusic] = nil
+            desktopClockCalibrator.reset(source: .qqMusic)
+            missingDesktopSince[.qqMusic] = nil
+            desktopFallbackRetry?.cancel()
+            desktopFallbackRetry = nil
+            if currentTrack?.source == .qqMusic {
+                clearTrack()
+            }
+        }
+
+        let previousTrackID = currentTrack?.trackID
+        let previousPlaying = currentTrack?.isPlaying
+        mediaKeyConfirmation?.cancel()
+        mediaKeyConfirmation = Task { [weak self] in
+            for delay in [75, 180, 360, 750] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self, self.isRunning, !self.desktopSessions.isEmpty else { return }
+                self.sampleDesktopPlayers()
+                if action == .toggle, self.currentTrack?.isPlaying != previousPlaying { return }
+                if (action == .next || action == .previous),
+                   let prev = previousTrackID, self.currentTrack?.trackID != prev { return }
+            }
         }
     }
 
