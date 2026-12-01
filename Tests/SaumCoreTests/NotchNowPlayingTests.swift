@@ -94,6 +94,61 @@ final class NotchNowPlayingTests: XCTestCase {
         XCTAssertNil(DesktopPlayerMetadata.song("歌曲名： - 歌手名：Artist", source: .qqMusic))
     }
 
+    func testQQWindowlessPlaybackKeepsTrackAndUsesTransportMenuState() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let playing = NowPlayingTrack(
+            source: .qqMusic, trackID: "qq:track", title: "Song", artist: "Artist",
+            duration: 240, elapsedAtSnapshot: 20, snapshotDate: start, isPlaying: true,
+            liveLyric: PlayerLyricCue(index: 2, text: "line", previous: "before", next: "after")
+        )
+
+        let stillPlaying = try XCTUnwrap(DesktopPlayerMetadata.windowlessQQTrack(
+            from: playing, playbackLabels: ["暂停"], sampledAt: start.addingTimeInterval(7)
+        ))
+        XCTAssertTrue(stillPlaying.isPlaying)
+        XCTAssertEqual(stillPlaying.elapsedAtSnapshot, 27, accuracy: 0.01)
+        XCTAssertNil(stillPlaying.liveLyric)
+
+        let paused = try XCTUnwrap(DesktopPlayerMetadata.windowlessQQTrack(
+            from: stillPlaying, playbackLabels: ["播放"], sampledAt: start.addingTimeInterval(12)
+        ))
+        XCTAssertFalse(paused.isPlaying)
+        XCTAssertEqual(paused.elapsedAtSnapshot, 32, accuracy: 0.01)
+
+        let pausePositionHeld = try XCTUnwrap(DesktopPlayerMetadata.windowlessQQTrack(
+            from: paused, playbackLabels: [], sampledAt: start.addingTimeInterval(25)
+        ))
+        XCTAssertFalse(pausePositionHeld.isPlaying)
+        XCTAssertEqual(pausePositionHeld.elapsedAtSnapshot, 32, accuracy: 0.01)
+    }
+
+    func testQQWindowlessFallbackExpiresAtTrackEndAndRejectsOtherPlayers() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let track = NowPlayingTrack(
+            source: .qqMusic, trackID: "qq:short", title: "Song", artist: "Artist",
+            duration: 40, elapsedAtSnapshot: 20, snapshotDate: start, isPlaying: true
+        )
+        XCTAssertNotNil(DesktopPlayerMetadata.windowlessQQTrack(
+            from: track, playbackLabels: [], sampledAt: start.addingTimeInterval(19)
+        ))
+        XCTAssertNil(DesktopPlayerMetadata.windowlessQQTrack(
+            from: track, playbackLabels: [], sampledAt: start.addingTimeInterval(21)
+        ))
+
+        let nonQQ = NowPlayingTrack(
+            source: .spotify, trackID: "spotify:short", title: "Song", artist: "Artist",
+            duration: 40, elapsedAtSnapshot: 20, snapshotDate: start, isPlaying: true
+        )
+        XCTAssertNil(DesktopPlayerMetadata.windowlessQQTrack(from: nonQQ, playbackLabels: ["暂停"], sampledAt: start))
+    }
+
+    func testQQPlaybackStateRequiresAnUnambiguousTransportLabel() {
+        XCTAssertEqual(DesktopPlayerMetadata.qqPlaybackState(from: ["暂停"]), true)
+        XCTAssertEqual(DesktopPlayerMetadata.qqPlaybackState(from: ["Play"]), false)
+        XCTAssertNil(DesktopPlayerMetadata.qqPlaybackState(from: []))
+        XCTAssertNil(DesktopPlayerMetadata.qqPlaybackState(from: ["暂停", "播放"]))
+    }
+
     func testNetEaseWindowTitlesAndBundleIdentity() {
         let song = DesktopPlayerMetadata.song("网易云音乐 - Track - Artist", source: .netEase)
         XCTAssertEqual(song?.title, "Track")

@@ -4,19 +4,44 @@ import SaumCore
 
 enum DesktopPlayerCommand { case toggle, next, previous }
 
+struct DesktopPlayerReadResult: Sendable {
+    let tracks: [NowPlayingSource: NowPlayingTrack]
+    let windowlessSources: Set<NowPlayingSource>
+}
+
 /// The client owns both the song labels and the menu commands. AX calls run off the UI actor.
 actor DesktopPlayerReader {
     private let play = ["播放", "继续播放", "开始播放", "Play", "Resume"]
     private let pause = ["暂停", "暂停播放", "Pause"]
 
     func read(_ sessions: [NowPlayingSource: pid_t], includeLyrics: Bool = false) -> [NowPlayingSource: NowPlayingTrack] {
-        guard AXIsProcessTrusted() else { return [:] }
+        readRetainingWindowlessQQ(sessions, includeLyrics: includeLyrics, previousTracks: [:]).tracks
+    }
+
+    func readRetainingWindowlessQQ(
+        _ sessions: [NowPlayingSource: pid_t],
+        includeLyrics: Bool,
+        previousTracks: [NowPlayingSource: NowPlayingTrack]
+    ) -> DesktopPlayerReadResult {
+        guard AXIsProcessTrusted() else { return DesktopPlayerReadResult(tracks: [:], windowlessSources: []) }
         var results: [NowPlayingSource: NowPlayingTrack] = [:]
+        var windowlessSources = Set<NowPlayingSource>()
         for (source, pid) in sessions {
-            guard let root = application(source, pid), let track = snapshot(root, source, includeLyrics: includeLyrics) else { continue }
-            results[source] = track
+            guard let root = application(source, pid) else { continue }
+            if let track = snapshot(root, source, includeLyrics: includeLyrics) {
+                results[source] = track
+            } else if source == .qqMusic, let previous = previousTracks[source] {
+                windowlessSources.insert(source)
+                if let track = DesktopPlayerMetadata.windowlessQQTrack(
+                    from: previous,
+                    playbackLabels: playbackMenu(root).map { string($0, "AXTitle") },
+                    sampledAt: Date()
+                ) {
+                    results[source] = track
+                }
+            }
         }
-        return results
+        return DesktopPlayerReadResult(tracks: results, windowlessSources: windowlessSources)
     }
 
     func press(_ command: DesktopPlayerCommand, source: NowPlayingSource, pid: pid_t) {

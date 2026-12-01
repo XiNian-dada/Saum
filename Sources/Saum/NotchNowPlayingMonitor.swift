@@ -32,6 +32,7 @@ final class NotchNowPlayingMonitor {
     private var desktopClockCalibrator = DesktopClockCalibrator()
     private var missingDesktopSince: [NowPlayingSource: Date] = [:]
     private var desktopRead: Task<Void, Never>?
+    private var desktopFallbackRetry: Task<Void, Never>?
     private var launchObserver: NSObjectProtocol?
     private let desktopReader = DesktopPlayerReader()
     private let coverCache = LRUCache<URL, NSImage>(capacity: 16)
@@ -114,6 +115,10 @@ final class NotchNowPlayingMonitor {
                     self.desktopSnapshots[source] = nil
                     self.desktopClockCalibrator.reset(source: source)
                     self.missingDesktopSince[source] = nil
+                    if source == .qqMusic {
+                        self.desktopFallbackRetry?.cancel()
+                        self.desktopFallbackRetry = nil
+                    }
                 }
                 guard self.currentTrack?.source.bundleIdentifier == bid else { return }
                 self.clearTrack()
@@ -141,6 +146,8 @@ final class NotchNowPlayingMonitor {
         for pid in Array(desktopObservers.keys) { removeDesktopObserver(pid) }
         desktopRead?.cancel()
         desktopRead = nil
+        desktopFallbackRetry?.cancel()
+        desktopFallbackRetry = nil
         desktopSessions.removeAll()
         desktopSnapshots.removeAll()
         desktopClockCalibrator.resetAll()
@@ -183,15 +190,20 @@ final class NotchNowPlayingMonitor {
     func sampleDesktopPlayers() {
         guard isRunning, desktopRead == nil, !desktopSessions.isEmpty else { return }
         let sessions = desktopSessions
+        let previousTracks = desktopSnapshots
         for pid in sessions.values { observeDesktopPlayer(pid) }
         let includeLyrics = shouldReadDesktopLyrics?() == true
         desktopRead = Task { [weak self, desktopReader] in
-            let readings = await desktopReader.read(sessions, includeLyrics: includeLyrics)
+            let readings = await desktopReader.readRetainingWindowlessQQ(
+                sessions,
+                includeLyrics: includeLyrics,
+                previousTracks: previousTracks
+            )
             guard !Task.isCancelled, let self, isRunning else { return }
             desktopRead = nil
             for source in [NowPlayingSource.qqMusic, .netEase] where sessions[source] != nil && sessions[source] == desktopSessions[source] {
                 let previous = desktopSnapshots[source]
-                let reading = readings[source]
+                let reading = readings.tracks[source]
                 guard let reading else {
                     // QQ can temporarily remove its entire bar while buffering the next song.
                     let firstMiss = missingDesktopSince[source] ?? Date()
@@ -211,6 +223,30 @@ final class NotchNowPlayingMonitor {
                     || previous?.liveLyric != reading.liveLyric
                 let active = currentTrack
                 let isSameActive = active?.trackID == reading.trackID
+                if readings.windowlessSources.contains(source), let active, isSameActive {
+                    if !reading.isPlaying, !active.isPlaying { continue }
+                    let timeline = lyricTimeline.flatMap { $0.id == reading.trackID ? $0.timeline : nil }
+                    let duration = max(active.duration, timeline?.duration ?? 0)
+                    if duration > 0 {
+                        accept(active.updating(
+                            isPlaying: reading.isPlaying,
+                            elapsed: active.estimatedElapsed(at: reading.snapshotDate),
+                            snapshotDate: reading.snapshotDate,
+                            duration: duration,
+                            liveLyric: .some(nil),
+                            usesLyricClock: active.usesLyricClock || active.duration == 0
+                        ))
+                    } else {
+                        // If no independent lyric timeline is available, retain QQ's last live line
+                        // rather than replacing it with an empty surface while its own window is hidden.
+                        accept(active.updating(
+                            isPlaying: reading.isPlaying,
+                            snapshotDate: reading.snapshotDate,
+                            liveLyric: .some(active.liveLyric)
+                        ))
+                    }
+                    continue
+                }
                 let calibration = desktopClockCalibrator.evaluate(
                     source: source,
                     trackID: reading.trackID,
@@ -245,6 +281,25 @@ final class NotchNowPlayingMonitor {
                     ))
                 }
             }
+            if readings.windowlessSources.contains(.qqMusic), currentTrack?.source == .qqMusic {
+                scheduleDesktopFallbackRetry()
+            } else {
+                desktopFallbackRetry?.cancel()
+                desktopFallbackRetry = nil
+            }
+        }
+    }
+
+    /// QQ's transport menu remains readable after its player window closes. Re-sample only while
+    /// retaining an active QQ track so pause/resume and natural track-end state are observed
+    /// without adding a permanent high-frequency poll for background players.
+    private func scheduleDesktopFallbackRetry() {
+        guard desktopFallbackRetry == nil else { return }
+        desktopFallbackRetry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, isRunning else { return }
+            desktopFallbackRetry = nil
+            sampleDesktopPlayers()
         }
     }
 

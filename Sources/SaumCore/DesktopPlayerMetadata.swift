@@ -1,6 +1,32 @@
 import Foundation
 
 public enum DesktopPlayerMetadata {
+    /// QQ Music exposes its current transport state through the app-level playback menu
+    /// even when its main player window has been closed.
+    public static func qqPlaybackState(from labels: [String]) -> Bool? {
+        let play = ["播放", "继续播放", "开始播放", "Play", "Resume"]
+        let pause = ["暂停", "暂停播放", "Pause"]
+        let isPlaying = labels.contains(where: pause.contains)
+        let isPaused = labels.contains(where: play.contains)
+        guard isPlaying != isPaused else { return nil }
+        return isPlaying
+    }
+
+    /// Keep a known QQ track usable when its AX player window disappears, using the app-level
+    /// transport menu when available. Expire it at the known track end rather than treating a
+    /// missing window as proof that playback stopped.
+    public static func windowlessQQTrack(
+        from previous: NowPlayingTrack,
+        playbackLabels: [String],
+        sampledAt: Date
+    ) -> NowPlayingTrack? {
+        guard previous.source == .qqMusic else { return nil }
+        let elapsed = previous.estimatedElapsed(at: sampledAt)
+        if previous.duration > 0, elapsed >= previous.duration { return nil }
+        let isPlaying = qqPlaybackState(from: playbackLabels) ?? previous.isPlaying
+        return previous.updating(isPlaying: isPlaying, elapsed: elapsed, snapshotDate: sampledAt, liveLyric: .some(nil))
+    }
+
     public static func recordingIndex(for track: NowPlayingTrack, candidates: [(title: String, artists: [String], duration: Double, album: String)]) -> Int? {
         func key(_ s: String) -> String {
             s.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .widthInsensitive], locale: L10n.posixLocale)
