@@ -250,9 +250,17 @@ public struct SongLyrics: Sendable, Equatable {
               let end = xml.range(of: "\"/>", range: start.upperBound..<xml.endIndex) else { return nil }
         let body = xml[start.upperBound..<end.lowerBound]
         let timing = /\((\d{1,8}),(\d{1,8})\)/
+        var offset: TimeInterval = 0
         var parsed: [Line] = []
-        for row in body.split(whereSeparator: \.isNewline).prefix(2000) where row.first == "[" && row.utf8.count <= 16_384 {
-            guard let bracket = row.firstIndex(of: "]") else { continue }
+        for row in body.split(whereSeparator: \.isNewline).prefix(2000) {
+            if row.hasPrefix("[offset:"), let endBracket = row.firstIndex(of: "]") {
+                let rawTag = row[row.index(row.startIndex, offsetBy: 8)..<endBracket]
+                if let ms = Double(rawTag), ms.isFinite, (-60_000...60_000).contains(ms) {
+                    offset = ms / 1000
+                }
+                continue
+            }
+            guard row.first == "[", row.utf8.count <= 16_384, let bracket = row.firstIndex(of: "]") else { continue }
             let header = row.dropFirst()[..<bracket].split(separator: ",")
             guard header.count == 2, let ms = Int(header[0]), (0...86_400_000).contains(ms) else { continue }
             let content = row[row.index(after: bracket)...]
@@ -274,7 +282,16 @@ public struct SongLyrics: Sendable, Equatable {
             parsed.append(Line(time: Double(ms) / 1000, text: words.map(\.text).joined(), words: words))
         }
         guard !parsed.isEmpty else { return nil }
-        lines = parsed.sorted { $0.time < $1.time }
+        let shifted = parsed.map { line -> Line in
+            guard offset != 0 else { return line }
+            let shiftedTime = max(0, line.time - offset)
+            let shiftedWords = line.words.map { w in
+                let s = max(0, w.start - offset)
+                return Word(text: w.text, start: s, end: max(s, w.end - offset))
+            }
+            return Line(time: shiftedTime, text: line.text, words: shiftedWords)
+        }
+        lines = shifted.sorted { $0.time < $1.time }
         plain = lines.map(\.text).joined(separator: "\n")
     }
 
@@ -426,6 +443,28 @@ public struct SongLyrics: Sendable, Equatable {
             activeProgress: progress,
             nextWakeTime: wake
         )
+    }
+
+    /// Matches live player cue text against nearby timed lines without prematurely dropping
+    /// word timings during long (> 2.5s) lines or right at line-end / interlude boundaries.
+    public func matchedWords(displaying cueText: String, at elapsed: TimeInterval, near activeIndex: Int?) -> [Word] {
+        guard !lines.isEmpty, !cueText.isEmpty else { return [] }
+        let candidates: [Int]
+        if let idx = activeIndex {
+            candidates = [idx, idx + 1, idx - 1, idx - 2].filter { lines.indices.contains($0) }
+        } else {
+            let nearest = lines.lastIndex(where: { $0.time <= elapsed + 2.5 }) ?? 0
+            candidates = [nearest, nearest - 1, nearest + 1].filter { lines.indices.contains($0) }
+        }
+        for i in candidates {
+            let start = lines[i].time
+            let nextStart = (i + 1 < lines.count) ? lines[i + 1].time : (start + 8.0)
+            let end = lines[i].words.last?.end ?? nextStart
+            guard i == activeIndex || (elapsed >= start - 2.5 && elapsed <= end + 2.5) else { continue }
+            let matched = lines[i].words(displaying: cueText)
+            if !matched.isEmpty { return matched }
+        }
+        return []
     }
 }
 

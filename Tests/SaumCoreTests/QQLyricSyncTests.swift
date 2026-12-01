@@ -55,4 +55,27 @@ final class QQLyricSyncTests: XCTestCase {
         XCTAssertEqual(anchored.updating(album: "专辑").liveLyric, current.liveLyric)
         XCTAssertNil(anchored.updating(liveLyric: .some(nil)).liveLyric)
     }
+
+    func testQQXMLHonorsOffsetAndMatchedWordsSurvivesLongLinesAndLineEnd() throws {
+        let xml = """
+        <Lyric_1 LyricType="1" LyricContent="[ti:Sample]
+        [offset:500]
+        [1000,4800]长(1000,1200)句(2200,1400)歌(3600,1200)词(4800,1000)
+        [10000,2000]副(10000,900)歌(10900,1100)
+        [40000,2000]副(40000,900)歌(40900,1100)"/>
+        """
+        let lyrics = try XCTUnwrap(SongLyrics(qqXML: xml))
+        XCTAssertEqual(lyrics.lines[0].time, 0.5, accuracy: 0.001)
+        XCTAssertEqual(lyrics.lines[0].words[0].start, 0.5, accuracy: 0.001)
+        XCTAssertEqual(lyrics.lines[0].words[3].end, 5.3, accuracy: 0.001)
+
+        // Past the old 2.5s cutoff on a long 5s line, word timing must stay matched.
+        XCTAssertEqual(lyrics.matchedWords(displaying: "长句歌词", at: 4.7, near: 0).count, 4)
+        // Right after line ends into an interlude (`activeIndex == nil`) or next line (`activeIndex == 1`),
+        // a slightly lagging desktop UI cue still keeps its QRC words without flashing back to plain arrival sheen.
+        XCTAssertEqual(lyrics.matchedWords(displaying: "长句歌词", at: 5.7, near: nil).count, 4)
+        XCTAssertEqual(lyrics.matchedWords(displaying: "长句歌词", at: 5.7, near: 1).count, 4)
+        // Distant repeated chorus outside window does not falsely match.
+        XCTAssertTrue(lyrics.matchedWords(displaying: "副歌", at: 30.0, near: nil).isEmpty)
+    }
 }

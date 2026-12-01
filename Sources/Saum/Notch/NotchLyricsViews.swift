@@ -233,7 +233,7 @@ struct NotchAppleMusicLyricsStage: View {
                 liveCueStage(cue: cue, frame: frame)
             } else if let frame {
                 syncedStage(frame)
-            } else if let lyrics {
+            } else if let lyrics, lyrics.lines.isEmpty {
                 ScrollView(.vertical, showsIndicators: false) {
                     Text(verbatim: lyrics.plain)
                         .font(.system(size: 13.5, weight: .medium))
@@ -244,6 +244,13 @@ struct NotchAppleMusicLyricsStage: View {
                         .padding(.vertical, 4)
                 }
                 .id(track.trackID)
+            } else if lyrics != nil {
+                NotchLyricInterludeDots(
+                    tint: accentNSColor,
+                    isPlaying: track.isPlaying,
+                    reduceMotion: reduceMotion
+                )
+                .frame(width: 34, height: 14)
             }
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -283,39 +290,38 @@ struct NotchAppleMusicLyricsStage: View {
     }
 
     private func matchedWords(for cueText: String, near frame: SongLyrics.Frame?) -> [SongLyrics.Word] {
-        guard let lines = lyrics?.lines, !lines.isEmpty else { return [] }
-        if let idx = frame?.activeIndex {
-            // Check active index first, then immediate ±1 neighbor within 2.5s so live cue flips latch QRC words on frame 0.
-            let candidates = [idx, idx + 1, idx - 1].filter { $0 >= 0 && $0 < lines.count }
-            for i in candidates where abs(lines[i].time - currentElapsed) <= 2.5 {
-                let matched = lines[i].words(displaying: cueText)
-                if !matched.isEmpty { return matched }
-            }
-        }
-        return []
+        lyrics?.matchedWords(displaying: cueText, at: currentElapsed, near: frame?.activeIndex) ?? []
     }
 
     @ViewBuilder
     private func liveCueStage(cue: PlayerLyricCue, frame: SongLyrics.Frame?) -> some View {
         let stageID = "\(track.trackID):cue:\(cue.index)"
         let words = matchedWords(for: cue.text, near: frame)
+        let previousText = cue.previous ?? frame?.previousText
+        let nextText = cue.next ?? frame?.nextText
 
-        VStack(alignment: .center, spacing: 2.5) {
+        VStack(alignment: .center, spacing: 2) {
+            secondaryLyricSlot(
+                text: previousText,
+                key: "\(track.trackID):cueprev:\(cue.index):\(previousText ?? "")",
+                seekTime: nil,
+                baseOpacity: 0.42
+            )
+
             ZStack {
                 activeLyricContent(stageID: stageID, text: cue.text, words: words, scrub: nil)
             }
+            .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 34, alignment: .center)
             .animation(lineScrollAnimation, value: stageID)
 
-            if let next = cue.next, !next.isEmpty {
-                secondaryLyricRow(
-                    text: next,
-                    key: "\(track.trackID):cuenext:\(cue.index):\(next)",
-                    seekTime: nil,
-                    baseOpacity: 0.50
-                )
-            }
+            secondaryLyricSlot(
+                text: nextText,
+                key: "\(track.trackID):cuenext:\(cue.index):\(nextText ?? "")",
+                seekTime: nil,
+                baseOpacity: 0.50
+            )
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
     }
 
     @ViewBuilder
@@ -324,15 +330,13 @@ struct NotchAppleMusicLyricsStage: View {
             ? "\(track.trackID):gap:\(Int((frame.lineStart * 10).rounded()))"
             : "\(track.trackID):line:\(frame.activeIndex ?? -1)"
 
-        VStack(alignment: .center, spacing: 2.5) {
-            if let previousText = frame.previousText, !previousText.isEmpty {
-                secondaryLyricRow(
-                    text: previousText,
-                    key: "\(track.trackID):prev:\(previousText):\(frame.activeIndex ?? -1)",
-                    seekTime: nil,
-                    baseOpacity: 0.42
-                )
-            }
+        VStack(alignment: .center, spacing: 2) {
+            secondaryLyricSlot(
+                text: frame.previousText,
+                key: "\(track.trackID):prev:\(frame.previousText ?? ""):\(frame.activeIndex ?? -1)",
+                seekTime: nil,
+                baseOpacity: 0.42
+            )
 
             ZStack {
                 if frame.isInterlude {
@@ -359,18 +363,17 @@ struct NotchAppleMusicLyricsStage: View {
                     activeLyricContent(stageID: stageID, text: activeText, words: words, scrub: externalScrubElapsed)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 34, alignment: .center)
             .animation(lineScrollAnimation, value: stageID)
 
-            if let nextText = frame.nextText, !nextText.isEmpty {
-                secondaryLyricRow(
-                    text: nextText,
-                    key: "\(track.trackID):next:\(nextText):\(Int(((frame.nextTime ?? 0) * 10).rounded()))",
-                    seekTime: frame.nextTime,
-                    baseOpacity: 0.50
-                )
-            }
+            secondaryLyricSlot(
+                text: frame.nextText,
+                key: "\(track.trackID):next:\(frame.nextText ?? ""):\(Int(((frame.nextTime ?? 0) * 10).rounded()))",
+                seekTime: frame.nextTime,
+                baseOpacity: 0.50
+            )
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
     }
 
     @ViewBuilder
@@ -400,35 +403,40 @@ struct NotchAppleMusicLyricsStage: View {
     }
 
     @ViewBuilder
-    private func secondaryLyricRow(text: String, key: String, seekTime: TimeInterval?, baseOpacity: Double) -> some View {
+    private func secondaryLyricSlot(text: String?, key: String, seekTime: TimeInterval?, baseOpacity: Double) -> some View {
         let interactive = canSeek && seekTime != nil
-        Button {
-            if interactive, let seekTime {
-                onSeekToTime(seekTime)
+        ZStack {
+            if let text, !text.isEmpty {
+                Button {
+                    if interactive, let seekTime {
+                        onSeekToTime(seekTime)
+                    }
+                } label: {
+                    Text(verbatim: text)
+                        .font(NotchType.callout.weight(.medium))
+                        .foregroundStyle(.white.opacity(isNextLineHovered && interactive ? 0.72 : baseOpacity))
+                        .scaleEffect((isNextLineHovered && interactive) || reduceMotion ? 1.0 : 0.94, anchor: .center)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!interactive)
+                .onHover { hovering in
+                    guard interactive else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        isNextLineHovered = hovering
+                    }
+                }
+                .id(key)
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 9)),
+                    removal: .opacity.combined(with: .offset(y: -9))
+                ))
             }
-        } label: {
-            Text(verbatim: text)
-                .font(NotchType.callout.weight(.medium))
-                .foregroundStyle(.white.opacity(isNextLineHovered && interactive ? 0.72 : baseOpacity))
-                .scaleEffect((isNextLineHovered && interactive) || reduceMotion ? 1.0 : 0.94, anchor: .center)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!interactive)
-        .onHover { hovering in
-            guard interactive else { return }
-            withAnimation(.easeOut(duration: 0.15)) {
-                isNextLineHovered = hovering
-            }
-        }
-        .id(key)
-        .transition(reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 9)),
-            removal: .opacity.combined(with: .offset(y: -9))
-        ))
+        .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .center)
         .animation(nextLineAnimation, value: key)
     }
 }
@@ -543,15 +551,7 @@ struct NotchCollapsedLyricStripView: View {
     }
 
     private func matchedWords(for cueText: String, near frame: SongLyrics.Frame?) -> [SongLyrics.Word] {
-        guard let lines = lyrics?.lines, !lines.isEmpty else { return [] }
-        if let idx = frame?.activeIndex {
-            let candidates = [idx, idx + 1, idx - 1].filter { $0 >= 0 && $0 < lines.count }
-            for i in candidates where abs(lines[i].time - currentElapsed) <= 2.5 {
-                let matched = lines[i].words(displaying: cueText)
-                if !matched.isEmpty { return matched }
-            }
-        }
-        return []
+        lyrics?.matchedWords(displaying: cueText, at: currentElapsed, near: frame?.activeIndex) ?? []
     }
 
     @ViewBuilder
@@ -568,7 +568,6 @@ struct NotchCollapsedLyricStripView: View {
                 Text(verbatim: text)
                     .font(.system(size: 12.0, weight: .semibold))
                     .foregroundStyle(lyricHighlightColor.opacity(track.isPlaying ? 0.94 : 0.56))
-                    .shadow(color: accentColor.opacity(track.isPlaying ? 0.36 : 0.08), radius: 4.0, x: 0, y: 0)
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)
                     .truncationMode(.tail)

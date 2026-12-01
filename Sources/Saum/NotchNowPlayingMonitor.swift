@@ -15,6 +15,9 @@ final class NotchNowPlayingMonitor {
     func setLyricTimeline(_ timeline: PlayerLyricTimeline, for id: String) {
         guard currentTrack?.trackID == id, shouldReadDesktopLyrics?() == true else { return }
         lyricTimeline = (id, timeline)
+        if currentTrack?.duration == 0 {
+            sampleDesktopPlayers()
+        }
     }
 
     private var isRunning = false
