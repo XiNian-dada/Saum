@@ -164,7 +164,7 @@ extension NotchIslandController {
         model.audioCardSessionID = nil
         model.audioSeamlessFromShowcase = false
         model.airPodsShowcase = nil
-        model.airPodsShowcaseMorphing = false
+        model.airPodsShowcaseStage = .idle
         model.airPodsShowcaseConnecting = false
         model.airPodsShowcaseTargetWingWidth = nil
         model.airPodsShowcaseHandoffPlacement = nil

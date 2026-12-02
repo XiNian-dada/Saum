@@ -565,7 +565,7 @@ extension NotchIslandController {
                 model.audioPlacementSteps = []
                 model.audioSeamlessFromShowcase = false
                 model.airPodsShowcase = nil
-                model.airPodsShowcaseMorphing = false
+                model.airPodsShowcaseStage = .idle
                 model.airPodsShowcaseConnecting = false
                 model.airPodsShowcaseTargetWingWidth = nil
                 model.airPodsShowcaseHandoffPlacement = nil
@@ -611,7 +611,7 @@ extension NotchIslandController {
                 model.audioPlacementSteps = []
                 model.audioSeamlessFromShowcase = false
                 model.airPodsShowcase = nil
-                model.airPodsShowcaseMorphing = false
+                model.airPodsShowcaseStage = .idle
                 model.airPodsShowcaseConnecting = false
                 model.airPodsShowcaseTargetWingWidth = nil
                 model.airPodsShowcaseHandoffPlacement = nil

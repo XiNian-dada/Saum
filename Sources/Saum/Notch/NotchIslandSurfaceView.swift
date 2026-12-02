@@ -146,7 +146,7 @@ struct NotchIslandSurfaceView: View {
                             packet: showcase.packet,
                             displayName: showcase.displayName ?? appState.t("notch.audio.airpods"),
                             isPairedToThisMac: showcase.isPairedToThisMac,
-                            isMorphingToWing: model.airPodsShowcaseMorphing,
+                            handoffStage: model.airPodsShowcaseStage,
                             isConnecting: model.airPodsShowcaseConnecting,
                             handoffPlacement: model.airPodsShowcaseHandoffPlacement,
                             useCustomAssets: appState.prefs.notchAirPodsUseCustomAssets,

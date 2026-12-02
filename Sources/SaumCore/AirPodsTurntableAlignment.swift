@@ -51,8 +51,60 @@ public enum AirPodsTurntableAlignment: Sendable {
         return forward
     }
 
-    /// Calm, critically-damped duration (seconds) for the AirPods showcase shrink-and-glide to the left wing.
+    /// Normalized progress across Stage 1 (turn back to front) and Stage 2 (lift worn earbud out)
+    /// before triggering Stage 3 (shrink & glide into the left wing).
+    public struct SequentialHandoffProgress: Sendable, Equatable {
+        public let turnProgress: Double
+        public let liftProgress: Double
+        public let readyForWingShrink: Bool
+    }
+
+    /// Calm, unhurried duration (seconds) for lifting worn earbud(s) out of the case once front-aligned.
+    public static let earbudLiftDuration: Double = 0.52
+
+    /// Brief breathing beat after the earbud settles out of the case before shrinking toward the left wing.
+    public static let postLiftSettleBeat: Double = 0.14
+
+    /// Calm, critically-damped duration (seconds) for Stage 3 shrink-and-glide to the left wing.
     public static let morphFlightDuration: Double = 0.96
+
+    /// Evaluates sequential turn -> lift -> settle progress for hero showcase handoff.
+    public static func sequentialPrepareProgress(
+        elapsed: Double,
+        turnDuration: Double,
+        liftDuration: Double = earbudLiftDuration,
+        settleBeat: Double = postLiftSettleBeat
+    ) -> SequentialHandoffProgress {
+        let safeElapsed = elapsed.isFinite ? max(0, elapsed) : 0
+        let safeTurn = turnDuration.isFinite ? max(0, turnDuration) : 0
+        let safeLift = liftDuration.isFinite ? max(0, liftDuration) : 0
+        let safeBeat = settleBeat.isFinite ? max(0, settleBeat) : 0
+
+        let turnProgress: Double = if safeTurn <= 0.001 {
+            1.0
+        } else {
+            min(1.0, max(0.0, safeElapsed / safeTurn))
+        }
+
+        let liftStart = safeTurn * 0.88
+        let liftProgress: Double = if safeLift <= 0.001 {
+            turnProgress >= 1.0 ? 1.0 : 0.0
+        } else {
+            min(1.0, max(0.0, (safeElapsed - liftStart) / safeLift))
+        }
+
+        let readyAt: Double = if safeTurn <= 0.001 && safeLift <= 0.001 {
+            0.0
+        } else {
+            max(safeTurn, liftStart + safeLift) + safeBeat
+        }
+
+        return SequentialHandoffProgress(
+            turnProgress: turnProgress,
+            liftProgress: liftProgress,
+            readyForWingShrink: safeElapsed >= readyAt
+        )
+    }
 
     /// Calm, unhurried rotation duration (`0.38 s`–`0.76 s`) scaled by normalized loop/angle distance,
     /// completing comfortably ahead of wing arrival so the mid-to-late flight glides cleanly into 2D.

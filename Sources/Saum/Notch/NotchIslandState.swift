@@ -108,6 +108,12 @@ struct NotchNotificationRow: Identifiable {
     var id: String { item.id }
 }
 
+enum AirPodsShowcaseHandoffStage: Equatable, Sendable {
+    case idle
+    case preparingHero
+    case shrinkingToWing
+}
+
 /// Observable view model driving the SwiftUI Notch Island surface with minimal redraw surface.
 @MainActor
 @Observable
@@ -142,7 +148,9 @@ final class NotchIslandModel {
     var audioSeamlessFromShowcase = false
     var reduceAudioPreviewMotion = false
     var airPodsShowcase: AirPodsProximityMonitor.ShowcaseUpdate?
-    var airPodsShowcaseMorphing = false
+    var airPodsShowcaseStage: AirPodsShowcaseHandoffStage = .idle
+    var airPodsShowcaseMorphing: Bool { airPodsShowcaseStage == .shrinkingToWing }
+    var isAirPodsShowcaseHandingOff: Bool { airPodsShowcaseStage != .idle }
     var airPodsShowcaseConnecting = false
     var airPodsShowcaseTargetWingWidth: CGFloat?
     var airPodsShowcaseHandoffPlacement: NotchAudioNotice.Placement?

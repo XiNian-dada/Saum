@@ -574,7 +574,7 @@ extension NotchIslandController {
     func updateAudioEvent(_ notice: NotchAudioNotice) {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections else { return }
         if model.phase == .airPodsShowcase,
-           model.airPodsShowcaseMorphing,
+           model.isAirPodsShowcaseHandingOff,
            let pending = pendingAirPodsHandoffNotice,
            (pending.id == notice.id
             || (pending.id.hasPrefix("proximity-")
@@ -701,10 +701,12 @@ extension NotchIslandController {
             model.previewEvent = nil
             model.airPodsShowcase = nil
             if !seamlessFromShowcase {
-                model.airPodsShowcaseMorphing = false
+                model.airPodsShowcaseStage = .idle
                 model.airPodsShowcaseConnecting = false
                 model.airPodsShowcaseTargetWingWidth = nil
                 model.airPodsShowcaseHandoffPlacement = nil
+            } else {
+                model.airPodsShowcaseStage = .idle
             }
             model.audioWingWidth = wingWidth
             model.audioDetailsRevealed = immediateReveal
@@ -765,7 +767,7 @@ extension NotchIslandController {
             model.focusHUD = nil
             model.previewEvent = nil
             model.airPodsShowcase = update
-            model.airPodsShowcaseMorphing = false
+            model.airPodsShowcaseStage = .idle
             model.airPodsShowcaseConnecting = false
             model.airPodsShowcaseTargetWingWidth = targetWing
             model.airPodsShowcaseHandoffPlacement = nil
@@ -775,7 +777,7 @@ extension NotchIslandController {
     }
 
     func updateAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate) {
-        guard isSurfaceActive, model.phase == .airPodsShowcase, !model.airPodsShowcaseMorphing else { return }
+        guard isSurfaceActive, model.phase == .airPodsShowcase, !model.isAirPodsShowcaseHandingOff else { return }
         model.airPodsShowcase = update
     }
 
@@ -795,9 +797,9 @@ extension NotchIslandController {
         )
         let incomingNotice = overrideNotice ?? bleNotice
 
-        if model.airPodsShowcaseMorphing, let existing = pendingAirPodsHandoffNotice {
-            // Do not restart the in-flight wing glide or reset the articulated 3D earbud lift
-            // when CoreAudio HAL confirms the connection mid-flight.
+        if model.isAirPodsShowcaseHandingOff, let existing = pendingAirPodsHandoffNotice {
+            // Do not restart the in-flight preparation or wing glide when CoreAudio HAL
+            // confirms the connection mid-handoff.
             let merged = existing.adoptingHALNotice(incomingNotice)
             pendingAirPodsHandoffNotice = merged
             model.airPodsShowcaseHandoffPlacement = merged.placement
@@ -812,41 +814,46 @@ extension NotchIslandController {
             NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
         }
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.05)) {
-            model.airPodsShowcase = update
-            model.airPodsShowcaseTargetWingWidth = targetWing
-            model.airPodsShowcaseHandoffPlacement = initialNotice.placement
-            model.airPodsShowcaseMorphing = true
-        }
+
+        // Stage 1 + 2: Keep showcase expanded while 3D model rotates front and smoothly lifts worn earbud(s).
+        model.airPodsShowcase = update
+        model.airPodsShowcaseTargetWingWidth = targetWing
+        model.airPodsShowcaseHandoffPlacement = initialNotice.placement
+        model.airPodsShowcaseStage = .preparingHero
         syncPanelMousePassThrough()
 
         pendingAirPodsHandoffNotice = initialNotice
         airPodsMorphStartedAt = ContinuousClock.now
 
-        let fallbackMs = rm ? 140 : 1220
+        let prepareFallbackMs = rm ? 100 : 1650
         airPodsMorphTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(fallbackMs), clock: .continuous)
+            try? await Task.sleep(for: .milliseconds(prepareFallbackMs), clock: .continuous)
             guard !Task.isCancelled, let self else { return }
-            self.completeAirPodsShowcaseHandoff()
+            self.beginAirPodsShowcaseWingShrink()
         }
     }
 
     func handleAirPodsShowcaseFrontAligned() {
+        beginAirPodsShowcaseWingShrink()
+    }
+
+    func beginAirPodsShowcaseWingShrink() {
         guard isSurfaceActive,
               model.phase == .airPodsShowcase,
-              model.airPodsShowcaseMorphing,
+              model.airPodsShowcaseStage == .preparingHero,
               pendingAirPodsHandoffNotice != nil else { return }
         airPodsMorphTask?.cancel()
+        airPodsMorphStartedAt = ContinuousClock.now
 
-        let elapsedDur = airPodsMorphStartedAt?.duration(to: .now) ?? .zero
-        let elapsedMs = Int(
-            Double(elapsedDur.components.seconds) * 1000.0
-                + Double(elapsedDur.components.attoseconds) / 1e15
-        )
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let waitMs = rm ? 110 : max(80, 920 - elapsedMs)
+        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.04)) {
+            model.airPodsShowcaseStage = .shrinkingToWing
+        }
+        syncPanelMousePassThrough()
+
+        let settleMs = rm ? 140 : 920
         airPodsMorphTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(waitMs), clock: .continuous)
+            try? await Task.sleep(for: .milliseconds(settleMs), clock: .continuous)
             guard !Task.isCancelled, let self else { return }
             self.completeAirPodsShowcaseHandoff()
         }

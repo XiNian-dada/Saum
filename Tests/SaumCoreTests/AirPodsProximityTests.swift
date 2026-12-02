@@ -338,4 +338,55 @@ final class AirPodsProximityTests: XCTestCase {
             accuracy: 0.0001
         )
     }
+
+    func testSequentialPrepareProgressTurnsFrontBeforeLiftingAndSettling() {
+        let turnDur = 0.50
+        let liftDur = 0.52
+        let settle = 0.14
+
+        // Stage 1 (mid-turn, < 0.88 * turnDur): rotating toward front, earbud still cleanly seated in case
+        let midTurn = AirPodsTurntableAlignment.sequentialPrepareProgress(
+            elapsed: 0.25,
+            turnDuration: turnDur,
+            liftDuration: liftDur,
+            settleBeat: settle
+        )
+        XCTAssertEqual(midTurn.turnProgress, 0.50, accuracy: 0.001)
+        XCTAssertEqual(midTurn.liftProgress, 0.0, accuracy: 0.001)
+        XCTAssertFalse(midTurn.readyForWingShrink)
+
+        // Stage 2 (post-turn, mid-lift): model already facing front, earbud smoothly lifting out
+        let midLift = AirPodsTurntableAlignment.sequentialPrepareProgress(
+            elapsed: 0.70,
+            turnDuration: turnDur,
+            liftDuration: liftDur,
+            settleBeat: settle
+        )
+        XCTAssertEqual(midLift.turnProgress, 1.0, accuracy: 0.001)
+        XCTAssertGreaterThan(midLift.liftProgress, 0.40)
+        XCTAssertLessThan(midLift.liftProgress, 0.70)
+        XCTAssertFalse(midLift.readyForWingShrink)
+
+        // Post-lift settle beat: lift finished (0.44 + 0.52 = 0.96s), still resting briefly before shrink
+        let settling = AirPodsTurntableAlignment.sequentialPrepareProgress(
+            elapsed: 1.02,
+            turnDuration: turnDur,
+            liftDuration: liftDur,
+            settleBeat: settle
+        )
+        XCTAssertEqual(settling.turnProgress, 1.0, accuracy: 0.001)
+        XCTAssertEqual(settling.liftProgress, 1.0, accuracy: 0.001)
+        XCTAssertFalse(settling.readyForWingShrink)
+
+        // After settle beat (>= 0.96 + 0.14 = 1.10s): ready to shrink cleanly toward left wing
+        let ready = AirPodsTurntableAlignment.sequentialPrepareProgress(
+            elapsed: 1.12,
+            turnDuration: turnDur,
+            liftDuration: liftDur,
+            settleBeat: settle
+        )
+        XCTAssertEqual(ready.turnProgress, 1.0, accuracy: 0.001)
+        XCTAssertEqual(ready.liftProgress, 1.0, accuracy: 0.001)
+        XCTAssertTrue(ready.readyForWingShrink)
+    }
 }

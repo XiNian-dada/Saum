@@ -82,8 +82,9 @@ final class AirPods3DSceneRig {
         // Hinged lid flips smoothly open backward around the rear metallic hinge axis.
         lidPivotNode.eulerAngles.x = CGFloat(Float(clampedLid) * openLidAngle)
 
-        // Keep seated buds cleanly hidden while the shell is shut so no edge can z-fight.
-        let innerVisibility = Float(min(1.0, max(0.0, (clampedLid - 0.02) / 0.14)))
+        // Keep seated buds hidden while the lid is nearly closed, and raise gently into full resting display
+        // once the hinged lid clears them so tips never poke through the rising outer dome.
+        let innerVisibility = Float(min(1.0, max(0.0, (clampedLid - 0.10) / 0.18)))
         budsContainerNode.isHidden = innerVisibility <= 0.001
         budsContainerNode.opacity = CGFloat(innerVisibility)
 
@@ -108,19 +109,22 @@ final class AirPods3DSceneRig {
             alpha: 1.0
         )
 
-        positionEarbud(leftBudNode, right: false, lift: clampedLeft)
-        positionEarbud(rightBudNode, right: true, lift: clampedRight)
+        positionEarbud(leftBudNode, right: false, lift: clampedLeft, lidOpen: clampedLid)
+        positionEarbud(rightBudNode, right: true, lift: clampedRight, lidOpen: clampedLid)
     }
 
-    private func positionEarbud(_ node: SCNNode, right: Bool, lift: CGFloat) {
+    private func positionEarbud(_ node: SCNNode, right: Bool, lift: CGFloat, lidOpen: CGFloat) {
         let direction: CGFloat = right ? 1 : -1
         let clamped = min(max(lift, 0), 1)
+        let clampedLid = min(max(lidOpen, 0), 1)
+        let openFactor = min(1.0, max(0.0, (clampedLid - 0.12) / 0.55))
         let m = AirPodsEarLift.metrics(lift: lift, direction: direction, spec: spec)
         let seamPt = (27.2 - spec.bodyHeight) + 0.25
-        // Seat earbuds slightly deeper into the open tray wells while docked; converges to 0 at lift = 1.
-        let seatedSinkPt: CGFloat = 1.15 * pow(1.0 - clamped, 2.0)
+        // Over half the sculpted earbud (full head, outer vent & silicone tip) sits visibly above
+        // the open charging rim while docked; converges smoothly to 0 at lift = 1 for exact 2D parity.
+        let seatedRaisePt: CGFloat = (model == .airPodsGen1_2 ? 2.75 : 3.25) * openFactor * pow(1.0 - clamped, 2.0)
         let gx = 27.0 + direction * spec.budOriginSpreadX + m.tx
-        let gy = seamPt + 2.4 + seatedSinkPt + m.ty
+        let gy = seamPt + 2.4 - seatedRaisePt + m.ty
         let zArc = Float(0.08 * sin(clamped * .pi))
 
         node.position = SCNVector3(
@@ -365,8 +369,8 @@ enum AirPodsSceneKitBuilder {
 
             let lidMold = SCNMaterial()
             lidMold.lightingModel = .physicallyBased
-            lidMold.diffuse.contents = NSColor(white: isDarkShell ? 0.10 : 0.68, alpha: 1.0)
-            lidMold.roughness.contents = NSColor(white: isDarkShell ? 0.48 : 0.34, alpha: 1.0)
+            lidMold.diffuse.contents = NSColor(white: isDarkShell ? 0.12 : 0.81, alpha: 1.0)
+            lidMold.roughness.contents = NSColor(white: isDarkShell ? 0.48 : 0.30, alpha: 1.0)
             lidMold.metalness.contents = NSColor(white: 0.02, alpha: 1.0)
 
             let lipGroove = SCNMaterial()
@@ -561,11 +565,11 @@ enum AirPodsSceneKitBuilder {
 
         // Subtle twin oval earbud moldings recessed inside the open lid interior.
         for side in [-1.0 as Float, 1.0 as Float] {
-            let moldGeo = SCNCylinder(radius: CGFloat(width * 0.145), height: 0.012)
+            let moldGeo = SCNCylinder(radius: CGFloat(width * 0.145), height: 0.005)
             moldGeo.radialSegmentCount = 24
             moldGeo.firstMaterial = materials.lidMold
             let moldNode = SCNNode(geometry: moldGeo)
-            moldNode.position = SCNVector3(side * width * 0.21, -0.004, 0.02)
+            moldNode.position = SCNVector3(side * width * 0.21, -0.002, 0.02)
             moldNode.scale = SCNVector3(1.0, 1.0, CGFloat((depth * 0.32) / max(0.05, width * 0.145)))
             root.addChildNode(moldNode)
         }
