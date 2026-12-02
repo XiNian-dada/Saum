@@ -27,6 +27,7 @@ struct NotchIslandSurfaceView: View {
     let onCancelTimer: () -> Void
     let onToggleTimerPresets: () -> Void
     let onOpenDropShelf: () -> Void
+    let onPasteDropShelf: () -> Void
     let onRevealDropItem: (NotchDropItem) -> Void
     let onRemoveDropItem: (UUID) -> Void
     let onClearDropShelf: () -> Void
@@ -223,12 +224,14 @@ struct NotchIslandSurfaceView: View {
                         iconsByID: model.dropShelfIcons,
                         thumbnailIDs: model.dropShelfThumbnailIDs,
                         isDropTargeted: model.isDropTargeted,
+                        statusMessage: model.dropShelfStatusMessage,
                         language: appState.language,
                         notchWidth: model.notchWidth,
                         notchHeight: model.notchHeight,
                         hasHardwareNotch: model.hasHardwareNotch,
                         earRadius: earRadius,
                         reduceMotion: reduceMotion,
+                        onPasteFromClipboard: onPasteDropShelf,
                         onRevealItem: onRevealDropItem,
                         onRemoveItem: onRemoveDropItem,
                         onClearAll: onClearDropShelf,

@@ -185,11 +185,13 @@ extension NotchIslandController {
         model.showTimerPresetBar = false
         model.activeCountdownHint = nil
         cancelDropShelfThumbnailTasks()
-        dropShelfQueue.clear()
+        let clearedDropItems = dropShelfQueue.clear()
+        deleteManagedTempFiles(clearedDropItems)
         model.dropShelfItems = []
         model.dropShelfIcons.removeAll(keepingCapacity: false)
         model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
         model.isDropTargeted = false
+        model.dropShelfStatusMessage = nil
         lyricsLoadTask?.cancel()
         lyricsLoadTask = nil
         lyricsLoadingKey = nil
@@ -313,6 +315,9 @@ extension NotchIslandController {
             },
             onOpenDropShelf: { [weak self] in
                 self?.openDropShelf(targeted: false)
+            },
+            onPasteDropShelf: { [weak self] in
+                self?.pasteFromClipboardToDropShelf()
             },
             onRevealDropItem: { [weak self] item in
                 self?.revealDropShelfItem(item)

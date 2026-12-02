@@ -116,3 +116,89 @@ final class GlobalHotkeyManager {
         return noErr
     }
 }
+
+/// Strictly scoped zero-permission `⌘V` Carbon hotkey active ONLY while the Notch Drop Shelf is open.
+/// Captures `⌘V` cleanly without stealing foreground app focus or requiring Accessibility permission,
+/// and unregisters immediately whenever the shelf collapses, switches phase, or loses context.
+@MainActor
+final class ScopedDropShelfPasteHotkey {
+    var onPaste: (() -> Void)?
+    var isRegistered: Bool { hotKeyRef != nil }
+
+    private static let signature: OSType = 0x5344_5056 // 'SDPV'
+    private static let hotKeyID: UInt32 = 1
+
+    private var eventHandlerRef: EventHandlerRef?
+    private var hotKeyRef: EventHotKeyRef?
+
+    func register() {
+        guard hotKeyRef == nil else { return }
+        if eventHandlerRef == nil {
+            var eventSpec = EventTypeSpec(
+                eventClass: OSType(kEventClassKeyboard),
+                eventKind: UInt32(kEventHotKeyPressed)
+            )
+            let userData = Unmanaged.passUnretained(self).toOpaque()
+            var handler: EventHandlerRef?
+            let status = InstallEventHandler(
+                GetApplicationEventTarget(),
+                Self.carbonCallback,
+                1,
+                &eventSpec,
+                userData,
+                &handler
+            )
+            guard status == noErr, let handler else { return }
+            eventHandlerRef = handler
+        }
+
+        var ref: EventHotKeyRef?
+        let hkID = EventHotKeyID(signature: Self.signature, id: Self.hotKeyID)
+        let status = RegisterEventHotKey(
+            UInt32(kVK_ANSI_V),
+            UInt32(cmdKey),
+            hkID,
+            GetApplicationEventTarget(),
+            0,
+            &ref
+        )
+        if status == noErr, let ref {
+            hotKeyRef = ref
+        }
+    }
+
+    func unregister() {
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
+        }
+    }
+
+    private static let carbonCallback: EventHandlerUPP = { _, eventRef, userData in
+        guard let eventRef, let userData else { return OSStatus(eventNotHandledErr) }
+        var hkID = EventHotKeyID()
+        let err = GetEventParameter(
+            eventRef,
+            EventParamName(kEventParamDirectObject),
+            EventParamType(typeEventHotKeyID),
+            nil,
+            MemoryLayout<EventHotKeyID>.size,
+            nil,
+            &hkID
+        )
+        guard err == noErr,
+              hkID.signature == ScopedDropShelfPasteHotkey.signature,
+              hkID.id == ScopedDropShelfPasteHotkey.hotKeyID else {
+            return OSStatus(eventNotHandledErr)
+        }
+        let hotkey = Unmanaged<ScopedDropShelfPasteHotkey>.fromOpaque(userData).takeUnretainedValue()
+        DispatchQueue.main.async { [weak hotkey] in
+            hotkey?.onPaste?()
+        }
+        return noErr
+    }
+}

@@ -647,10 +647,56 @@ final class UIBenchmarkRunner {
                             }
                         }
                         if effect == .dropShelf, let preview = hooks.settingsPreviewController() {
+                            // Verify isolated clipboard image paste (Cmd+V pipeline) without touching NSPasteboard.general.
+                            let pb = NSPasteboard(name: NSPasteboard.Name("com.leeinx.saum.bench.paste.\(UUID().uuidString)"))
+                            pb.clearContents()
+                            let rep = NSBitmapImageRep(
+                                bitmapDataPlanes: nil,
+                                pixelsWide: 64,
+                                pixelsHigh: 64,
+                                bitsPerSample: 8,
+                                samplesPerPixel: 4,
+                                hasAlpha: true,
+                                isPlanar: false,
+                                colorSpaceName: .deviceRGB,
+                                bytesPerRow: 0,
+                                bitsPerPixel: 0
+                            )
+                            if let rep, let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                                NSGraphicsContext.saveGraphicsState()
+                                NSGraphicsContext.current = ctx
+                                NSColor(srgbRed: 0.20, green: 0.56, blue: 0.98, alpha: 1.0).setFill()
+                                NSRect(x: 0, y: 0, width: 64, height: 64).fill()
+                                NSColor.white.withAlphaComponent(0.92).setFill()
+                                NSBezierPath(ovalIn: NSRect(x: 16, y: 16, width: 32, height: 32)).fill()
+                                NSGraphicsContext.restoreGraphicsState()
+                                if let pngData = rep.representation(using: .png, properties: [:]) {
+                                    pb.setData(pngData, forType: .png)
+                                }
+                            }
+                            let beforeCount = preview.model.dropShelfItems.count
+                            let pasted = preview.pasteFromClipboardToDropShelf(from: pb)
+                            let pastedItem = preview.model.dropShelfItems.first
+                            let pastedTwice = preview.pasteFromClipboardToDropShelf(from: pb)
+                            let dedupOK = pasted && pastedTwice && preview.model.dropShelfItems.count == beforeCount + 1
+                            let stagedExists = pastedItem.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
+                            let hasThumb = pastedItem.map { preview.model.dropShelfThumbnailIDs.contains($0.id) } ?? false
+                            if !dedupOK || !stagedExists || !hasThumb {
+                                log("UI_BENCH_ASSERT_FAIL dropShelf clipboard paste failed (dedupOK=\(dedupOK) stagedExists=\(stagedExists) hasThumb=\(hasThumb))")
+                                exitStatus = 2
+                            }
                             try? await Task.sleep(for: .milliseconds(360))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_drop_\(effect.rawValue).png")
                             }
+                            if let pastedItem {
+                                preview.removeDropShelfItem(id: pastedItem.id)
+                                if FileManager.default.fileExists(atPath: pastedItem.url.path) {
+                                    log("UI_BENCH_ASSERT_FAIL dropShelf managed temp clipboard file was not cleaned on remove")
+                                    exitStatus = 2
+                                }
+                            }
+                            pb.releaseGlobally()
                         }
                         if effect == .nowPlaying, let preview = hooks.settingsPreviewController() {
                             if !preview.model.showLyrics {

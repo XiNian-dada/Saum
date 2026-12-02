@@ -231,6 +231,7 @@ struct NotchDropShelfContentView: View {
     let iconsByID: [UUID: NSImage]
     let thumbnailIDs: Set<UUID>
     let isDropTargeted: Bool
+    let statusMessage: String?
     let language: AppLanguage
     let notchWidth: CGFloat
     let notchHeight: CGFloat
@@ -238,6 +239,7 @@ struct NotchDropShelfContentView: View {
     let earRadius: CGFloat
     let reduceMotion: Bool
 
+    let onPasteFromClipboard: () -> Void
     let onRevealItem: (NotchDropItem) -> Void
     let onRemoveItem: (UUID) -> Void
     let onClearAll: () -> Void
@@ -280,6 +282,23 @@ struct NotchDropShelfContentView: View {
 
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
+                    Button(action: onPasteFromClipboard) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .frame(width: 22, height: 22)
+                            .background(
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.10))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .help(L10n.string("notch.drop.paste_help", language: language))
+                    .accessibilityLabel(L10n.string("notch.drop.paste", language: language))
+
                     if !items.isEmpty {
                         Button(action: onClearAll) {
                             Text(verbatim: L10n.string("notch.drop.clear", language: language))
@@ -331,9 +350,22 @@ struct NotchDropShelfContentView: View {
                         .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1.0)
                         .offset(y: isDropTargeted && !reduceMotion ? 2.5 : 0)
                         .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.24), value: isDropTargeted)
-                    Text(verbatim: L10n.string(isDropTargeted ? "notch.drop.release_hint" : "notch.drop.empty_hint", language: language))
+                    let emptyLabel: String = {
+                        if isDropTargeted {
+                            return L10n.string("notch.drop.release_hint", language: language)
+                        }
+                        if let statusMessage, !statusMessage.isEmpty {
+                            return statusMessage
+                        }
+                        return L10n.string("notch.drop.empty_hint", language: language)
+                    }()
+                    Text(verbatim: emptyLabel)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isDropTargeted ? .white.opacity(0.96) : .white.opacity(0.64))
+                        .foregroundStyle(
+                            isDropTargeted
+                                ? .white.opacity(0.96)
+                                : (statusMessage != nil ? Color(red: 1.0, green: 0.78, blue: 0.36).opacity(0.92) : .white.opacity(0.64))
+                        )
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
@@ -417,9 +449,13 @@ struct NotchDropShelfContentView: View {
                 .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.14), value: isDropTargeted)
 
                 HStack(spacing: 6) {
-                    Text(verbatim: L10n.string("notch.drop.drag_out_hint", language: language))
+                    Text(verbatim: statusMessage ?? L10n.string("notch.drop.drag_out_hint", language: language))
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.54))
+                        .foregroundStyle(
+                            statusMessage != nil
+                                ? Color(red: 1.0, green: 0.78, blue: 0.36).opacity(0.92)
+                                : .white.opacity(0.54)
+                        )
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)

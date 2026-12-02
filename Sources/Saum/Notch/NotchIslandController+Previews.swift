@@ -161,6 +161,7 @@ extension NotchIslandController {
                 onCancelTimer: {},
                 onToggleTimerPresets: {},
                 onOpenDropShelf: {},
+                onPasteDropShelf: {},
                 onRevealDropItem: { _ in },
                 onRemoveDropItem: { _ in },
                 onClearDropShelf: {},
@@ -598,6 +599,7 @@ extension NotchIslandController {
                 isDirectory: false,
                 fileSizeBytes: 1_280_000
             )
+            dropShelfQueue = NotchDropShelfQueue(items: [sample1, sample2])
             model.dropShelfItems = [sample1, sample2]
             model.dropShelfIcons = [
                 sample1.id: NSWorkspace.shared.icon(for: .pdf),

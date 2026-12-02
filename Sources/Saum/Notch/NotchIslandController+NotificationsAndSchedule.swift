@@ -242,6 +242,13 @@ extension NotchIslandController {
                 self.collapse(userInitiated: true)
                 return nil
             }
+            if self.model.phase == .dropShelf && !self.dropShelfPasteHotkey.isRegistered {
+                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if mods == .command && event.keyCode == 9 { // ⌘V
+                    self.pasteFromClipboardToDropShelf()
+                    return nil
+                }
+            }
             if self.model.phase == .expanded && self.appState.prefs.notchShowCalendar {
                 if event.keyCode == 123 { // Left arrow -> previous day
                     self.stepDay(by: -1)
@@ -254,9 +261,38 @@ extension NotchIslandController {
             }
             return event
         }
+        if model.phase == .dropShelf && !isPreviewSurface && !appState.suppressPreferencesPersistence {
+            dropShelfPasteHotkey.onPaste = { [weak self] in
+                guard let self, self.isSurfaceActive, self.model.phase == .dropShelf else { return }
+                self.pasteFromClipboardToDropShelf()
+            }
+            dropShelfPasteHotkey.register()
+            workspaceActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let activatedPID = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+                MainActor.assumeIsolated {
+                    guard let self, self.model.phase == .dropShelf else { return }
+                    if activatedPID != getpid() {
+                        self.collapse(userInitiated: true)
+                    }
+                }
+            }
+        }
     }
 
     func removeDismissMonitors() {
+        dropShelfPasteHotkey.unregister()
+        dropShelfPasteHotkey.onPaste = nil
+        if let obs = workspaceActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            workspaceActivationObserver = nil
+        }
+        dropShelfStatusTask?.cancel()
+        dropShelfStatusTask = nil
+        model.dropShelfStatusMessage = nil
         if let g = globalClickMonitor {
             NSEvent.removeMonitor(g)
             globalClickMonitor = nil

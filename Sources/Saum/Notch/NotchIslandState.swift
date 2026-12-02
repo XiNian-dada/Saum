@@ -170,6 +170,7 @@ final class NotchIslandModel {
     var dropShelfIcons: [UUID: NSImage] = [:]
     var dropShelfThumbnailIDs: Set<UUID> = []
     var isDropTargeted: Bool = false
+    var dropShelfStatusMessage: String?
     var showLyrics = false
     var showCollapsedLyrics = false
     var nowPlayingTrack: NowPlayingTrack?

@@ -957,11 +957,14 @@
 "notch.timer.preset_fmt" = "%dm";
 "notch.timer.start_help" = "Start Focus Timer";
 "notch.drop.title" = "Drop Shelf";
-"notch.drop.empty_hint" = "Drop files here to hold across windows";
+"notch.drop.empty_hint" = "Drop files here, or press ⌘V to paste an image";
 "notch.drop.release_hint" = "Release to stow in Notch";
-"notch.drop.drag_out_hint" = "Drag out to deliver · Click to reveal";
+"notch.drop.drag_out_hint" = "Drag out to deliver · ⌘V to paste image";
 "notch.drop.drag_all_fmt" = "Drag All (%d)";
 "notch.drop.clear" = "Clear";
+"notch.drop.paste" = "Paste";
+"notch.drop.paste_help" = "Paste image or file from clipboard (⌘V)";
+"notch.drop.paste_empty" = "No image or file in clipboard";
 "notch.drop.remove_item" = "Remove from Drop Shelf";
 "notch.drop.airdrop_help" = "Share stowed files via AirDrop";
 "notch.drop.open_help" = "Open Drop Shelf";

@@ -60,6 +60,10 @@ final class NotchIslandController {
     var volumeBoundaryStep = 0
     var dropShelfQueue = NotchDropShelfQueue()
     var dropShelfThumbnailTasks: [UUID: Task<Void, Never>] = [:]
+    let dropShelfPasteHotkey = ScopedDropShelfPasteHotkey()
+    var dropShelfStatusTask: Task<Void, Never>?
+    var workspaceActivationObserver: NSObjectProtocol?
+    var didPruneStaleClipboardStaging = false
     var dropSensorPanel: NotchDropSensorPanel?
     var sensorDropTargeted = false
     var panelDropTargeted = false

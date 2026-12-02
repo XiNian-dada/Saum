@@ -957,11 +957,14 @@
 "notch.timer.preset_fmt" = "%d分";
 "notch.timer.start_help" = "开启专注倒计时";
 "notch.drop.title" = "暂存托盘";
-"notch.drop.empty_hint" = "将文件拖到此处跨窗口暂存";
+"notch.drop.empty_hint" = "拖入文件暂存，或按 ⌘V 粘贴图片";
 "notch.drop.release_hint" = "松手即可放入刘海暂存";
-"notch.drop.drag_out_hint" = "拖出投递至任意应用 · 点击定位文件";
+"notch.drop.drag_out_hint" = "拖出投递至任意应用 · ⌘V 粘贴图片";
 "notch.drop.drag_all_fmt" = "拖出全部 (%d)";
 "notch.drop.clear" = "清空";
+"notch.drop.paste" = "粘贴";
+"notch.drop.paste_help" = "粘贴剪贴板中的图片或文件 (⌘V)";
+"notch.drop.paste_empty" = "剪贴板中暂无图片或文件";
 "notch.drop.remove_item" = "移出托盘";
 "notch.drop.airdrop_help" = "通过隔空投送分享暂存文件";
 "notch.drop.open_help" = "打开暂存托盘";
