@@ -703,6 +703,12 @@ final class UIBenchmarkRunner {
                             }
                         }
                         if effect == .airPodsCaseOpen, let preview = hooks.settingsPreviewController() {
+                            if let dir = captureDirectory {
+                                AirPodsSceneKitBuilder.renderMultiAngleVerificationSheet(
+                                    for: .airPodsPro2,
+                                    to: dir.appendingPathComponent("02_audio_airPods3D_angles.png")
+                                )
+                            }
                             try? await Task.sleep(for: .milliseconds(520))
                             if let window = preview.panelContentViewForBench?.window {
                                 await captureWindowSnapshot(window, filename: "02_audio_airPodsCaseOpen.png")
