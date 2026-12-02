@@ -101,6 +101,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchHoverToExpand: Bool = false
     public var notchShowFocusPrompts: Bool = true
     public var notchShowCalendar: Bool = true
+    /// Subtly extends the collapsed notch chin on countdown milestones (quarter/half/whole hours, 1m, final 15s).
+    public var notchShowCountdownHints: Bool = true
     public var notchShowUSBConnections = true
     public var notchShowDisplayConnections = true
     public var notchShowAudioConnections = true
@@ -204,6 +206,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchHoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .notchHoverToExpand) ?? d.notchHoverToExpand
         self.notchShowFocusPrompts = try c.decodeIfPresent(Bool.self, forKey: .notchShowFocusPrompts) ?? d.notchShowFocusPrompts
         self.notchShowCalendar = try c.decodeIfPresent(Bool.self, forKey: .notchShowCalendar) ?? d.notchShowCalendar
+        self.notchShowCountdownHints = try c.decodeIfPresent(Bool.self, forKey: .notchShowCountdownHints) ?? d.notchShowCountdownHints
         self.notchShowUSBConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowUSBConnections) ?? d.notchShowUSBConnections
         self.notchShowDisplayConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowDisplayConnections) ?? d.notchShowDisplayConnections
         self.notchShowAudioConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowAudioConnections) ?? d.notchShowAudioConnections

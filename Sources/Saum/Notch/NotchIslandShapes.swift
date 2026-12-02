@@ -112,7 +112,7 @@ struct ScheduleCountdownRing: View {
         ZStack {
             Circle()
                 .inset(by: strokeInset)
-                .stroke(color.opacity(0.24), lineWidth: lineWidth)
+                .stroke(color.opacity(0.26), lineWidth: lineWidth)
             Circle()
                 .inset(by: strokeInset)
                 .trim(from: 0, to: clamped)

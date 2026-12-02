@@ -55,14 +55,14 @@ struct NotchIslandSurfaceView: View {
         case .notificationStack: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek:
-            if model.hasCollapsedLyricContent { return 15 }
+            if model.hasCollapsedChinContent { return 15 }
             let hoverBand = model.notchHeight + 7
             if model.hasScheduleBadge || model.hasTimerBadge { return min(19.5, hoverBand * 0.5) }
             return model.showsNowPlayingArtworkOnLeftEar ? min(16.5, hoverBand * 0.5) : 14
         case .focusHUD, .volumeHUD: return 14
         case .collapsed:
-            if model.hasCollapsedLyricContent { return 14 }
-            // True Apple concentric outer radius: matches inner circular ring (r=11 + inset=5 => 16)
+            if model.hasCollapsedChinContent { return 14 }
+            // True Apple concentric outer radius: matches inner circular ring (r=9 + inset=7 => 16)
             // or rounded album cover squircle (r=7 + inset=6 => 13).
             if model.hasScheduleBadge || model.hasTimerBadge { return min(15.5, model.notchHeight * 0.5) }
             if model.showsNowPlayingArtworkOnLeftEar { return 13 }
@@ -72,7 +72,7 @@ struct NotchIslandSurfaceView: View {
 
     var strokeOpacity: Double {
         switch model.phase {
-        case .collapsed: return model.hasCollapsedLyricContent ? 0.04 : 0.0
+        case .collapsed: return model.hasCollapsedChinContent ? 0.04 : 0.0
         case .hoverPeek: return 0.07
         case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.07
         case .expanded, .dropShelf, .nowPlaying, .airPodsShowcase: return 0.06
@@ -273,10 +273,10 @@ struct NotchIslandSurfaceView: View {
             .frame(width: width, height: height)
             .clipShape(shape)
             .shadow(
-                color: .black.opacity(model.phase == .collapsed ? (model.hasCollapsedLyricContent ? 0.24 : 0.0) : (model.phase == .hoverPeek ? 0.48 : 0.46)),
-                radius: model.phase == .collapsed ? (model.hasCollapsedLyricContent ? 7 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
+                color: .black.opacity(model.phase == .collapsed ? (model.hasCollapsedChinContent ? 0.24 : 0.0) : (model.phase == .hoverPeek ? 0.48 : 0.46)),
+                radius: model.phase == .collapsed ? (model.hasCollapsedChinContent ? 7 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
                 x: 0,
-                y: model.phase == .collapsed ? (model.hasCollapsedLyricContent ? 2 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying || model.phase == .notificationStack ? 6 : 4)
+                y: model.phase == .collapsed ? (model.hasCollapsedChinContent ? 2 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying || model.phase == .notificationStack ? 6 : 4)
             )
             .contentShape(Rectangle())
             .onTapGesture {
@@ -482,11 +482,11 @@ struct NotchIslandSurfaceView: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             } else {
                 let baseWing = model.restingLayout(isHovering: false).wingWidth
-                let earBandHeight: CGFloat = (!layout.showsBadgesBelowNotch && !model.hasCollapsedLyricContent)
+                let earBandHeight: CGFloat = (!layout.showsBadgesBelowNotch && !model.hasCollapsedChinContent)
                     ? model.currentHeight
                     : model.notchHeight
-                let ringSize: CGFloat = min(22, max(19, floor(min(baseWing - 10, model.notchHeight - 10))))
-                let ringConcentricInset = max(4.5, (earBandHeight - ringSize) * 0.5)
+                let ringSize: CGFloat = min(18, max(16, floor(min(baseWing - 12, model.notchHeight - 13))))
+                let ringConcentricInset = max(5.5, (earBandHeight - ringSize) * 0.5)
                 let artSize: CGFloat = min(20, max(16, floor(min(baseWing - 12, model.notchHeight - 12))))
                 let artConcentricInset = max(5.0, (earBandHeight - artSize) * 0.5)
                 let leftOuterInset: CGFloat = model.showsNowPlayingArtworkOnLeftEar ? artConcentricInset : ringConcentricInset
@@ -500,9 +500,6 @@ struct NotchIslandSurfaceView: View {
                             let now = model.clockTick
                             let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
                             let inProgress = urgent.isInProgress(at: now)
-                            let comps = inProgress
-                                ? urgent.ringInsideRemainingComponents(at: now, language: appState.language)
-                                : urgent.ringInsideUpcomingComponents(at: now, language: appState.language)
                             let tooltipText: String = {
                                 if inProgress {
                                     let rem = SaumFormat.remainingMinutes(urgent.remainingSeconds(at: now), language: appState.language)
@@ -512,40 +509,29 @@ struct NotchIslandSurfaceView: View {
                                 return "\(urgent.title) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
                             }()
 
-                            ZStack {
+                            Group {
                                 if inProgress {
-                                    // Solid progress countdown ring for in-progress events
+                                    // Clean, text-free thicker countdown ring for in-progress events
                                     ScheduleCountdownRing(
                                         remainingFraction: urgent.remainingFraction(at: now),
                                         color: color,
                                         size: ringSize,
-                                        lineWidth: 2.0
+                                        lineWidth: 3.2
                                     )
                                 } else {
-                                    // Subtle dashed ring for imminent upcoming events (distinct from in-progress arc)
+                                    // Crisp thicker dashed ring for imminent upcoming events (no cramped inner digits)
                                     Circle()
-                                        .inset(by: 0.85)
-                                        .fill(color.opacity(0.14))
+                                        .inset(by: 1.3)
+                                        .fill(color.opacity(0.12))
                                         .overlay(
                                             Circle()
-                                                .inset(by: 0.85)
+                                                .inset(by: 1.3)
                                                 .stroke(
-                                                    color.opacity(0.82),
-                                                    style: StrokeStyle(lineWidth: 1.7, lineCap: .round, dash: [3.2, 2.2])
+                                                    color.opacity(0.86),
+                                                    style: StrokeStyle(lineWidth: 2.6, lineCap: .round, dash: [3.6, 3.2])
                                                 )
                                         )
                                 }
-                                HStack(alignment: .firstTextBaseline, spacing: 0.5) {
-                                    Text(verbatim: comps.value)
-                                        .font(.system(size: comps.value.count >= 2 ? 7.4 : 8.2, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white.opacity(0.96))
-                                        .appleNumericRoll(value: Double(comps.value) ?? 0)
-                                    Text(verbatim: comps.unit)
-                                        .font(.system(size: 5.5, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(.white.opacity(0.68))
-                                }
-                                .lineLimit(1)
-                                .fixedSize()
                             }
                             .frame(width: ringSize, height: ringSize)
                             .scaleEffect(badgeHoverScale)
@@ -556,26 +542,12 @@ struct NotchIslandSurfaceView: View {
                         } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
                             let now = model.clockTick
                             let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
-                            let comps = timer.compactRingComponents(at: now, language: appState.language)
-                            ZStack {
-                                ScheduleCountdownRing(
-                                    remainingFraction: timer.remainingFraction(at: now),
-                                    color: timer.isPaused ? amber.opacity(0.45) : amber,
-                                    size: ringSize,
-                                    lineWidth: 2.0
-                                )
-                                HStack(alignment: .firstTextBaseline, spacing: 0.5) {
-                                    Text(verbatim: comps.value)
-                                        .font(.system(size: comps.value.count >= 2 ? 7.4 : 8.2, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white.opacity(timer.isPaused ? 0.65 : 0.96))
-                                        .appleNumericRoll(value: Double(comps.value) ?? 0)
-                                    Text(verbatim: comps.unit)
-                                        .font(.system(size: 5.5, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(.white.opacity(timer.isPaused ? 0.45 : 0.68))
-                                }
-                                .lineLimit(1)
-                                .fixedSize()
-                            }
+                            ScheduleCountdownRing(
+                                remainingFraction: timer.remainingFraction(at: now),
+                                color: timer.isPaused ? amber.opacity(0.45) : amber,
+                                size: ringSize,
+                                lineWidth: 3.2
+                            )
                             .frame(width: ringSize, height: ringSize)
                             .scaleEffect(badgeHoverScale)
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
@@ -698,7 +670,19 @@ struct NotchIslandSurfaceView: View {
         let badgeRow: CGFloat = layout.showsBadgesBelowNotch ? 30 : 0
         return ZStack(alignment: .top) {
             collapsedWingStrip
-            if model.hasCollapsedLyricContent, let track = model.nowPlayingTrack {
+            if model.hasActiveCountdownHint, let hint = model.activeCountdownHint {
+                NotchCollapsedCountdownHintView(
+                    hint: hint,
+                    timerLabel: appState.t("notch.timer.title"),
+                    language: appState.language,
+                    reduceMotion: reduceMotion
+                )
+                .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0, anchor: .center)
+                .offset(y: (isHovering && !reduceMotion) ? 2.0 : 0)
+                .padding(.horizontal, max(14, earRadius + 14))
+                .padding(.top, model.notchHeight + badgeRow)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
+            } else if model.hasCollapsedLyricContent, let track = model.nowPlayingTrack {
                 let rec = MusicRecordingKey(track)
                 let lyrics = model.nowPlayingLyrics?.id == rec ? model.nowPlayingLyrics?.lyrics : nil
                 NotchCollapsedLyricStripView(
@@ -713,7 +697,7 @@ struct NotchIslandSurfaceView: View {
                 .padding(.top, model.notchHeight + badgeRow)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
             }
-            if isHovering && !model.hasCollapsedLyricContent {
+            if isHovering && !model.hasCollapsedChinContent {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     NotchHoverHandlePill(reduceMotion: reduceMotion)
@@ -937,4 +921,75 @@ struct NotchIslandSurfaceView: View {
         }
     }
 
+}
+
+/// Subtle, low-profile single-line countdown milestone hint rendered in the 24pt sub-notch chin
+/// (mirroring `NotchCollapsedLyricStripView` height and gentle cadence).
+private struct NotchCollapsedCountdownHintView: View {
+    let hint: NotchCountdownHint
+    let timerLabel: String
+    let language: AppLanguage
+    let reduceMotion: Bool
+
+    private var accentColor: Color {
+        switch hint.source {
+        case .schedule(_, _, let r, let g, let b):
+            return Color(red: r, green: g, blue: b)
+        case .timer:
+            return Color(red: 1.0, green: 0.64, blue: 0.16)
+        }
+    }
+
+    private var titleText: String {
+        switch hint.source {
+        case .schedule(_, let title, _, _, _):
+            return title.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .timer:
+            return timerLabel
+        }
+    }
+
+    var body: some View {
+        let remainingText = hint.formattedRemaining(language: language)
+        HStack(spacing: 5.5) {
+            Circle()
+                .fill(accentColor.opacity(hint.isContinuous ? 0.95 : 0.80))
+                .frame(width: 5.0, height: 5.0)
+                .shadow(color: hint.isContinuous ? accentColor.opacity(0.55) : .clear, radius: 2.5)
+
+            if !titleText.isEmpty {
+                Text(verbatim: titleText)
+                    .font(.system(size: 11.0, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(0)
+
+                Text(verbatim: "·")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.32))
+                    .fixedSize()
+            }
+
+            Group {
+                if hint.isContinuous {
+                    Text(verbatim: remainingText)
+                        .appleNumericRoll(value: Double(hint.remainingSeconds))
+                } else {
+                    Text(verbatim: remainingText)
+                }
+            }
+            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(hint.isContinuous ? accentColor.opacity(0.96) : .white.opacity(0.86))
+            .lineLimit(1)
+            .fixedSize()
+            .layoutPriority(1)
+        }
+        .padding(.bottom, 3)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(height: 24, alignment: .center)
+        .clipped()
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hint.remainingSeconds)
+    }
 }

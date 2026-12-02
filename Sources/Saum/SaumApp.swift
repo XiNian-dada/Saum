@@ -1231,6 +1231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         _ = state.prefs.notchWeatherChangeAlerts
         _ = (state.prefs.weatherManualCity?.id.isEmpty == false)
         _ = state.prefs.notchShowCalendar
+        _ = state.prefs.notchShowCountdownHints
         _ = state.prefs.notchShowSystemPulse
         _ = state.prefs.notchNotificationMode
         _ = state.prefs.notchNotificationHidePreview

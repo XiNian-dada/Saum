@@ -49,6 +49,11 @@ extension SettingsView {
                 Toggle(state.t("settings.notch.drop_shelf"), isOn: $state.prefs.notchDropShelfEnabled)
                 Toggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
                 Toggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
+                alignedSwitchRow(
+                    state.t("settings.notch.countdown_hints"),
+                    subtitle: state.t("settings.notch.countdown_hints.help"),
+                    isOn: $state.prefs.notchShowCountdownHints
+                )
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchIslandEnabled)

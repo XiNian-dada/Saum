@@ -231,11 +231,133 @@ final class NotchSystemEventTests: XCTestCase {
         XCTAssertTrue(prefs.notchShowBrightnessHUD)
         XCTAssertTrue(prefs.notchShowPrivacyIndicators)
         XCTAssertTrue(prefs.notchShowNetworkStatus)
+        XCTAssertTrue(prefs.notchShowCountdownHints)
 
-        let explicitOffJSON = #"{"notchShowVolumeHUD":false,"notchShowBrightnessHUD":false,"notchShowPrivacyIndicators":false}"#
+        let explicitOffJSON = #"{"notchShowVolumeHUD":false,"notchShowBrightnessHUD":false,"notchShowPrivacyIndicators":false,"notchShowCountdownHints":false}"#
         let offPrefs = try JSONDecoder().decode(UserPreferences.self, from: Data(explicitOffJSON.utf8))
         XCTAssertFalse(offPrefs.notchShowVolumeHUD)
         XCTAssertFalse(offPrefs.notchShowBrightnessHUD)
         XCTAssertFalse(offPrefs.notchShowPrivacyIndicators)
+        XCTAssertFalse(offPrefs.notchShowCountdownHints)
+    }
+
+    func testCountdownHintPlannerMilestonesAndContinuousFinal15Seconds() {
+        let sched = NotchCountdownHint.Source.schedule(
+            eventID: "evt-1",
+            title: "Design Review",
+            colorRed: 0.24,
+            colorGreen: 0.58,
+            colorBlue: 0.98
+        )
+        let twoHours: TimeInterval = 7200
+
+        // Starting right at 2:00:00 (elapsed < 3s) must NOT self-trigger a milestone immediately.
+        let atStart = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: twoHours,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertNil(atStart.hint)
+        XCTAssertEqual(atStart.nextMilestoneWakeDelay ?? 0, 900.05, accuracy: 0.2)
+
+        // At 1h 45m remaining (quarter milestone): fires discrete hint, next wake at 1h 30m (900s later).
+        let at1h45 = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 6300,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertEqual(at1h45.hint?.remainingSeconds, 6300)
+        XCTAssertEqual(at1h45.hint?.isContinuous, false)
+        XCTAssertEqual(at1h45.hint?.formattedRemaining(language: .zhHans), "剩余 1 小时 45 分")
+        XCTAssertEqual(at1h45.hint?.formattedRemaining(language: .en), "1h 45m left")
+
+        // Already triggered key must deduplicate.
+        let dedup = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 6299,
+            alreadyTriggeredKeys: [at1h45.hint!.milestoneKey]
+        )
+        XCTAssertNil(dedup.hint)
+
+        // Whole hour (3600s) and half-hour (1800s) and quarter (900s) milestones.
+        let at1h = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 3600,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertEqual(at1h.hint?.formattedRemaining(language: .zhHans), "剩余 1 小时")
+        XCTAssertEqual(at1h.hint?.formattedRemaining(language: .en), "1h left")
+
+        let at30m = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 1800,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertEqual(at30m.hint?.formattedRemaining(language: .zhHans), "剩余 30 分钟")
+        XCTAssertEqual(at30m.hint?.formattedRemaining(language: .en), "30 min left")
+
+        let at15m = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 900,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertEqual(at15m.hint?.formattedRemaining(language: .zhHans), "剩余 15 分钟")
+        XCTAssertEqual(at15m.nextMilestoneWakeDelay ?? 0, 840.05, accuracy: 0.2)
+
+        // Between milestones (32 min left): no hint, next milestone wake in 120s (at 30m), ring refresh in 60s.
+        let midWindow = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 32 * 60,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertNil(midWindow.hint)
+        XCTAssertEqual(midWindow.nextMilestoneWakeDelay ?? 0, 120.05, accuracy: 0.2)
+        let combined = NotchCountdownHintPlanner.nextCombinedWakeDelay(
+            remainingSeconds: 32 * 60,
+            hintsEnabled: true,
+            nextMilestoneWakeDelay: midWindow.nextMilestoneWakeDelay
+        )
+        XCTAssertEqual(combined ?? 0, 60.08, accuracy: 0.2)
+
+        // Final 1 minute milestone (60s): brief discrete hint, next wake at 15s (45s later).
+        let at1m = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 60,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertEqual(at1m.hint?.remainingSeconds, 60)
+        XCTAssertEqual(at1m.hint?.isContinuous, false)
+        XCTAssertEqual(at1m.hint?.formattedRemaining(language: .zhHans), "剩余 1 分钟")
+        XCTAssertEqual(at1m.nextMilestoneWakeDelay ?? 0, 45.05, accuracy: 0.2)
+
+        // Final 15 seconds (15s -> 1s): continuous hint every second.
+        let at15s = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 15.0,
+            alreadyTriggeredKeys: []
+        )
+        XCTAssertEqual(at15s.hint?.remainingSeconds, 15)
+        XCTAssertEqual(at15s.hint?.isContinuous, true)
+        XCTAssertEqual(at15s.hint?.formattedRemaining(language: .zhHans), "剩余 15 秒")
+        XCTAssertEqual(at15s.hint?.formattedRemaining(language: .en), "15s left")
+        XCTAssertLessThanOrEqual(at15s.nextMilestoneWakeDelay ?? 99, 1.0)
+
+        let at3s = NotchCountdownHintPlanner.evaluate(
+            source: sched,
+            totalDuration: twoHours,
+            remainingSeconds: 2.6,
+            alreadyTriggeredKeys: [at15s.hint!.milestoneKey]
+        )
+        XCTAssertEqual(at3s.hint?.remainingSeconds, 3)
+        XCTAssertEqual(at3s.hint?.isContinuous, true)
     }
 }

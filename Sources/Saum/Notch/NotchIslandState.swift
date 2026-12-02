@@ -164,6 +164,8 @@ final class NotchIslandModel {
     var systemEventDetailsRevealed = false
     var activeTimer: NotchTimerState?
     var showTimerPresetBar: Bool = false
+    var showCountdownHints: Bool = true
+    var activeCountdownHint: NotchCountdownHint?
     var dropShelfItems: [NotchDropItem] = []
     var dropShelfIcons: [UUID: NSImage] = [:]
     var dropShelfThumbnailIDs: Set<UUID> = []
@@ -248,6 +250,14 @@ final class NotchIslandModel {
             }
         }
         return holdCollapsedLyricChin
+    }
+
+    var hasActiveCountdownHint: Bool {
+        showCountdownHints && activeCountdownHint != nil
+    }
+
+    var hasCollapsedChinContent: Bool {
+        hasCollapsedLyricContent || hasActiveCountdownHint
     }
 
     var hasLeftEarContent: Bool {
@@ -419,9 +429,9 @@ final class NotchIslandModel {
         case .collapsed, .hoverPeek:
             let isHovering = phase == .hoverPeek
             let badgeRow: CGFloat = restingLayout(isHovering: isHovering).showsBadgesBelowNotch ? 30 : 0
-            let lyricChin: CGFloat = hasCollapsedLyricContent ? 24 : 0
-            let hoverBreath: CGFloat = isHovering ? (hasCollapsedLyricContent ? 4 : 7) : 0
-            return notchHeight + badgeRow + lyricChin + hoverBreath
+            let chinHeight: CGFloat = hasCollapsedChinContent ? 24 : 0
+            let hoverBreath: CGFloat = isHovering ? (hasCollapsedChinContent ? 4 : 7) : 0
+            return notchHeight + badgeRow + chinHeight + hoverBreath
         }
     }
 }

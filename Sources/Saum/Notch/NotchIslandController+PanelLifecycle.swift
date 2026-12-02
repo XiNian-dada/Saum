@@ -134,6 +134,11 @@ extension NotchIslandController {
         batteryMilestoneTracker.reset()
         timerTickTask?.cancel()
         timerTickTask = nil
+        countdownHintTask?.cancel()
+        countdownHintTask = nil
+        countdownHintDismissTask?.cancel()
+        countdownHintDismissTask = nil
+        triggeredCountdownHintKeys.removeAll()
         volumePreviewTask?.cancel()
         volumePreviewTask = nil
         pendingWeather = nil
@@ -178,6 +183,7 @@ extension NotchIslandController {
         model.systemEventDetailsRevealed = false
         model.activeTimer = nil
         model.showTimerPresetBar = false
+        model.activeCountdownHint = nil
         cancelDropShelfThumbnailTasks()
         dropShelfQueue.clear()
         model.dropShelfItems = []

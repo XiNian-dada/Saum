@@ -171,6 +171,7 @@ extension NotchIslandController {
             if model.phase == .schedulePeek {
                 collapse()
             }
+            syncCountdownHintAndScheduleTick()
             syncPanelMousePassThrough()
             return
         }
@@ -200,6 +201,7 @@ extension NotchIslandController {
         }
         model.visibleEventCount = min(2, digest.displayEvents.count)
         calendarMonitor.scheduleExactWake(at: digest.nextWakeDate)
+        syncCountdownHintAndScheduleTick()
         syncPanelMousePassThrough()
 
         // 1. Continuous final-3-minute pre-start countdown strip owns `.schedulePeek` until event start or dismissal.

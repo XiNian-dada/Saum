@@ -171,6 +171,21 @@ extension NotchIslandController {
         } else if lyricsToggled {
             syncNowPlayingLyricsIfNeeded()
         }
+
+        let nextCountdownHints = appState.prefs.notchShowCountdownHints
+        if model.showCountdownHints != nextCountdownHints {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                model.showCountdownHints = nextCountdownHints
+                if !nextCountdownHints {
+                    countdownHintDismissTask?.cancel()
+                    countdownHintDismissTask = nil
+                    model.activeCountdownHint = nil
+                }
+            }
+            syncCountdownHintAndScheduleTick()
+            syncPanelMousePassThrough()
+        }
         let allowLiveMonitors = !appState.suppressPreferencesPersistence && !isPreviewSurface
 
         if appState.prefs.notchShowVolumeHUD && allowLiveMonitors {
@@ -490,6 +505,7 @@ extension NotchIslandController {
         }
         syncPanelMousePassThrough()
         scheduleNextTimerTick()
+        syncCountdownHintAndScheduleTick()
     }
 
     func toggleTimerPause() {
@@ -502,6 +518,7 @@ extension NotchIslandController {
             model.activeTimer = current.isPaused ? current.resumed(at: now) : current.paused(at: now)
         }
         scheduleNextTimerTick()
+        syncCountdownHintAndScheduleTick()
     }
 
     func cancelTimer() {
@@ -513,6 +530,7 @@ extension NotchIslandController {
             model.activeTimer = nil
             model.showTimerPresetBar = false
         }
+        syncCountdownHintAndScheduleTick()
         syncPanelMousePassThrough()
     }
 
@@ -521,6 +539,147 @@ extension NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
             model.showTimerPresetBar.toggle()
         }
+    }
+
+    /// Evaluates subtle sub-notch countdown milestone hints (quarter/half/whole hours, final 1m,
+    /// and continuous final 15s) for whichever countdown currently owns the left-wing ring
+    /// (in-progress calendar event or running focus timer), and schedules the exact next zero-polling wake.
+    func syncCountdownHintAndScheduleTick() {
+        countdownHintTask?.cancel()
+        countdownHintTask = nil
+
+        guard isSurfaceActive else {
+            clearCountdownHint(animated: false)
+            return
+        }
+
+        let now = Date()
+        let activeSource: (source: NotchCountdownHint.Source, totalDuration: TimeInterval, remaining: TimeInterval)? = {
+            if let urgent = model.scheduleDigest.urgentEvent, urgent.isInProgress(at: now) {
+                let total = max(1, urgent.endDate.timeIntervalSince(urgent.startDate))
+                let rem = urgent.remainingSeconds(at: now)
+                if rem > 0.2 {
+                    return (
+                        .schedule(
+                            eventID: urgent.id,
+                            title: urgent.title,
+                            colorRed: urgent.colorRed,
+                            colorGreen: urgent.colorGreen,
+                            colorBlue: urgent.colorBlue
+                        ),
+                        total,
+                        rem
+                    )
+                }
+            }
+            if let timer = model.activeTimer, !timer.isPaused, !timer.isFinished(at: now) {
+                let rem = timer.remainingSeconds(at: now)
+                if rem > 0.2 {
+                    return (.timer(timerID: timer.id), timer.totalDuration, rem)
+                }
+            }
+            return nil
+        }()
+
+        guard let active = activeSource else {
+            clearCountdownHint(animated: true)
+            return
+        }
+
+        let hintsEnabled = model.showCountdownHints
+        var nextMilestoneWake: TimeInterval?
+
+        if hintsEnabled {
+            let eval = NotchCountdownHintPlanner.evaluate(
+                source: active.source,
+                totalDuration: active.totalDuration,
+                remainingSeconds: active.remaining,
+                alreadyTriggeredKeys: triggeredCountdownHintKeys
+            )
+            nextMilestoneWake = eval.nextMilestoneWakeDelay
+
+            if let hint = eval.hint {
+                if hint.isContinuous {
+                    countdownHintDismissTask?.cancel()
+                    countdownHintDismissTask = nil
+                    if model.activeCountdownHint != hint {
+                        let wasNil = model.activeCountdownHint == nil
+                        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                        if wasNil {
+                            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                                model.activeCountdownHint = hint
+                            }
+                            syncPanelMousePassThrough()
+                        } else {
+                            model.activeCountdownHint = hint
+                        }
+                    }
+                } else {
+                    triggeredCountdownHintKeys.insert(hint.milestoneKey)
+                    if triggeredCountdownHintKeys.count > 96 {
+                        triggeredCountdownHintKeys.removeFirst()
+                    }
+                    let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                        model.activeCountdownHint = hint
+                    }
+                    syncPanelMousePassThrough()
+                    scheduleCountdownHintAutoDismiss(forKey: hint.milestoneKey)
+                }
+            } else if let current = model.activeCountdownHint {
+                // Keep a discrete 5s milestone alive until its dismiss timer finishes, as long as the source still matches.
+                if current.isContinuous || current.source.sourceKey != active.source.sourceKey {
+                    clearCountdownHint(animated: true)
+                }
+            }
+        } else {
+            clearCountdownHint(animated: true)
+        }
+
+        guard let wakeDelay = NotchCountdownHintPlanner.nextCombinedWakeDelay(
+            remainingSeconds: active.remaining,
+            hintsEnabled: hintsEnabled,
+            nextMilestoneWakeDelay: nextMilestoneWake
+        ) else {
+            return
+        }
+
+        let sourceKey = active.source.sourceKey
+        countdownHintTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wakeDelay))
+            guard !Task.isCancelled, let self, self.isSurfaceActive else { return }
+            self.model.clockTick = Date()
+            // Prune if the source changed while sleeping; sync re-evaluates the current active source.
+            if let existing = self.model.activeCountdownHint, existing.source.sourceKey != sourceKey {
+                self.clearCountdownHint(animated: true)
+            }
+            self.syncCountdownHintAndScheduleTick()
+        }
+    }
+
+    private func scheduleCountdownHintAutoDismiss(forKey key: String) {
+        countdownHintDismissTask?.cancel()
+        countdownHintDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(NotchCountdownHintPlanner.discreteHoldDuration))
+            guard !Task.isCancelled, let self,
+                  self.model.activeCountdownHint?.milestoneKey == key else { return }
+            self.clearCountdownHint(animated: true)
+        }
+    }
+
+    private func clearCountdownHint(animated: Bool) {
+        countdownHintDismissTask?.cancel()
+        countdownHintDismissTask = nil
+        guard model.activeCountdownHint != nil else { return }
+        if animated {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
+                model.activeCountdownHint = nil
+            }
+        } else {
+            model.activeCountdownHint = nil
+        }
+        syncPanelMousePassThrough()
     }
 
     /// Low-CPU smart timer scheduler: wakes once per minute while collapsed (>60s),
@@ -535,6 +694,7 @@ extension NotchIslandController {
         let remaining = timer.remainingSeconds(at: now)
         if remaining <= 0.2 {
             model.activeTimer = nil
+            clearCountdownHint(animated: false)
             syncPanelMousePassThrough()
             if !isPreviewSurface {
                 NSSound(named: NSSound.Name("Glass"))?.play()
@@ -544,9 +704,11 @@ extension NotchIslandController {
         }
 
         let sleepSeconds: TimeInterval
-        if model.phase == .expanded || remaining <= 60.5 {
+        if model.phase == .expanded || remaining <= NotchCountdownHintPlanner.continuousFinalSeconds + 0.5 {
             let frac = remaining - floor(remaining)
             sleepSeconds = max(0.15, min(1.0, frac > 0.05 ? frac : 1.0))
+        } else if remaining <= 60.5 {
+            sleepSeconds = max(0.25, remaining - NotchCountdownHintPlanner.continuousFinalSeconds + 0.05)
         } else {
             let currentMinuteBucket = ceil(remaining / 60.0)
             let nextBoundaryRemaining = max(60.0, (currentMinuteBucket - 1.0) * 60.0)

@@ -57,6 +57,8 @@ extension NotchIslandController {
         preview.updateScreenGeometry(for: screen)
         preview.model.showLyrics = appState.prefs.notchShowLyrics
         preview.model.showCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
+        preview.model.showCountdownHints = appState.prefs.notchShowCountdownHints
+        preview.model.activeCountdownHint = nil
         preview.model.showCalendarSection = appState.prefs.notchShowCalendar
         preview.model.calendarAccess = .authorized
         preview.ensurePanel()

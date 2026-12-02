@@ -1212,6 +1212,59 @@ final class UIBenchmarkRunner {
                     captureViewSnapshot(notchView, filename: "04a_notch_collapsed_ring.png")
                 }
 
+                // Exercise milestone countdown chin (discrete 30m + continuous final 15s + user disable switch).
+                if let controller = hooks.notchController() {
+                    appState.prefs.notchShowCountdownHints = true
+                    hooks.syncNotchState()
+                    let milestoneEvt = sampleEvents[0]
+                    controller.model.activeCountdownHint = NotchCountdownHint(
+                        source: .schedule(
+                            eventID: milestoneEvt.id,
+                            title: milestoneEvt.title,
+                            colorRed: milestoneEvt.colorRed,
+                            colorGreen: milestoneEvt.colorGreen,
+                            colorBlue: milestoneEvt.colorBlue
+                        ),
+                        milestoneKey: "bench@1800",
+                        remainingSeconds: 1800,
+                        isContinuous: false
+                    )
+                    try? await Task.sleep(for: .milliseconds(220))
+                    if let notchView = hooks.notchPanelViewProvider() {
+                        notchView.window?.layoutIfNeeded()
+                        notchView.window?.displayIfNeeded()
+                        captureViewSnapshot(notchView, filename: "04a2_notch_countdown_hint_milestone.png")
+                    }
+                    controller.model.activeCountdownHint = NotchCountdownHint(
+                        source: .schedule(
+                            eventID: milestoneEvt.id,
+                            title: milestoneEvt.title,
+                            colorRed: milestoneEvt.colorRed,
+                            colorGreen: milestoneEvt.colorGreen,
+                            colorBlue: milestoneEvt.colorBlue
+                        ),
+                        milestoneKey: "bench@final15",
+                        remainingSeconds: 12,
+                        isContinuous: true
+                    )
+                    try? await Task.sleep(for: .milliseconds(220))
+                    if let notchView = hooks.notchPanelViewProvider() {
+                        notchView.window?.layoutIfNeeded()
+                        notchView.window?.displayIfNeeded()
+                        captureViewSnapshot(notchView, filename: "04a3_notch_countdown_hint_final15.png")
+                    }
+                    // Verify turning the setting OFF immediately dismisses the chin.
+                    appState.prefs.notchShowCountdownHints = false
+                    hooks.syncNotchState()
+                    try? await Task.sleep(for: .milliseconds(160))
+                    if controller.model.hasActiveCountdownHint {
+                        log("UI_BENCH_ASSERT_FAIL notchShowCountdownHints=false did not dismiss countdown chin")
+                        exitStatus = 2
+                    }
+                    appState.prefs.notchShowCountdownHints = true
+                    hooks.syncNotchState()
+                }
+
                 // Hover peek (gentle enlargement waiting for intentional click)
                 hooks.previewNotchHoverPeek()
                 try? await Task.sleep(for: .milliseconds(420))

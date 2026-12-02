@@ -659,3 +659,172 @@ public struct NotchTimerState: Equatable, Sendable {
         return ("\(mins)", isZh ? "分" : "m")
     }
 }
+
+// MARK: - Subtle Collapsed Countdown Milestone Chin
+
+/// Lightweight sub-notch time hint displayed beneath the collapsed peninsula on key countdown milestones
+/// (quarter-hour / half-hour / whole-hour boundaries, final 1 minute, and continuous final 15 seconds).
+public struct NotchCountdownHint: Equatable, Sendable {
+    public enum Source: Equatable, Sendable {
+        case schedule(eventID: String, title: String, colorRed: Double, colorGreen: Double, colorBlue: Double)
+        case timer(timerID: UUID)
+
+        public var sourceKey: String {
+            switch self {
+            case .schedule(let eventID, _, _, _, _): return "schedule:\(eventID)"
+            case .timer(let timerID): return "timer:\(timerID.uuidString)"
+            }
+        }
+    }
+
+    public let source: Source
+    public let milestoneKey: String
+    public let remainingSeconds: Int
+    public let isContinuous: Bool
+
+    public init(
+        source: Source,
+        milestoneKey: String,
+        remainingSeconds: Int,
+        isContinuous: Bool
+    ) {
+        self.source = source
+        self.milestoneKey = milestoneKey
+        self.remainingSeconds = max(1, remainingSeconds)
+        self.isContinuous = isContinuous
+    }
+
+    /// Formats the milestone duration cleanly in Chinese or English (whole hours, half/quarter hours,
+    /// final minute, or live final-15-second countdown).
+    public func formattedRemaining(language: AppLanguage) -> String {
+        let secs = max(1, remainingSeconds)
+        if secs < 60 {
+            return L10n.format("notch.countdown_hint.seconds_left_fmt", language: language, secs)
+        }
+        let totalMinutes = (secs + 30) / 60
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours > 0 {
+            if minutes == 0 {
+                return L10n.format("notch.countdown_hint.hours_left_fmt", language: language, hours)
+            }
+            return L10n.format("notch.countdown_hint.hours_minutes_left_fmt", language: language, hours, minutes)
+        }
+        return L10n.format("notch.countdown_hint.minutes_left_fmt", language: language, max(1, totalMinutes))
+    }
+}
+
+/// Zero-polling pure scheduler for sub-notch countdown milestone reminders.
+/// Fires discrete brief hints at every 15-minute boundary (`15m`, `30m`, `45m`, `1h`, `1h15m`, `1h30m`, ...)
+/// and at `1m`, plus a continuous 1 Hz countdown across the final `15s` (`15...1`).
+public enum NotchCountdownHintPlanner {
+    public static let continuousFinalSeconds: TimeInterval = 15.0
+    public static let finalMinuteSeconds: Int = 60
+    public static let quarterHourSeconds: Int = 900
+    public static let discreteHoldDuration: TimeInterval = 5.0
+    /// Minimum elapsed seconds since start before a discrete milestone can fire (suppresses t=0 self-trigger).
+    public static let minimumElapsedForDiscrete: TimeInterval = 3.0
+
+    public struct Evaluation: Equatable, Sendable {
+        public let hint: NotchCountdownHint?
+        /// Seconds until the next required wake (either next milestone boundary or next 1s tick in final 15s).
+        public let nextMilestoneWakeDelay: TimeInterval?
+
+        public init(hint: NotchCountdownHint?, nextMilestoneWakeDelay: TimeInterval?) {
+            self.hint = hint
+            self.nextMilestoneWakeDelay = nextMilestoneWakeDelay
+        }
+    }
+
+    public static func evaluate(
+        source: NotchCountdownHint.Source,
+        totalDuration: TimeInterval,
+        remainingSeconds: TimeInterval,
+        alreadyTriggeredKeys: Set<String>
+    ) -> Evaluation {
+        guard remainingSeconds > 0.2 else {
+            return Evaluation(hint: nil, nextMilestoneWakeDelay: nil)
+        }
+
+        let sourceKey = source.sourceKey
+
+        // 1. Continuous final 15 seconds (15s -> 1s live countdown beneath the notch).
+        if remainingSeconds <= continuousFinalSeconds + 0.2 {
+            let displaySecs = max(1, min(Int(continuousFinalSeconds), Int(ceil(remainingSeconds))))
+            let frac = remainingSeconds - floor(remainingSeconds)
+            let nextTick = max(0.12, min(1.0, frac > 0.05 ? frac : 1.0))
+            let hint = NotchCountdownHint(
+                source: source,
+                milestoneKey: "\(sourceKey)@final15",
+                remainingSeconds: displaySecs,
+                isContinuous: true
+            )
+            return Evaluation(hint: hint, nextMilestoneWakeDelay: nextTick)
+        }
+
+        let elapsed = max(0, totalDuration - remainingSeconds)
+        var dueHint: NotchCountdownHint?
+
+        // 2. Discrete milestones: last 1 minute (60s) and every 15-minute quarter mark (900 * k).
+        if elapsed >= minimumElapsedForDiscrete {
+            if remainingSeconds <= Double(finalMinuteSeconds) + 0.4
+                && remainingSeconds >= Double(finalMinuteSeconds) - 3.0 {
+                let key = "\(sourceKey)@\(finalMinuteSeconds)"
+                if !alreadyTriggeredKeys.contains(key) {
+                    dueHint = NotchCountdownHint(
+                        source: source,
+                        milestoneKey: key,
+                        remainingSeconds: finalMinuteSeconds,
+                        isContinuous: false
+                    )
+                }
+            } else if remainingSeconds >= Double(quarterHourSeconds) - 3.0 {
+                let nearestQuarter = Int((remainingSeconds / Double(quarterHourSeconds)).rounded()) * quarterHourSeconds
+                if nearestQuarter >= quarterHourSeconds {
+                    let delta = remainingSeconds - Double(nearestQuarter)
+                    if delta <= 0.4 && delta >= -3.0 {
+                        let key = "\(sourceKey)@\(nearestQuarter)"
+                        if !alreadyTriggeredKeys.contains(key) {
+                            dueHint = NotchCountdownHint(
+                                source: source,
+                                milestoneKey: key,
+                                remainingSeconds: nearestQuarter,
+                                isContinuous: false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Exact next milestone wake strictly below current remainingSeconds.
+        let nextTarget: TimeInterval
+        if remainingSeconds > Double(quarterHourSeconds) + 0.5 {
+            let nextQuarter = floor((remainingSeconds - 0.5) / Double(quarterHourSeconds)) * Double(quarterHourSeconds)
+            nextTarget = max(Double(quarterHourSeconds), nextQuarter)
+        } else if remainingSeconds > Double(finalMinuteSeconds) + 0.5 {
+            nextTarget = Double(finalMinuteSeconds)
+        } else {
+            nextTarget = continuousFinalSeconds
+        }
+        let wakeDelay = max(0.15, remainingSeconds - nextTarget + 0.05)
+        return Evaluation(hint: dueHint, nextMilestoneWakeDelay: wakeDelay)
+    }
+
+    /// Combines milestone wake delay with a low-frequency 60s ring-arc refresh so the thick left-ear
+    /// progress ring advances smoothly with near-zero CPU when collapsed.
+    public static func nextCombinedWakeDelay(
+        remainingSeconds: TimeInterval,
+        hintsEnabled: Bool,
+        nextMilestoneWakeDelay: TimeInterval?
+    ) -> TimeInterval? {
+        guard remainingSeconds > 0.2 else { return nil }
+        let currentMinuteBucket = ceil(remainingSeconds / 60.0)
+        let nextMinuteBoundary = max(0.0, (currentMinuteBucket - 1.0) * 60.0)
+        let ringDelay = max(0.25, remainingSeconds - nextMinuteBoundary + 0.08)
+        if hintsEnabled, let milestoneDelay = nextMilestoneWakeDelay {
+            return min(ringDelay, milestoneDelay)
+        }
+        return ringDelay
+    }
+}
