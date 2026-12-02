@@ -66,11 +66,14 @@ extension SettingsView {
                     isOn: $state.prefs.notchAirPodsCaseOpenPopup
                 )
                 if state.prefs.notchAirPodsCaseOpenPopup {
-                    LabeledContent(state.t("settings.notch.airpods_assets_folder")) {
-                        Button {
-                            AirPodsShowcaseAssetResolver.openUserAssetsFolder()
-                        } label: {
-                            Label(state.t("settings.notch.airpods_assets_folder"), systemImage: "folder")
+                    Toggle(state.t("settings.notch.airpods_custom_assets"), isOn: $state.prefs.notchAirPodsUseCustomAssets)
+                    if state.prefs.notchAirPodsUseCustomAssets {
+                        LabeledContent(state.t("settings.notch.airpods_assets_folder")) {
+                            Button {
+                                AirPodsShowcaseAssetResolver.openUserAssetsFolder()
+                            } label: {
+                                Label(state.t("settings.notch.airpods_assets_folder"), systemImage: "folder")
+                            }
                         }
                     }
                 }

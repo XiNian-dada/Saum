@@ -278,4 +278,64 @@ final class AirPodsProximityTests: XCTestCase {
         XCTAssertGreaterThan(atMid.video, 0.40)
         XCTAssertGreaterThan(atMid.vector, 0.50)
     }
+
+    func testSingleEarWornBLEPlacementKeepsFullSeatedCounterpartInsideCase() throws {
+        // Real AirPods Continuity clears caseSeatedBit (0x04) when the first bud is removed, and a
+        // 100%-full seated bud clears its charging bit (0x02). When leftInEar == true with awake case battery,
+        // right must remain seated (false) so only the left bud lifts during handoff.
+        let leftOnlyData = makeBLEPacket(
+            productID: 0x2024,
+            status: 0x02,       // flipped=true (0x20==0), primaryInEar=true (left), caseSeatedBit=0
+            budsByte: 0x8A,     // L=80%, R=100%
+            chargeCaseByte: 0x08, // right not charging (full), case=80%
+            lidByte: 0x04
+        )
+        let leftOnly = try XCTUnwrap(AirPodsProximityPacket.parse(manufacturerData: leftOnlyData, rssi: -46))
+        XCTAssertTrue(leftOnly.leftInEar)
+        XCTAssertFalse(leftOnly.rightInEar)
+        XCTAssertEqual(leftOnly.audioPlacement, NotchAudioNotice.Placement(left: true, right: false))
+
+        // Mirror: right bud worn, left seated in awake case
+        let rightOnlyData = makeBLEPacket(
+            productID: 0x2024,
+            status: 0x08,       // flipped=true, secondaryInEar=true (right), caseSeatedBit=0
+            budsByte: 0xA8,     // L=100%, R=80%
+            chargeCaseByte: 0x08, // case=80%
+            lidByte: 0x04
+        )
+        let rightOnly = try XCTUnwrap(AirPodsProximityPacket.parse(manufacturerData: rightOnlyData, rssi: -46))
+        XCTAssertFalse(rightOnly.leftInEar)
+        XCTAssertTrue(rightOnly.rightInEar)
+        XCTAssertEqual(rightOnly.audioPlacement, NotchAudioNotice.Placement(left: false, right: true))
+
+        // Both buds worn
+        let bothData = makeBLEPacket(
+            productID: 0x2024,
+            status: 0x0A,       // left + right in ear
+            budsByte: 0x88,
+            chargeCaseByte: 0x08,
+            lidByte: 0x04
+        )
+        let bothWorn = try XCTUnwrap(AirPodsProximityPacket.parse(manufacturerData: bothData, rssi: -46))
+        XCTAssertEqual(bothWorn.audioPlacement, NotchAudioNotice.Placement(left: true, right: true))
+    }
+
+    func testTurntableAlignmentMorph2DBlendGatesOnPoseProgress() {
+        // Never crossfade to lifted 2D wing icon while the 3D bud is still lifting out of the case.
+        XCTAssertEqual(
+            AirPodsTurntableAlignment.morph2DBlend(flightProgress: 0.65, frontAlignmentProgress: 1.0, poseProgress: 0.25),
+            0,
+            accuracy: 0.0001
+        )
+        let partialPose = AirPodsTurntableAlignment.morph2DBlend(
+            flightProgress: 0.70, frontAlignmentProgress: 1.0, poseProgress: 0.72
+        )
+        XCTAssertGreaterThan(partialPose, 0.15)
+        XCTAssertLessThan(partialPose, 0.85)
+        XCTAssertEqual(
+            AirPodsTurntableAlignment.morph2DBlend(flightProgress: 0.86, frontAlignmentProgress: 1.0, poseProgress: 1.0),
+            1.0,
+            accuracy: 0.0001
+        )
+    }
 }

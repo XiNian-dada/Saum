@@ -118,6 +118,7 @@ extension NotchIslandController {
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.usbNotice = nil
@@ -546,6 +547,7 @@ extension NotchIslandController {
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.expandSpring) {
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.usbNotice = nil
             model.weatherNotice = nil
             model.volumeState = nil

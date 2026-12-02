@@ -302,4 +302,48 @@ final class NotchAudioConnectionsTests: XCTestCase {
         XCTAssertEqual(enriched.model, .airPodsMax)
         XCTAssertEqual(enriched.productID, 0x202D)
     }
+
+    func testAdoptingHALNoticePreservesSingleEarPlacementAndBatteryDuringHandoff() {
+        let bleNotice = NotchAudioNotice(
+            id: "proximity-airPodsPro2-1",
+            kind: .airPods,
+            model: .airPodsPro2,
+            productID: 0x2024,
+            displayName: "AirPods Pro",
+            battery: .init(leftPercent: 90, rightPercent: 90, casePercent: 76),
+            placement: .init(left: true, right: false)
+        )
+        let halInitial = NotchAudioNotice(
+            id: "hal-uuid-1",
+            kind: .airPods,
+            model: nil,
+            productID: nil,
+            displayName: "Bernards AirPods Pro",
+            battery: .init(leftPercent: 92, rightPercent: 94),
+            placement: .init(left: nil, right: nil)
+        )
+
+        let adopted = bleNotice.adoptingHALNotice(halInitial)
+        XCTAssertEqual(adopted.id, "hal-uuid-1")
+        XCTAssertEqual(adopted.model, .airPodsPro2)
+        XCTAssertEqual(adopted.productID, 0x2024)
+        XCTAssertEqual(adopted.displayName, "Bernards AirPods Pro")
+        XCTAssertEqual(adopted.placement, .init(left: true, right: false))
+        XCTAssertEqual(adopted.battery, .init(leftPercent: 92, rightPercent: 94, casePercent: 76))
+        XCTAssertNil(adopted.previousPlacement)
+
+        // When HAL subsequently reports the second ear also came out, transition incrementally
+        let halBothOut = NotchAudioNotice(
+            id: "hal-uuid-1",
+            kind: .airPods,
+            model: .airPodsPro2,
+            productID: 0x2024,
+            displayName: "Bernards AirPods Pro",
+            battery: .init(leftPercent: 92, rightPercent: 94),
+            placement: .init(left: true, right: true)
+        )
+        let progressed = adopted.adoptingHALNotice(halBothOut)
+        XCTAssertEqual(progressed.placement, .init(left: true, right: true))
+        XCTAssertEqual(progressed.previousPlacement, .init(left: true, right: false))
+    }
 }

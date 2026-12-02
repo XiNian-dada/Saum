@@ -178,6 +178,33 @@ package struct NotchAudioNotice: Sendable, Equatable {
                     placement: next, previousPlacement: placement)
     }
 
+    package func adoptingHALNotice(_ incoming: Self) -> Self {
+        let mergedPlacement = incoming.placement.supplementing(placement)
+        let mergedBattery: Battery? = if incoming.battery != nil || battery != nil {
+            {
+                let b = Battery(
+                    leftPercent: incoming.battery?.leftPercent ?? battery?.leftPercent,
+                    rightPercent: incoming.battery?.rightPercent ?? battery?.rightPercent,
+                    casePercent: incoming.battery?.casePercent ?? battery?.casePercent,
+                    mainPercent: incoming.battery?.mainPercent ?? battery?.mainPercent
+                )
+                return (b.hasEarReadings || b.casePercent != nil || b.mainPercent != nil) ? b : nil
+            }()
+        } else {
+            nil
+        }
+        return Self(
+            id: incoming.id,
+            kind: incoming.kind,
+            model: incoming.model ?? model,
+            productID: incoming.productID ?? productID,
+            displayName: incoming.displayName ?? displayName,
+            battery: mergedBattery,
+            placement: mergedPlacement,
+            previousPlacement: mergedPlacement.moved(since: placement) ? placement : nil
+        )
+    }
+
     package var showsCaseReturn: Bool {
         guard let previousPlacement else { return false }
         return (previousPlacement.left == true && placement.left == false)

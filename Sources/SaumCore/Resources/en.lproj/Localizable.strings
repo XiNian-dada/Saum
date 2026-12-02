@@ -1037,6 +1037,7 @@
 "notch.airpods.connecting" = "Connecting…";
 "notch.dismiss" = "Dismiss";
 "settings.notch.airpods_case_open" = "AirPods Case-Open Showcase";
-"settings.notch.airpods_case_open.help" = "Uses Bluetooth LE proximity to expand the Notch when you open nearby AirPods, then glides smoothly into the left wing once worn. Optional custom .mov / .usdz assets supported.";
+"settings.notch.airpods_case_open.help" = "Uses Bluetooth LE proximity to expand the Notch with an interactive real-time 3D AirPods showcase when you open the case, smoothly lifting out the worn earbud as it glides into the left wing. Optional custom .mov / .usdz override supported.";
+"settings.notch.airpods_custom_assets" = "Use Custom 3D Models / Videos";
 "settings.notch.airpods_assets_folder" = "Custom Models / Videos…";
 "settings.notch.preview.airPodsCaseOpen" = "AirPods Case Open";

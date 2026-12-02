@@ -101,6 +101,7 @@ extension NotchIslandController {
             model.isNotificationStackHovered = false
             model.usbNotice = nil
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.focusHUD = nil
@@ -407,6 +408,7 @@ extension NotchIslandController {
             model.isNotificationStackHovered = false
             model.usbNotice = nil
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.weatherNotice = nil
@@ -571,26 +573,20 @@ extension NotchIslandController {
 
     func updateAudioEvent(_ notice: NotchAudioNotice) {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections else { return }
+        if model.phase == .airPodsShowcase,
+           model.airPodsShowcaseMorphing,
+           let pending = pendingAirPodsHandoffNotice,
+           (pending.id == notice.id
+            || (pending.id.hasPrefix("proximity-")
+                && notice.kind == .airPods
+                && (notice.model == nil || pending.model == nil || notice.model == pending.model))) {
+            let merged = pending.adoptingHALNotice(notice)
+            pendingAirPodsHandoffNotice = merged
+            model.airPodsShowcaseHandoffPlacement = merged.placement
+            return
+        }
         if model.phase == .audioConnection, model.audioNotice?.id == notice.id {
-            audioDisconnectGraceTask?.cancel()
-            audioDisconnectGraceTask = nil
-            let isNewPlacementStep = notice.placement != model.audioPlacementSteps.last
-            if notice.previousPlacement != nil || isNewPlacementStep {
-                let queuedAfterAppend = model.audioPlacementSteps.count + (isNewPlacementStep ? 1 : 0)
-                let minHoldMs = notice.showsCaseReturn && queuedAfterAppend >= 2 ? 1150 : 900
-                let candidateHold = ContinuousClock.now.advanced(by: .milliseconds(minHoldMs))
-                audioHoldUntil = max(audioHoldUntil ?? candidateHold, candidateHold)
-                if notice.previousPlacement != nil {
-                    audioReturning = notice.showsCaseReturn
-                }
-            }
-            let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.14)) {
-                if isNewPlacementStep {
-                    model.audioPlacementSteps.append(notice.placement)
-                }
-                model.audioNotice = notice
-            }
+            applyUpdatedNoticeToActiveAudioCard(notice)
         } else if var pending = pendingAudio, pending.notice.id == notice.id {
             if notice.placement != pending.steps.last {
                 pending.steps.append(notice.placement)
@@ -598,6 +594,37 @@ extension NotchIslandController {
             pendingAudio = (notice, pending.initialPose, pending.steps, pending.receivedAt)
         } else if notice.previousPlacement != nil {
             receiveAudioEvent(notice)
+        }
+    }
+
+    func adoptHALNoticeIntoActiveShowcaseCard(_ incoming: NotchAudioNotice) {
+        guard isSurfaceActive,
+              model.phase == .audioConnection,
+              let current = model.audioNotice,
+              current.id.hasPrefix("proximity-") else { return }
+        let merged = current.adoptingHALNotice(incoming)
+        applyUpdatedNoticeToActiveAudioCard(merged)
+    }
+
+    private func applyUpdatedNoticeToActiveAudioCard(_ notice: NotchAudioNotice) {
+        audioDisconnectGraceTask?.cancel()
+        audioDisconnectGraceTask = nil
+        let isNewPlacementStep = notice.placement != model.audioPlacementSteps.last
+        if notice.previousPlacement != nil || isNewPlacementStep {
+            let queuedAfterAppend = model.audioPlacementSteps.count + (isNewPlacementStep ? 1 : 0)
+            let minHoldMs = notice.showsCaseReturn && queuedAfterAppend >= 2 ? 1150 : 900
+            let candidateHold = ContinuousClock.now.advanced(by: .milliseconds(minHoldMs))
+            audioHoldUntil = max(audioHoldUntil ?? candidateHold, candidateHold)
+            if notice.previousPlacement != nil {
+                audioReturning = notice.showsCaseReturn
+            }
+        }
+        let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.14)) {
+            if isNewPlacementStep {
+                model.audioPlacementSteps.append(notice.placement)
+            }
+            model.audioNotice = notice
         }
     }
 
@@ -661,6 +688,7 @@ extension NotchIslandController {
             wingWidth = nil
         }
         let immediateReveal = reduceMotion || startDetailsRevealed
+        let sessionID = notice.id
         let transitionAnim: Animation = (reduceMotion || seamlessFromShowcase)
             ? .easeOut(duration: 0.16)
             : .spring(duration: 0.38, bounce: 0.22)
@@ -676,12 +704,14 @@ extension NotchIslandController {
                 model.airPodsShowcaseMorphing = false
                 model.airPodsShowcaseConnecting = false
                 model.airPodsShowcaseTargetWingWidth = nil
+                model.airPodsShowcaseHandoffPlacement = nil
             }
             model.audioWingWidth = wingWidth
             model.audioDetailsRevealed = immediateReveal
             model.audioSeamlessFromShowcase = seamlessFromShowcase
             model.audioInitialPose = initialPose ?? notice.previousPlacement
             model.audioPlacementSteps = resolvedSteps
+            model.audioCardSessionID = sessionID
             model.audioNotice = notice
             model.phase = .audioConnection
         }
@@ -690,17 +720,17 @@ extension NotchIslandController {
         hudDismissTask = Task { [weak self] in
             if !immediateReveal {
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(130)), clock: .continuous)
-                guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+                guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioCardSessionID == sessionID else { return }
                 withAnimation(.spring(duration: 0.36, bounce: 0.20)) {
                     model.audioDetailsRevealed = true
                 }
             }
             if self?.isEmbeddedShowcase == true { return }
             try? await Task.sleep(until: start.advanced(by: .milliseconds(2800)), clock: .continuous)
-            guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+            guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioCardSessionID == sessionID else { return }
             while let deadline = audioHoldUntil, deadline > .now {
                 try? await Task.sleep(until: deadline, clock: .continuous)
-                guard !Task.isCancelled, model.phase == .audioConnection, model.audioNotice?.id == notice.id else { return }
+                guard !Task.isCancelled, model.phase == .audioConnection, model.audioCardSessionID == sessionID else { return }
             }
             collapse()
         }
@@ -727,6 +757,7 @@ extension NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
             model.usbNotice = nil
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioSeamlessFromShowcase = false
             model.weatherNotice = nil
             model.volumeState = nil
@@ -737,6 +768,7 @@ extension NotchIslandController {
             model.airPodsShowcaseMorphing = false
             model.airPodsShowcaseConnecting = false
             model.airPodsShowcaseTargetWingWidth = targetWing
+            model.airPodsShowcaseHandoffPlacement = nil
             model.phase = .airPodsShowcase
         }
         syncPanelMousePassThrough()
@@ -752,21 +784,7 @@ extension NotchIslandController {
         overrideNotice: NotchAudioNotice? = nil
     ) {
         guard isSurfaceActive, model.phase == .airPodsShowcase else { return }
-        airPodsMorphTask?.cancel()
-        hudDismissTask?.cancel()
-
-        let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
-            NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
-        }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.05)) {
-            model.airPodsShowcase = update
-            model.airPodsShowcaseTargetWingWidth = targetWing
-            model.airPodsShowcaseMorphing = true
-        }
-        syncPanelMousePassThrough()
-
-        let notice = overrideNotice ?? NotchAudioNotice(
+        let bleNotice = NotchAudioNotice(
             id: "proximity-\(update.packet.model.rawValue)-\(update.packet.lidOpenCounter)",
             kind: .airPods,
             model: update.packet.model,
@@ -775,7 +793,34 @@ extension NotchIslandController {
             battery: update.packet.audioBattery,
             placement: update.packet.audioPlacement
         )
-        pendingAirPodsHandoffNotice = notice
+        let incomingNotice = overrideNotice ?? bleNotice
+
+        if model.airPodsShowcaseMorphing, let existing = pendingAirPodsHandoffNotice {
+            // Do not restart the in-flight wing glide or reset the articulated 3D earbud lift
+            // when CoreAudio HAL confirms the connection mid-flight.
+            let merged = existing.adoptingHALNotice(incomingNotice)
+            pendingAirPodsHandoffNotice = merged
+            model.airPodsShowcaseHandoffPlacement = merged.placement
+            return
+        }
+
+        airPodsMorphTask?.cancel()
+        hudDismissTask?.cancel()
+
+        let initialNotice = overrideNotice.map { bleNotice.adoptingHALNotice($0) } ?? bleNotice
+        let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
+            NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
+        }
+        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.05)) {
+            model.airPodsShowcase = update
+            model.airPodsShowcaseTargetWingWidth = targetWing
+            model.airPodsShowcaseHandoffPlacement = initialNotice.placement
+            model.airPodsShowcaseMorphing = true
+        }
+        syncPanelMousePassThrough()
+
+        pendingAirPodsHandoffNotice = initialNotice
         airPodsMorphStartedAt = ContinuousClock.now
 
         let fallbackMs = rm ? 140 : 1220
@@ -950,6 +995,7 @@ extension NotchIslandController {
         }
         withAnimation(animation) {
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.weatherNotice = nil

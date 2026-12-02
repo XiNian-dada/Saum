@@ -97,6 +97,7 @@ extension NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
             model.clockTick = now
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.usbNotice = nil
@@ -336,6 +337,7 @@ extension NotchIslandController {
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
             model.focusHUD = nil
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.usbNotice = nil

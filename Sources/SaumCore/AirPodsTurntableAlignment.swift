@@ -89,12 +89,18 @@ public enum AirPodsTurntableAlignment: Sendable {
 
     /// Continuous mid-flight cross-morph progress (`0` = pure 3D model, `1` = crisp 2D vector glyph).
     /// Remains `0` near center (`flight < 0.24`), never reveals front-facing 2D over a rear-facing 3D
-    /// angle (`front < 0.42`), blends across the shrink flight (`24%..82%`), and reaches `1` before wing arrival.
-    public static func morph2DBlend(flightProgress: Double, frontAlignmentProgress: Double) -> Double {
-        guard flightProgress.isFinite, frontAlignmentProgress.isFinite else { return 0 }
-        let flightWindow = smoothstep(edge0: 0.24, edge1: 0.82, x: flightProgress)
+    /// angle (`front < 0.42`) or before articulated earbud lift completes (`pose < 0.50`), blends across
+    /// the shrink flight (`24%..84%`), and reaches `1` cleanly at wing arrival.
+    public static func morph2DBlend(
+        flightProgress: Double,
+        frontAlignmentProgress: Double,
+        poseProgress: Double = 1.0
+    ) -> Double {
+        guard flightProgress.isFinite, frontAlignmentProgress.isFinite, poseProgress.isFinite else { return 0 }
+        let flightWindow = smoothstep(edge0: 0.24, edge1: 0.84, x: flightProgress)
         let frontWindow = smoothstep(edge0: 0.42, edge1: 0.95, x: frontAlignmentProgress)
-        return min(1.0, max(0.0, flightWindow * frontWindow))
+        let poseWindow = smoothstep(edge0: 0.50, edge1: 0.96, x: poseProgress)
+        return min(1.0, max(0.0, flightWindow * frontWindow * poseWindow))
     }
 
     /// Perceptually even opacity curves over pure black so the 3D-to-2D mid-flight morph never dims.

@@ -228,6 +228,16 @@ final class NotchIslandController {
                 self.handoffAirPodsShowcaseToConnected(showcase, overrideNotice: notice)
                 return
             }
+            if self.model.phase == .audioConnection,
+               let current = self.model.audioNotice,
+               current.kind == .airPods,
+               current.id.hasPrefix("proximity-"),
+               notice.kind == .airPods,
+               (notice.model == nil || current.model == nil || notice.model == current.model) {
+                self.airPodsProximityMonitor.noteAudioConnected(model: notice.model)
+                self.adoptHALNoticeIntoActiveShowcaseCard(notice)
+                return
+            }
             self.airPodsProximityMonitor.noteAudioConnected(model: notice.model)
             self.receiveAudioEvent(notice)
         }

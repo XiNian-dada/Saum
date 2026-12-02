@@ -1037,6 +1037,7 @@
 "notch.airpods.connecting" = "连接中…";
 "notch.dismiss" = "收起";
 "settings.notch.airpods_case_open" = "AirPods 开盖近场展开";
-"settings.notch.airpods_case_open.help" = "通过低功耗蓝牙识别附近 AirPods 开盖并扩大灵动半岛展示，戴上耳机后平滑收缩至左翼并无缝衔接连接提示。可选放入自定义 .mov / .usdz 素材。";
+"settings.notch.airpods_case_open.help" = "通过低功耗蓝牙识别附近 AirPods 开盖并以内置实时 3D 模型展开灵动半岛；戴上耳机后模型转正并平滑取出对应单耳、同步缩放到左翼图标。支持可选覆盖自定义 .mov / .usdz 素材。";
+"settings.notch.airpods_custom_assets" = "使用自定义 3D 模型 / 视频";
 "settings.notch.airpods_assets_folder" = "自定义模型 / 视频目录…";
 "settings.notch.preview.airPodsCaseOpen" = "AirPods 开盖";

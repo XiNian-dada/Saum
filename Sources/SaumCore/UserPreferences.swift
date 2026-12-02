@@ -105,6 +105,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowDisplayConnections = true
     public var notchShowAudioConnections = true
     public var notchAirPodsCaseOpenPopup = false
+    public var notchAirPodsUseCustomAssets = false
     public var notchShowBatteryMilestones: Bool = true
     public var notchShowBluetoothPeripherals: Bool = true
     public var notchShowVolumeHUD: Bool = true
@@ -207,6 +208,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowDisplayConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowDisplayConnections) ?? d.notchShowDisplayConnections
         self.notchShowAudioConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowAudioConnections) ?? d.notchShowAudioConnections
         self.notchAirPodsCaseOpenPopup = try c.decodeIfPresent(Bool.self, forKey: .notchAirPodsCaseOpenPopup) ?? d.notchAirPodsCaseOpenPopup
+        self.notchAirPodsUseCustomAssets = try c.decodeIfPresent(Bool.self, forKey: .notchAirPodsUseCustomAssets) ?? d.notchAirPodsUseCustomAssets
         self.notchShowBatteryMilestones = try c.decodeIfPresent(Bool.self, forKey: .notchShowBatteryMilestones) ?? d.notchShowBatteryMilestones
         self.notchShowBluetoothPeripherals = try c.decodeIfPresent(Bool.self, forKey: .notchShowBluetoothPeripherals) ?? d.notchShowBluetoothPeripherals
         self.notchShowVolumeHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowVolumeHUD) ?? d.notchShowVolumeHUD

@@ -29,6 +29,85 @@ struct AirPodsCasePose {
     }
 }
 
+struct AirPodsCaseSpec: Sendable {
+    let width: CGFloat
+    let bodyHeight: CGFloat
+    let lidHeight: CGFloat
+    let cornerRadius: CGFloat
+    let caseDepth: CGFloat
+    let lidOpenScaleY: CGFloat
+    let budOriginSpreadX: CGFloat
+    let budSpreadX: CGFloat
+    let budLiftY: CGFloat
+    let budSeatedTilt: CGFloat
+    let isDarkShell: Bool
+    let hidesClosedLED: Bool
+    let hasLanyardLoop: Bool
+    let budCanvasSize: CGSize
+
+    /// Physical millimeter ratios scaled into the `54 × 28` Dynamic Island wing stage:
+    /// - AirPods 1/2: 44.3 × 53.5 mm (0.83:1 tall slender case)
+    /// - AirPods 3:   54.4 × 46.4 mm (1.17:1 compact rounded case)
+    /// - AirPods 4:   50.1 × 46.2 mm (1.08:1 ultra-compact square-rounded case, hidden closed LED)
+    /// - AirPods Pro 1/2: 60.6 × 45.2 mm (1.34:1 wide Pro case; Pro 2 adds lanyard loop)
+    /// - AirPods Pro 3:   62.2 × 47.2 mm (1.32:1 broader Pro 3 case, hidden closed LED)
+    /// - Beats Fit Pro:   59.0 × 46.0 mm (1.28:1 dark satin pebble clamshell)
+    static func spec(for model: AirPodsModel) -> AirPodsCaseSpec {
+        switch model {
+        case .airPodsGen1_2:
+            AirPodsCaseSpec(
+                width: 15.8, bodyHeight: 11.4, lidHeight: 7.0, cornerRadius: 4.4, caseDepth: 9.0,
+                lidOpenScaleY: 1.38, budOriginSpreadX: 3.4, budSpreadX: 11.8, budLiftY: -10.4,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 9.6, height: 14.4)
+            )
+        case .airPodsGen3:
+            AirPodsCaseSpec(
+                width: 19.8, bodyHeight: 10.6, lidHeight: 6.4, cornerRadius: 4.8, caseDepth: 9.6,
+                lidOpenScaleY: 1.44, budOriginSpreadX: 4.3, budSpreadX: 11.2, budLiftY: -10.2,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 10.6, height: 13.0)
+            )
+        case .airPodsGen4:
+            AirPodsCaseSpec(
+                width: 18.2, bodyHeight: 10.6, lidHeight: 6.4, cornerRadius: 4.8, caseDepth: 9.4,
+                lidOpenScaleY: 1.44, budOriginSpreadX: 4.0, budSpreadX: 11.2, budLiftY: -10.2,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 10.2, height: 12.6)
+            )
+        case .airPodsPro1:
+            AirPodsCaseSpec(
+                width: 22.8, bodyHeight: 10.8, lidHeight: 6.6, cornerRadius: 5.0, caseDepth: 9.6,
+                lidOpenScaleY: 1.44, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 11.4, height: 13.4)
+            )
+        case .airPodsPro3:
+            AirPodsCaseSpec(
+                width: 23.4, bodyHeight: 11.2, lidHeight: 6.6, cornerRadius: 5.1, caseDepth: 9.6,
+                lidOpenScaleY: 1.44, budOriginSpreadX: 4.9, budSpreadX: 11.4, budLiftY: -10.4,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: true,
+                budCanvasSize: CGSize(width: 11.4, height: 13.6)
+            )
+        case .beatsEarbuds:
+            AirPodsCaseSpec(
+                width: 22.0, bodyHeight: 10.2, lidHeight: 6.4, cornerRadius: 6.4, caseDepth: 10.4,
+                lidOpenScaleY: 1.42, budOriginSpreadX: 4.8, budSpreadX: 11.2, budLiftY: -10.0,
+                budSeatedTilt: 0.36, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 11.4, height: 12.6)
+            )
+        default:
+            // AirPods Pro 2 (canonical Pro default)
+            AirPodsCaseSpec(
+                width: 22.8, bodyHeight: 10.8, lidHeight: 6.6, cornerRadius: 5.0, caseDepth: 9.6,
+                lidOpenScaleY: 1.44, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: true,
+                budCanvasSize: CGSize(width: 11.4, height: 13.4)
+            )
+        }
+    }
+}
+
 // MARK: - Model-Proportioned Charging Case + Refined Vector Earbuds
 
 /// Renders an Apple / Beats charging case in each model's authentic physical aspect ratio
@@ -38,74 +117,8 @@ struct AirPodsCaseGlyph: View {
     let model: AirPodsModel
     let pose: AirPodsCasePose
 
-    private struct CaseSpec {
-        let width: CGFloat
-        let bodyHeight: CGFloat
-        let lidHeight: CGFloat
-        let cornerRadius: CGFloat
-        let lidOpenScaleY: CGFloat
-        let budOriginSpreadX: CGFloat
-        let budSpreadX: CGFloat
-        let budLiftY: CGFloat
-        let budSeatedTilt: CGFloat
-        let isDarkShell: Bool
-        let hidesClosedLED: Bool
-        let hasLanyardLoop: Bool
-    }
-
-    /// Physical millimeter ratios scaled into the `54 × 28` Dynamic Island wing stage:
-    /// - AirPods 1/2: 44.3 × 53.5 mm (0.83:1 tall slender case)
-    /// - AirPods 3:   54.4 × 46.4 mm (1.17:1 compact rounded case)
-    /// - AirPods 4:   50.1 × 46.2 mm (1.08:1 ultra-compact square-rounded case, hidden closed LED)
-    /// - AirPods Pro 1/2: 60.6 × 45.2 mm (1.34:1 wide Pro case; Pro 2 adds lanyard loop)
-    /// - AirPods Pro 3:   62.2 × 47.2 mm (1.32:1 broader Pro 3 case, hidden closed LED)
-    /// - Beats Fit Pro:   59.0 × 46.0 mm (1.28:1 dark satin pebble clamshell)
-    private var spec: CaseSpec {
-        switch model {
-        case .airPodsGen1_2:
-            CaseSpec(
-                width: 15.8, bodyHeight: 11.4, lidHeight: 7.0, cornerRadius: 4.4,
-                lidOpenScaleY: 1.38, budOriginSpreadX: 3.4, budSpreadX: 11.8, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false
-            )
-        case .airPodsGen3:
-            CaseSpec(
-                width: 19.8, bodyHeight: 10.6, lidHeight: 6.4, cornerRadius: 4.8,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.3, budSpreadX: 11.2, budLiftY: -10.2,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false
-            )
-        case .airPodsGen4:
-            CaseSpec(
-                width: 18.2, bodyHeight: 10.6, lidHeight: 6.4, cornerRadius: 4.8,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.0, budSpreadX: 11.2, budLiftY: -10.2,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: false
-            )
-        case .airPodsPro1:
-            CaseSpec(
-                width: 22.8, bodyHeight: 10.8, lidHeight: 6.6, cornerRadius: 5.0,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false
-            )
-        case .airPodsPro3:
-            CaseSpec(
-                width: 23.4, bodyHeight: 11.2, lidHeight: 6.6, cornerRadius: 5.1,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.9, budSpreadX: 11.4, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: true
-            )
-        case .beatsEarbuds:
-            CaseSpec(
-                width: 22.0, bodyHeight: 10.2, lidHeight: 6.4, cornerRadius: 6.4,
-                lidOpenScaleY: 1.42, budOriginSpreadX: 4.8, budSpreadX: 11.2, budLiftY: -10.0,
-                budSeatedTilt: 0.36, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false
-            )
-        default:
-            // AirPods Pro 2 (canonical Pro default)
-            CaseSpec(
-                width: 22.8, bodyHeight: 10.8, lidHeight: 6.6, cornerRadius: 5.0,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: true
-            )
-        }
+    private var spec: AirPodsCaseSpec {
+        AirPodsCaseSpec.spec(for: model)
     }
 
     private var shellGradient: LinearGradient {
@@ -259,7 +272,7 @@ struct AirPodsCaseGlyph: View {
         .frame(width: 54, height: 28)
     }
 
-    private func earbud(right: Bool, lifted: Bool, spec g: CaseSpec, centerX: CGFloat, seamY: CGFloat) -> some View {
+    private func earbud(right: Bool, lifted: Bool, spec g: AirPodsCaseSpec, centerX: CGFloat, seamY: CGFloat) -> some View {
         let direction: CGFloat = right ? 1 : -1
         let startY = seamY + 2.4
         return AirPodsVectorEarbud(model: model, right: right)
@@ -276,7 +289,44 @@ struct AirPodsCaseGlyph: View {
     }
 }
 
-private struct AirPodsEarLift: GeometryEffect {
+struct AirPodsEarLift: GeometryEffect {
+    struct Metrics: Sendable {
+        let tx: CGFloat
+        let ty: CGFloat
+        let angle: CGFloat
+        let scale: CGFloat
+    }
+
+    nonisolated static func metrics(
+        lift: CGFloat,
+        direction: CGFloat,
+        spreadX: CGFloat,
+        liftY: CGFloat,
+        seatedTilt: CGFloat
+    ) -> Metrics {
+        let unit = min(max(lift, 0), 1)
+        let arc = max(0, lift)
+        let tx = direction * spreadX * arc * arc
+        let ty = liftY * lift
+        let angle = direction * (seatedTilt * (1 - unit) + 0.18 * sin(unit * .pi))
+        let scale = 0.86 + 0.14 * unit
+        return Metrics(tx: tx, ty: ty, angle: angle, scale: scale)
+    }
+
+    nonisolated static func metrics(
+        lift: CGFloat,
+        direction: CGFloat,
+        spec: AirPodsCaseSpec
+    ) -> Metrics {
+        metrics(
+            lift: lift,
+            direction: direction,
+            spreadX: spec.budSpreadX,
+            liftY: spec.budLiftY,
+            seatedTilt: spec.budSeatedTilt
+        )
+    }
+
     var lift: CGFloat
     let direction: CGFloat
     var spreadX: CGFloat = 11.4
@@ -290,17 +340,18 @@ private struct AirPodsEarLift: GeometryEffect {
 
     nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
         // Lead vertically to clear the front rim, then fan along a clean arc with subtle mid-flight tilt.
-        let unit = min(max(lift, 0), 1)
-        let arc = max(0, lift)
-        let tx = direction * spreadX * arc * arc
-        let ty = liftY * lift
-        let angle = direction * (seatedTilt * (1 - unit) + 0.18 * sin(unit * .pi))
-        let scale = 0.86 + 0.14 * unit
+        let m = Self.metrics(
+            lift: lift,
+            direction: direction,
+            spreadX: spreadX,
+            liftY: liftY,
+            seatedTilt: seatedTilt
+        )
         let cx = size.width * 0.5
         let cy = size.height * 0.5
-        var transform = CGAffineTransform(translationX: tx + cx, y: ty + cy)
-        transform = transform.rotated(by: angle)
-        transform = transform.scaledBy(x: scale, y: scale)
+        var transform = CGAffineTransform(translationX: m.tx + cx, y: m.ty + cy)
+        transform = transform.rotated(by: m.angle)
+        transform = transform.scaledBy(x: m.scale, y: m.scale)
         transform = transform.translatedBy(x: -cx, y: -cy)
         return ProjectionTransform(transform)
     }
@@ -319,15 +370,7 @@ private struct AirPodsVectorEarbud: View {
     let right: Bool
 
     private var canvasSize: CGSize {
-        switch model {
-        case .airPodsGen1_2: CGSize(width: 9.6, height: 14.4)
-        case .airPodsGen3: CGSize(width: 10.6, height: 13.0)
-        case .airPodsGen4: CGSize(width: 10.2, height: 12.6)
-        case .airPodsPro1, .airPodsPro2: CGSize(width: 11.4, height: 13.4)
-        case .airPodsPro3: CGSize(width: 11.4, height: 13.6)
-        case .beatsEarbuds: CGSize(width: 11.4, height: 12.6)
-        default: CGSize(width: 11.4, height: 13.4)
-        }
+        AirPodsCaseSpec.spec(for: model).budCanvasSize
     }
 
     var body: some View {

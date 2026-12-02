@@ -161,11 +161,13 @@ extension NotchIslandController {
         model.phase = .collapsed
         model.usbNotice = nil
         model.audioNotice = nil
+        model.audioCardSessionID = nil
         model.audioSeamlessFromShowcase = false
         model.airPodsShowcase = nil
         model.airPodsShowcaseMorphing = false
         model.airPodsShowcaseConnecting = false
         model.airPodsShowcaseTargetWingWidth = nil
+        model.airPodsShowcaseHandoffPlacement = nil
         model.weatherNotice = nil
         model.weatherWingWidth = nil
         model.weatherDetailsRevealed = false

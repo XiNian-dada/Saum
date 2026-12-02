@@ -137,7 +137,7 @@ struct NotchIslandSurfaceView: View {
                             reduceMotion: audioReduceMotion
                         )
                         .frame(height: height, alignment: .top)
-                        .id(notice.id)
+                        .id(model.audioCardSessionID ?? notice.id)
                         .transition((audioReduceMotion || model.audioSeamlessFromShowcase) ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3))
                     }
                 case .airPodsShowcase:
@@ -148,6 +148,8 @@ struct NotchIslandSurfaceView: View {
                             isPairedToThisMac: showcase.isPairedToThisMac,
                             isMorphingToWing: model.airPodsShowcaseMorphing,
                             isConnecting: model.airPodsShowcaseConnecting,
+                            handoffPlacement: model.airPodsShowcaseHandoffPlacement,
+                            useCustomAssets: appState.prefs.notchAirPodsUseCustomAssets,
                             language: appState.language,
                             notchWidth: model.notchWidth,
                             notchHeight: model.notchHeight,

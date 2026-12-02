@@ -63,9 +63,18 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
     }
 
     package var audioPlacement: NotchAudioNotice.Placement {
-        NotchAudioNotice.Placement(
-            left: leftInCase ? false : (leftInEar || leftPercent != nil ? true : nil),
-            right: rightInCase ? false : (rightInEar || rightPercent != nil ? true : nil)
+        if anyInEar {
+            // Real AirPods Continuity beacons clear bit 0x04 (both-in-case) once either bud leaves
+            // and clear charging on a 100%-full seated bud. When at least one ear is confirmed worn,
+            // treat a non-worn bud still accompanied by an awake charging case as seated rather than
+            // falsely lifting both ears.
+            let leftOutside: Bool? = leftInEar ? true : (leftInCase || casePercent != nil ? false : nil)
+            let rightOutside: Bool? = rightInEar ? true : (rightInCase || casePercent != nil ? false : nil)
+            return NotchAudioNotice.Placement(left: leftOutside, right: rightOutside)
+        }
+        return NotchAudioNotice.Placement(
+            left: leftInCase ? false : (leftPercent != nil ? true : nil),
+            right: rightInCase ? false : (rightPercent != nil ? true : nil)
         )
     }
 

@@ -134,6 +134,7 @@ final class NotchIslandModel {
     var usbLayout: NotchUSBLayout?
     var usbNotice: USBConnectionNotice?
     var audioNotice: NotchAudioNotice?
+    var audioCardSessionID: String?
     var audioInitialPose: NotchAudioNotice.Placement?
     var audioPlacementSteps: [NotchAudioNotice.Placement] = []
     var audioWingWidth: CGFloat?
@@ -144,6 +145,7 @@ final class NotchIslandModel {
     var airPodsShowcaseMorphing = false
     var airPodsShowcaseConnecting = false
     var airPodsShowcaseTargetWingWidth: CGFloat?
+    var airPodsShowcaseHandoffPlacement: NotchAudioNotice.Placement?
     var weatherNotice: WeatherGreetingNotice?
     var weatherWingWidth: CGFloat?
     var weatherDetailsRevealed = false

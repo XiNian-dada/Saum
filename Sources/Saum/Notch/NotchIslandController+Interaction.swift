@@ -457,6 +457,7 @@ extension NotchIslandController {
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
             model.audioNotice = nil
+            model.audioCardSessionID = nil
             model.audioInitialPose = nil
             model.audioPlacementSteps = []
             model.usbNotice = nil
@@ -559,6 +560,7 @@ extension NotchIslandController {
                 model.selectedDayOffset = 0
                 model.usbNotice = nil
                 model.audioNotice = nil
+                model.audioCardSessionID = nil
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
                 model.audioSeamlessFromShowcase = false
@@ -566,6 +568,7 @@ extension NotchIslandController {
                 model.airPodsShowcaseMorphing = false
                 model.airPodsShowcaseConnecting = false
                 model.airPodsShowcaseTargetWingWidth = nil
+                model.airPodsShowcaseHandoffPlacement = nil
                 model.weatherNotice = nil
                 model.volumeState = nil
                 model.systemEvent = nil
@@ -603,6 +606,7 @@ extension NotchIslandController {
                 model.isPersistentSchedulePeek = false
                 model.usbNotice = nil
                 model.audioNotice = nil
+                model.audioCardSessionID = nil
                 model.audioInitialPose = nil
                 model.audioPlacementSteps = []
                 model.audioSeamlessFromShowcase = false
@@ -610,6 +614,7 @@ extension NotchIslandController {
                 model.airPodsShowcaseMorphing = false
                 model.airPodsShowcaseConnecting = false
                 model.airPodsShowcaseTargetWingWidth = nil
+                model.airPodsShowcaseHandoffPlacement = nil
                 model.weatherNotice = nil
                 model.volumeState = nil
                 model.systemEvent = nil
