@@ -368,6 +368,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         pop.animates = true
                     },
                     reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() },
+                    beforeExit: { [weak self] in
+                        guard let self else { return }
+                        self.overflowController?.tearDown()
+                        self.overflowController = nil
+                        if let barrier = self.barrierStatusItem {
+                            barrier.length = 0
+                            NSStatusBar.system.removeStatusItem(barrier)
+                            self.barrierStatusItem = nil
+                        }
+                        if let main = self.statusItem {
+                            NSStatusBar.system.removeStatusItem(main)
+                            self.statusItem = nil
+                        }
+                        // Allow macOS 26 Control Center a brief beat to purge throwaway SaumBench proxy windows before POSIX exit.
+                        try? await Task.sleep(for: .milliseconds(80))
+                    },
                     featureHooks: featureHooks,
                     captureDirectory: captureDir
                 )

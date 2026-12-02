@@ -89,6 +89,7 @@ final class UIBenchmarkRunner {
     private let openAction: () -> Void
     private let closeAction: () -> Void
     private let reclaimAction: () async -> Void
+    private let beforeExit: () async -> Void
     private let featureHooks: FeatureHooks?
     private let captureDirectory: URL?
     private var recordedMetrics: [PhaseMetric] = []
@@ -99,6 +100,7 @@ final class UIBenchmarkRunner {
         openAction: @escaping () -> Void,
         closeAction: @escaping () -> Void,
         reclaimAction: @escaping () async -> Void,
+        beforeExit: @escaping () async -> Void = {},
         featureHooks: FeatureHooks? = nil,
         captureDirectory: URL? = nil
     ) {
@@ -107,6 +109,7 @@ final class UIBenchmarkRunner {
         self.openAction = openAction
         self.closeAction = closeAction
         self.reclaimAction = reclaimAction
+        self.beforeExit = beforeExit
         self.featureHooks = featureHooks
         self.captureDirectory = captureDirectory
     }
@@ -1527,6 +1530,7 @@ final class UIBenchmarkRunner {
             log("UI_BENCH_JSON \(jsonStr)")
         }
         log("UI_BENCH_RESULT exitStatus=\(exitStatus)")
+        await beforeExit()
         exit(exitStatus)
     }
 

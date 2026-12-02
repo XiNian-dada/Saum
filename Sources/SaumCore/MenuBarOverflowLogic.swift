@@ -443,8 +443,10 @@ public enum MenuBarOverflowPlanner {
     /// - Filters strictly to top menu bar strip items (`layer == 25`, status bar height & y band).
     /// - Excludes Saum's own primary item and hide-barrier item (works on both macOS 14/15 direct ownership
     ///   and macOS 26 ControlCenter-hosted proxy windows via geometric frame matching).
-    /// - Includes any item that is off-screen (`!isOnscreen`, e.g. pushed behind the notch or a `10_000pt` barrier)
-    ///   OR whose left edge extends further from the right edge of the display than `rightSafeZoneWidth`.
+    /// - Excludes built-in macOS system components (Control Center, Clock, Wi-Fi, Focus, Input Source, etc.)
+    ///   so system controls are never tucked into the overflow shelf.
+    /// - Includes any remaining third-party item that is off-screen (`!isOnscreen`, e.g. pushed behind the notch
+    ///   or a `10_000pt` barrier) OR whose left edge extends further from the right edge than `rightSafeZoneWidth`.
     public static func selectOverflowWindows(
         from candidates: [StatusBarWindowSnapshot],
         displayBounds: CGRect,
@@ -455,6 +457,7 @@ public enum MenuBarOverflowPlanner {
         let menuBarTopMinY = displayBounds.minY - 6.0
         let menuBarTopMaxY = displayBounds.minY + 12.0
         let safeThreshold = max(120.0, CGFloat(rightSafeZoneWidth))
+        let peerBundleIDs = peerBundleIdentifiersByWindowID(in: candidates, primaryDisplayBounds: displayBounds)
 
         var matched: [StatusBarWindowSnapshot] = []
         matched.reserveCapacity(candidates.count)
@@ -476,6 +479,11 @@ public enum MenuBarOverflowPlanner {
                 continue
             }
 
+            // Never collect built-in macOS system components (Control Center, Clock, Wi-Fi, Focus, Input Source, etc.).
+            if isBuiltInSystemStatusItem(win, resolvedBundleID: peerBundleIDs[win.windowID]) {
+                continue
+            }
+
             let distanceFromRight = displayBounds.maxX - rect.minX
             if !win.isOnscreen || distanceFromRight > safeThreshold {
                 matched.append(win)
@@ -489,6 +497,24 @@ public enum MenuBarOverflowPlanner {
             }
             return lhs.windowID < rhs.windowID
         }
+    }
+
+    /// Identifies dead/orphaned macOS 26 Control Center proxy windows (`windowTitle` empty or `"Item-*"`)
+    /// left behind when a menu bar app terminated abruptly: transparent backing store (no captured pixels)
+    /// and no live external owning process resolved via Accessibility or peer-display matching.
+    public static func isOrphanedControlCenterProxy(
+        _ snapshot: StatusBarWindowSnapshot,
+        isControlCenterHost: Bool,
+        hasCapturedImage: Bool,
+        canCaptureImages: Bool,
+        hasResolvedExternalOwner: Bool,
+        canResolveOwners: Bool
+    ) -> Bool {
+        guard isControlCenterHost else { return false }
+        let title = snapshot.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard title.isEmpty || title.hasPrefix("item-") else { return false }
+        guard !hasCapturedImage, !hasResolvedExternalOwner else { return false }
+        return canCaptureImages || canResolveOwners
     }
 
     /// Matches a live AX item to a WindowServer status item, including hidden items and secondary displays.

@@ -522,4 +522,75 @@ final class MenuBarOverflowTests: XCTestCase {
         )
         XCTAssertEqual(Set(mixed.map(\.windowID)), Set([102, 103]))
     }
+
+    func testSelectOverflowWindowsExcludesBuiltInSystemComponentsEvenWhenOffscreen() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let ccPID: Int32 = 1787
+        let ownPID: Int32 = 34685
+        let saumRect = CGRect(x: 1131, y: 0, width: 286, height: 33)
+
+        let candidates: [StatusBarWindowSnapshot] = [
+            // Built-in system items pushed offscreen or past safe zone must NEVER enter the overflow shelf.
+            StatusBarWindowSnapshot(windowID: 1, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "BentoBox-0", bounds: CGRect(x: -9100, y: 0, width: 42, height: 33), isOnscreen: false),
+            StatusBarWindowSnapshot(windowID: 2, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Clock", bounds: CGRect(x: 900, y: 0, width: 151, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 3, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "WiFi", bounds: CGRect(x: -9150, y: 0, width: 38, height: 33), isOnscreen: false),
+            StatusBarWindowSnapshot(windowID: 4, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "FocusModes", bounds: CGRect(x: -9200, y: 0, width: 38, height: 33), isOnscreen: false),
+            // Input source identified via secondary display peer bundle ID must also be excluded.
+            StatusBarWindowSnapshot(windowID: 5, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Item-0", bounds: CGRect(x: -9250, y: 0, width: 44, height: 33), isOnscreen: false),
+            // Real onscreen Clock anchor on primary + secondary display so peer matching resolves windowID 5.
+            StatusBarWindowSnapshot(windowID: 6, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Clock", bounds: CGRect(x: 1579, y: 0, width: 151, height: 33), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 7, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "", bounds: CGRect(x: 1579, y: -1080, width: 151, height: 30), isOnscreen: true),
+            StatusBarWindowSnapshot(windowID: 8, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "com.apple.TextInputMenuAgent", bounds: CGRect(x: -9250, y: -1080, width: 44, height: 30), isOnscreen: false),
+            // Third-party hidden apps MUST still be collected.
+            StatusBarWindowSnapshot(windowID: 10, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Item-0", bounds: CGRect(x: -9300, y: 0, width: 34, height: 33), isOnscreen: false),
+            StatusBarWindowSnapshot(windowID: 11, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "Item-0", bounds: CGRect(x: -9340, y: 0, width: 40, height: 33), isOnscreen: false)
+        ]
+
+        let selected = MenuBarOverflowPlanner.selectOverflowWindows(
+            from: candidates,
+            displayBounds: display,
+            rightSafeZoneWidth: 600,
+            ownPID: ownPID,
+            excludedRects: [saumRect]
+        )
+        XCTAssertEqual(selected.map(\.windowID), [11, 10])
+    }
+
+    func testOrphanedControlCenterProxyDetection() {
+        let ghost = StatusBarWindowSnapshot(
+            windowID: 47739, ownerPID: 1787, ownerName: "控制中心",
+            windowTitle: "Item-0", bounds: CGRect(x: -4120, y: 0, width: 235, height: 33),
+            isOnscreen: false
+        )
+        // Transparent backing store + no live external owner -> orphan ghost (drop!)
+        XCTAssertTrue(MenuBarOverflowPlanner.isOrphanedControlCenterProxy(
+            ghost, isControlCenterHost: true, hasCapturedImage: false, canCaptureImages: true,
+            hasResolvedExternalOwner: false, canResolveOwners: true
+        ))
+        // Screen Recording disabled, Accessibility enabled, no live external owner -> orphan ghost (drop!)
+        XCTAssertTrue(MenuBarOverflowPlanner.isOrphanedControlCenterProxy(
+            ghost, isControlCenterHost: true, hasCapturedImage: false, canCaptureImages: false,
+            hasResolvedExternalOwner: false, canResolveOwners: true
+        ))
+        // Neither permission granted -> keep conservatively (cannot prove ghost)
+        XCTAssertFalse(MenuBarOverflowPlanner.isOrphanedControlCenterProxy(
+            ghost, isControlCenterHost: true, hasCapturedImage: false, canCaptureImages: false,
+            hasResolvedExternalOwner: false, canResolveOwners: false
+        ))
+        // Live third-party app with visible pixels -> keep!
+        XCTAssertFalse(MenuBarOverflowPlanner.isOrphanedControlCenterProxy(
+            ghost, isControlCenterHost: true, hasCapturedImage: true, canCaptureImages: true,
+            hasResolvedExternalOwner: false, canResolveOwners: true
+        ))
+        // Live third-party app with resolved external owner (even without Screen Recording) -> keep!
+        XCTAssertFalse(MenuBarOverflowPlanner.isOrphanedControlCenterProxy(
+            ghost, isControlCenterHost: true, hasCapturedImage: false, canCaptureImages: false,
+            hasResolvedExternalOwner: true, canResolveOwners: true
+        ))
+        // Non-ControlCenter direct app window (macOS 14/15) -> keep!
+        XCTAssertFalse(MenuBarOverflowPlanner.isOrphanedControlCenterProxy(
+            ghost, isControlCenterHost: false, hasCapturedImage: false, canCaptureImages: true,
+            hasResolvedExternalOwner: false, canResolveOwners: true
+        ))
+    }
 }
