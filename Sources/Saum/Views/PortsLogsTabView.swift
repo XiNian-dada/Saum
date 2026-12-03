@@ -26,8 +26,10 @@ struct PortsLogsTabView: View {
                 }
             )) {
                 Text(verbatim: "\(state.t("ports.segment.ports")) (\(state.filteredListeningPorts.count))")
+                    .monospacedDigit()
                     .tag(AppState.PortsSubSection.ports)
                 Text(verbatim: "\(state.t("ports.segment.logs")) (\(state.largeLogs.count))")
+                    .monospacedDigit()
                     .tag(AppState.PortsSubSection.logs)
                 if state.prefs.showCacheScannerInPorts {
                     Text(state.t("ports.segment.caches"))
@@ -209,6 +211,7 @@ struct PortsLogsTabView: View {
                                         .font(.callout.weight(.medium))
                                         .foregroundStyle(Color.readableSecondary)
                                         .frame(width: 24, height: 24)
+                                        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control, hoverAlpha: 0.08))
                                         .contentShape(Rectangle())
                                 }
                                 .menuStyle(.borderlessButton)
@@ -220,11 +223,17 @@ struct PortsLogsTabView: View {
                             .padding(.horizontal, 6)
                             .background(
                                 isFocused
-                                    ? RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+                                    ? RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                                         .fill(Color.accentColor.opacity(0.10))
                                     : nil
                             )
-                            .interactiveRow(cornerRadius: SaumRadius.tile)
+                            .overlay(
+                                isFocused
+                                    ? RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                                        .strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 0.7)
+                                    : nil
+                            )
+                            .interactiveRow(cornerRadius: SaumRadius.row)
                             .contextMenu {
                                 Button(state.t("ports.copy_tooltip")) {
                                     SystemActions.copyToClipboard(endpoint)
@@ -260,8 +269,7 @@ struct PortsLogsTabView: View {
                             }
 
                             if port.id != ports.last?.id {
-                                Divider()
-                                    .padding(.horizontal, 6)
+                                SaumHairlineDivider(horizontalInset: 6)
                             }
                         }
                     }
@@ -320,7 +328,7 @@ struct PortsLogsTabView: View {
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
-                            .interactiveRow(cornerRadius: SaumRadius.tile)
+                            .interactiveRow(cornerRadius: SaumRadius.row)
                             .contextMenu {
                                 Button(state.t("logs.reveal")) {
                                     SystemActions.revealInFinder(path: log.path)
@@ -328,8 +336,7 @@ struct PortsLogsTabView: View {
                             }
 
                             if log.id != state.largeLogs.last?.id {
-                                Divider()
-                                    .padding(.horizontal, 6)
+                                SaumHairlineDivider(horizontalInset: 6)
                             }
                         }
                     }
@@ -402,7 +409,7 @@ struct PortsLogsTabView: View {
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
-                            .interactiveRow(cornerRadius: SaumRadius.tile)
+                            .interactiveRow(cornerRadius: SaumRadius.row)
                             .contextMenu {
                                 Button(state.t("caches.reveal")) {
                                     SystemActions.revealInFinder(path: item.path)
@@ -410,8 +417,7 @@ struct PortsLogsTabView: View {
                             }
 
                             if item.id != state.devCaches.last?.id {
-                                Divider()
-                                    .padding(.horizontal, 6)
+                                SaumHairlineDivider(horizontalInset: 6)
                             }
                         }
                     }

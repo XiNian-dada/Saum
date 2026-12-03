@@ -71,7 +71,7 @@ struct ProcessesTabView: View {
                         .buttonStyle(.plain)
                         .help(state.t("processes.clear_search"))
                         .accessibilityLabel(state.t("processes.clear_search"))
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                     }
                 }
                 .animation(reduceMotion ? nil : SaumMotion.snappy, value: state.processSearchQuery.isEmpty)
@@ -79,11 +79,11 @@ struct ProcessesTabView: View {
                 .padding(.vertical, 8)
                 .background(
                     Capsule()
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.35 : 0.65))
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.35 : 0.72))
                 )
                 .overlay(
                     Capsule()
-                        .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.60), lineWidth: 0.75)
+                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11), lineWidth: 0.7)
                 )
 
                 HStack(spacing: 8) {
@@ -135,7 +135,7 @@ struct ProcessesTabView: View {
                             if state.processSortMode == .cpu {
                                 Image(systemName: "chevron.down")
                                     .font(.caption2.weight(.bold))
-                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
+                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                             }
                         }
                         .font(.caption.weight(state.processSortMode == .cpu ? .semibold : .medium))
@@ -157,7 +157,7 @@ struct ProcessesTabView: View {
                             if state.processSortMode == .ram {
                                 Image(systemName: "chevron.down")
                                     .font(.caption2.weight(.bold))
-                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
+                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                             }
                         }
                         .font(.caption.weight(state.processSortMode == .ram ? .semibold : .medium))
@@ -172,7 +172,7 @@ struct ProcessesTabView: View {
                 .padding(.horizontal, 6)
                 .padding(.bottom, 2)
 
-                Divider()
+                SaumHairlineDivider(prominent: true)
 
                 LazyVStack(alignment: .leading, spacing: 2) {
                     let expandedLabel = state.t("common.expanded")
@@ -225,8 +225,7 @@ struct ProcessesTabView: View {
                         }
 
                         if row.showDividerAfter {
-                            Divider()
-                                .padding(.leading, 40)
+                            SaumHairlineDivider(leadingInset: 40)
                         }
                     }
                 }
@@ -317,6 +316,7 @@ private struct ProcessRowCell: View, Equatable {
                         Text(row.subtitle)
                             .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -347,16 +347,16 @@ private struct ProcessRowCell: View, Equatable {
         .padding(.horizontal, 6)
         .padding(.leading, CGFloat(min(row.depth, 5) * 14))
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                 .fill(Color.accentColor.opacity(isSpotlighted ? 0.22 : (row.isInspected ? 0.09 : 0.0)))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.42), value: isSpotlighted)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSpotlighted)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                 .strokeBorder(Color.accentColor.opacity(isSpotlighted ? 0.62 : 0.0), lineWidth: 1.2)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.42), value: isSpotlighted)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSpotlighted)
         )
-        .interactiveRow(cornerRadius: 10)
+        .interactiveRow(cornerRadius: SaumRadius.row)
     }
 }
 
@@ -377,6 +377,7 @@ private struct ProcessInspectorDrawer: View {
                     .foregroundStyle(Color.readableSecondary)
                 Text(lineageText)
                     .font(.subheadline)
+                    .monospacedDigit()
                     .textSelection(.enabled)
             }
 
@@ -422,10 +423,10 @@ private struct ProcessInspectorDrawer: View {
         }
         .padding(12)
         .background(Color.primary.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
         )
     }
 }

@@ -8,12 +8,7 @@ struct PopoverRootView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var showingReport = false
-
-    private var dividerOpacity: Double {
-        colorSchemeContrast == .increased ? 0.26 : 0.08
-    }
 
     var body: some View {
         let overlayTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
@@ -61,12 +56,12 @@ struct PopoverRootView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
 
-            Divider()
+            SaumHairlineDivider(prominent: true)
 
             AppKitTabDeckView(state: state)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
+            SaumHairlineDivider(prominent: true)
 
             PopoverFooterBar(state: state) {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) {
@@ -162,12 +157,16 @@ private struct PopoverHeaderBar: View {
                                     .padding(.vertical, 6)
                                     .background(
                                         ZStack {
-                                            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                                            RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
                                                 .fill(selected ? Color.accentColor.opacity(0.12) : Color.clear)
-                                            HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverAlpha: 0.075)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
+                                                        .strokeBorder(selected ? Color.accentColor.opacity(0.24) : .clear, lineWidth: 0.6)
+                                                )
+                                            HoverHighlightBackdrop(cornerRadius: SaumRadius.menuItem, hoverAlpha: 0.075)
                                         }
                                     )
-                                    .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous))
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -263,6 +262,7 @@ private struct PopoverBannersView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .frame(width: 24, height: 24)
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -835,7 +835,16 @@ private struct PopoverFooterBar: View {
                     .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    .background(
+                        ZStack {
+                            Capsule().fill(Color.primary.opacity(0.07))
+                            HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
+                        }
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
+                    )
                     .help(state.t("footer.more"))
                     .accessibilityLabel(state.t("footer.more"))
                 }
@@ -855,26 +864,62 @@ private struct DiagnosticReportView: View {
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 0) {
             HStack {
-                Text(state.t("report.preview")).font(.headline)
+                Text(state.t("report.preview"))
+                    .font(.system(size: 14.5, weight: .semibold))
                 Spacer()
-                Button(state.t("settings.done"), action: close).keyboardShortcut(.cancelAction)
+                Button(state.t("settings.done"), action: close)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.cancelAction)
             }
-            Toggle(state.t("report.hide_identifiers"), isOn: $redacted)
-            ScrollView {
-                Text(redacted ? summary : full)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            SaumHairlineDivider(prominent: true)
+
+            VStack(alignment: .leading, spacing: 12) {
+                SurfaceCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle(state.t("report.hide_identifiers"), isOn: $redacted)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .font(.callout)
+
+                        SaumHairlineDivider()
+
+                        ScrollView {
+                            Text(redacted ? summary : full)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                        }
+                        .background(
+                            RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+                                .fill(Color.primary.opacity(0.045))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                                )
+                        )
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button(state.t(copied ? "footer.copied" : "footer.copy_report")) {
+                        SystemActions.copyToClipboard(redacted ? summary : full)
+                        copied = true
+                    }
+                    .compactPillButton(copied ? .positive : .prominent)
+                    .disabled(summary.isEmpty)
+                }
             }
-            Button(state.t(copied ? "footer.copied" : "footer.copy_report")) {
-                SystemActions.copyToClipboard(redacted ? summary : full)
-                copied = true
-            }
-            .disabled(summary.isEmpty)
+            .padding(16)
         }
-        .padding(16)
         .onAppear {
             summary = state.diagnosticReport(redacted: true)
             full = state.diagnosticReport(redacted: false)

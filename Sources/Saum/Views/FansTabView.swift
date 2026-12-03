@@ -157,7 +157,7 @@ struct FansTabView: View {
     }
 
     private var manualWarningBanner: some View {
-        SurfaceCard(padding: 14) {
+        SurfaceCard(padding: 14, tint: .orange) {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
@@ -200,8 +200,9 @@ struct FansTabView: View {
                 if state.fans.count == 2 {
                     HStack(alignment: .top, spacing: 12) {
                         fanColumn(state.fans[0])
-                        Divider()
-                            .frame(height: 82)
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(width: 0.75, height: 82)
                         fanColumn(state.fans[1])
                     }
                 } else {
@@ -209,7 +210,7 @@ struct FansTabView: View {
                         ForEach(state.fans) { fan in
                             fanColumn(fan)
                             if fan.id != state.fans.last?.id {
-                                Divider()
+                                SaumHairlineDivider()
                             }
                         }
                     }
@@ -346,6 +347,7 @@ struct FansTabView: View {
                             Button(pct == 100 ? state.t("fans.control.max") : "\(pct)%") {
                                 stagePresetPercent(Double(pct))
                             }
+                            .monospacedDigit()
                             .compactPillButton(.neutral, fullWidth: true)
                             .disabled(state.isApplyingFan)
                         }
@@ -362,6 +364,7 @@ struct FansTabView: View {
                             Button(pct == 100 ? state.t("fans.control.max") : "\(pct)%") {
                                 stagePresetPercent(Double(pct))
                             }
+                            .monospacedDigit()
                             .compactPillButton(.neutral, fullWidth: true)
                             .disabled(state.isApplyingFan)
                         }
@@ -486,7 +489,7 @@ struct FansTabView: View {
                 }
 
                 if state.helperIsReady {
-                    Divider()
+                    SaumHairlineDivider()
 
                     HStack(spacing: 6) {
                         Image(systemName: "bolt.shield.fill")
@@ -557,7 +560,7 @@ struct FansTabView: View {
                         .foregroundStyle(Color.readableSecondary)
                 } else if state.prefs.fanAutoCurveEnabled {
                     VStack(alignment: .leading, spacing: 10) {
-                        Divider()
+                        SaumHairlineDivider()
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.f("fans.curve.start_temp_fmt", state.prefs.fanCurveStartTempC))

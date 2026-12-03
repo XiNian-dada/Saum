@@ -70,11 +70,20 @@ private struct OverviewAnomaliesSection: View {
                             } label: {
                                 Text(state.f("alerts.muted_badge_fmt", state.suppressedAnomalies.count))
                                     .font(.caption.weight(.medium))
+                                    .monospacedDigit()
                                     .foregroundStyle(Color.readableSecondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
-                                    .background(Color.primary.opacity(0.08))
-                                    .clipShape(Capsule())
+                                    .background(
+                                        ZStack {
+                                            Capsule().fill(Color.primary.opacity(0.08))
+                                            HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
+                                        }
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                                    )
                             }
                             .buttonStyle(.plain)
                             .accessibilityValue(state.t(showSuppressed ? "common.expanded" : "common.collapsed"))
@@ -89,7 +98,7 @@ private struct OverviewAnomaliesSection: View {
                     }
 
                     if showSuppressed && !state.suppressedAnomalies.isEmpty {
-                        Divider()
+                        SaumHairlineDivider()
                             .padding(.top, 2)
 
                         SuppressedAnomaliesList(state: state)
@@ -177,7 +186,7 @@ private struct OverviewAnomaliesSection: View {
                 }
                 .padding(.vertical, 5)
                 .padding(.horizontal, 6)
-                .interactiveRow(cornerRadius: 10)
+                .interactiveRow(cornerRadius: SaumRadius.row)
             }
             .buttonStyle(.plain)
             .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
@@ -194,8 +203,14 @@ private struct OverviewAnomaliesSection: View {
                     actionButtons(for: anomaly, currentUser: currentUser)
                 }
                 .padding(10)
-                .background(Color.primary.opacity(0.055))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(
+                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                        )
+                )
                 .padding(.horizontal, 4)
                 .padding(.bottom, 2)
                 .transition(reduceMotion ? .opacity : .appleReveal)
@@ -393,12 +408,16 @@ private struct OverviewSuppressedFooter: View {
                         Text(state.f("alerts.suppressed_footer_fmt", state.suppressedAnomalies.count))
                             .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     }
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 4)
+                    .interactiveRow(cornerRadius: SaumRadius.control)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -447,6 +466,7 @@ private struct SuppressedAnomaliesList: View {
                             Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(remaining, language: state.language)))
                                 .font(.caption)
                                 .foregroundStyle(Color.readableSecondary.opacity(0.8))
+                                .monospacedDigit()
                         } else {
                             Text(state.t("alerts.muted_permanently"))
                                 .font(.caption)
@@ -619,6 +639,7 @@ private struct OverviewPrimaryVitalsSection: View {
                             Text("/ \(SaumFormat.bytes(v.memoryTotalBytes))")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
                                 .lineLimit(1)
                         }
                     } else {
@@ -700,7 +721,7 @@ private struct OverviewPrimaryVitalsSection: View {
                     progress: (state.vitals?.diskUsedPercent ?? 0) / 100.0,
                     tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? SaumPalette.warning : .accentColor
                 )
-                .frame(height: 10, alignment: .center)
+                .frame(height: 28, alignment: .center)
 
                 Group {
                     if let v = state.vitals {
@@ -793,13 +814,14 @@ private struct OverviewPrimaryVitalsSection: View {
                         progress: Double(bat.chargePercent) / 100.0,
                         tint: tintColor
                     )
-                    .frame(height: 10, alignment: .center)
+                    .frame(height: 28, alignment: .center)
 
                     Group {
                         if state.prefs.chargeLimitEnabled {
                             Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
                                 .lineLimit(1)
                         } else if let temp = bat.batteryTempC {
                             Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
@@ -817,7 +839,7 @@ private struct OverviewPrimaryVitalsSection: View {
                     .frame(height: 15, alignment: .leading)
                 }
             }
-            .interactiveRow(cornerRadius: 16)
+            .interactiveRow(cornerRadius: SaumRadius.card)
         }
         .buttonStyle(.plain)
     }
@@ -979,7 +1001,7 @@ private struct OverviewTopGroupsSection: View {
                             .foregroundStyle(Color.readableSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .interactiveRow(cornerRadius: 8)
+                            .interactiveRow(cornerRadius: SaumRadius.control)
                         }
                         .buttonStyle(.plain)
                     }
@@ -995,8 +1017,7 @@ private struct OverviewTopGroupsSection: View {
                         ForEach(topRoots) { node in
                             groupRow(node)
                             if node.id != topRoots.last?.id {
-                                Divider()
-                                    .padding(.leading, 32)
+                                SaumHairlineDivider(leadingInset: 32)
                             }
                         }
                     }
@@ -1034,6 +1055,7 @@ private struct OverviewTopGroupsSection: View {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
+                        .monospacedDigit()
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -1058,7 +1080,7 @@ private struct OverviewTopGroupsSection: View {
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 6)
-            .interactiveRow(cornerRadius: 10)
+            .interactiveRow(cornerRadius: SaumRadius.row)
         }
         .buttonStyle(.plain)
     }

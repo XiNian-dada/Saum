@@ -32,6 +32,7 @@ struct StartupTabView: View {
                     .font(.callout)
                     .foregroundStyle(state.startupAuditIncomplete ? SaumPalette.warning : Color.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
             }
 
             if items.isEmpty, state.lastStartupAuditAt != nil, !state.startupAuditIncomplete {
@@ -49,8 +50,7 @@ struct StartupTabView: View {
                         ForEach(items) { item in
                             startupRow(item, identity: identities[item.id])
                             if item.id != items.last?.id {
-                                Divider()
-                                    .padding(.leading, 28)
+                                SaumHairlineDivider(leadingInset: 28)
                             }
                         }
                     }
@@ -171,6 +171,7 @@ struct StartupTabView: View {
                         .font(.callout.weight(.medium))
                         .foregroundStyle(Color.readableSecondary)
                         .frame(width: 24, height: 24)
+                        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control, hoverAlpha: 0.08))
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
@@ -271,14 +272,18 @@ struct StartupTabView: View {
                 }
                 .padding(10)
                 .background(Color.primary.opacity(0.045))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                )
                 .padding(.leading, 26)
                 .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 6)
-        .interactiveRow(cornerRadius: 10)
+        .interactiveRow(cornerRadius: SaumRadius.row)
         .contextMenu {
             Button(state.t("startup.reveal_plist")) {
                 SystemActions.revealInFinder(path: item.plistPath)

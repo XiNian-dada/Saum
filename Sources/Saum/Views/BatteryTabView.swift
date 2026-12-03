@@ -299,7 +299,7 @@ struct BatteryTabView: View {
 
                 if editorExpanded {
                     VStack(alignment: .leading, spacing: 10) {
-                        Divider()
+                        SaumHairlineDivider()
 
                         HStack(spacing: 10) {
                             Slider(
@@ -318,6 +318,7 @@ struct BatteryTabView: View {
                                             state.prefs.chargeLimitPercent = preset
                                         }
                                     }
+                                    .monospacedDigit()
                                     .compactPillButton(state.prefs.chargeLimitPercent == preset ? .prominent : .neutral)
                                 }
                             }
@@ -328,6 +329,7 @@ struct BatteryTabView: View {
                             Text(state.f("battery.limit.hysteresis_fmt", state.prefs.chargeLimitPercent, resumePct))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
+                                .monospacedDigit()
                         }
                     }
                     .transition(reduceMotion ? .opacity : .appleReveal)
@@ -361,7 +363,7 @@ struct BatteryTabView: View {
                     systemTitle: state.t("battery.power.system")
                 )
 
-                Divider()
+                SaumHairlineDivider()
 
                 highEnergyAppsSection
             }
@@ -404,7 +406,16 @@ struct BatteryTabView: View {
                     .foregroundStyle(Color.readableSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    .background(
+                        ZStack {
+                            Capsule().fill(Color.primary.opacity(0.06))
+                            HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
+                        }
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                    )
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
@@ -428,6 +439,7 @@ struct BatteryTabView: View {
                         Text(state.f("battery.energy.empty_fmt", thresholdValue))
                             .font(.callout)
                             .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
                     }
                     .padding(.vertical, 4)
                 }
@@ -464,13 +476,12 @@ struct BatteryTabView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
-                            .interactiveRow(cornerRadius: SaumRadius.tile)
+                            .interactiveRow(cornerRadius: SaumRadius.row)
                         }
                         .buttonStyle(.plain)
 
                         if item.id != items.last?.id {
-                            Divider()
-                                .padding(.leading, 32)
+                            SaumHairlineDivider(leadingInset: 32)
                         }
                     }
                 }
@@ -540,7 +551,7 @@ struct BatteryTabView: View {
                     .contentShape(Rectangle())
                     .padding(.vertical, 6)
                     .padding(.horizontal, 6)
-                    .interactiveRow(cornerRadius: SaumRadius.tile)
+                    .interactiveRow(cornerRadius: SaumRadius.row)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(state.t("battery.health.details_toggle"))
@@ -548,7 +559,7 @@ struct BatteryTabView: View {
 
                 if state.prefs.batteryShowDetailedStats {
                     VStack(spacing: 6) {
-                        Divider()
+                        SaumHairlineDivider()
                             .padding(.vertical, 2)
 
                         detailRow(state.t("battery.health.design_cap"), "\(bat.designCapacityMah) mAh (100%)")
@@ -561,7 +572,7 @@ struct BatteryTabView: View {
                             detailRow(state.t("battery.health.serial"), serial)
                         }
 
-                        Divider()
+                        SaumHairlineDivider()
                             .padding(.vertical, 2)
 
                         detailRow(state.t("battery.elec.current"), String(format: "%.2f A", Double(bat.batteryAmperageMa) / 1000.0))
@@ -571,7 +582,7 @@ struct BatteryTabView: View {
                         detailRow(state.t("battery.elec.low_power"), bat.isLowPowerModeEnabled ? state.t("battery.elec.low_power_on") : state.t("battery.elec.low_power_off"))
 
                         if bat.isExternalConnected {
-                            Divider()
+                            SaumHairlineDivider()
                                 .padding(.vertical, 2)
 
                             if let watts = bat.adapterWatts {
@@ -614,12 +625,12 @@ struct BatteryTabView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.45 : 0.65))
+            RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.032))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.075), lineWidth: 0.6)
         )
     }
 

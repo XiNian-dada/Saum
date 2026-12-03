@@ -89,6 +89,32 @@ extension Color {
     }
 }
 
+enum SaumRadius {
+    static let card: CGFloat = 16
+    static let subcard: CGFloat = 12
+    static let row: CGFloat = 10
+    static let control: CGFloat = 8
+    static let menuItem: CGFloat = 7
+}
+
+struct SaumHairlineDivider: View {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    var leadingInset: CGFloat = 0
+    var horizontalInset: CGFloat = 0
+    var prominent: Bool = false
+
+    var body: some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
+        let alpha: Double = isHighContrast ? 0.26 : (prominent ? 0.095 : 0.065)
+
+        Rectangle()
+            .fill(Color.primary.opacity(alpha))
+            .frame(height: isHighContrast ? 1.0 : 0.5)
+            .padding(.leading, leadingInset)
+            .padding(.horizontal, horizontalInset)
+    }
+}
+
 struct SurfaceCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -112,15 +138,17 @@ struct SurfaceCard<Content: View>: View {
                 return tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
             }
             return colorScheme == .dark
-                ? Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.72 : 0.56)
-                : Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.92 : 0.78)
+                ? Color.white.opacity(isHighContrast ? 0.11 : 0.075)
+                : Color.white.opacity(isHighContrast ? 0.88 : 0.76)
         }()
 
         let strokeColor: Color = {
             if let tint {
                 return tint.opacity(isHighContrast ? 0.72 : 0.42)
             }
-            return Color.primary.opacity(isHighContrast ? 0.36 : 0.09)
+            return colorScheme == .dark
+                ? Color.white.opacity(isHighContrast ? 0.42 : 0.095)
+                : Color.black.opacity(isHighContrast ? 0.38 : 0.085)
         }()
 
         content
@@ -131,7 +159,15 @@ struct SurfaceCard<Content: View>: View {
                     .fill(fillColor)
                     .overlay(
                         RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
-                            .strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.15 : 0.8)
+                            .strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.15 : 0.75)
+                    )
+                    .shadow(
+                        color: colorScheme == .light && !reduceTransparency && !isHighContrast && tint == nil
+                            ? Color.black.opacity(0.035)
+                            : .clear,
+                        radius: 6,
+                        x: 0,
+                        y: 2
                     )
             )
     }
@@ -146,14 +182,15 @@ struct StatusBadge: View {
         let isHighContrast = (colorSchemeContrast == .increased)
         Text(text)
             .font(.system(size: 11, weight: .semibold))
+            .monospacedDigit()
             .foregroundStyle(color)
             .padding(.horizontal, 8.5)
             .padding(.vertical, 3.5)
-            .background(color.opacity(isHighContrast ? 0.24 : 0.18))
+            .background(color.opacity(isHighContrast ? 0.24 : 0.16))
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(color.opacity(isHighContrast ? 0.68 : 0.32), lineWidth: isHighContrast ? 1.0 : 0.6)
+                    .strokeBorder(color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.6)
             )
     }
 }
@@ -360,7 +397,7 @@ private struct CompactPillButtonBody: View {
             .overlay {
                 if let borderColor {
                     Capsule()
-                        .stroke(borderColor, lineWidth: (isHighContrast || tone == .positive) ? 1.0 : 0.75)
+                        .strokeBorder(borderColor, lineWidth: (isHighContrast || tone == .positive) ? 1.0 : 0.75)
                 }
             }
             .clipShape(Capsule())
@@ -408,7 +445,7 @@ private struct CompactPillButtonBody: View {
 /// Pure CoreAnimation `CALayer` hover highlight using `NSTrackingArea` —
 /// smooth 120Hz GPU fade-in/out with ZERO SwiftUI `@State` / `ViewGraph` / `NSHostingView.layout()` invalidation.
 struct HoverHighlightBackdrop: View {
-    var cornerRadius: CGFloat = 10
+    var cornerRadius: CGFloat = SaumRadius.row
     var isCapsule: Bool = false
     var hoverColor: NSColor = .labelColor
     var hoverAlpha: CGFloat = 0.065
@@ -703,7 +740,7 @@ extension View {
         }
     }
 
-    func interactiveRow(cornerRadius: CGFloat = 10) -> some View {
+    func interactiveRow(cornerRadius: CGFloat = SaumRadius.row) -> some View {
         modifier(InteractiveRowModifier(cornerRadius: cornerRadius))
     }
 }
