@@ -606,7 +606,7 @@ final class UIBenchmarkRunner {
                         case .airPodsCaseOpen: .airPodsShowcase
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
-                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete, .airPodsListeningMode: .systemEvent
+                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .airPodsListeningMode: .systemEvent
                         case .dropShelf: .dropShelf
                         case .nowPlaying: .nowPlaying
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
@@ -636,7 +636,7 @@ final class UIBenchmarkRunner {
                                 captureViewSnapshot(view, filename: "02_vol_\(effect.rawValue).png")
                             }
                         }
-                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .timerComplete, .airPodsListeningMode].contains(effect), let preview = hooks.settingsPreviewController() {
+                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .airPodsListeningMode].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.systemEventWingWidth == nil {
                                 log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
                                 exitStatus = 2
@@ -644,6 +644,29 @@ final class UIBenchmarkRunner {
                             try? await Task.sleep(for: .milliseconds(380))
                             if let view = preview.panelContentViewForBench {
                                 captureViewSnapshot(view, filename: "02_sys_\(effect.rawValue).png")
+                            }
+                            if effect == .privacyScreenRecording {
+                                preview.collapse()
+                                try? await Task.sleep(for: .milliseconds(220))
+                                if !preview.model.showsPrivacyDotOnRightEar || !preview.model.privacySensorSnapshot.screenRecordingActive {
+                                    log("UI_BENCH_ASSERT_FAIL privacyScreenRecording collapsed resting red dot inactive")
+                                    exitStatus = 2
+                                }
+                                if let view = preview.panelContentViewForBench {
+                                    captureViewSnapshot(view, filename: "02_privacy_red_dot.png")
+                                }
+                                preview.previewExpand()
+                                try? await Task.sleep(for: .milliseconds(280))
+                                if preview.model.phase != .expanded || !preview.model.privacySensorSnapshot.screenRecordingActive {
+                                    log("UI_BENCH_ASSERT_FAIL privacyScreenRecording expanded pill state invalid")
+                                    exitStatus = 2
+                                }
+                                if let view = preview.panelContentViewForBench {
+                                    captureViewSnapshot(view, filename: "02_privacy_expanded_recording.png")
+                                }
+                                preview.previewCollapse()
+                                try? await Task.sleep(for: .milliseconds(180))
+                                preview.model.privacySensorSnapshot = PrivacySensorSnapshot()
                             }
                         }
                         if effect == .dropShelf, let preview = hooks.settingsPreviewController() {

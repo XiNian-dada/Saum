@@ -11,30 +11,72 @@ extension NotchIslandSurfaceView {
         return VStack(alignment: .leading, spacing: 9) {
             // Tier 1: Flanking the hardware notch directly in the top-left & top-right ears (zero wasted top void)
             HStack(spacing: 0) {
-                // Top-Left Ear: Active Focus pill or concise date
+                // Top-Left Ear: Persistent Privacy Indicator + Active Focus pill or concise date
                 HStack(spacing: 5) {
-                    if model.focusState.isActive {
-                        let tint = NotchIslandController.color(for: model.focusState.tint)
+                    let privacySnap = model.privacySensorSnapshot
+                    if privacySnap.screenRecordingActive {
                         HStack(spacing: 4.5) {
+                            Circle()
+                                .fill(SaumPalette.screenRecordingInUse)
+                                .frame(width: 6, height: 6)
+                                .shadow(color: SaumPalette.screenRecordingInUse.opacity(0.75), radius: 3)
+                            Text(appState.t("notch.privacy.state.recording"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(red: 1.0, green: 0.34, blue: 0.30))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(SaumPalette.screenRecordingInUse.opacity(0.18))
+                        .clipShape(Capsule())
+                        .help(appState.t("notch.privacy.screen_active"))
+
+                        if model.focusState.isActive {
+                            let tint = NotchIslandController.color(for: model.focusState.tint)
                             Image(systemName: model.focusState.symbolName)
                                 .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(model.focusState.displayName)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(tint)
+                                .frame(width: 20, height: 20)
+                                .background(tint.opacity(0.18))
+                                .clipShape(Circle())
+                                .help(model.focusState.displayName)
                         }
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(tint.opacity(0.18))
-                        .clipShape(Capsule())
                     } else {
-                        Text(formattedShortDate)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .lineLimit(1)
-                            .fixedSize()
+                        if privacySnap.cameraActive || privacySnap.microphoneActive {
+                            let dotColor = privacySnap.cameraActive
+                                ? Color(red: 0.22, green: 0.86, blue: 0.44)
+                                : Color(red: 1.0, green: 0.62, blue: 0.14)
+                            let helpText = appState.t(privacySnap.cameraActive ? "notch.privacy.dot.camera" : "notch.privacy.dot.mic")
+                            Circle()
+                                .fill(dotColor)
+                                .frame(width: 6.5, height: 6.5)
+                                .shadow(color: dotColor.opacity(0.70), radius: 3)
+                                .help(helpText)
+                        }
+                        if model.focusState.isActive {
+                            let tint = NotchIslandController.color(for: model.focusState.tint)
+                            HStack(spacing: 4.5) {
+                                Image(systemName: model.focusState.symbolName)
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(model.focusState.displayName)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(tint.opacity(0.18))
+                            .clipShape(Capsule())
+                        } else {
+                            Text(formattedShortDate)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

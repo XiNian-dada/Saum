@@ -345,8 +345,11 @@ extension NotchIslandController {
 
     func handlePrivacySensorUpdate(snapshot: PrivacySensorSnapshot, notices: [PrivacySensorNotice]) {
         guard isSurfaceActive, appState.prefs.notchShowPrivacyIndicators else { return }
-        let changedRestingDot = (model.showsPrivacyDotOnRightEar != (snapshot.cameraActive || snapshot.microphoneActive))
-            || (model.privacySensorSnapshot.cameraActive != snapshot.cameraActive)
+        let prev = model.privacySensorSnapshot
+        let changedRestingDot = (model.showsPrivacyDotOnRightEar != snapshot.hasAnyActive)
+            || (prev.cameraActive != snapshot.cameraActive)
+            || (prev.microphoneActive != snapshot.microphoneActive)
+            || (prev.screenRecordingActive != snapshot.screenRecordingActive)
         if changedRestingDot {
             refreshRestingSideClearance(animated: false)
             let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -357,7 +360,9 @@ extension NotchIslandController {
             model.privacySensorSnapshot = snapshot
         }
         syncPanelMousePassThrough()
-        if let primary = notices.first(where: { $0.kind == .camera }) ?? notices.first {
+        if let primary = notices.first(where: { $0.kind == .screenRecording })
+            ?? notices.first(where: { $0.kind == .camera })
+            ?? notices.first {
             receiveSystemEvent(.privacy(primary))
         }
     }

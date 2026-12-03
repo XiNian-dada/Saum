@@ -202,6 +202,8 @@ final class MenuBarOverflowTests: XCTestCase {
         XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(wifi))
         XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(clock))
         XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(bento))
+        let screenCapture = StatusBarWindowSnapshot(windowID: 15195, ownerPID: ccPID, ownerName: "控制中心", windowTitle: "ScreenCapture", bounds: CGRect(x: 1480, y: 0, width: 32, height: 33), isOnscreen: true)
+        XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(screenCapture))
         XCTAssertTrue(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(inputPrimary, resolvedBundleID: "com.apple.TextInputMenuAgent"))
         XCTAssertFalse(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(clashPrimary, resolvedBundleID: "io.github.clash-verge-rev.clash-verge-rev"))
         XCTAssertFalse(MenuBarOverflowPlanner.isBuiltInSystemStatusItem(primary))

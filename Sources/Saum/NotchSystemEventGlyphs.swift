@@ -594,12 +594,15 @@ struct NotchSystemEventCard: View {
                 .minimumScaleFactor(0.82)
 
         case .privacy(let notice):
-            let activeTint: Color = notice.kind == .camera
-                ? Color(red: 0.22, green: 0.86, blue: 0.44)
-                : Color(red: 1.0, green: 0.62, blue: 0.14)
+            let activeTint: Color = switch notice.kind {
+            case .camera: Color(red: 0.22, green: 0.86, blue: 0.44)
+            case .microphone: Color(red: 1.0, green: 0.62, blue: 0.14)
+            case .screenRecording: Color(red: 1.0, green: 0.27, blue: 0.23)
+            }
+            let activeKey = notice.kind == .screenRecording ? "notch.privacy.state.recording" : "notch.privacy.state.active"
             HStack(spacing: 4.5) {
                 PrivacyStatusDot(tint: activeTint, isActive: notice.isActive, reduceMotion: reduceMotion)
-                Text(verbatim: L10n.string(notice.isActive ? "notch.privacy.state.active" : "notch.privacy.state.off", language: language))
+                Text(verbatim: L10n.string(notice.isActive ? activeKey : "notch.privacy.state.off", language: language))
                     .font(.system(size: compact ? 10 : 11, weight: .semibold))
                     .foregroundStyle(notice.isActive ? activeTint : .white.opacity(0.58))
                     .lineLimit(1)
@@ -718,6 +721,8 @@ struct NotchSystemEventCard: View {
             case (.camera, false): "notch.privacy.camera_off"
             case (.microphone, true): "notch.privacy.mic_active"
             case (.microphone, false): "notch.privacy.mic_off"
+            case (.screenRecording, true): "notch.privacy.screen_active"
+            case (.screenRecording, false): "notch.privacy.screen_off"
             }
             let base = L10n.string(stateKey, language: language)
             if notice.isActive, let dev = notice.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines), !dev.isEmpty {
@@ -1220,9 +1225,11 @@ private struct NotchPrivacySensorGlyph: View {
     @State private var cadenceProgress: CGFloat = 0
 
     private var activeTint: Color {
-        notice.kind == .camera
-            ? Color(red: 0.22, green: 0.86, blue: 0.44)
-            : Color(red: 1.0, green: 0.62, blue: 0.14)
+        switch notice.kind {
+        case .camera: Color(red: 0.22, green: 0.86, blue: 0.44)
+        case .microphone: Color(red: 1.0, green: 0.62, blue: 0.14)
+        case .screenRecording: Color(red: 1.0, green: 0.27, blue: 0.23)
+        }
     }
 
     var body: some View {
@@ -1232,10 +1239,12 @@ private struct NotchPrivacySensorGlyph: View {
         case (.camera, false): "video.slash.fill"
         case (.microphone, true): "mic.fill"
         case (.microphone, false): "mic.slash.fill"
+        case (.screenRecording, true): "record.circle.fill"
+        case (.screenRecording, false): "record.circle"
         }
 
         ZStack {
-            if notice.isActive && notice.kind == .camera && !reduceMotion {
+            if notice.isActive && (notice.kind == .camera || notice.kind == .screenRecording) && !reduceMotion {
                 TwinSonarRipples(progress: cadenceProgress, tint: activeTint, maxDiameter: 21)
             }
 

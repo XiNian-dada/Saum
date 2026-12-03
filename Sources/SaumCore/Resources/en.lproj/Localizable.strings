@@ -874,7 +874,7 @@
 "settings.notch.bluetooth_hid" = "Bluetooth Input";
 "settings.notch.volume_hud" = "Volume Liquid HUD";
 "settings.notch.brightness_hud" = "Brightness Liquid HUD";
-"settings.notch.privacy_indicators" = "Camera & Mic Indicators";
+"settings.notch.privacy_indicators" = "Camera, Mic & Screen Recording";
 "settings.notch.drop_shelf" = "Notch Drop Shelf";
 "settings.notch.now_playing" = "Now Playing";
 "notch.music.qq" = "QQ Music";
@@ -906,6 +906,7 @@
 "settings.notch.preview.privacy" = "Privacy";
 "settings.notch.preview.privacyCamera" = "Camera On";
 "settings.notch.preview.privacyMic" = "Mic On";
+"settings.notch.preview.privacyScreenRecording" = "Screen Recording";
 "settings.notch.preview.network" = "Network";
 "settings.notch.preview.networkHotspot" = "Hotspot";
 "settings.notch.preview.networkOffline" = "Offline";
@@ -935,11 +936,17 @@
 "notch.brightness.display_title" = "Brightness";
 "notch.brightness.keyboard_title" = "Key Light";
 "notch.privacy.state.active" = "Active";
+"notch.privacy.state.recording" = "Recording";
 "notch.privacy.state.off" = "Off";
 "notch.privacy.camera_active" = "Camera in use";
 "notch.privacy.camera_off" = "Camera turned off";
 "notch.privacy.mic_active" = "Microphone in use";
 "notch.privacy.mic_off" = "Microphone turned off";
+"notch.privacy.screen_active" = "Screen is being recorded";
+"notch.privacy.screen_off" = "Screen recording stopped";
+"notch.privacy.dot.screen_recording" = "Screen recording active";
+"notch.privacy.dot.camera" = "Camera active";
+"notch.privacy.dot.mic" = "Microphone active";
 "notch.network.hotspot_title" = "Connected to Personal Hotspot";
 "notch.network.hotspot_badge" = "Hotspot";
 "notch.network.offline_title" = "No internet connection";

@@ -21,6 +21,7 @@ extension NotchIslandController {
         preview.model.dayAgendas = model.dayAgendas
         preview.model.focusState = model.focusState
         preview.model.isCapsLockActive = model.isCapsLockActive
+        preview.model.privacySensorSnapshot = PrivacySensorSnapshot()
         preview.model.clockTick = Date()
         preview.model.selectedDayOffset = 0
         preview.model.focusHUD = nil
@@ -80,8 +81,10 @@ extension NotchIslandController {
         case .expand, .schedule, .countdown, .alert: .seconds(5)
         case .weatherSunny, .weatherRainCold: .milliseconds(4200)
         case .volumeUp, .volumeMute, .brightnessDisplay: .milliseconds(2400)
-        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .airPodsListeningMode:
+        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .airPodsListeningMode:
             .milliseconds(3600)
+        case .privacyCamera, .privacyMic, .privacyScreenRecording:
+            .milliseconds(2400)
         case .timerComplete: .milliseconds(4200)
         case .dropShelf, .nowPlaying: .seconds(4)
         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
@@ -115,6 +118,12 @@ extension NotchIslandController {
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             preview.collapse()
+            if [.privacyCamera, .privacyMic, .privacyScreenRecording].contains(effect) {
+                // Keep persistent right-ear indicator dot clearly visible after the initial banner collapses.
+                try? await Task.sleep(for: .milliseconds(3500))
+                guard !Task.isCancelled else { return }
+                preview.model.privacySensorSnapshot = PrivacySensorSnapshot()
+            }
             self?.finishSettingsPreviewAfterCollapse()
         }
     }
@@ -212,6 +221,7 @@ extension NotchIslandController {
         model.hardwareNotchCenterOffset = 0
         model.clockTick = Date()
         model.selectedDayOffset = 0
+        model.privacySensorSnapshot = PrivacySensorSnapshot()
         model.focusHUD = nil
         model.previewEvent = nil
         model.isPersistentSchedulePeek = false
@@ -267,6 +277,7 @@ extension NotchIslandController {
         clearDeferredEjections()
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
+            model.privacySensorSnapshot = PrivacySensorSnapshot()
             model.focusHUD = nil
             model.previewEvent = nil
             model.usbNotice = nil
@@ -562,13 +573,21 @@ extension NotchIslandController {
                 self.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.78, isMuted: false))
             }
         case .privacyCamera:
+            model.privacySensorSnapshot = PrivacySensorSnapshot(cameraActive: true, cameraDeviceName: "FaceTime HD")
             receiveSystemEvent(
                 .privacy(PrivacySensorNotice(kind: .camera, isActive: true, deviceName: "FaceTime HD")),
                 forceImmediate: true
             )
         case .privacyMic:
+            model.privacySensorSnapshot = PrivacySensorSnapshot(microphoneActive: true, microphoneDeviceName: "MacBook Pro")
             receiveSystemEvent(
                 .privacy(PrivacySensorNotice(kind: .microphone, isActive: true, deviceName: "MacBook Pro")),
+                forceImmediate: true
+            )
+        case .privacyScreenRecording:
+            model.privacySensorSnapshot = PrivacySensorSnapshot(screenRecordingActive: true)
+            receiveSystemEvent(
+                .privacy(PrivacySensorNotice(kind: .screenRecording, isActive: true)),
                 forceImmediate: true
             )
         case .networkHotspot:

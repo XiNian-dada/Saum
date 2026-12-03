@@ -590,7 +590,9 @@ struct NotchIslandSurfaceView: View {
                         if model.showsNowPlayingSpectrumOnRightEar {
                             ideal = max(6.0, (earBandHeight - 16) * 0.5)
                         } else if model.showsPrivacyDotOnRightEar {
-                            ideal = max(8.0, (earBandHeight - 10) * 0.5)
+                            let dotCount = (model.privacySensorSnapshot.screenRecordingActive ? 1 : 0)
+                                + ((model.privacySensorSnapshot.cameraActive || model.privacySensorSnapshot.microphoneActive) ? 1 : 0)
+                            ideal = dotCount > 1 ? max(6.0, (earBandHeight - 16) * 0.5) : max(8.0, (earBandHeight - 10) * 0.5)
                         } else {
                             ideal = max(7.0, (earBandHeight - 14) * 0.5)
                         }
@@ -599,17 +601,45 @@ struct NotchIslandSurfaceView: View {
                     ZStack(alignment: layout.showsBadgesBelowNotch ? .center : .trailing) {
                         Color.clear
                         if model.showsPrivacyDotOnRightEar {
-                            let isCam = model.privacySensorSnapshot.cameraActive
-                            let dotColor = isCam
-                                ? Color(red: 0.22, green: 0.86, blue: 0.44)
-                                : Color(red: 1.0, green: 0.62, blue: 0.14)
-                            Circle()
-                                .fill(dotColor)
-                                .frame(width: 6.5, height: 6.5)
-                                .shadow(color: dotColor.opacity(0.65), radius: 3, x: 0, y: 0)
-                                .scaleEffect(badgeHoverScale)
-                                .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
-                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                            let snap = model.privacySensorSnapshot
+                            let screenDotColor = Color(red: 1.0, green: 0.27, blue: 0.23)
+                            let camDotColor = Color(red: 0.22, green: 0.86, blue: 0.44)
+                            let micDotColor = Color(red: 1.0, green: 0.62, blue: 0.14)
+                            let dotColors: [Color] = {
+                                var result: [Color] = []
+                                if snap.screenRecordingActive { result.append(screenDotColor) }
+                                if snap.cameraActive {
+                                    result.append(camDotColor)
+                                } else if snap.microphoneActive {
+                                    result.append(micDotColor)
+                                }
+                                return result
+                            }()
+                            let dotLabels: [String] = {
+                                var result: [String] = []
+                                if snap.screenRecordingActive { result.append(appState.t("notch.privacy.dot.screen_recording")) }
+                                if snap.cameraActive {
+                                    result.append(appState.t("notch.privacy.dot.camera"))
+                                } else if snap.microphoneActive {
+                                    result.append(appState.t("notch.privacy.dot.mic"))
+                                }
+                                return result
+                            }()
+                            let dotDiameter: CGFloat = dotColors.count > 1 ? 5.5 : 6.5
+                            HStack(spacing: 3) {
+                                ForEach(Array(dotColors.enumerated()), id: \.offset) { _, color in
+                                    Circle()
+                                        .fill(color)
+                                        .frame(width: dotDiameter, height: dotDiameter)
+                                        .shadow(color: color.opacity(0.65), radius: 3, x: 0, y: 0)
+                                }
+                            }
+                            .scaleEffect(badgeHoverScale)
+                            .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
+                            .help(dotLabels.joined(separator: " · "))
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Text(verbatim: dotLabels.joined(separator: " · ")))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         } else if model.showsCapsLockOnRightEar {
                             Image(systemName: "capslock.fill")
                                 .symbolRenderingMode(.monochrome)

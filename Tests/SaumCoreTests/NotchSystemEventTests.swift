@@ -203,22 +203,147 @@ final class NotchSystemEventTests: XCTestCase {
     func testPrivacySensorTrackerAbsorbsBaselineAndDeduplicatesTransitions() {
         var tracker = PrivacySensorTracker()
         // Baseline already active at launch -> absorbed silently
-        XCTAssertTrue(tracker.update(PrivacySensorSnapshot(cameraActive: false, microphoneActive: true, microphoneDeviceName: "MacBook Pro")).isEmpty)
+        XCTAssertTrue(tracker.update(PrivacySensorSnapshot(
+            cameraActive: false,
+            microphoneActive: true,
+            microphoneDeviceName: "MacBook Pro",
+            screenRecordingActive: true
+        )).isEmpty)
         // Repeat identical snapshot -> no spam
-        XCTAssertTrue(tracker.update(PrivacySensorSnapshot(cameraActive: false, microphoneActive: true, microphoneDeviceName: "MacBook Pro")).isEmpty)
+        XCTAssertTrue(tracker.update(PrivacySensorSnapshot(
+            cameraActive: false,
+            microphoneActive: true,
+            microphoneDeviceName: "MacBook Pro",
+            screenRecordingActive: true
+        )).isEmpty)
 
-        // Camera turns on
-        let camOn = tracker.update(PrivacySensorSnapshot(cameraActive: true, cameraDeviceName: "FaceTime HD", microphoneActive: true, microphoneDeviceName: "MacBook Pro"))
-        XCTAssertEqual(camOn.count, 1)
-        XCTAssertEqual(camOn[0].kind, .camera)
-        XCTAssertTrue(camOn[0].isActive)
-        XCTAssertEqual(camOn[0].deviceName, "FaceTime HD")
+        // Camera turns on and screen recording stops
+        let mixed = tracker.update(PrivacySensorSnapshot(
+            cameraActive: true,
+            cameraDeviceName: "FaceTime HD",
+            microphoneActive: true,
+            microphoneDeviceName: "MacBook Pro",
+            screenRecordingActive: false
+        ))
+        XCTAssertEqual(mixed.count, 2)
+        XCTAssertEqual(mixed[0].kind, .screenRecording)
+        XCTAssertFalse(mixed[0].isActive)
+        XCTAssertEqual(mixed[1].kind, .camera)
+        XCTAssertTrue(mixed[1].isActive)
+        XCTAssertEqual(mixed[1].deviceName, "FaceTime HD")
 
-        // Both turn off simultaneously -> remembers previous device names cleanly
-        let bothOff = tracker.update(PrivacySensorSnapshot(cameraActive: false, microphoneActive: false))
-        XCTAssertEqual(bothOff.count, 2)
-        XCTAssertFalse(bothOff[0].isActive)
-        XCTAssertFalse(bothOff[1].isActive)
+        // Screen recording starts simultaneously while cam + mic turn off -> screenRecording leads, cam/mic remember names
+        let switchToRecord = tracker.update(PrivacySensorSnapshot(
+            cameraActive: false,
+            microphoneActive: false,
+            screenRecordingActive: true,
+            screenRecordingSourceName: "OBS"
+        ))
+        XCTAssertEqual(switchToRecord.count, 3)
+        XCTAssertEqual(switchToRecord[0].kind, .screenRecording)
+        XCTAssertTrue(switchToRecord[0].isActive)
+        XCTAssertEqual(switchToRecord[0].deviceName, "OBS")
+        XCTAssertEqual(switchToRecord[1].kind, .camera)
+        XCTAssertFalse(switchToRecord[1].isActive)
+        XCTAssertEqual(switchToRecord[2].kind, .microphone)
+        XCTAssertFalse(switchToRecord[2].isActive)
+    }
+
+    func testScreenRecordingDetectorZeroPermissionAndEnrichedPaths() {
+        let topBarRect = CGRect(x: 1320, y: 0, width: 38, height: 33)
+
+        // 1. CLI helper distinguishes `-v` / `-V` / `--video` from screenshot flags and paths containing 'v'.
+        XCTAssertTrue(ScreenRecordingDetector.isVideoScreenCaptureCommand("/usr/sbin/screencapture -v /tmp/clip.mov"))
+        XCTAssertTrue(ScreenRecordingDetector.isVideoScreenCaptureCommand("/usr/sbin/screencapture -x -V 10 /tmp/clip.mov"))
+        XCTAssertTrue(ScreenRecordingDetector.isVideoScreenCaptureCommand("/usr/sbin/screencapture -iv /tmp/clip.mov"))
+        XCTAssertFalse(ScreenRecordingDetector.isVideoScreenCaptureCommand("/usr/sbin/screencapture -x /tmp/video_shot.png"))
+        XCTAssertFalse(ScreenRecordingDetector.isVideoScreenCaptureCommand("/usr/sbin/screencapture -R 0,0,100,100 -- /tmp/-v.png"))
+
+        // 2. Native screencaptureui / SSMenuAgent windows trigger without any permissions.
+        let nativeStop = ScreenRecordingDetector.detect(
+            statusWindows: [ScreenRecordingWindowSample(ownerName: "screencaptureui", bundleID: "com.apple.screencaptureui", bounds: topBarRect, isOnscreen: true)],
+            displayTopMinY: 0,
+            displayMinX: 0,
+            controlCenterAXExtras: [],
+            screencaptureCommandLines: [],
+            cameraActive: false,
+            microphoneActive: false,
+            allowAudioVideoModuleFallback: false
+        )
+        XCTAssertTrue(nativeStop.isActive)
+
+        let screenSharing = ScreenRecordingDetector.detect(
+            statusWindows: [ScreenRecordingWindowSample(ownerName: "SSMenuAgent", bundleID: "com.apple.screensharing.menuextra", bounds: topBarRect, isOnscreen: true)],
+            displayTopMinY: 0,
+            displayMinX: 0,
+            controlCenterAXExtras: [],
+            screencaptureCommandLines: [],
+            cameraActive: false,
+            microphoneActive: false,
+            allowAudioVideoModuleFallback: false
+        )
+        XCTAssertTrue(screenSharing.isActive)
+
+        // 3. Pinned ControlCenter ScreenMirroring must NEVER trigger a false positive.
+        let mirroringOnly = ScreenRecordingDetector.detect(
+            statusWindows: [ScreenRecordingWindowSample(ownerName: "控制中心", bundleID: "com.apple.controlcenter", windowTitle: "ScreenMirroring", bounds: topBarRect, isOnscreen: true)],
+            displayTopMinY: 0,
+            displayMinX: 0,
+            controlCenterAXExtras: [ScreenRecordingAXExtraSample(identifier: "com.apple.menuextra.screenmirroring", description: "屏幕镜像", title: "")],
+            screencaptureCommandLines: ["/usr/sbin/screencapture -x /tmp/video.png"],
+            cameraActive: false,
+            microphoneActive: false,
+            allowAudioVideoModuleFallback: true
+        )
+        XCTAssertFalse(mirroringOnly.isActive)
+
+        // 4. ControlCenter `AudioVideoModule` fallback only triggers when camera & mic are idle AND grace elapsed.
+        let avWindow = [ScreenRecordingWindowSample(ownerName: "ControlCenter", bundleID: "com.apple.controlcenter", windowTitle: "AudioVideoModule", bounds: topBarRect, isOnscreen: true)]
+        XCTAssertTrue(ScreenRecordingDetector.detect(
+            statusWindows: avWindow,
+            displayTopMinY: 0,
+            displayMinX: 0,
+            controlCenterAXExtras: [],
+            screencaptureCommandLines: [],
+            cameraActive: false,
+            microphoneActive: false,
+            allowAudioVideoModuleFallback: true
+        ).isActive)
+        XCTAssertFalse(ScreenRecordingDetector.detect(
+            statusWindows: avWindow,
+            displayTopMinY: 0,
+            displayMinX: 0,
+            controlCenterAXExtras: [],
+            screencaptureCommandLines: [],
+            cameraActive: false,
+            microphoneActive: true,
+            allowAudioVideoModuleFallback: true
+        ).isActive)
+        XCTAssertFalse(ScreenRecordingDetector.detect(
+            statusWindows: avWindow,
+            displayTopMinY: 0,
+            displayMinX: 0,
+            controlCenterAXExtras: [],
+            screencaptureCommandLines: [],
+            cameraActive: false,
+            microphoneActive: false,
+            allowAudioVideoModuleFallback: false
+        ).isActive)
+
+        // 5. Accessibility ControlCenter description catches screen recording even while camera + mic are active.
+        let axEnriched = ScreenRecordingDetector.detect(
+            statusWindows: avWindow,
+            displayTopMinY: 0,
+            displayMinX: 0,
+            controlCenterAXExtras: [
+                ScreenRecordingAXExtraSample(identifier: "com.apple.menuextra.audiovideo", description: "正在使用摄像头、麦克风并录制屏幕", title: "")
+            ],
+            screencaptureCommandLines: [],
+            cameraActive: true,
+            microphoneActive: true,
+            allowAudioVideoModuleFallback: false
+        )
+        XCTAssertTrue(axEnriched.isActive)
     }
 
     func testNewNotchPreferencesDecodeBackwardCompatibly() throws {

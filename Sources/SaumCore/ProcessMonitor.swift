@@ -2500,6 +2500,26 @@ public actor ProcessMonitor {
         return nil
     }
 
+    package static func commandLines(matchingProcessNames names: Set<String>) -> [String] {
+        guard !names.isEmpty else { return [] }
+        let pids = collectAllPIDs()
+        guard !pids.isEmpty else { return [] }
+        var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) + 1)
+        var scratch: [UInt8] = []
+        var result: [String] = []
+        for pid in pids where pid > 0 {
+            nameBuf[0] = 0
+            let len = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
+            guard len > 0 else { continue }
+            let name = String(decoding: nameBuf.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            guard names.contains(name) else { continue }
+            if let cmd = readProcessCommandLine(pid: pid, scratchBuffer: &scratch) {
+                result.append(cmd)
+            }
+        }
+        return result
+    }
+
     enum ProcArgs2ParseResult: Equatable {
         case complete(String)
         case truncated

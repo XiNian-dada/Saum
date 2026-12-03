@@ -21,9 +21,10 @@ enum SaumPalette {
     static let normal = Color.green
     static let neutral = Color.secondary
     static let info = Color.blue
-    /// Privacy indicators, matching the system camera / microphone dots.
+    /// Privacy indicators, matching the system camera / microphone / screen-recording dots.
     static let cameraInUse = Color.green
     static let microphoneInUse = Color.orange
+    static let screenRecordingInUse = Color.red
 
     static func color(for level: HealthLevel) -> Color {
         switch level {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // MARK: - Battery Milestones (Low / Critical / Charge Limit / Fully Charged)
@@ -261,11 +262,12 @@ public struct BrightnessChangeFilter: Sendable {
     }
 }
 
-// MARK: - Camera & Microphone Privacy Sensor Indicators
+// MARK: - Camera, Microphone & Screen Recording Privacy Sensor Indicators
 
 public enum PrivacySensorKind: String, Equatable, Sendable {
     case camera
     case microphone
+    case screenRecording
 }
 
 public struct PrivacySensorSnapshot: Equatable, Sendable {
@@ -273,17 +275,27 @@ public struct PrivacySensorSnapshot: Equatable, Sendable {
     public let cameraDeviceName: String?
     public let microphoneActive: Bool
     public let microphoneDeviceName: String?
+    public let screenRecordingActive: Bool
+    public let screenRecordingSourceName: String?
+
+    public var hasAnyActive: Bool {
+        cameraActive || microphoneActive || screenRecordingActive
+    }
 
     public init(
         cameraActive: Bool = false,
         cameraDeviceName: String? = nil,
         microphoneActive: Bool = false,
-        microphoneDeviceName: String? = nil
+        microphoneDeviceName: String? = nil,
+        screenRecordingActive: Bool = false,
+        screenRecordingSourceName: String? = nil
     ) {
         self.cameraActive = cameraActive
         self.cameraDeviceName = cameraDeviceName
         self.microphoneActive = microphoneActive
         self.microphoneDeviceName = microphoneDeviceName
+        self.screenRecordingActive = screenRecordingActive
+        self.screenRecordingSourceName = screenRecordingSourceName
     }
 }
 
@@ -306,7 +318,7 @@ public struct PrivacySensorNotice: Equatable, Sendable {
     }
 }
 
-/// Pure transition tracker for camera and microphone active states.
+/// Pure transition tracker for camera, microphone, and screen recording active states.
 /// Absorbs startup state silently (never spamming on launch) and emits deduplicated activation/deactivation notices.
 public struct PrivacySensorTracker: Sendable {
     private var lastSnapshot: PrivacySensorSnapshot?
@@ -324,6 +336,13 @@ public struct PrivacySensorTracker: Sendable {
         }
         lastSnapshot = snapshot
         var notices: [PrivacySensorNotice] = []
+        if snapshot.screenRecordingActive != previous.screenRecordingActive {
+            notices.append(PrivacySensorNotice(
+                kind: .screenRecording,
+                isActive: snapshot.screenRecordingActive,
+                deviceName: snapshot.screenRecordingActive ? snapshot.screenRecordingSourceName : previous.screenRecordingSourceName
+            ))
+        }
         if snapshot.cameraActive != previous.cameraActive {
             notices.append(PrivacySensorNotice(
                 kind: .camera,
@@ -339,6 +358,223 @@ public struct PrivacySensorTracker: Sendable {
             ))
         }
         return notices
+    }
+}
+
+public struct ScreenRecordingWindowSample: Equatable, Sendable {
+    public let ownerName: String
+    public let bundleID: String?
+    public let windowTitle: String
+    public let bounds: CGRect
+    public let isOnscreen: Bool
+    public let layer: Int
+
+    public init(
+        ownerName: String,
+        bundleID: String? = nil,
+        windowTitle: String = "",
+        bounds: CGRect,
+        isOnscreen: Bool,
+        layer: Int = 25
+    ) {
+        self.ownerName = ownerName
+        self.bundleID = bundleID
+        self.windowTitle = windowTitle
+        self.bounds = bounds
+        self.isOnscreen = isOnscreen
+        self.layer = layer
+    }
+}
+
+public struct ScreenRecordingAXExtraSample: Equatable, Sendable {
+    public let identifier: String
+    public let description: String
+    public let title: String
+
+    public init(identifier: String = "", description: String = "", title: String = "") {
+        self.identifier = identifier
+        self.description = description
+        self.title = title
+    }
+}
+
+public struct ScreenRecordingDetectionResult: Equatable, Sendable {
+    public let isActive: Bool
+    public let sourceName: String?
+
+    public init(isActive: Bool = false, sourceName: String? = nil) {
+        self.isActive = isActive
+        self.sourceName = sourceName
+    }
+}
+
+/// Zero-permission-first detector combining native screen-recording/sharing processes & windows
+/// with optional Accessibility / ScreenCaptureKit ControlCenter indicator enrichment.
+public enum ScreenRecordingDetector: Sendable {
+    private static let staticAXMenuExtraIDs: Set<String> = [
+        "com.apple.menuextra.clock",
+        "com.apple.menuextra.wifi",
+        "com.apple.menuextra.controlcenter",
+        "com.apple.menuextra.focusmode",
+        "com.apple.menuextra.battery",
+        "com.apple.menuextra.bluetooth",
+        "com.apple.menuextra.sound",
+        "com.apple.menuextra.spotlight",
+        "com.apple.menuextra.siri",
+        "com.apple.menuextra.display",
+        "com.apple.menuextra.nowplaying",
+        "com.apple.menuextra.screenmirroring",
+        "com.apple.menuextra.airdrop",
+        "com.apple.menuextra.timemachine",
+        "com.apple.menuextra.vpn",
+        "com.apple.menuextra.userswitcher",
+        "com.apple.menuextra.weather",
+        "com.apple.menuextra.hearing",
+        "com.apple.menuextra.accessibilityshortcuts",
+        "com.apple.menuextra.keyboardbrightness",
+        "com.apple.menuextra.stagemanager"
+    ]
+
+    private static let dedicatedCaptureIDTokens: [String] = [
+        "screencapture",
+        "screenrecording",
+        "screensharing",
+        "displaycapture"
+    ]
+
+    private static let axRecordingPhrases: [String] = [
+        "screen recording",
+        "recording your screen",
+        "recording screen",
+        "screen sharing",
+        "sharing your screen",
+        "sharing screen",
+        "observing your screen",
+        "capturing your screen",
+        "screen capture",
+        "screen and system audio",
+        "录制屏幕",
+        "正在录制",
+        "屏幕录制",
+        "屏幕共享",
+        "共享屏幕",
+        "正在共享",
+        "观察您的屏幕",
+        "观察你的屏幕",
+        "捕获屏幕",
+        "錄製螢幕",
+        "螢幕錄製",
+        "螢幕共享"
+    ]
+
+    public static func isVideoScreenCaptureCommand(_ commandLine: String) -> Bool {
+        let tokens = commandLine.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !tokens.isEmpty else { return false }
+        let argTokens = tokens[0].hasPrefix("-") ? tokens : Array(tokens.dropFirst())
+        for token in argTokens {
+            if token == "--" { break }
+            if token == "--video" { return true }
+            if token.hasPrefix("--") { continue }
+            if token.hasPrefix("-"), token.count >= 2 {
+                if token.dropFirst().contains(where: { $0 == "v" || $0 == "V" }) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    public static func detect(
+        statusWindows: [ScreenRecordingWindowSample],
+        displayTopMinY: Double,
+        displayMinX: Double,
+        controlCenterAXExtras: [ScreenRecordingAXExtraSample],
+        screencaptureCommandLines: [String],
+        cameraActive: Bool,
+        microphoneActive: Bool,
+        allowAudioVideoModuleFallback: Bool
+    ) -> ScreenRecordingDetectionResult {
+        let topMinY = displayTopMinY - 6.0
+        let topMaxY = displayTopMinY + 12.0
+        let stripWindows = statusWindows.filter { win in
+            win.isOnscreen
+                && win.layer == 25
+                && win.bounds.height >= 14.0 && win.bounds.height <= 48.0
+                && win.bounds.width >= 12.0 && win.bounds.width <= 220.0
+                && Double(win.bounds.minY) >= topMinY
+                && Double(win.bounds.minY) <= topMaxY
+        }
+
+        // 1. Zero-permission native macOS screen recording / Screen Sharing menu bar items.
+        for win in stripWindows {
+            let owner = win.ownerName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let bid = win.bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if bid == "com.apple.screencaptureui" || owner == "screencaptureui" {
+                return ScreenRecordingDetectionResult(isActive: true, sourceName: nil)
+            }
+            if bid == "com.apple.screensharing.menuextra"
+                || bid == "com.apple.screensharingagent"
+                || owner == "ssmenuagent"
+                || owner == "screensharingagent"
+                || owner == "screen sharing" {
+                return ScreenRecordingDetectionResult(isActive: true, sourceName: nil)
+            }
+        }
+
+        // 2. Zero-permission `/usr/sbin/screencapture -v/-V` video recording CLI.
+        if screencaptureCommandLines.contains(where: isVideoScreenCaptureCommand) {
+            return ScreenRecordingDetectionResult(isActive: true, sourceName: nil)
+        }
+
+        // 3. Accessibility-enriched ControlCenter menu extras (distinguishes Screen Recording even alongside cam/mic).
+        for extra in controlCenterAXExtras {
+            let axID = extra.identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if staticAXMenuExtraIDs.contains(axID) { continue }
+            if !axID.contains("screenmirroring"),
+               dedicatedCaptureIDTokens.contains(where: { axID.contains($0) }) {
+                return ScreenRecordingDetectionResult(isActive: true, sourceName: nil)
+            }
+            let isPrivacyOrDynamicExtra = axID.isEmpty
+                || axID.contains("audiovideo")
+                || axID.contains("privacy")
+                || axID.contains("statusindicator")
+                || axID.contains("capture")
+            if isPrivacyOrDynamicExtra {
+                let text = (extra.description + " " + extra.title)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                if !text.isEmpty, axRecordingPhrases.contains(where: { text.contains($0) }) {
+                    return ScreenRecordingDetectionResult(isActive: true, sourceName: nil)
+                }
+            }
+        }
+
+        // 4. ControlCenter top-bar window titles (available automatically when Screen Recording access is granted).
+        for win in stripWindows where Double(win.bounds.minX) >= displayMinX - 4.0 {
+            let owner = win.ownerName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let bid = win.bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isControlCenter = bid == "com.apple.controlcenter"
+                || owner.contains("controlcenter")
+                || owner.contains("control center")
+                || owner.contains("控制中心")
+            guard isControlCenter else { continue }
+
+            let title = win.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !title.isEmpty, !title.contains("screenmirroring") else { continue }
+
+            if dedicatedCaptureIDTokens.contains(where: { prefix in
+                title == prefix || title.hasPrefix("\(prefix)-") || title.hasPrefix("\(prefix).")
+            }) {
+                return ScreenRecordingDetectionResult(isActive: true, sourceName: nil)
+            }
+
+            if allowAudioVideoModuleFallback, !cameraActive, !microphoneActive,
+               title == "audiovideomodule" || title.hasPrefix("audiovideomodule-") || title.hasPrefix("audiovideomodule.") {
+                return ScreenRecordingDetectionResult(isActive: true, sourceName: nil)
+            }
+        }
+
+        return ScreenRecordingDetectionResult(isActive: false, sourceName: nil)
     }
 }
 

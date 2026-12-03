@@ -80,7 +80,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case headphonesConnect, airPodsConnect, airPodsCaseOpen, airPodsGen4Connect, airPodsMaxConnect, beatsConnect, airPodsListeningMode
     case bluetoothKeyboard, bluetoothMouse
     case volumeUp, volumeMute, brightnessDisplay
-    case privacyCamera, privacyMic
+    case privacyCamera, privacyMic, privacyScreenRecording
     case networkHotspot, networkOffline
     case weatherSunny, weatherRainCold
     case timerComplete
@@ -221,7 +221,7 @@ final class NotchIslandModel {
     }
 
     var showsPrivacyDotOnRightEar: Bool {
-        privacySensorSnapshot.cameraActive || privacySensorSnapshot.microphoneActive
+        privacySensorSnapshot.hasAnyActive
     }
 
     var showsCapsLockOnRightEar: Bool {

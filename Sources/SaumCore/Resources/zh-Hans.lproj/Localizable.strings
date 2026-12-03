@@ -874,7 +874,7 @@
 "settings.notch.bluetooth_hid" = "蓝牙键鼠外设";
 "settings.notch.volume_hud" = "音量液态提示";
 "settings.notch.brightness_hud" = "亮度液态提示";
-"settings.notch.privacy_indicators" = "相机与麦克风提示";
+"settings.notch.privacy_indicators" = "相机、麦克风与录屏提示";
 "settings.notch.drop_shelf" = "刘海文件暂存托盘";
 "settings.notch.now_playing" = "正在播放";
 "notch.music.qq" = "QQ 音乐";
@@ -906,6 +906,7 @@
 "settings.notch.preview.privacy" = "隐私占用";
 "settings.notch.preview.privacyCamera" = "摄像头开启";
 "settings.notch.preview.privacyMic" = "麦克风开启";
+"settings.notch.preview.privacyScreenRecording" = "屏幕录制";
 "settings.notch.preview.network" = "网络状态";
 "settings.notch.preview.networkHotspot" = "个人热点";
 "settings.notch.preview.networkOffline" = "网络断开";
@@ -935,11 +936,17 @@
 "notch.brightness.display_title" = "亮度";
 "notch.brightness.keyboard_title" = "键盘背光";
 "notch.privacy.state.active" = "使用中";
+"notch.privacy.state.recording" = "录制中";
 "notch.privacy.state.off" = "已关闭";
 "notch.privacy.camera_active" = "摄像头已开启";
 "notch.privacy.camera_off" = "摄像头已停止使用";
 "notch.privacy.mic_active" = "麦克风已开启";
 "notch.privacy.mic_off" = "麦克风已停止使用";
+"notch.privacy.screen_active" = "屏幕正在被录制";
+"notch.privacy.screen_off" = "屏幕录制已停止";
+"notch.privacy.dot.screen_recording" = "屏幕录制中";
+"notch.privacy.dot.camera" = "摄像头使用中";
+"notch.privacy.dot.mic" = "麦克风使用中";
 "notch.network.hotspot_title" = "已连接个人热点";
 "notch.network.hotspot_badge" = "个人热点";
 "notch.network.offline_title" = "当前无网络连接";

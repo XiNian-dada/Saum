@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AudioToolbox
 import CoreAudio
 import CoreGraphics
@@ -576,18 +577,39 @@ final class NotchBrightnessMonitor {
     }
 }
 
-// MARK: - CoreAudio + CoreMediaIO Zero-Polling Camera & Microphone Privacy Monitor
+// MARK: - CoreAudio + CoreMediaIO + Screen Recording Privacy Monitor
 
-/// Pure event-driven observer for active camera (CoreMediaIO) and microphone (CoreAudio) usage.
-/// Requires zero system permissions and zero background polling; debounces brief enumeration blips.
+/// Event-driven observer for active camera (CoreMediaIO), microphone (CoreAudio), and screen recording/sharing usage.
+/// Core camera/mic/native-capture paths require zero system permissions and zero heavy polling.
 @MainActor
 final class NotchPrivacySensorMonitor {
     var onSnapshotChanged: ((PrivacySensorSnapshot, [PrivacySensorNotice]) -> Void)?
+
+    private struct HardwareSnapshot: Sendable {
+        var cameraActive = false
+        var cameraDeviceName: String?
+        var microphoneActive = false
+        var microphoneDeviceName: String?
+    }
 
     private var isRunning = false
     private var generation = 0
     private var tracker = PrivacySensorTracker()
     private var debounceTask: Task<Void, Never>?
+    private var screenRecordingTask: Task<Void, Never>?
+    private var screenRecordingConfirmTask: Task<Void, Never>?
+    private var fastProbeTask: Task<Void, Never>?
+
+    private var launchObserver: NSObjectProtocol?
+    private var terminateObserver: NSObjectProtocol?
+
+    private var screenRecordingProbeInFlight = false
+    private var hasSeededScreenRecording = false
+    private var lastCamOrMicActiveAt: ContinuousClock.Instant?
+    private var confirmedScreenRecordingActive = false
+    private var confirmedScreenRecordingSourceName: String?
+    private var pendingScreenRecordingActivation = false
+    private var pendingScreenRecordingDeactivation = false
 
     private var audioDevicesBlock: AudioObjectPropertyListenerBlock?
     private var audioRunningBlock: AudioObjectPropertyListenerBlock?
@@ -606,6 +628,13 @@ final class NotchPrivacySensorMonitor {
         generation &+= 1
         let gen = generation
         tracker.reset()
+        hasSeededScreenRecording = false
+        screenRecordingProbeInFlight = false
+        lastCamOrMicActiveAt = nil
+        confirmedScreenRecordingActive = false
+        confirmedScreenRecordingSourceName = nil
+        pendingScreenRecordingActivation = false
+        pendingScreenRecordingDeactivation = false
 
         audioDevicesBlock = { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -651,13 +680,52 @@ final class NotchPrivacySensorMonitor {
             CMIOObjectAddPropertyListenerBlock(Self.cmioSystemObj, &addr, DispatchQueue.main, block)
         }
 
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let handleWorkspaceEvent: @Sendable (Notification) -> Void = { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bid = app?.bundleIdentifier?.lowercased() ?? ""
+            let name = app?.localizedName?.lowercased() ?? ""
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, self.generation == gen else { return }
+                if Self.isScreenCaptureRelatedApp(bundleID: bid, name: name) {
+                    self.requestFastScreenRecordingCheck()
+                }
+            }
+        }
+        launchObserver = wsCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main,
+            using: handleWorkspaceEvent
+        )
+        terminateObserver = wsCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main,
+            using: handleWorkspaceEvent
+        )
+
         rebindAudioInputListeners()
         rebindCameraListeners()
 
-        // Seed initial state silently (still informs resting dot if a call is already active on start).
-        let baseline = Self.readSnapshot()
+        // Seed initial state silently (still informs resting dot if a sensor is already active on start).
+        let hw = Self.readHardwareSnapshot()
+        if hw.cameraActive || hw.microphoneActive {
+            lastCamOrMicActiveAt = .now
+        }
+        let baseline = Self.composeSnapshot(hw: hw, screenActive: false, screenSource: nil)
         _ = tracker.update(baseline)
         onSnapshotChanged?(baseline, [])
+
+        screenRecordingTask = Task { [weak self] in
+            guard let self, self.isRunning, self.generation == gen else { return }
+            await self.performScreenRecordingProbe(isInitialBaseline: true, generation: gen)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(2500))
+                guard !Task.isCancelled, self.isRunning, self.generation == gen else { return }
+                await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen)
+            }
+        }
     }
 
     func stop() {
@@ -666,6 +734,29 @@ final class NotchPrivacySensorMonitor {
         generation &+= 1
         debounceTask?.cancel()
         debounceTask = nil
+        screenRecordingTask?.cancel()
+        screenRecordingTask = nil
+        screenRecordingConfirmTask?.cancel()
+        screenRecordingConfirmTask = nil
+        fastProbeTask?.cancel()
+        fastProbeTask = nil
+        screenRecordingProbeInFlight = false
+        hasSeededScreenRecording = false
+        pendingScreenRecordingActivation = false
+        confirmedScreenRecordingActive = false
+        confirmedScreenRecordingSourceName = nil
+        lastCamOrMicActiveAt = nil
+        pendingScreenRecordingDeactivation = false
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        if let obs = launchObserver {
+            wsCenter.removeObserver(obs)
+            launchObserver = nil
+        }
+        if let obs = terminateObserver {
+            wsCenter.removeObserver(obs)
+            terminateObserver = nil
+        }
 
         if let block = audioDevicesBlock {
             var addr = AudioObjectPropertyAddress(
@@ -714,15 +805,283 @@ final class NotchPrivacySensorMonitor {
     }
 
     private func scheduleEvaluation() {
+        let gen = generation
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
             // Debounce brief camera/mic probe blips on app launch.
             try? await Task.sleep(for: .milliseconds(260))
-            guard !Task.isCancelled, let self, self.isRunning else { return }
-            let snap = Self.readSnapshot()
+            guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
+            let hw = Self.readHardwareSnapshot()
+            if hw.cameraActive || hw.microphoneActive {
+                self.lastCamOrMicActiveAt = .now
+            }
+            let snap = Self.composeSnapshot(
+                hw: hw,
+                screenActive: self.confirmedScreenRecordingActive,
+                screenSource: self.confirmedScreenRecordingSourceName
+            )
             let notices = self.tracker.update(snap)
             self.onSnapshotChanged?(snap, notices)
         }
+    }
+
+    private func requestFastScreenRecordingCheck() {
+        let gen = generation
+        fastProbeTask?.cancel()
+        fastProbeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
+            await self.performScreenRecordingProbe(isInitialBaseline: !self.hasSeededScreenRecording, generation: gen)
+        }
+    }
+
+    private func performScreenRecordingProbe(isInitialBaseline: Bool, generation gen: Int) async {
+        guard isRunning, self.generation == gen, !screenRecordingProbeInFlight else { return }
+        screenRecordingProbeInFlight = true
+        defer { screenRecordingProbeInFlight = false }
+
+        let hw = Self.readHardwareSnapshot()
+        if hw.cameraActive || hw.microphoneActive {
+            lastCamOrMicActiveAt = .now
+        }
+
+        let allowFallback: Bool
+        if hw.cameraActive || hw.microphoneActive {
+            allowFallback = false
+        } else if let lastCamOrMicActiveAt {
+            allowFallback = lastCamOrMicActiveAt.duration(to: .now) >= .seconds(3)
+        } else {
+            allowFallback = true
+        }
+
+        let origin = Self.targetDisplayOrigin()
+        let pidBundles: [pid_t: String] = Dictionary(
+            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { app in
+                guard app.processIdentifier > 0, let bid = app.bundleIdentifier, !bid.isEmpty else { return nil }
+                return (app.processIdentifier, bid)
+            }
+        )
+        let axTrusted = AXIsProcessTrusted()
+
+        let result = await Task.detached(priority: .utility) {
+            Self.probeScreenRecordingOffMainThread(
+                displayTopMinY: origin.y,
+                displayMinX: origin.x,
+                bundleIDsByPID: pidBundles,
+                checkAXExtras: axTrusted,
+                cameraActive: hw.cameraActive,
+                microphoneActive: hw.microphoneActive,
+                allowAudioVideoModuleFallback: allowFallback
+            )
+        }.value
+
+        guard isRunning, self.generation == gen else { return }
+
+        let currentHW = Self.readHardwareSnapshot()
+        if currentHW.cameraActive || currentHW.microphoneActive {
+            lastCamOrMicActiveAt = .now
+        }
+
+        if isInitialBaseline && !hasSeededScreenRecording {
+            hasSeededScreenRecording = true
+            confirmedScreenRecordingActive = result.isActive
+            confirmedScreenRecordingSourceName = result.sourceName
+            pendingScreenRecordingActivation = false
+            pendingScreenRecordingDeactivation = false
+            let snap = Self.composeSnapshot(
+                hw: currentHW,
+                screenActive: confirmedScreenRecordingActive,
+                screenSource: confirmedScreenRecordingSourceName
+            )
+            let notices = tracker.update(snap).filter { $0.kind != .screenRecording }
+            if confirmedScreenRecordingActive || !notices.isEmpty {
+                onSnapshotChanged?(snap, notices)
+            }
+            return
+        }
+
+        let prevActive = confirmedScreenRecordingActive
+        let prevSource = confirmedScreenRecordingSourceName
+
+        if !confirmedScreenRecordingActive {
+            pendingScreenRecordingDeactivation = false
+            if result.isActive {
+                if pendingScreenRecordingActivation {
+                    pendingScreenRecordingActivation = false
+                    confirmedScreenRecordingActive = true
+                    confirmedScreenRecordingSourceName = result.sourceName
+                } else {
+                    pendingScreenRecordingActivation = true
+                    screenRecordingConfirmTask?.cancel()
+                    screenRecordingConfirmTask = Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(700))
+                        guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
+                        await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen)
+                    }
+                }
+            } else {
+                pendingScreenRecordingActivation = false
+                screenRecordingConfirmTask?.cancel()
+                screenRecordingConfirmTask = nil
+            }
+        } else if result.isActive {
+            pendingScreenRecordingDeactivation = false
+            screenRecordingConfirmTask?.cancel()
+            screenRecordingConfirmTask = nil
+            confirmedScreenRecordingSourceName = result.sourceName
+        } else if pendingScreenRecordingDeactivation {
+            confirmedScreenRecordingActive = false
+            confirmedScreenRecordingSourceName = nil
+            pendingScreenRecordingActivation = false
+            pendingScreenRecordingDeactivation = false
+            screenRecordingConfirmTask = nil
+        } else {
+            pendingScreenRecordingDeactivation = true
+            screenRecordingConfirmTask?.cancel()
+            screenRecordingConfirmTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
+                await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen)
+            }
+        }
+
+        let snap = Self.composeSnapshot(
+            hw: currentHW,
+            screenActive: confirmedScreenRecordingActive,
+            screenSource: confirmedScreenRecordingSourceName
+        )
+        let notices = tracker.update(snap)
+        if !notices.isEmpty || prevActive != confirmedScreenRecordingActive || prevSource != confirmedScreenRecordingSourceName {
+            onSnapshotChanged?(snap, notices)
+        }
+    }
+
+    private static func isScreenCaptureRelatedApp(bundleID: String, name: String) -> Bool {
+        bundleID == "com.apple.screencaptureui"
+            || bundleID == "com.apple.screensharing.menuextra"
+            || bundleID == "com.apple.screensharingagent"
+            || name == "screencaptureui"
+            || name == "ssmenuagent"
+            || name == "screensharingagent"
+            || name == "screen sharing"
+    }
+
+    private static func targetDisplayOrigin() -> CGPoint {
+        let screen = NSScreen.screens.first(where: { $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        if let num = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+            let bounds = CGDisplayBounds(CGDirectDisplayID(num.uint32Value))
+            return bounds.origin
+        }
+        return CGDisplayBounds(CGMainDisplayID()).origin
+    }
+
+    private static func composeSnapshot(
+        hw: HardwareSnapshot,
+        screenActive: Bool,
+        screenSource: String?
+    ) -> PrivacySensorSnapshot {
+        PrivacySensorSnapshot(
+            cameraActive: hw.cameraActive,
+            cameraDeviceName: hw.cameraDeviceName,
+            microphoneActive: hw.microphoneActive,
+            microphoneDeviceName: hw.microphoneDeviceName,
+            screenRecordingActive: screenActive,
+            screenRecordingSourceName: screenSource
+        )
+    }
+
+    nonisolated private static func probeScreenRecordingOffMainThread(
+        displayTopMinY: Double,
+        displayMinX: Double,
+        bundleIDsByPID: [pid_t: String],
+        checkAXExtras: Bool,
+        cameraActive: Bool,
+        microphoneActive: Bool,
+        allowAudioVideoModuleFallback: Bool
+    ) -> ScreenRecordingDetectionResult {
+        var statusWindows: [ScreenRecordingWindowSample] = []
+        if let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            statusWindows.reserveCapacity(24)
+            for dict in rawList {
+                guard let layer = dict[kCGWindowLayer as String] as? Int,
+                      layer == MenuBarOverflowPlanner.statusWindowLayer,
+                      let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: boundsDict) else {
+                    continue
+                }
+                let ownerPID = (dict[kCGWindowOwnerPID as String] as? Int32) ?? 0
+                let ownerName = (dict[kCGWindowOwnerName as String] as? String) ?? ""
+                let windowTitle = (dict[kCGWindowName as String] as? String) ?? ""
+                let isOnscreen = (dict[kCGWindowIsOnscreen as String] as? Bool) ?? false
+                statusWindows.append(
+                    ScreenRecordingWindowSample(
+                        ownerName: ownerName,
+                        bundleID: bundleIDsByPID[ownerPID],
+                        windowTitle: windowTitle,
+                        bounds: bounds,
+                        isOnscreen: isOnscreen,
+                        layer: layer
+                    )
+                )
+            }
+        }
+
+        let axExtras = checkAXExtras ? readControlCenterAXExtras(bundleIDsByPID: bundleIDsByPID) : []
+        let cliCommands = ProcessMonitor.commandLines(matchingProcessNames: ["screencapture"])
+
+        return ScreenRecordingDetector.detect(
+            statusWindows: statusWindows,
+            displayTopMinY: displayTopMinY,
+            displayMinX: displayMinX,
+            controlCenterAXExtras: axExtras,
+            screencaptureCommandLines: cliCommands,
+            cameraActive: cameraActive,
+            microphoneActive: microphoneActive,
+            allowAudioVideoModuleFallback: allowAudioVideoModuleFallback
+        )
+    }
+
+    nonisolated private static func readControlCenterAXExtras(bundleIDsByPID: [pid_t: String]) -> [ScreenRecordingAXExtraSample] {
+        guard let ccPID = bundleIDsByPID.first(where: { $0.value.lowercased() == "com.apple.controlcenter" })?.key else {
+            return []
+        }
+        let appEl = AXUIElementCreateApplication(ccPID)
+        AXUIElementSetMessagingTimeout(appEl, 0.03)
+
+        var menuBarRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXExtrasMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let menuBar = menuBarRef else {
+            return []
+        }
+
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(menuBar as! AXUIElement, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement] else {
+            return []
+        }
+
+        func attrString(_ el: AXUIElement, _ attr: String) -> String {
+            var ref: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success,
+                  let s = ref as? String else { return "" }
+            return s
+        }
+
+        var samples: [ScreenRecordingAXExtraSample] = []
+        samples.reserveCapacity(children.count)
+        for child in children {
+            if attrString(child, kAXRoleAttribute as String) == kAXPopoverRole as String { continue }
+            samples.append(
+                ScreenRecordingAXExtraSample(
+                    identifier: attrString(child, kAXIdentifierAttribute as String),
+                    description: attrString(child, kAXDescriptionAttribute as String),
+                    title: attrString(child, kAXTitleAttribute as String)
+                )
+            )
+        }
+        return samples
     }
 
     private func rebindAudioInputListeners() {
@@ -767,7 +1126,7 @@ final class NotchPrivacySensorMonitor {
         watchedCameras = active
     }
 
-    private static func readSnapshot() -> PrivacySensorSnapshot {
+    private static func readHardwareSnapshot() -> HardwareSnapshot {
         var activeMicName: String?
         var micRunning = false
         for id in audioInputDeviceIDs() {
@@ -803,7 +1162,7 @@ final class NotchPrivacySensorMonitor {
             }
         }
 
-        return PrivacySensorSnapshot(
+        return HardwareSnapshot(
             cameraActive: camRunning,
             cameraDeviceName: activeCamName,
             microphoneActive: micRunning,

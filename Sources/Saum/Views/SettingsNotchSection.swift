@@ -269,7 +269,7 @@ extension SettingsView {
                     previewRow("settings.notch.preview.volume", [.volumeUp, .volumeMute, .brightnessDisplay])
                     previewRow("settings.notch.preview.power", [.powerConnected, .powerDisconnected])
                     previewRow("settings.notch.preview.battery", [.batteryLimitReached, .batteryLow])
-                    previewRow("settings.notch.preview.privacy", [.privacyCamera, .privacyMic])
+                    previewRow("settings.notch.preview.privacy", [.privacyCamera, .privacyMic, .privacyScreenRecording])
                     previewRow("settings.notch.preview.network", [.networkHotspot, .networkOffline])
                     previewRow("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold])
                     previewRow("notch.capslock.title", [.capsOn, .capsOff])
