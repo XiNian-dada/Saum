@@ -87,6 +87,26 @@ private final class ProcessExecution: @unchecked Sendable {
         var drainGraceTimer: DispatchSourceTimer?
     }
 
+    private static let sharedUtilityQueue = DispatchQueue(label: "com.leeinx.saum.cmd.utility", qos: .utility)
+    private static let sharedUserInitiatedQueue = DispatchQueue(label: "com.leeinx.saum.cmd.userInitiated", qos: .userInitiated)
+    private static let sharedDefaultQueue = DispatchQueue(label: "com.leeinx.saum.cmd.default", qos: .default)
+    private static let sharedBackgroundQueue = DispatchQueue(label: "com.leeinx.saum.cmd.background", qos: .background)
+
+    private static func sharedQueue(for qos: DispatchQoS.QoSClass) -> DispatchQueue {
+        switch qos {
+        case .userInitiated, .userInteractive:
+            return sharedUserInitiatedQueue
+        case .default:
+            return sharedDefaultQueue
+        case .background:
+            return sharedBackgroundQueue
+        case .utility, .unspecified:
+            return sharedUtilityQueue
+        @unknown default:
+            return sharedUtilityQueue
+        }
+    }
+
     private let executable: String
     private let arguments: [String]
     private let deadline: MonotonicDeadline?
@@ -110,10 +130,7 @@ private final class ProcessExecution: @unchecked Sendable {
         self.captureStderr = captureStderr
         self.maxOutputBytes = maxOutputBytes
         self.qos = qos
-        self.ioQueue = DispatchQueue(
-            label: "com.leeinx.saum.cmd",
-            qos: DispatchQoS(qosClass: qos, relativePriority: 0)
-        )
+        self.ioQueue = Self.sharedQueue(for: qos)
     }
 
     func start(continuation: CheckedContinuation<CommandResult, Never>) {
@@ -340,64 +357,70 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     private func drainNonBlocking(fd: Int32, isStdout: Bool, source: DispatchSourceRead) {
-        var chunk = [UInt8](repeating: 0, count: 16_384)
         var reachedEOF = false
         var exceededHardLimit = false
+        let hardDiscardLimit = max(maxOutputBytes * 4, 16 * 1024 * 1024)
 
-        while true {
-            let n = Darwin.read(fd, &chunk, chunk.count)
-            if n > 0 {
-                let hardDiscardLimit = max(maxOutputBytes * 4, 16 * 1024 * 1024)
-                let bytesRead = Array(chunk.prefix(n))
-                let shouldAbort = state.withLock { st -> Bool in
-                    guard !st.finished else { return false }
-                    if isStdout {
-                        let remaining = max(0, maxOutputBytes - st.stdoutData.count)
-                        if remaining > 0 {
-                            let take = min(n, remaining)
-                            st.stdoutData.append(contentsOf: bytesRead.prefix(take))
-                            if take < n {
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 16_384) { buffer in
+            guard let baseAddress = buffer.baseAddress else {
+                reachedEOF = true
+                return
+            }
+            nonisolated(unsafe) let readPtr = baseAddress
+
+            while true {
+                let n = Darwin.read(fd, readPtr, buffer.count)
+                if n > 0 {
+                    let shouldAbort = state.withLock { st -> Bool in
+                        guard !st.finished else { return false }
+                        if isStdout {
+                            let remaining = max(0, maxOutputBytes - st.stdoutData.count)
+                            if remaining > 0 {
+                                let take = min(n, remaining)
+                                st.stdoutData.append(readPtr, count: take)
+                                if take < n {
+                                    st.truncated = true
+                                    st.stdoutDiscardedBytes += (n - take)
+                                }
+                            } else {
                                 st.truncated = true
-                                st.stdoutDiscardedBytes += (n - take)
+                                st.stdoutDiscardedBytes += n
                             }
+                            return st.stdoutDiscardedBytes >= hardDiscardLimit
                         } else {
-                            st.truncated = true
-                            st.stdoutDiscardedBytes += n
-                        }
-                        return st.stdoutDiscardedBytes >= hardDiscardLimit
-                    } else {
-                        let remaining = max(0, maxOutputBytes - st.stderrData.count)
-                        if remaining > 0 {
-                            let take = min(n, remaining)
-                            st.stderrData.append(contentsOf: bytesRead.prefix(take))
-                            if take < n {
+                            let remaining = max(0, maxOutputBytes - st.stderrData.count)
+                            if remaining > 0 {
+                                let take = min(n, remaining)
+                                st.stderrData.append(readPtr, count: take)
+                                if take < n {
+                                    st.truncated = true
+                                    st.stderrDiscardedBytes += (n - take)
+                                }
+                            } else {
                                 st.truncated = true
-                                st.stderrDiscardedBytes += (n - take)
+                                st.stderrDiscardedBytes += n
                             }
-                        } else {
-                            st.truncated = true
-                            st.stderrDiscardedBytes += n
+                            return st.stderrDiscardedBytes >= hardDiscardLimit
                         }
-                        return st.stderrDiscardedBytes >= hardDiscardLimit
                     }
-                }
-                if shouldAbort {
-                    exceededHardLimit = true
+                    if shouldAbort {
+                        exceededHardLimit = true
+                        break
+                    }
+                } else if n == 0 {
+                    reachedEOF = true
+                    break
+                } else {
+                    let err = errno
+                    if err == EAGAIN || err == EWOULDBLOCK {
+                        break
+                    }
+                    if err == EINTR {
+                        continue
+                    }
+                    reachedEOF = true
                     break
                 }
-            } else if n == 0 {
-                reachedEOF = true
-                break
-            } else {
-                let err = errno
-                if err == EAGAIN || err == EWOULDBLOCK {
-                    break
-                }
-                if err == EINTR {
-                    continue
-                }
-                reachedEOF = true
-                break
             }
         }
 

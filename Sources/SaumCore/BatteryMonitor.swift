@@ -231,6 +231,23 @@ public enum BatteryMonitor {
         )
     }
 
+    public static func mergeSelectiveThermalPower(
+        sampled: SMCThermalPowerSnapshot,
+        options: SMCSampleOptions,
+        previousVitals: SystemVitals?,
+        previousBattery: BatteryTelemetry?
+    ) -> SMCThermalPowerSnapshot {
+        SMCThermalPowerSnapshot(
+            socPeakTempC: options.contains(.socTemp) ? sampled.socPeakTempC : previousVitals?.socPeakTempC,
+            batteryTempC: options.contains(.batteryTempAndPower) ? sampled.batteryTempC : previousBattery?.batteryTempC,
+            systemPowerW: (options.contains(.systemPower) || options.contains(.batteryTempAndPower))
+                ? sampled.systemPowerW
+                : (previousVitals?.systemPowerW ?? previousBattery?.systemPowerW),
+            adapterPowerW: options.contains(.batteryTempAndPower) ? sampled.adapterPowerW : previousBattery?.adapterPowerW,
+            batteryPowerW: options.contains(.batteryTempAndPower) ? sampled.batteryPowerW : previousBattery?.batteryPowerW
+        )
+    }
+
     public static func parseTelemetryResult(
         from dict: [String: Any],
         smcClient: SMCClient = SMCClient(),

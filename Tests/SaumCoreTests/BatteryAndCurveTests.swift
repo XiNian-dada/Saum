@@ -662,4 +662,134 @@ final class BatteryAndCurveTests: XCTestCase {
         XCTAssertNil(fanOnly.thermalPower.systemPowerW)
         XCTAssertNil(fanOnly.batteryControl)
     }
+
+    func testMergeSelectiveThermalPowerPreservesPowerFlowAcrossClosedTicks() {
+        let prevVitals = SystemVitals(
+            timestamp: Date(),
+            cpuTotalPercent: 12,
+            cpuUserPercent: 8,
+            cpuSystemPercent: 4,
+            load1: 1.5,
+            load5: 1.4,
+            load15: 1.3,
+            logicalCores: 10,
+            memoryTotalBytes: 16_000_000_000,
+            memoryUsedBytes: 8_000_000_000,
+            memoryAppBytes: 4_000_000_000,
+            memoryWiredBytes: 2_000_000_000,
+            memoryCompressedBytes: 500_000_000,
+            memoryCachedBytes: 1_500_000_000,
+            swapUsedBytes: 0,
+            swapTotalBytes: 0,
+            memoryPressure: .normal,
+            diskTotalBytes: 500_000_000_000,
+            diskFreeBytes: 100_000_000_000,
+            diskImportantFreeBytes: 120_000_000_000,
+            diskMountPath: "/",
+            diskReadBytesPerSec: 0,
+            diskWriteBytesPerSec: 0,
+            netRxBytesPerSec: 0,
+            netTxBytesPerSec: 0,
+            uptimeSeconds: 3600,
+            socPeakTempC: 48.0,
+            systemPowerW: 16.5,
+            gpuUtilizationPercent: nil
+        )
+        let prevBattery = BatteryTelemetry(
+            isPresent: true,
+            chargePercent: 80,
+            isExternalConnected: true,
+            isCharging: false,
+            isFullyCharged: false,
+            timeRemainingMinutes: nil,
+            designCapacityMah: 5000,
+            rawMaxCapacityMah: 4800,
+            nominalMaxCapacityMah: 4800,
+            rawCurrentCapacityMah: 3840,
+            cycleCount: 30,
+            batteryTempC: 31.2,
+            batteryAmperageMa: 0,
+            batteryVoltageMv: 12400,
+            batteryPowerW: 0.0,
+            systemPowerW: 16.5,
+            adapterPowerW: 64.0,
+            adapterWatts: 96,
+            adapterVoltageMv: nil,
+            adapterAmperageMa: nil,
+            adapterName: nil,
+            adapterManufacturer: nil,
+            adapterSerial: nil,
+            batterySerial: nil,
+            isLowPowerModeEnabled: false,
+            isChargingInhibitedSMC: true,
+            isAdapterInhibitedSMC: false,
+            supportsChargeControl: true,
+            supportsDischargeControl: true
+        )
+
+        // Closed-mode tick only requests `.batteryControl`, returning nil thermal/power fields.
+        let closedSampled = SMCThermalPowerSnapshot(
+            socPeakTempC: nil,
+            batteryTempC: nil,
+            systemPowerW: nil,
+            adapterPowerW: nil,
+            batteryPowerW: nil
+        )
+        let mergedClosed = BatteryMonitor.mergeSelectiveThermalPower(
+            sampled: closedSampled,
+            options: [.batteryControl],
+            previousVitals: prevVitals,
+            previousBattery: prevBattery
+        )
+        XCTAssertEqual(mergedClosed.socPeakTempC, 48.0)
+        XCTAssertEqual(mergedClosed.batteryTempC, 31.2)
+        XCTAssertEqual(mergedClosed.systemPowerW, 16.5)
+        XCTAssertEqual(mergedClosed.adapterPowerW, 64.0)
+        XCTAssertEqual(mergedClosed.batteryPowerW, 0.0)
+
+        let control = SMCBatteryControlState(
+            chargingInhibited: true,
+            dischargeActive: false,
+            supportsChargeControl: true,
+            supportsDischargeControl: true
+        )
+        let parsedClosed = BatteryMonitor.parseTelemetryResult(
+            from: [
+                "BatteryInstalled": true,
+                "CurrentCapacity": 80,
+                "ExternalConnected": true,
+                "IsCharging": false,
+                "FullyCharged": false,
+                "CycleCount": 30,
+            ],
+            preloadedThermalPower: mergedClosed,
+            preloadedControlState: control
+        )
+        guard case .present(let preservedTelemetry) = parsedClosed else {
+            return XCTFail("Expected .present battery telemetry")
+        }
+        XCTAssertEqual(preservedTelemetry.adapterPowerW, 64.0)
+        XCTAssertEqual(preservedTelemetry.systemPowerW, 16.5)
+        XCTAssertEqual(preservedTelemetry.batteryTempC, 31.2)
+
+        // Open-mode tick requesting `.batteryTempAndPower` overwrites with fresh values (including nil on unplug).
+        let openSampled = SMCThermalPowerSnapshot(
+            socPeakTempC: nil,
+            batteryTempC: 30.4,
+            systemPowerW: 11.2,
+            adapterPowerW: nil,
+            batteryPowerW: -11.2
+        )
+        let mergedOpen = BatteryMonitor.mergeSelectiveThermalPower(
+            sampled: openSampled,
+            options: [.batteryTempAndPower, .batteryControl],
+            previousVitals: prevVitals,
+            previousBattery: prevBattery
+        )
+        XCTAssertEqual(mergedOpen.socPeakTempC, 48.0)
+        XCTAssertEqual(mergedOpen.batteryTempC, 30.4)
+        XCTAssertEqual(mergedOpen.systemPowerW, 11.2)
+        XCTAssertNil(mergedOpen.adapterPowerW)
+        XCTAssertEqual(mergedOpen.batteryPowerW, -11.2)
+    }
 }

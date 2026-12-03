@@ -411,18 +411,29 @@ struct BatteryTabView: View {
             }
 
             if items.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.callout)
-                        .foregroundStyle(SaumPalette.normal)
-                    Text(state.f("battery.energy.empty_fmt", thresholdValue))
-                        .font(.callout)
-                        .foregroundStyle(Color.readableSecondary)
+                if state.processTreeRoots.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(state.t("footer.sampling"))
+                            .font(.callout)
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(SaumPalette.normal)
+                        Text(state.f("battery.energy.empty_fmt", thresholdValue))
+                            .font(.callout)
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
             } else {
                 VStack(spacing: 2) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    ForEach(items) { item in
                         Button {
                             state.inspectProcessTree(pid: item.pid)
                         } label: {
@@ -457,7 +468,7 @@ struct BatteryTabView: View {
                         }
                         .buttonStyle(.plain)
 
-                        if index < items.count - 1 {
+                        if item.id != items.last?.id {
                             Divider()
                                 .padding(.leading, 32)
                         }
