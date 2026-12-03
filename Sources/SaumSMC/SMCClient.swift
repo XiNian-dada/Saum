@@ -293,16 +293,22 @@ public struct SMCClient: Sendable {
         let indices = try resolveIndices(fanIndex: fanIndex, fanCount: fans.count)
 
         guard !indices.isEmpty else { return }
-        var changes = indices.map { FanControlTransaction.Change(key: "F\($0)Md", bytes: [0]) }
+        let hasTestKey = keyExists("Ftst", on: conn)
         // Consult the raw mode of unaffected fans before clearing the shared test flag.
-        if keyExists("Ftst", on: conn) {
+        let otherFanModes: [(fanIndex: Int, bytes: [UInt8])]
+        if hasTestKey {
             let selected = Set(indices)
-            let others = fans.filter { !selected.contains($0.index) }
-            let othersAreAutomatic = try others.allSatisfy { fan in
-                try readKey("F\(fan.index)Md", on: conn).bytes == [0]
-            }
-            if othersAreAutomatic { changes.append(.init(key: "Ftst", bytes: [0])) }
+            otherFanModes = try fans
+                .filter { !selected.contains($0.index) }
+                .map { fan in (fanIndex: fan.index, bytes: try readKey("F\(fan.index)Md", on: conn).bytes) }
+        } else {
+            otherFanModes = []
         }
+        let changes = try FanControlTransaction.autoChanges(
+            indices: indices,
+            otherFanModes: otherFanModes,
+            hasTestKey: hasTestKey
+        )
         try applyFanChanges(changes, on: conn)
     }
 
@@ -673,11 +679,24 @@ public struct SMCClient: Sendable {
         }
     }
 
+    package static func isAutomaticFanModeBytes(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count == 1, let rawValue = bytes.first else { return false }
+        return rawValue == 0 || rawValue == 3
+    }
+
     package static func parseFanMode(_ bytes: [UInt8], fanIndex: Int) throws -> FanMode {
-        guard let rawValue = bytes.first, let mode = FanMode(rawValue: Int(rawValue)) else {
+        guard bytes.count == 1, let rawValue = bytes.first else {
             throw SMCError.unsupportedType("invalid F\(fanIndex)Md value")
         }
-        return mode
+        switch rawValue {
+        // 0 = SMC automatic, 3 = Apple Silicon system / thermalmonitord automatic mode.
+        case 0, 3:
+            return .auto
+        case 1:
+            return .manual
+        default:
+            throw SMCError.unsupportedType("invalid F\(fanIndex)Md value (\(rawValue))")
+        }
     }
 
     package static func parseBatteryControlState(

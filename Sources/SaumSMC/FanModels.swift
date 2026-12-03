@@ -2,6 +2,7 @@ import Foundation
 
 /// SMC fan control mode (`F{i}Md`).
 public enum FanMode: Int, Sendable, Equatable {
+    /// Automatic thermal fan control (raw `0` on Intel/SMC auto, or `3` for Apple Silicon `thermalmonitord` system mode).
     case auto = 0
     case manual = 1
 

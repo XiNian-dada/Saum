@@ -13,6 +13,28 @@ enum FanControlTransaction {
         var errorDescription: String? { "FAN_RECOVERY_UNVERIFIED " + keys.joined(separator: ",") }
     }
 
+    static func autoChanges(
+        indices: [Int],
+        otherFanModes: [(fanIndex: Int, bytes: [UInt8])],
+        hasTestKey: Bool
+    ) throws -> [Change] {
+        guard !indices.isEmpty else { return [] }
+        var changes = indices.map { Change(key: "F\($0)Md", bytes: [0]) }
+        if hasTestKey {
+            let othersAreAutomatic = try otherFanModes.allSatisfy {
+                try SMCClient.parseFanMode($0.bytes, fanIndex: $0.fanIndex) == .auto
+            }
+            if othersAreAutomatic {
+                changes.append(Change(key: "Ftst", bytes: [0]))
+            }
+        }
+        return changes
+    }
+
+    private static func isFanModeKey(_ key: String) -> Bool {
+        key.count == 4 && key.hasPrefix("F") && key.hasSuffix("Md")
+    }
+
     static func manualChanges(
         targets: [(fanIndex: Int, rpm: Double)], fans: [FanInfo], hasTestKey: Bool
     ) throws -> [Change] {
@@ -66,13 +88,33 @@ enum FanControlTransaction {
             var restored = Set<String>()
             for key in attempted.reversed() where restored.insert(key).inserted {
                 guard let bytes = original[key] else { continue }
-                if (try? read(key)) != bytes { try? write(key, bytes) }
+                if isFanModeKey(key), SMCClient.isAutomaticFanModeBytes(bytes) {
+                    if !SMCClient.isAutomaticFanModeBytes((try? read(key)) ?? []) {
+                        try? write(key, bytes)
+                        // Apple Silicon firmware can reject writing mode 3 directly; fall back to mode 0.
+                        if bytes != [0], !SMCClient.isAutomaticFanModeBytes((try? read(key)) ?? []) {
+                            try? write(key, [0])
+                        }
+                    }
+                } else if (try? read(key)) != bytes {
+                    try? write(key, bytes)
+                }
             }
-            // Returning an automatic fan to system control may change its target.
-            // The original mode is authoritative once macOS owns the fan again.
+            // Returning an automatic fan to system control may change its target,
+            // and Apple Silicon firmware can settle an automatic fan to 0 or 3.
+            // Either automatic mode is authoritative once macOS owns the fan again.
             let unverified = restored.sorted().filter { key in
-                if key.hasSuffix("Tg"), original[String(key.dropLast(2)) + "Md"] == [0] { return false }
+                if key.hasSuffix("Tg"),
+                   let originalMode = original[String(key.dropLast(2)) + "Md"],
+                   SMCClient.isAutomaticFanModeBytes(originalMode) {
+                    return false
+                }
                 guard let value = try? read(key) else { return true }
+                if isFanModeKey(key),
+                   let originalBytes = original[key],
+                   SMCClient.isAutomaticFanModeBytes(originalBytes) {
+                    return !SMCClient.isAutomaticFanModeBytes(value)
+                }
                 return value != original[key]
             }
             if !unverified.isEmpty { throw UnverifiedRecovery(keys: unverified) }

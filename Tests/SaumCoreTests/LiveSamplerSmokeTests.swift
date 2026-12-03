@@ -23,8 +23,6 @@ final class LiveSamplerSmokeTests: XCTestCase {
             fans = try client.readFans()
         } catch SMCError.serviceNotFound, SMCError.openFailed {
             throw XCTSkip("AppleSMC hardware service unavailable on virtualized/headless host")
-        } catch SMCError.unsupportedType(let detail) where detail.contains("Md value") {
-            throw XCTSkip("Host reports an unsupported fan mode; fail-closed parser behavior is covered by SMCFanModeTests")
         }
         guard !fans.isEmpty else {
             throw XCTSkip("Host reports zero fans (fanless Mac or virtual machine)")

@@ -61,4 +61,116 @@ final class FanControlTransactionTests: XCTestCase {
         XCTAssertEqual(device["F0Md"], [0])
         XCTAssertEqual(device["F0Tg"], original["F0Tg"])
     }
+
+    func testAutoChangesClearsTestKeyOnlyWhenOtherFansAreAutomaticIncludingMode3() throws {
+        let withAuto0 = try FanControlTransaction.autoChanges(
+            indices: [0],
+            otherFanModes: [(fanIndex: 1, bytes: [0])],
+            hasTestKey: true
+        )
+        XCTAssertEqual(withAuto0.map(\.key), ["F0Md", "Ftst"])
+        XCTAssertEqual(withAuto0.map(\.bytes), [[0], [0]])
+
+        let withAuto3 = try FanControlTransaction.autoChanges(
+            indices: [0],
+            otherFanModes: [(fanIndex: 1, bytes: [3])],
+            hasTestKey: true
+        )
+        XCTAssertEqual(withAuto3.map(\.key), ["F0Md", "Ftst"])
+        XCTAssertEqual(withAuto3.map(\.bytes), [[0], [0]])
+
+        let withManualOther = try FanControlTransaction.autoChanges(
+            indices: [0],
+            otherFanModes: [(fanIndex: 1, bytes: [1])],
+            hasTestKey: true
+        )
+        XCTAssertEqual(withManualOther.map(\.key), ["F0Md"])
+
+        XCTAssertThrowsError(try FanControlTransaction.autoChanges(
+            indices: [0],
+            otherFanModes: [(fanIndex: 1, bytes: [])],
+            hasTestKey: true
+        ))
+        XCTAssertThrowsError(try FanControlTransaction.autoChanges(
+            indices: [0],
+            otherFanModes: [(fanIndex: 1, bytes: [2])],
+            hasTestKey: true
+        ))
+    }
+
+    func testRollbackFromMode3FallsBackToMode0AndAllowsFirmwareTargetDrift() throws {
+        let original: [String: [UInt8]] = ["F0Md": [3], "F0Tg": [0, 0]]
+        var device = original
+        let changes = try FanControlTransaction.manualChanges(
+            targets: [(0, 3000)],
+            fans: [fan(0, maximum: 4296)],
+            hasTestKey: false
+        )
+
+        XCTAssertThrowsError(try FanControlTransaction.apply(changes, read: { try XCTUnwrap(device[$0]) }, write: { key, bytes in
+            if key == "F0Md", bytes == [3] {
+                throw IOFailure.rejected
+            }
+            if key == "F0Md", bytes == [0] {
+                device["F0Md"] = [0]
+                device["F0Tg"] = [1, 2]
+                return
+            }
+            device[key] = bytes
+            if key == "F0Tg", bytes == SMCClient.encodeFPE2(3000) {
+                throw IOFailure.rejected
+            }
+        })) { error in
+            XCTAssertTrue(error is IOFailure, "Expected original IOFailure, got \(error)")
+        }
+        XCTAssertEqual(device["F0Md"], [0])
+    }
+
+    func testRollbackFromMode0AcceptsFirmwareTransitionToMode3() throws {
+        let original: [String: [UInt8]] = ["F0Md": [0], "F0Tg": [0, 0]]
+        var device = original
+        let changes = try FanControlTransaction.manualChanges(
+            targets: [(0, 3000)],
+            fans: [fan(0, maximum: 4296)],
+            hasTestKey: false
+        )
+
+        XCTAssertThrowsError(try FanControlTransaction.apply(changes, read: { try XCTUnwrap(device[$0]) }, write: { key, bytes in
+            if key == "F0Md", bytes == [0] {
+                device["F0Md"] = [3]
+                device["F0Tg"] = [2, 4]
+                return
+            }
+            device[key] = bytes
+            if key == "F0Tg", bytes == SMCClient.encodeFPE2(3000) {
+                throw IOFailure.rejected
+            }
+        })) { error in
+            XCTAssertTrue(error is IOFailure, "Expected original IOFailure, got \(error)")
+        }
+        XCTAssertEqual(device["F0Md"], [3])
+    }
+
+    func testRollbackFromMode3ThrowsUnverifiedRecoveryWhenBoth3And0Fail() throws {
+        let original: [String: [UInt8]] = ["F0Md": [3], "F0Tg": [0, 0]]
+        var device = original
+        let changes = try FanControlTransaction.manualChanges(
+            targets: [(0, 3000)],
+            fans: [fan(0, maximum: 4296)],
+            hasTestKey: false
+        )
+
+        XCTAssertThrowsError(try FanControlTransaction.apply(changes, read: { try XCTUnwrap(device[$0]) }, write: { key, bytes in
+            if key == "F0Md", bytes == [3] || bytes == [0] {
+                throw IOFailure.rejected
+            }
+            device[key] = bytes
+            if key == "F0Tg", bytes == SMCClient.encodeFPE2(3000) {
+                throw IOFailure.rejected
+            }
+        })) { error in
+            XCTAssertEqual((error as? FanControlTransaction.UnverifiedRecovery)?.keys, ["F0Md"])
+        }
+        XCTAssertEqual(device["F0Md"], [1])
+    }
 }
