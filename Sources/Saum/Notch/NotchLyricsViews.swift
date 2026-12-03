@@ -24,7 +24,7 @@ struct NotchLyricInterludeDots: View {
                 Circle()
                     .fill(dotColor)
                     .frame(width: dotSize, height: dotSize)
-                    .scaleEffect(shouldPulse ? 1.18 : 0.86)
+                    .scaleEffect(shouldPulse ? 1.16 : 0.94)
                     .opacity(isPlaying ? (shouldPulse ? 0.92 : 0.36) : 0.40)
                     .animation(
                         shouldPulse
@@ -137,7 +137,7 @@ private struct NotchLineFocusLyricView: View {
 
     var body: some View {
         let baseText = Text(verbatim: text)
-            .font(.system(size: 16.5, weight: .bold))
+            .font(NotchType.title.weight(.bold))
             .multilineTextAlignment(.center)
             .lineSpacing(1.0)
             .lineLimit(2)
@@ -235,7 +235,7 @@ struct NotchAppleMusicLyricsStage: View {
             } else if let lyrics, lyrics.lines.isEmpty {
                 ScrollView(.vertical, showsIndicators: false) {
                     Text(verbatim: lyrics.plain)
-                        .font(.system(size: 13.5, weight: .medium))
+                        .font(NotchType.body.weight(.medium))
                         .multilineTextAlignment(.center)
                         .lineSpacing(3.0)
                         .foregroundStyle(.white.opacity(0.86))
@@ -349,7 +349,7 @@ struct NotchAppleMusicLyricsStage: View {
 
                         if frame.previousText == nil {
                             Text(verbatim: L10n.string("notch.lyrics.intro", language: language))
-                                .font(.system(size: 12, weight: .medium))
+                                .font(NotchType.callout.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.48))
                                 .lineLimit(1)
                         }
@@ -444,10 +444,10 @@ private struct NotchSecondaryLyricButton: View {
             Text(verbatim: text)
                 .font(NotchType.callout.weight(.medium))
                 .foregroundStyle(.white.opacity(isHovered && interactive ? 0.72 : baseOpacity))
-                .scaleEffect((isHovered && interactive) || reduceMotion ? 1.0 : 0.94, anchor: .center)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .center)
+                .scaleEffect((isHovered && interactive) || reduceMotion ? 1.0 : 0.94, anchor: .center)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -586,7 +586,7 @@ struct NotchCollapsedLyricStripView: View {
                 )
             } else {
                 Text(verbatim: text)
-                    .font(.system(size: 12.0, weight: .semibold))
+                    .font(NotchType.callout.weight(.semibold))
                     .foregroundStyle(lyricHighlightColor.opacity(track.isPlaying ? 0.94 : 0.56))
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)

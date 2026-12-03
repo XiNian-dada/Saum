@@ -62,7 +62,7 @@ struct NotchVolumeHUDStrip: View {
         let isWarmSun = state.kind == .displayBrightness
 
         HStack(alignment: .center, spacing: 0) {
-            HStack(spacing: 6.5) {
+            HStack(spacing: 6) {
                 Group {
                     switch state.kind {
                     case .displayBrightness:
@@ -81,18 +81,19 @@ struct NotchVolumeHUDStrip: View {
                         Image(systemName: state.symbolName)
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(Color.white.opacity(0.96), Color.white.opacity(0.72))
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .frame(width: 21, height: 21)
-                            .scaleEffect(reduceMotion ? 1.0 : (0.93 + 0.10 * CGFloat(state.effectiveLevel)))
+                            .scaleEffect(reduceMotion ? 1.0 : (0.94 + 0.08 * CGFloat(state.effectiveLevel)))
                             .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: state.effectiveLevel)
                     }
                 }
                 .frame(width: 21, height: 21, alignment: .center)
 
                 Text(verbatim: titleText)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(NotchType.callout.weight(.semibold))
                     .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.90)
             }
             .padding(.leading, Self.outerInset)
             .padding(.trailing, Self.cutoutInset)
@@ -120,7 +121,7 @@ struct NotchVolumeHUDStrip: View {
                 )
 
                 Text(verbatim: "\(state.percent)%")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(isMuted ? .white.opacity(0.56) : .white.opacity(0.84))
                     .appleNumericRoll(value: Double(state.percent))
                     .lineLimit(1)
@@ -469,24 +470,24 @@ struct NotchSystemEventCard: View {
                     HStack(spacing: 0) {
                         leadingGlyph(compact: false)
                             .padding(.horizontal, 6)
-                            .frame(width: wingWidth)
+                            .frame(width: wingWidth, alignment: .center)
                         Color.clear
                             .frame(width: notchWidth)
                         trailingMetric(compact: false)
                             .padding(.horizontal, 6)
-                            .frame(width: wingWidth)
+                            .frame(width: wingWidth, alignment: .center)
                     }
                     .frame(height: notchHeight)
 
                     bottomRow(compact: false)
                         .padding(.horizontal, 24)
-                        .padding(.bottom, 7)
+                        .padding(.bottom, 8)
                         .frame(height: Self.wideDetailsHeight, alignment: .center)
                         .modifier(SystemEventDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
                 VStack(spacing: 3) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         leadingGlyph(compact: true)
                         Spacer(minLength: 4)
                         trailingMetric(compact: true)
@@ -496,8 +497,8 @@ struct NotchSystemEventCard: View {
                     bottomRow(compact: true)
                         .frame(height: 20, alignment: .center)
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 9)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
                 .frame(width: notchWidth)
                 .modifier(SystemEventDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 .padding(.top, notchHeight + 2)
@@ -515,6 +516,7 @@ struct NotchSystemEventCard: View {
         case .battery(let notice):
             NotchBatteryMilestoneGlyph(notice: notice, reduceMotion: reduceMotion)
                 .scaleEffect(compact ? 0.80 : 1.0)
+                .frame(width: compact ? 34 : 42, height: 22)
         case .bluetooth(let notice):
             NotchBluetoothPeripheralGlyph(
                 kind: notice.kind,
@@ -523,6 +525,7 @@ struct NotchSystemEventCard: View {
                 reduceMotion: reduceMotion
             )
             .scaleEffect(compact ? 0.80 : 1.0)
+            .frame(width: compact ? 34 : 42, height: 22)
         case .network(let notice):
             NotchNetworkGlyph(kind: notice.kind, compact: compact, reduceMotion: reduceMotion)
         case .privacy(let notice):
@@ -530,10 +533,11 @@ struct NotchSystemEventCard: View {
         case .timerComplete(let id, _):
             NotchBellGlyph(
                 symbolName: "timer",
-                color: Color(red: 1.0, green: 0.64, blue: 0.16),
+                color: SaumPalette.warning,
                 triggerID: id.uuidString,
                 shouldSwing: true
             )
+            .frame(width: compact ? 22 : 26, height: 22)
             .scaleEffect(compact ? 1.05 : 1.25)
         case .listeningMode(let notice):
             NotchAirPodsListeningModeGlyph(mode: notice.mode, compact: compact, reduceMotion: reduceMotion)
@@ -545,12 +549,12 @@ struct NotchSystemEventCard: View {
         switch payload {
         case .battery(let notice):
             let tint: Color = switch notice.kind {
-            case .critical10: .red
-            case .low20: .orange
-            case .chargeLimitReached, .fullyCharged: Color(red: 0.24, green: 0.86, blue: 0.44)
+            case .critical10: SaumPalette.critical
+            case .low20: SaumPalette.warning
+            case .chargeLimitReached, .fullyCharged: SaumPalette.normal
             }
             Text(verbatim: "\(notice.chargePercent)%")
-                .font(.system(size: compact ? 11 : 12.5, weight: .bold, design: .rounded))
+                .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(tint)
                 .appleNumericRoll(value: Double(notice.chargePercent))
                 .lineLimit(1)
@@ -567,13 +571,13 @@ struct NotchSystemEventCard: View {
                 case .disconnected: "notch.bt.state.disconnected"
                 case .lowBattery: "notch.bt.state.low_battery"
                 }
-                HStack(spacing: 3.5) {
+                HStack(spacing: 4) {
                     Image(systemName: isConn ? "link" : (notice.event == .lowBattery ? "battery.25percent" : "minus.circle"))
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isConn ? Color(red: 0.34, green: 0.68, blue: 1.0) : (notice.event == .lowBattery ? .orange : .secondary))
+                        .foregroundStyle(isConn ? SaumPalette.info : (notice.event == .lowBattery ? SaumPalette.warning : SaumPalette.neutral))
                     if !compact {
                         Text(verbatim: L10n.string(statusKey, language: language))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(NotchType.caption)
                             .foregroundStyle(isConn ? .white.opacity(0.84) : .secondary)
                     }
                 }
@@ -583,27 +587,27 @@ struct NotchSystemEventCard: View {
 
         case .network(let notice):
             let (badgeKey, tint): (String, Color) = switch notice.kind {
-            case .connectedHotspot: ("notch.network.hotspot_badge", Color(red: 0.24, green: 0.86, blue: 0.44))
-            case .wentOffline: ("notch.network.offline_badge", .orange)
-            case .restoredOnline: ("notch.network.online_badge", Color(red: 0.24, green: 0.86, blue: 0.44))
+            case .connectedHotspot: ("notch.network.hotspot_badge", SaumPalette.normal)
+            case .wentOffline: ("notch.network.offline_badge", SaumPalette.warning)
+            case .restoredOnline: ("notch.network.online_badge", SaumPalette.normal)
             }
             Text(verbatim: L10n.string(badgeKey, language: language))
-                .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
 
         case .privacy(let notice):
             let activeTint: Color = switch notice.kind {
-            case .camera: Color(red: 0.22, green: 0.86, blue: 0.44)
-            case .microphone: Color(red: 1.0, green: 0.62, blue: 0.14)
-            case .screenRecording: Color(red: 1.0, green: 0.27, blue: 0.23)
+            case .camera: SaumPalette.cameraInUse
+            case .microphone: SaumPalette.microphoneInUse
+            case .screenRecording: SaumPalette.screenRecordingInUse
             }
             let activeKey = notice.kind == .screenRecording ? "notch.privacy.state.recording" : "notch.privacy.state.active"
-            HStack(spacing: 4.5) {
+            HStack(spacing: 4) {
                 PrivacyStatusDot(tint: activeTint, isActive: notice.isActive, reduceMotion: reduceMotion)
                 Text(verbatim: L10n.string(notice.isActive ? activeKey : "notch.privacy.state.off", language: language))
-                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                     .foregroundStyle(notice.isActive ? activeTint : .white.opacity(0.58))
                     .lineLimit(1)
             }
@@ -611,8 +615,8 @@ struct NotchSystemEventCard: View {
 
         case .timerComplete:
             Text(verbatim: L10n.string("notch.timer.complete_badge", language: language))
-                .font(.system(size: compact ? 10 : 11, weight: .semibold))
-                .foregroundStyle(Color(red: 1.0, green: 0.68, blue: 0.24))
+                .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
+                .foregroundStyle(SaumPalette.warning)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
 
@@ -635,12 +639,12 @@ struct NotchSystemEventCard: View {
                 AnyShapeStyle(Color.white.opacity(0.62))
             }
             Text(verbatim: L10n.string(notice.mode.titleKey, language: language))
-                .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                 .foregroundStyle(style)
                 .lineLimit(1)
                 .minimumScaleFactor(0.76)
                 .id(notice.mode)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 .animation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.34, bounce: 0.14), value: notice.mode)
         }
     }
@@ -651,7 +655,7 @@ struct NotchSystemEventCard: View {
         case .timerComplete(_, let duration):
             HStack(spacing: 8) {
                 Text(verbatim: L10n.string("notch.timer.complete_title", language: language))
-                    .font(.system(size: compact ? 11 : 12.2, weight: .semibold))
+                    .font(compact ? NotchType.caption.weight(.semibold) : NotchType.callout.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
 
@@ -660,27 +664,28 @@ struct NotchSystemEventCard: View {
                     Button(L10n.string("notch.timer.restart", language: language)) {
                         onRestartTimer?(duration)
                     }
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(NotchType.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.90))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Color.white.opacity(0.14), in: Capsule())
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
 
                     Button(L10n.string("notch.timer.done", language: language)) {
                         onDismiss?()
                     }
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(NotchType.caption.weight(.semibold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
-                    .background(Color(red: 1.0, green: 0.68, blue: 0.24), in: Capsule())
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .background(SaumPalette.warning, in: Capsule())
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
             }
         default:
             Text(verbatim: accessibilityTitle)
-                .font(.system(size: compact ? 11 : 12.4, weight: .semibold))
+                .font(compact ? NotchType.caption.weight(.semibold) : NotchType.callout.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.94))
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -808,17 +813,17 @@ private struct NotchBatteryMilestoneGlyph: View {
 
                     if case .chargeLimitReached = notice.kind {
                         Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.black.opacity(0.90))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .scaleEffect(active ? 1.0 : 0.80)
+                            .scaleEffect(active ? 0.85 : 0.72)
                             .opacity(active ? 1.0 : 0.0)
                     } else if case .fullyCharged = notice.kind {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 8.0, weight: .black))
+                            .font(.system(size: 10, weight: .black))
                             .foregroundStyle(.black.opacity(0.88))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .scaleEffect(active ? 1.0 : 0.80)
+                            .scaleEffect(active ? 0.80 : 0.68)
                             .opacity(active ? 1.0 : 0.0)
                     }
                 }
@@ -950,7 +955,7 @@ private struct NotchBluetoothPeripheralGlyph: View {
             }
 
             Image(systemName: symbolName)
-                .font(.system(size: kind == .keyboard ? 15.0 : 15.5, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(
                     isLowBattery
                         ? LinearGradient(colors: [Color(red: 1.0, green: 0.74, blue: 0.30), Color(red: 1.0, green: 0.56, blue: 0.14)], startPoint: .top, endPoint: .bottom)
@@ -994,10 +999,13 @@ private struct NotchMiniBatteryRing: View {
             progressOverride: progress
         ) {
             Text(verbatim: "\(percent)")
-                .font(.system(size: percent == 100 ? 7.8 : 8.8, weight: .semibold, design: .rounded))
+                .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
                 .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
                 .appleNumericRoll(value: Double(percent))
         }
+        .frame(width: 24, height: 24)
         .scaleEffect((filled || reduceMotion) ? 1.0 : 0.94)
         .onAppear {
             guard !reduceMotion else {
@@ -1039,8 +1047,8 @@ private struct NotchNetworkGlyph: View {
             case .restoredOnline(.wiredEthernet):
                 Image(systemName: "cable.connector.horizontal")
                     .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: compact ? 13.5 : 15.0, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.24, green: 0.86, blue: 0.44))
+                    .font(.system(size: compact ? 13 : 15, weight: .semibold))
+                    .foregroundStyle(SaumPalette.normal)
                     .offset(x: (1.0 - activePhase) * -4.0)
                     .opacity(0.45 + 0.55 * Double(activePhase))
             }
@@ -1226,9 +1234,9 @@ private struct NotchPrivacySensorGlyph: View {
 
     private var activeTint: Color {
         switch notice.kind {
-        case .camera: Color(red: 0.22, green: 0.86, blue: 0.44)
-        case .microphone: Color(red: 1.0, green: 0.62, blue: 0.14)
-        case .screenRecording: Color(red: 1.0, green: 0.27, blue: 0.23)
+        case .camera: SaumPalette.cameraInUse
+        case .microphone: SaumPalette.microphoneInUse
+        case .screenRecording: SaumPalette.screenRecordingInUse
         }
     }
 
@@ -1257,7 +1265,7 @@ private struct NotchPrivacySensorGlyph: View {
 
             Image(systemName: symbol)
                 .symbolRenderingMode(.monochrome)
-                .font(.system(size: compact ? 13.0 : 14.5, weight: .semibold))
+                .font(.system(size: compact ? 13 : 15, weight: .semibold))
                 .foregroundStyle(notice.isActive ? activeTint : Color.white.opacity(0.46))
         }
         .frame(width: compact ? 24 : 42, height: 22)
@@ -1359,6 +1367,7 @@ private struct NotchAirPodsListeningModeGlyph: View {
             .frame(width: compact ? 22 : 28, height: compact ? 22 : 22)
         }
         .frame(width: compact ? 24 : 42, height: 22)
+        .clipped()
         .onAppear {
             triggerPulse()
         }

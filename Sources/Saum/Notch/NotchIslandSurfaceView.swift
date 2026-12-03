@@ -102,7 +102,7 @@ struct NotchIslandSurfaceView: View {
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                                lineWidth: 0.7
+                                lineWidth: 0.5
                             )
                     )
 
@@ -328,9 +328,9 @@ struct NotchIslandSurfaceView: View {
                 default: "minus.circle"
                 }
                 let indicatorTint: Color = switch device.kind {
-                case .unsafeRemoval: .orange
-                case .displayConnected: Color(red: 0.34, green: 0.68, blue: 1.0)
-                case .accessory where isAppleMobileConnected: Color(red: 0.34, green: 0.68, blue: 1.0)
+                case .unsafeRemoval: SaumPalette.warning
+                case .displayConnected: SaumPalette.info
+                case .accessory where isAppleMobileConnected: SaumPalette.info
                 case .ejected: .white.opacity(0.84)
                 default: .secondary
                 }
@@ -340,9 +340,9 @@ struct NotchIslandSurfaceView: View {
                     .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && (device.kind == .displayConnected || isAppleMobileConnected))
             }
         }
-        .font(.system(size: 13, weight: .semibold))
+        .font(NotchType.headline)
         let captionTint: Color = switch device.kind {
-        case .unsafeRemoval: .orange
+        case .unsafeRemoval: SaumPalette.warning
         case .volumeReady: .white.opacity(0.88)
         case .displayConnected: .white.opacity(0.84)
         case .accessory where device.category.isAppleMobileDevice: .white.opacity(0.84)
@@ -363,14 +363,14 @@ struct NotchIslandSurfaceView: View {
                 .id(status)
                 .transition(statusTransition)
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(NotchType.caption)
         .foregroundStyle(captionTint)
         let nameTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 3)).animation(.spring(duration: 0.28, bounce: 0.06).delay(0.05)),
             removal: .opacity.animation(.easeOut(duration: 0.07))
         )
         let name = Text(title)
-            .font(.system(size: 13, weight: .semibold))
+            .font(NotchType.headline)
             .lineLimit(1)
             .truncationMode(.middle)
             .id(title)
@@ -389,7 +389,7 @@ struct NotchIslandSurfaceView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 4)).animation(.spring(duration: 0.28, bounce: 0.04).delay(0.06)))
             } else if device.kind == .unsafeRemoval {
                 Text(appState.t("notch.usb.eject_first"))
-                    .font(.system(size: 11))
+                    .font(NotchType.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 4)))
@@ -402,6 +402,7 @@ struct NotchIslandSurfaceView: View {
                 let usableWing = max(0, layout.wing - earRadius)
                 HStack(spacing: 0) {
                     glyph
+                        .frame(width: 42, height: 22)
                         .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
                         .frame(width: usableWing)
                     Color.clear.frame(width: model.notchWidth)
@@ -415,7 +416,7 @@ struct NotchIslandSurfaceView: View {
                 .padding(.horizontal, earRadius)
                 .frame(height: model.notchHeight)
                 detail
-                    .padding(.horizontal, earRadius + 16)
+                    .padding(.horizontal, earRadius + 14)
                     .padding(.top, 2)
                     .padding(.bottom, 9)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -460,7 +461,7 @@ struct NotchIslandSurfaceView: View {
                     )
                     .opacity(track.isPlaying ? 1.0 : 0.65)
                     Text(verbatim: track.title)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(NotchType.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(track.isPlaying ? 0.90 : 0.65))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -479,8 +480,8 @@ struct NotchIslandSurfaceView: View {
                     .opacity(track.isPlaying ? 1.0 : 0.50)
                 }
                 .padding(.horizontal, 10)
-                .scaleEffect((isHovering && !reduceMotion) ? 1.018 : 1.0)
                 .frame(width: model.notchWidth, height: 29)
+                .scaleEffect((isHovering && !reduceMotion) ? 1.018 : 1.0)
                 .padding(.top, model.notchHeight)
                 .frame(height: model.currentHeight, alignment: .top)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
@@ -603,9 +604,9 @@ struct NotchIslandSurfaceView: View {
                         Color.clear
                         if model.showsPrivacyDotOnRightEar {
                             let snap = model.privacySensorSnapshot
-                            let screenDotColor = Color(red: 1.0, green: 0.27, blue: 0.23)
-                            let camDotColor = Color(red: 0.22, green: 0.86, blue: 0.44)
-                            let micDotColor = Color(red: 1.0, green: 0.62, blue: 0.14)
+                            let screenDotColor = SaumPalette.screenRecordingInUse
+                            let camDotColor = SaumPalette.cameraInUse
+                            let micDotColor = SaumPalette.microphoneInUse
                             let dotColors: [Color] = {
                                 var result: [Color] = []
                                 if snap.screenRecordingActive { result.append(screenDotColor) }
@@ -628,7 +629,8 @@ struct NotchIslandSurfaceView: View {
                             }()
                             let dotDiameter: CGFloat = dotColors.count > 1 ? 5.5 : 6.5
                             HStack(spacing: 3) {
-                                ForEach(Array(dotColors.enumerated()), id: \.offset) { _, color in
+                                ForEach(dotColors.indices, id: \.self) { index in
+                                    let color = dotColors[index]
                                     Circle()
                                         .fill(color)
                                         .frame(width: dotDiameter, height: dotDiameter)
@@ -644,16 +646,18 @@ struct NotchIslandSurfaceView: View {
                         } else if model.showsCapsLockOnRightEar {
                             Image(systemName: "capslock.fill")
                                 .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(red: 0.30, green: 0.88, blue: 0.50))
+                                .font(NotchType.caption.weight(.semibold))
+                                .foregroundStyle(SaumPalette.normal)
+                                .frame(width: 14, height: 14)
                                 .scaleEffect(badgeHoverScale)
                                 .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         } else if model.showsFocusOnRightEar {
                             Image(systemName: model.focusState.symbolName)
                                 .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(NotchType.caption.weight(.semibold))
                                 .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
+                                .frame(width: 14, height: 14)
                                 .scaleEffect(badgeHoverScale)
                                 .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
@@ -748,16 +752,18 @@ struct NotchIslandSurfaceView: View {
     private func focusHUDStrip(_ hud: NotchFocusHUD) -> some View {
         let cutout = model.hasHardwareNotch ? model.notchWidth : 0
         let wing = (model.currentWidth - cutout) / 2
+        let outerInset = max(NotchFocusHUD.outerInset, earRadius + 12)
         return HStack(alignment: .center, spacing: 0) {
             HStack(spacing: NotchFocusHUD.spacing) {
                 NotchHUDGlyph(symbolName: hud.symbolName, tint: hud.tint, kind: hud.motionKind)
                 Text(hud.title)
-                    .font(.system(size: NotchFocusHUD.fontSize, weight: .semibold))
+                    .font(NotchType.callout.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.9)
                     .truncationMode(.tail)
             }
-            .padding(.leading, NotchFocusHUD.outerInset)
+            .padding(.leading, outerInset)
             .padding(.trailing, NotchFocusHUD.cutoutInset)
             .frame(width: wing, alignment: .leading)
             .clipped()
@@ -766,12 +772,13 @@ struct NotchIslandSurfaceView: View {
             Color.clear.frame(width: cutout)
 
             Text(hud.subtitle)
-                .font(.system(size: NotchFocusHUD.fontSize, weight: .medium))
+                .font(NotchType.caption.weight(.medium))
                 .foregroundStyle(.white.opacity(0.76))
                 .monospacedDigit()
                 .lineLimit(1)
+                .minimumScaleFactor(0.9)
                 .padding(.leading, NotchFocusHUD.cutoutInset)
-                .padding(.trailing, NotchFocusHUD.outerInset)
+                .padding(.trailing, outerInset)
                 .frame(width: wing, alignment: .trailing)
                 .modifier(NotchWingUnfold(edge: .trailing, delay: 0.055))
         }
@@ -848,18 +855,20 @@ struct NotchIslandSurfaceView: View {
                             onDismissSchedulePeek()
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.62))
-                                .frame(width: 18, height: 18)
+                                .font(.system(size: 10, weight: .bold))
+                                .scaleEffect(0.85)
+                                .foregroundStyle(.white.opacity(0.68))
+                                .frame(width: 20, height: 20)
                                 .background(
                                     ZStack {
                                         Circle().fill(Color.white.opacity(0.11))
                                         HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                     }
                                 )
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                                 .clipShape(Circle())
                         }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                         .help(appState.t("notch.action.collapse"))
                         .accessibilityLabel(appState.t("notch.action.collapse"))
                     }
@@ -874,18 +883,18 @@ struct NotchIslandSurfaceView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(NotchType.callout.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.96))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     HStack(spacing: 4) {
                         if displayLoc != nil && !event.isAllDay {
                             Image(systemName: "mappin.and.ellipse")
-                                .font(.system(size: 9, weight: .medium))
+                                .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(color.opacity(0.85))
                         }
                         Text(compactSubtitle)
-                            .font(.system(size: 10.5))
+                            .font(NotchType.caption)
                             .foregroundStyle(.white.opacity(0.62))
                             .monospacedDigit()
                             .lineLimit(1)
@@ -898,7 +907,8 @@ struct NotchIslandSurfaceView: View {
                 HStack(spacing: 6) {
                     if isFinalCountdown {
                         Text(badgeText)
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .monospacedDigit()
                             .foregroundStyle(color)
                             .appleNumericRoll(value: Double(remainingSeconds))
                             .lineLimit(1)
@@ -908,7 +918,7 @@ struct NotchIslandSurfaceView: View {
                             .background(color.opacity(0.20))
                             .overlay(
                                 Capsule()
-                                    .strokeBorder(color.opacity(0.38), lineWidth: 0.6)
+                                    .strokeBorder(color.opacity(0.38), lineWidth: 0.5)
                             )
                             .clipShape(Capsule())
                     }
@@ -918,7 +928,7 @@ struct NotchIslandSurfaceView: View {
                             SystemActions.openURLString(url)
                             onDismissSchedulePeek()
                         }
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(NotchType.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -993,14 +1003,14 @@ private struct NotchCollapsedCountdownHintView: View {
 
             if !titleText.isEmpty {
                 Text(verbatim: titleText)
-                    .font(.system(size: 11.0, weight: .medium))
+                    .font(NotchType.caption)
                     .foregroundStyle(.white.opacity(0.56))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(0)
 
                 Text(verbatim: "·")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(NotchType.micro)
                     .foregroundStyle(.white.opacity(0.32))
                     .fixedSize()
             }
@@ -1013,7 +1023,7 @@ private struct NotchCollapsedCountdownHintView: View {
                     Text(verbatim: remainingText)
                 }
             }
-            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(hint.isContinuous ? accentColor.opacity(0.96) : .white.opacity(0.86))
             .lineLimit(1)

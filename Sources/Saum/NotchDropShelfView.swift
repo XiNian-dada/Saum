@@ -261,12 +261,13 @@ struct NotchDropShelfContentView: View {
                         .foregroundStyle(isDropTargeted ? Color.accentColor : .white.opacity(0.86))
                         .contentTransition(.symbolEffect(.replace))
                     Text(verbatim: L10n.string("notch.drop.title", language: language))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(NotchType.callout.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                     if !items.isEmpty {
                         Text(verbatim: "\(items.count)")
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.86))
                             .appleNumericRoll(value: Double(items.count))
                             .padding(.horizontal, 5.5)
@@ -278,13 +279,13 @@ struct NotchDropShelfContentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Spacer()
-                    .frame(width: hasHardwareNotch ? notchWidth : 0)
+                    .frame(width: hasHardwareNotch ? notchWidth + 16 : 8)
 
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
                     Button(action: onPasteFromClipboard) {
                         Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.78))
                             .frame(width: 22, height: 22)
                             .background(
@@ -293,17 +294,18 @@ struct NotchDropShelfContentView: View {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(L10n.string("notch.drop.paste_help", language: language))
                     .accessibilityLabel(L10n.string("notch.drop.paste", language: language))
 
                     if !items.isEmpty {
                         Button(action: onClearAll) {
                             Text(verbatim: L10n.string("notch.drop.clear", language: language))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.76))
+                                .font(NotchType.caption)
+                                .foregroundStyle(.white.opacity(0.78))
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 8)
@@ -314,9 +316,10 @@ struct NotchDropShelfContentView: View {
                                         HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                     }
                                 )
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                                 .clipShape(Capsule())
                         }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
                     }
 
@@ -331,9 +334,10 @@ struct NotchDropShelfContentView: View {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(L10n.string("notch.action.collapse", language: language))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -360,11 +364,11 @@ struct NotchDropShelfContentView: View {
                         return L10n.string("notch.drop.empty_hint", language: language)
                     }()
                     Text(verbatim: emptyLabel)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(NotchType.callout.weight(.medium))
                         .foregroundStyle(
                             isDropTargeted
                                 ? .white.opacity(0.96)
-                                : (statusMessage != nil ? Color(red: 1.0, green: 0.78, blue: 0.36).opacity(0.92) : .white.opacity(0.64))
+                                : (statusMessage != nil ? SaumPalette.warning.opacity(0.92) : .white.opacity(0.64))
                         )
                         .lineLimit(1)
                 }
@@ -443,17 +447,17 @@ struct NotchDropShelfContentView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
                             isDropTargeted ? Color.accentColor.opacity(0.72) : Color.white.opacity(0.10),
-                            lineWidth: isDropTargeted ? 1.15 : 0.6
+                            lineWidth: isDropTargeted ? 1.15 : 0.5
                         )
                 )
                 .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.14), value: isDropTargeted)
 
                 HStack(spacing: 6) {
                     Text(verbatim: statusMessage ?? L10n.string("notch.drop.drag_out_hint", language: language))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(NotchType.caption)
                         .foregroundStyle(
                             statusMessage != nil
-                                ? Color(red: 1.0, green: 0.78, blue: 0.36).opacity(0.92)
+                                ? SaumPalette.warning.opacity(0.92)
                                 : .white.opacity(0.54)
                         )
                         .lineLimit(1)
@@ -462,9 +466,9 @@ struct NotchDropShelfContentView: View {
                     Button(action: onAirDropAll) {
                         HStack(spacing: 4) {
                             Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 10, weight: .semibold))
                             Text(verbatim: "AirDrop")
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(NotchType.caption.weight(.semibold))
                         }
                         .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
@@ -477,18 +481,20 @@ struct NotchDropShelfContentView: View {
                                 HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                             }
                         )
+                        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5))
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(L10n.string("notch.drop.airdrop_help", language: language))
 
                     if items.count >= 2 {
                         ZStack {
                             HStack(spacing: 4.5) {
                                 Image(systemName: "doc.on.doc.fill")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: 10, weight: .semibold))
                                 Text(verbatim: L10n.format("notch.drop.drag_all_fmt", language: language, items.count))
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(NotchType.caption.weight(.semibold))
+                                    .monospacedDigit()
                             }
                             .foregroundStyle(.white.opacity(0.92))
                             .lineLimit(1)
@@ -501,6 +507,7 @@ struct NotchDropShelfContentView: View {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                             .clipShape(Capsule())
                             .overlay(
                                 NotchNativeFileDragOverlay(
@@ -514,7 +521,7 @@ struct NotchDropShelfContentView: View {
                             )
                         }
                         .fixedSize()
-                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.93 : 1.0)
+                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.94 : 1.0)
                         .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.24), value: isDragAllPressed)
                     }
                 }
@@ -555,7 +562,7 @@ private struct DropShelfItemTile: View {
                             .overlay {
                                 if isThumbnail {
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
+                                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
                                 }
                             }
                             .transition(.opacity.animation(.easeOut(duration: 0.20)))
@@ -569,7 +576,7 @@ private struct DropShelfItemTile: View {
                 .frame(width: 34, height: 34)
 
                 Text(verbatim: item.fileName)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(NotchType.micro.weight(.medium))
                     .foregroundStyle(.white.opacity(0.88))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -579,17 +586,17 @@ private struct DropShelfItemTile: View {
             .padding(.vertical, 7)
             .background(
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                         .fill(Color.white.opacity(0.075))
-                    HoverHighlightBackdrop(cornerRadius: 8.5, hoverColor: .white, hoverAlpha: 0.085)
+                    HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.085)
                     if !reduceMotion {
                         DropTileArrivalSheen(progress: sheenProgress)
-                            .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                     }
                 }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
             )
             .overlay(
@@ -607,13 +614,14 @@ private struct DropShelfItemTile: View {
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
+                    .scaleEffect(0.75)
                     .foregroundStyle(.white.opacity(0.84))
-                    .frame(width: 15, height: 15)
+                    .frame(width: 16, height: 16)
                     .background(Color.black.opacity(0.78), in: Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5))
             }
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.86))
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
             .offset(x: 3, y: -3)
             .help(L10n.string("notch.drop.remove_item", language: language))
         }

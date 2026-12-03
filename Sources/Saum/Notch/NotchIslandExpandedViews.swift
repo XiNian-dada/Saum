@@ -21,8 +21,8 @@ extension NotchIslandSurfaceView {
                                 .frame(width: 6, height: 6)
                                 .shadow(color: SaumPalette.screenRecordingInUse.opacity(0.75), radius: 3)
                             Text(appState.t("notch.privacy.state.recording"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(red: 1.0, green: 0.34, blue: 0.30))
+                                .font(NotchType.micro)
+                                .foregroundStyle(SaumPalette.screenRecordingInUse)
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 7.5)
@@ -45,8 +45,8 @@ extension NotchIslandSurfaceView {
                     } else {
                         if privacySnap.cameraActive || privacySnap.microphoneActive {
                             let dotColor = privacySnap.cameraActive
-                                ? Color(red: 0.22, green: 0.86, blue: 0.44)
-                                : Color(red: 1.0, green: 0.62, blue: 0.14)
+                                ? SaumPalette.cameraInUse
+                                : SaumPalette.microphoneInUse
                             let helpText = appState.t(privacySnap.cameraActive ? "notch.privacy.dot.camera" : "notch.privacy.dot.mic")
                             Circle()
                                 .fill(dotColor)
@@ -59,9 +59,9 @@ extension NotchIslandSurfaceView {
                             HStack(spacing: 4.5) {
                                 Image(systemName: model.focusState.symbolName)
                                     .symbolRenderingMode(.monochrome)
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 10, weight: .semibold))
                                 Text(model.focusState.displayName)
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(NotchType.caption.weight(.semibold))
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
@@ -72,7 +72,8 @@ extension NotchIslandSurfaceView {
                             .clipShape(Capsule())
                         } else {
                             Text(formattedShortDate)
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(NotchType.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(.white.opacity(0.76))
                                 .lineLimit(1)
                                 .fixedSize()
@@ -108,7 +109,8 @@ extension NotchIslandSurfaceView {
                                     .frame(height: 14)
                                     .opacity(batteryItem.symbolTone == .monochrome ? 0.88 : 1.0)
                                 Text("\(bat.chargePercent)%")
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(NotchType.caption)
+                                    .monospacedDigit()
                                     .foregroundStyle(.white.opacity(0.84))
                                     .appleNumericRoll(value: Double(bat.chargePercent))
                             }
@@ -121,6 +123,7 @@ extension NotchIslandSurfaceView {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                             .clipShape(Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
@@ -129,7 +132,7 @@ extension NotchIslandSurfaceView {
 
                     Button(action: onOpenSettings) {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.66))
                             .frame(width: 22, height: 22)
                             .background(
@@ -138,15 +141,16 @@ extension NotchIslandSurfaceView {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(appState.t("header.settings.help"))
                     .accessibilityLabel(appState.t("header.settings.help"))
 
                     Button(action: onCollapse) {
                         Image(systemName: "chevron.up")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.60))
                             .frame(width: 22, height: 22)
                             .background(
@@ -155,9 +159,10 @@ extension NotchIslandSurfaceView {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(appState.t("notch.action.collapse"))
                     .accessibilityLabel(appState.t("notch.action.collapse"))
                 }
@@ -204,7 +209,7 @@ extension NotchIslandSurfaceView {
                                     .appleNumericRoll(value: v.memoryUsedPercent.rounded())
                             }
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(NotchType.caption)
                         .foregroundStyle(.white.opacity(0.76))
                         .monospacedDigit()
                         .fixedSize()
@@ -224,6 +229,7 @@ extension NotchIslandSurfaceView {
                                 .symbolEffect(.bounce, value: reduceMotion ? "" : "\(topAlert.id)")
                             Text(alertSummaryText)
                                 .font(NotchType.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(.white.opacity(0.86))
                                 .lineLimit(1)
                         }
@@ -240,7 +246,7 @@ extension NotchIslandSurfaceView {
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.65))
                             Text(appState.t("notch.action.open_saum"))
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(NotchType.caption)
                                 .foregroundStyle(.white.opacity(0.72))
                         }
                     }
@@ -276,7 +282,7 @@ extension NotchIslandSurfaceView {
                         )
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(appState.t("notch.music.open_card"))
                     .accessibilityLabel(appState.t("notch.music.open_card"))
                 }
@@ -303,7 +309,7 @@ extension NotchIslandSurfaceView {
                         )
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(appState.t("notch.drop.open_help"))
                     .accessibilityLabel(appState.t("notch.drop.open_help"))
                 }
@@ -314,9 +320,9 @@ extension NotchIslandSurfaceView {
                     Button(action: onTriggerMenuBarShelf) {
                         HStack(spacing: 4) {
                             Image(systemName: appState.prefs.menuBarShelfMode == .bartenderBar ? "menubar.dock.rectangle" : "arrow.left.to.line")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 10, weight: .medium))
                             Text(shelfActionTitle)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(NotchType.caption)
                         }
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.horizontal, 9)
@@ -348,35 +354,38 @@ extension NotchIslandSurfaceView {
                     .foregroundStyle(amber)
                 Text(verbatim: timer.formattedClock(at: model.clockTick))
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(timer.isPaused ? 0.56 : 0.92))
                     .appleNumericRoll(value: Double(Int(ceil(timer.remainingSeconds(at: model.clockTick)))))
                     .lineLimit(1)
                     .fixedSize()
                 Button(action: onToggleTimerPause) {
                     Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
+                        .scaleEffect(0.85)
                         .foregroundStyle(.white.opacity(0.82))
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 16, height: 16)
                         .background(Color.white.opacity(0.12), in: Circle())
                 }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
 
                 Button(action: onCancelTimer) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
+                        .scaleEffect(0.80)
                         .foregroundStyle(.white.opacity(0.68))
                         .frame(width: 16, height: 16)
                         .background(Color.white.opacity(0.10), in: Circle())
                 }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 .help(appState.t("notch.timer.cancel"))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(amber.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(amber.opacity(0.32), lineWidth: 0.6))
+            .overlay(Capsule().strokeBorder(amber.opacity(0.32), lineWidth: 0.5))
             .fixedSize()
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
         } else if model.showTimerPresetBar {
@@ -385,7 +394,8 @@ extension NotchIslandSurfaceView {
                     Button(appState.f("notch.timer.preset_fmt", mins)) {
                         onStartTimer(TimeInterval(mins * 60))
                     }
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.90))
                     .lineLimit(1)
                     .fixedSize()
@@ -398,22 +408,23 @@ extension NotchIslandSurfaceView {
                         }
                     )
                     .clipShape(Capsule())
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
                 Button(action: onToggleTimerPresets) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
+                        .scaleEffect(0.85)
                         .foregroundStyle(.white.opacity(0.62))
                         .frame(width: 20, height: 20)
                         .background(Color.white.opacity(0.10), in: Circle())
                 }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
         } else {
             Button(action: onToggleTimerPresets) {
                 Image(systemName: "timer")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.76))
                     .frame(width: 24, height: 22)
                     .background(
@@ -424,7 +435,7 @@ extension NotchIslandSurfaceView {
                     )
                     .clipShape(Capsule())
             }
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.92))
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
             .help(appState.t("notch.timer.start_help"))
             .accessibilityLabel(appState.t("notch.timer.start_help"))
         }
@@ -440,17 +451,17 @@ extension NotchIslandSurfaceView {
             if model.calendarAccess != .authorized {
                 HStack(spacing: 8) {
                     Image(systemName: "calendar")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(.white.opacity(0.62))
                     Text(appState.t(model.calendarAccess == .denied ? "notch.calendar.denied_hint" : "notch.calendar.connect_hint"))
-                        .font(.system(size: 11.5))
+                        .font(NotchType.callout)
                         .foregroundStyle(.white.opacity(0.72))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Button(appState.t(model.calendarAccess == .denied ? "notch.calendar.open_settings" : "notch.calendar.connect")) {
                         onRequestCalendarAccess()
                     }
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(NotchType.caption.weight(.semibold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4.5)
@@ -466,7 +477,7 @@ extension NotchIslandSurfaceView {
                             onSelectDayOffset(model.selectedDayOffset - 1)
                         } label: {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white.opacity(model.selectedDayOffset > dayRange.lowerBound ? 0.78 : 0.24))
                                 .frame(width: 20, height: 20)
                                 .background(
@@ -479,13 +490,14 @@ extension NotchIslandSurfaceView {
                                 )
                                 .clipShape(Circle())
                         }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                         .disabled(model.selectedDayOffset <= dayRange.lowerBound)
                         .help(appState.t("notch.calendar.prev_day"))
                         .accessibilityLabel(appState.t("notch.calendar.prev_day"))
 
                         Text(dayHeaderTitle(for: agenda))
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(NotchType.callout.weight(.semibold))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.90))
                             .lineLimit(1)
                             .fixedSize()
@@ -504,7 +516,7 @@ extension NotchIslandSurfaceView {
                             onSelectDayOffset(model.selectedDayOffset + 1)
                         } label: {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white.opacity(model.selectedDayOffset < dayRange.upperBound ? 0.78 : 0.24))
                                 .frame(width: 20, height: 20)
                                 .background(
@@ -517,7 +529,7 @@ extension NotchIslandSurfaceView {
                                 )
                                 .clipShape(Circle())
                         }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                         .disabled(model.selectedDayOffset >= dayRange.upperBound)
                         .help(appState.t("notch.calendar.next_day"))
                         .accessibilityLabel(appState.t("notch.calendar.next_day"))
@@ -573,7 +585,7 @@ extension NotchIslandSurfaceView {
                                     }
                                 }
                             }
-                            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
+                            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                             .accessibilityLabel(dayHeaderTitle(for: item))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -583,7 +595,7 @@ extension NotchIslandSurfaceView {
 
                 Rectangle()
                     .fill(Color.white.opacity(0.08))
-                    .frame(height: 0.7)
+                    .frame(height: 0.5)
 
                 // Vertically scrollable full-day event list with airy directional glide transition
                 let dir: CGFloat = model.daySlideDirection >= 0 ? 1 : -1
@@ -605,7 +617,7 @@ extension NotchIslandSurfaceView {
                                     .font(.system(size: 12))
                                     .foregroundStyle(.white.opacity(0.48))
                                 Text(appState.t(agenda.dayOffset == 0 ? "notch.calendar.empty" : "notch.calendar.day_empty"))
-                                    .font(.system(size: 11.5))
+                                    .font(NotchType.caption)
                                     .foregroundStyle(.white.opacity(0.62))
                                 Spacer()
                             }
@@ -623,7 +635,7 @@ extension NotchIslandSurfaceView {
                                     if event.id != agenda.primaryEvents.last?.id {
                                         Rectangle()
                                             .fill(Color.white.opacity(0.06))
-                                            .frame(height: 0.6)
+                                            .frame(height: 0.5)
                                             .padding(.leading, 12)
                                     }
                                 }
@@ -631,11 +643,11 @@ extension NotchIslandSurfaceView {
                                 if !agenda.completedEvents.isEmpty {
                                     HStack(spacing: 6) {
                                         Text(appState.t("notch.calendar.completed_divider"))
-                                            .font(.system(size: 10, weight: .semibold))
+                                            .font(NotchType.micro)
                                             .foregroundStyle(.white.opacity(0.38))
                                         Rectangle()
                                             .fill(Color.white.opacity(0.08))
-                                            .frame(height: 0.6)
+                                            .frame(height: 0.5)
                                     }
                                     .padding(.top, agenda.primaryEvents.isEmpty ? 0 : 4)
 
@@ -644,7 +656,7 @@ extension NotchIslandSurfaceView {
                                         if event.id != agenda.completedEvents.last?.id {
                                             Rectangle()
                                                 .fill(Color.white.opacity(0.05))
-                                                .frame(height: 0.6)
+                                                .frame(height: 0.5)
                                                 .padding(.leading, 12)
                                         }
                                     }
@@ -665,6 +677,10 @@ extension NotchIslandSurfaceView {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.07))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+        )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
@@ -689,12 +705,12 @@ extension NotchIslandSurfaceView {
 
                     VStack(alignment: .leading, spacing: 2.5) {
                         Text(event.title)
-                            .font(.system(size: isHero ? 12.8 : 12, weight: isHero ? .semibold : .medium))
+                            .font(isHero ? NotchType.headline : NotchType.callout.weight(.medium))
                             .foregroundStyle(.white.opacity(isDimmed ? 0.50 : 0.94))
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Text(primaryEventSubtitle(event, now: now, omitCountdown: hasTrailingCountdown || isDimmed))
-                            .font(.system(size: 10.8))
+                            .font(NotchType.caption)
                             .foregroundStyle(.white.opacity(isDimmed ? 0.36 : 0.56))
                             .monospacedDigit()
                             .lineLimit(1)
@@ -712,7 +728,7 @@ extension NotchIslandSurfaceView {
                     SystemActions.openURLString(url)
                     onCollapse()
                 }
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(NotchType.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4.5)
@@ -729,20 +745,21 @@ extension NotchIslandSurfaceView {
                     ScheduleCountdownRing(
                         remainingFraction: event.remainingFraction(at: now),
                         color: color,
-                        size: isHero ? 36 : 30,
-                        lineWidth: isHero ? 2.7 : 2.3
+                        size: isHero ? 36 : 32,
+                        lineWidth: isHero ? 2.5 : 2.2
                     )
                     Text(verbatim: event.compactRemainingLabel(at: now, language: appState.language))
-                        .font(.system(size: isHero ? 9.0 : 8.2, weight: .semibold, design: .rounded))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.94))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .fixedSize()
+                        .minimumScaleFactor(0.85)
+                        .frame(width: isHero ? 28 : 24)
                 }
             } else if isSoonToday {
                 let mins = max(1, minsUntil)
                 Text(verbatim: SaumFormat.compactCountdown(minutes: mins, language: appState.language))
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(color)
                     .monospacedDigit()
                     .padding(.horizontal, 7.5)

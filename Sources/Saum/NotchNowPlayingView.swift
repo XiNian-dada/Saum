@@ -195,10 +195,10 @@ struct NotchNowPlayingCardView: View {
                 Button(action: onOpenPlayer) {
                     HStack(spacing: 5.5) {
                         Image(systemName: track.source.symbolName)
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(accentColor)
                         Text(verbatim: track.source.name(in: language))
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(NotchType.callout.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.86))
                             .lineLimit(1)
                     }
@@ -210,7 +210,7 @@ struct NotchNowPlayingCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Spacer()
-                    .frame(width: hasHardwareNotch ? notchWidth : 0)
+                    .frame(width: hasHardwareNotch ? notchWidth + 16 : 8)
 
                 HStack(spacing: 5) {
                     Spacer(minLength: 0)
@@ -228,9 +228,13 @@ struct NotchNowPlayingCardView: View {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(showLyrics ? 0.18 : 0.10), lineWidth: 0.5)
+                            )
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(L10n.string("notch.music.toggle_lyrics", language: language))
                     .accessibilityLabel(L10n.string("notch.music.toggle_lyrics", language: language))
 
@@ -245,9 +249,13 @@ struct NotchNowPlayingCardView: View {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                            )
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(L10n.string("notch.music.open_agenda", language: language))
 
                     Button(action: onCollapse) {
@@ -261,9 +269,13 @@ struct NotchNowPlayingCardView: View {
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                                 }
                             )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                            )
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(L10n.string("notch.action.collapse", language: language))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -303,10 +315,10 @@ struct NotchNowPlayingCardView: View {
                     .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
                     )
                     .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: matchedNamespace))
-                    .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.88)
+                    .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.94)
                     .opacity(track.isPlaying ? 1.0 : 0.80)
                     .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.20), value: track.isPlaying)
                     .frame(width: 48, height: 48)
@@ -316,7 +328,7 @@ struct NotchNowPlayingCardView: View {
 
                 VStack(alignment: .leading, spacing: 2.5) {
                     Text(verbatim: track.title)
-                        .font(.system(size: 15.5, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white.opacity(0.97))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -508,7 +520,7 @@ private struct NotchTransportButton: View {
             action()
         } label: {
             Image(systemName: symbolName)
-                .font(.system(size: primary ? 22 : 16.5, weight: .semibold))
+                .font(.system(size: primary ? 22 : 17, weight: .semibold))
                 .foregroundStyle(.white.opacity(primary ? 0.98 : 0.88))
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace.downUp.byLayer))
                 .offset(x: symbolName == "play.fill" ? 1.2 : 0)
