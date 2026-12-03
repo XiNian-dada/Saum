@@ -992,9 +992,9 @@ private struct OverviewTopGroupsSection: View {
                         .padding(.vertical, 6)
                 } else {
                     VStack(spacing: 2) {
-                        ForEach(Array(topRoots.enumerated()), id: \.element.id) { index, node in
+                        ForEach(topRoots) { node in
                             groupRow(node)
-                            if index < topRoots.count - 1 {
+                            if node.id != topRoots.last?.id {
                                 Divider()
                                     .padding(.leading, 32)
                             }

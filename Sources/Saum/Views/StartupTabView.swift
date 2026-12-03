@@ -46,9 +46,9 @@ struct StartupTabView: View {
             } else if !items.isEmpty {
                 SurfaceCard(padding: 10) {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        ForEach(items) { item in
                             startupRow(item, identity: identities[item.id])
-                            if index < items.count - 1 {
+                            if item.id != items.last?.id {
                                 Divider()
                                     .padding(.leading, 28)
                             }

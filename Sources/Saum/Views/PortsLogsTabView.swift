@@ -114,7 +114,7 @@ struct PortsLogsTabView: View {
                         .padding(.vertical, 4)
                 } else if !ports.isEmpty {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(ports.enumerated()), id: \.element.id) { index, port in
+                        ForEach(ports) { port in
                             let displayName = port.displayName(language: state.language)
                             let portMuteKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
                             let appMuteKey = AnomalyEngine.portAppMuteKey(command: port.muteIdentifier)
@@ -259,7 +259,7 @@ struct PortsLogsTabView: View {
                                 }
                             }
 
-                            if index < ports.count - 1 {
+                            if port.id != ports.last?.id {
                                 Divider()
                                     .padding(.horizontal, 6)
                             }
@@ -293,7 +293,7 @@ struct PortsLogsTabView: View {
                         .padding(.vertical, 4)
                 } else if !state.largeLogs.isEmpty {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(state.largeLogs.enumerated()), id: \.element.id) { index, log in
+                        ForEach(state.largeLogs) { log in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(log.name)
@@ -327,7 +327,7 @@ struct PortsLogsTabView: View {
                                 }
                             }
 
-                            if index < state.largeLogs.count - 1 {
+                            if log.id != state.largeLogs.last?.id {
                                 Divider()
                                     .padding(.horizontal, 6)
                             }
@@ -378,7 +378,7 @@ struct PortsLogsTabView: View {
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 } else {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(state.devCaches.enumerated()), id: \.element.id) { index, item in
+                        ForEach(state.devCaches) { item in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name)
@@ -409,7 +409,7 @@ struct PortsLogsTabView: View {
                                 }
                             }
 
-                            if index < state.devCaches.count - 1 {
+                            if item.id != state.devCaches.last?.id {
                                 Divider()
                                     .padding(.horizontal, 6)
                             }

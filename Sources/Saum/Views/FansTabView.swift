@@ -206,9 +206,9 @@ struct FansTabView: View {
                     }
                 } else {
                     VStack(spacing: 10) {
-                        ForEach(Array(state.fans.enumerated()), id: \.element.id) { idx, fan in
+                        ForEach(state.fans) { fan in
                             fanColumn(fan)
-                            if idx < state.fans.count - 1 {
+                            if fan.id != state.fans.last?.id {
                                 Divider()
                             }
                         }

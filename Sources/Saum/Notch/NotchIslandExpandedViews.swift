@@ -616,11 +616,11 @@ extension NotchIslandSurfaceView {
                     } else {
                         ScrollView(.vertical, showsIndicators: true) {
                             LazyVStack(alignment: .leading, spacing: 6) {
-                                ForEach(Array(agenda.primaryEvents.enumerated()), id: \.element.id) { idx, event in
-                                    let isHero = (agenda.dayOffset == 0 && idx == 0)
+                                ForEach(agenda.primaryEvents) { event in
+                                    let isHero = (agenda.dayOffset == 0 && event.id == agenda.primaryEvents.first?.id)
                                     let isPastDay = (agenda.dayOffset < 0)
                                     agendaEventRow(event, now: now, isHero: isHero, isDimmed: isPastDay)
-                                    if idx < agenda.primaryEvents.count - 1 {
+                                    if event.id != agenda.primaryEvents.last?.id {
                                         Rectangle()
                                             .fill(Color.white.opacity(0.06))
                                             .frame(height: 0.6)
@@ -639,9 +639,9 @@ extension NotchIslandSurfaceView {
                                     }
                                     .padding(.top, agenda.primaryEvents.isEmpty ? 0 : 4)
 
-                                    ForEach(Array(agenda.completedEvents.enumerated()), id: \.element.id) { idx, event in
+                                    ForEach(agenda.completedEvents) { event in
                                         agendaEventRow(event, now: now, isHero: false, isDimmed: true)
-                                        if idx < agenda.completedEvents.count - 1 {
+                                        if event.id != agenda.completedEvents.last?.id {
                                             Rectangle()
                                                 .fill(Color.white.opacity(0.05))
                                                 .frame(height: 0.6)
