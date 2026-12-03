@@ -46,9 +46,9 @@ struct AirPodsCaseSpec: Sendable {
     let budCanvasSize: CGSize
 
     /// Physical millimeter ratios scaled into the `54 × 28` Dynamic Island wing stage:
-    /// - AirPods 1/2: 44.3 × 53.5 mm (0.83:1 tall slender case)
-    /// - AirPods 3:   54.4 × 46.4 mm (1.17:1 compact rounded case)
-    /// - AirPods 4:   50.1 × 46.2 mm (1.08:1 ultra-compact square-rounded case, hidden closed LED)
+    /// - AirPods 1/2: 44.3 × 53.5 × 21.3 mm (0.828 : 1.000 : 0.398 tall slender case, 36% lid)
+    /// - AirPods 3:   54.4 × 46.4 × 21.38 mm (1.172 : 1.000 : 0.461 compact rounded case, 37% lid)
+    /// - AirPods 4:   50.1 × 46.2 × 21.2 mm (1.084 : 1.000 : 0.459 compact case, 37% lid, hidden closed LED)
     /// - AirPods Pro 1/2: 60.6 × 45.2 mm (1.34:1 wide Pro case; Pro 2 adds lanyard loop)
     /// - AirPods Pro 3:   62.2 × 47.2 mm (1.32:1 broader Pro 3 case, hidden closed LED)
     /// - Beats Fit Pro:   59.0 × 46.0 mm (1.28:1 dark satin pebble clamshell)
@@ -56,24 +56,24 @@ struct AirPodsCaseSpec: Sendable {
         switch model {
         case .airPodsGen1_2:
             AirPodsCaseSpec(
-                width: 15.8, bodyHeight: 11.4, lidHeight: 7.0, cornerRadius: 4.4, caseDepth: 9.0,
-                lidOpenScaleY: 1.38, budOriginSpreadX: 3.4, budSpreadX: 11.8, budLiftY: -10.4,
+                width: 16.23, bodyHeight: 12.54, lidHeight: 7.06, cornerRadius: 4.4, caseDepth: 7.80,
+                lidOpenScaleY: 1.36, budOriginSpreadX: 3.55, budSpreadX: 11.8, budLiftY: -10.4,
                 budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 9.6, height: 14.4)
+                budCanvasSize: CGSize(width: 9.2, height: 15.2)
             )
         case .airPodsGen3:
             AirPodsCaseSpec(
-                width: 19.8, bodyHeight: 10.6, lidHeight: 6.4, cornerRadius: 4.8, caseDepth: 9.6,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.3, budSpreadX: 11.2, budLiftY: -10.2,
+                width: 20.63, bodyHeight: 11.09, lidHeight: 6.51, cornerRadius: 4.8, caseDepth: 8.11,
+                lidOpenScaleY: 1.44, budOriginSpreadX: 4.55, budSpreadX: 11.2, budLiftY: -10.2,
                 budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
                 budCanvasSize: CGSize(width: 10.6, height: 13.0)
             )
         case .airPodsGen4:
             AirPodsCaseSpec(
-                width: 18.2, bodyHeight: 10.6, lidHeight: 6.4, cornerRadius: 4.8, caseDepth: 9.4,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.0, budSpreadX: 11.2, budLiftY: -10.2,
+                width: 18.99, bodyHeight: 11.04, lidHeight: 6.48, cornerRadius: 4.7, caseDepth: 8.04,
+                lidOpenScaleY: 1.44, budOriginSpreadX: 4.20, budSpreadX: 11.2, budLiftY: -10.2,
                 budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 10.2, height: 12.6)
+                budCanvasSize: CGSize(width: 10.4, height: 12.7)
             )
         case .airPodsPro1:
             AirPodsCaseSpec(
@@ -431,13 +431,13 @@ private struct AirPodsVectorEarbud: View {
         let h = size.height
 
         // Long slender stem on the right side (matching classic AirPods 1/2 front pair).
-        let stemRect = CGRect(x: w * 0.58, y: h * 0.24, width: w * 0.25, height: h * 0.74)
-        let stemPath = Path(roundedRect: stemRect, cornerRadius: w * 0.12)
+        let stemRect = CGRect(x: w * 0.59, y: h * 0.24, width: w * 0.22, height: h * 0.74)
+        let stemPath = Path(roundedRect: stemRect, cornerRadius: w * 0.11)
         ctx.fill(stemPath, with: stemFill(x0: stemRect.minX, x1: stemRect.maxX))
 
-        // Silver metallic charging cap at the very bottom of the long stem.
-        let capRect = CGRect(x: stemRect.minX + 0.15, y: stemRect.maxY - 1.25, width: stemRect.width - 0.3, height: 1.25)
-        ctx.fill(Path(roundedRect: capRect, cornerRadius: 0.6), with: .color(Color(white: 0.66)))
+        // Silver metallic charging cap flush at the very bottom of the long stem.
+        let capRect = CGRect(x: stemRect.minX, y: stemRect.maxY - 1.25, width: stemRect.width, height: 1.25)
+        ctx.fill(Path(roundedRect: capRect, cornerRadius: w * 0.11), with: .color(Color(white: 0.66)))
 
         // Smooth classic round acoustic head.
         var head = Path()
@@ -487,8 +487,8 @@ private struct AirPodsVectorEarbud: View {
         // Short contoured stem on outer-left.
         let stemRect = CGRect(x: w * 0.16, y: h * 0.38, width: w * 0.27, height: h * 0.59)
         ctx.fill(Path(roundedRect: stemRect, cornerRadius: w * 0.13), with: stemFill(x0: stemRect.minX, x1: stemRect.maxX))
-        let capRect = CGRect(x: stemRect.minX + 0.15, y: stemRect.maxY - 1.1, width: stemRect.width - 0.3, height: 1.1)
-        ctx.fill(Path(roundedRect: capRect, cornerRadius: 0.55), with: .color(Color(white: 0.65)))
+        let capRect = CGRect(x: stemRect.minX, y: stemRect.maxY - 1.1, width: stemRect.width, height: 1.1)
+        ctx.fill(Path(roundedRect: capRect, cornerRadius: w * 0.13), with: .color(Color(white: 0.65)))
 
         // Contoured open-fit acoustic head sweeping right (inward).
         var head = Path()
@@ -544,8 +544,8 @@ private struct AirPodsVectorEarbud: View {
         // Compact short stem on outer-left.
         let stemRect = CGRect(x: w * 0.20, y: h * 0.40, width: w * 0.26, height: h * 0.57)
         ctx.fill(Path(roundedRect: stemRect, cornerRadius: w * 0.13), with: stemFill(x0: stemRect.minX, x1: stemRect.maxX))
-        let capRect = CGRect(x: stemRect.minX + 0.15, y: stemRect.maxY - 1.05, width: stemRect.width - 0.3, height: 1.05)
-        ctx.fill(Path(roundedRect: capRect, cornerRadius: 0.5), with: .color(Color(white: 0.65)))
+        let capRect = CGRect(x: stemRect.minX, y: stemRect.maxY - 1.05, width: stemRect.width, height: 1.05)
+        ctx.fill(Path(roundedRect: capRect, cornerRadius: w * 0.13), with: .color(Color(white: 0.65)))
 
         // Slightly sleeker, more compact AirPods 4 open-fit head sweeping right (inward).
         var head = Path()

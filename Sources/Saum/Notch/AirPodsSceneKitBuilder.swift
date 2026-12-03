@@ -9,11 +9,12 @@ import SaumCore
 /// project onto the exact same screen coordinates as the 2D left-wing vector icon.
 @MainActor
 final class AirPods3DSceneRig {
-    static let unitScale: Float = 0.1
-    static let heroGlyphScale: Double = 3.15
+    nonisolated static let unitScale: Float = 0.1
+    nonisolated static let perspectiveScale: Float = 0.965
+    nonisolated static let heroGlyphScale: Double = 3.15
     /// Vertical perspective FOV calibrated so `28pt * heroGlyphScale` maps to `2.8` SCN units inside `112pt` height.
-    static let cameraFieldOfView: CGFloat = 24.0
-    static let cameraZ: Float = {
+    nonisolated static let cameraFieldOfView: CGFloat = 24.0
+    nonisolated static let cameraZ: Float = {
         let visibleHeight: Double = 2.8 * (112.0 / (28.0 * heroGlyphScale))
         let halfFovRad = (Double(cameraFieldOfView) * 0.5) * .pi / 180.0
         return Float(visibleHeight / (2.0 * tan(halfFovRad)))
@@ -91,14 +92,17 @@ final class AirPods3DSceneRig {
 
         // Keep seated buds hidden while the lid is nearly closed, and raise gently into full resting display
         // once the hinged lid clears them so tips never poke through the rising outer dome.
-        let innerVisibility = Float(min(1.0, max(0.0, (clampedLid - 0.10) / 0.18)))
+        let innerVisibility = Float(min(1.0, max(0.0, (clampedLid - 0.26) / 0.20)))
         budsContainerNode.isHidden = innerVisibility <= 0.001
         budsContainerNode.opacity = CGFloat(innerVisibility)
 
         // Emerald status LED illuminates on lid open; flush-hidden when closed on AirPods 4 / Pro 3.
         if spec.hidesClosedLED {
-            ledNode.opacity = clampedLid > 0.02 ? CGFloat(min(1.0, clampedLid * 3.0)) : 0.0
+            let isClosed = clampedLid <= 0.02
+            ledNode.isHidden = isClosed
+            ledNode.opacity = isClosed ? 0.0 : CGFloat(min(1.0, clampedLid * 3.0))
         } else {
+            ledNode.isHidden = false
             ledNode.opacity = 1.0
         }
         let activeEmissive = NSColor(srgbRed: 0.14, green: 0.92, blue: 0.44, alpha: 1.0)
@@ -124,7 +128,8 @@ final class AirPods3DSceneRig {
         let direction: CGFloat = right ? 1 : -1
         let clamped = min(max(lift, 0), 1)
         let clampedLid = min(max(lidOpen, 0), 1)
-        let openFactor = min(1.0, max(0.0, (clampedLid - 0.12) / 0.55))
+        let rawOpen = min(1.0, max(0.0, (clampedLid - 0.28) / 0.56))
+        let openFactor = rawOpen * rawOpen * (3.0 - 2.0 * rawOpen)
         let m = AirPodsEarLift.metrics(lift: lift, direction: direction, spec: spec)
         let seamPt = (27.2 - spec.bodyHeight) + 0.25
         // Seat earbuds realistically inside the open charging tray (porcelain dome crown ~55% up
@@ -133,16 +138,17 @@ final class AirPods3DSceneRig {
         let baseSeatedRaisePt: CGFloat
         switch model {
         case .airPodsGen1_2:
-            baseSeatedRaisePt = 2.05
+            baseSeatedRaisePt = 1.95
         case .airPodsGen3, .airPodsGen4:
-            baseSeatedRaisePt = 2.08
+            baseSeatedRaisePt = 2.02
         case .beatsEarbuds:
             baseSeatedRaisePt = 2.28
         default:
             baseSeatedRaisePt = 2.22
         }
-        let seatedRaisePt: CGFloat = baseSeatedRaisePt * openFactor * pow(1.0 - clamped, 2.0)
-        let gx = 27.0 + direction * spec.budOriginSpreadX + m.tx
+        let seatedRaisePt: CGFloat = (baseSeatedRaisePt * openFactor - (1.0 - openFactor) * 1.35) * pow(1.0 - clamped, 2.0)
+        let spreadScale = CGFloat(Self.perspectiveScale) + (1.0 - CGFloat(Self.perspectiveScale)) * clamped
+        let gx = 27.0 + direction * spec.budOriginSpreadX * spreadScale + m.tx
         let gy = seamPt + 2.4 - seatedRaisePt + m.ty
         let zArc = Float(0.08 * sin(clamped * .pi))
 
@@ -158,14 +164,55 @@ final class AirPods3DSceneRig {
     }
 }
 
-@MainActor
 enum AirPodsSceneKitBuilder {
+    struct DetachedRigComponents: @unchecked Sendable {
+        let model: AirPodsModel
+        let isOverEar: Bool
+        let spec: AirPodsCaseSpec
+        let scene: SCNScene
+        let rootOffsetNode: SCNNode
+        let pivotNode: SCNNode
+        let lidPivotNode: SCNNode
+        let budsContainerNode: SCNNode
+        let leftBudNode: SCNNode
+        let rightBudNode: SCNNode
+        let ledNode: SCNNode
+        let ledMaterial: SCNMaterial
+        let seamY: Float
+        let openLidAngle: Float
+    }
+
     /// Cached procedural studio softbox HDRI reflection map (~128 KB).
     private static let studioEnvironmentImage: CGImage = makeStudioEnvironmentImage()
 
+    @MainActor
     static func buildRig(for model: AirPodsModel) -> AirPods3DSceneRig {
+        makeRig(from: buildDetachedComponents(for: model))
+    }
+
+    @MainActor
+    static func makeRig(from components: DetachedRigComponents) -> AirPods3DSceneRig {
+        AirPods3DSceneRig(
+            model: components.model,
+            isOverEar: components.isOverEar,
+            spec: components.spec,
+            scene: components.scene,
+            rootOffsetNode: components.rootOffsetNode,
+            pivotNode: components.pivotNode,
+            lidPivotNode: components.lidPivotNode,
+            budsContainerNode: components.budsContainerNode,
+            leftBudNode: components.leftBudNode,
+            rightBudNode: components.rightBudNode,
+            ledNode: components.ledNode,
+            ledMaterial: components.ledMaterial,
+            seamY: components.seamY,
+            openLidAngle: components.openLidAngle
+        )
+    }
+
+    static func buildDetachedComponents(for model: AirPodsModel) -> DetachedRigComponents {
         if model.isOverEar {
-            return buildOverEarRig(for: model)
+            return buildOverEarDetachedComponents(for: model)
         }
         let spec = AirPodsCaseSpec.spec(for: model)
         let scene = SCNScene()
@@ -173,13 +220,14 @@ enum AirPodsSceneKitBuilder {
         scene.lightingEnvironment.intensity = 1.05
 
         // Perspective-compensated front silhouette matching `AirPodsCaseGlyph` within ~1 px.
-        let pScale: Float = 0.965
+        let pScale = AirPods3DSceneRig.perspectiveScale
         let caseW = Float(spec.width) * AirPods3DSceneRig.unitScale * pScale
         let bodyH = Float(spec.bodyHeight) * AirPods3DSceneRig.unitScale * pScale
         let lidH = Float(spec.lidHeight) * AirPods3DSceneRig.unitScale * pScale
         let caseD = Float(spec.caseDepth) * AirPods3DSceneRig.unitScale * pScale
         let cornerR = Float(spec.cornerRadius) * AirPods3DSceneRig.unitScale * pScale
         let halfD = caseD * 0.5
+        let scaledOriginSpreadX = Float(spec.budOriginSpreadX) * AirPods3DSceneRig.unitScale * pScale
 
         let bottomEdgePt = 27.2
         let bodyTopPt = bottomEdgePt - spec.bodyHeight
@@ -208,7 +256,7 @@ enum AirPodsSceneKitBuilder {
             height: bodyH,
             depth: caseD,
             cornerRadius: cornerR,
-            budOriginSpreadX: Float(spec.budOriginSpreadX) * AirPods3DSceneRig.unitScale,
+            budOriginSpreadX: scaledOriginSpreadX,
             hasLanyardLoop: spec.hasLanyardLoop,
             materials: materials
         )
@@ -228,12 +276,12 @@ enum AirPodsSceneKitBuilder {
         modelRoot.addChildNode(lipNode)
 
         // Front status LED embedded flush in lower body front face.
-        let ledGeo = SCNCylinder(radius: 0.032, height: 0.008)
+        let ledGeo = SCNCylinder(radius: 0.025, height: 0.002)
         ledGeo.radialSegmentCount = 20
         ledGeo.firstMaterial = materials.led
         let ledNode = SCNNode(geometry: ledGeo)
         ledNode.eulerAngles.x = .pi * 0.5
-        ledNode.position = SCNVector3(0, seamY - bodyH * 0.44, halfD + 0.002)
+        ledNode.position = SCNVector3(0, seamY - bodyH * 0.44, halfD - 0.0002)
         modelRoot.addChildNode(ledNode)
 
         // 2. Articulated hinged upper lid.
@@ -247,6 +295,7 @@ enum AirPodsSceneKitBuilder {
             height: lidH,
             depth: caseD,
             cornerRadius: cornerR,
+            budOriginSpreadX: scaledOriginSpreadX,
             materials: materials
         )
         lidBodyNode.position = SCNVector3(0, 0, -hingeZ)
@@ -284,8 +333,9 @@ enum AirPodsSceneKitBuilder {
         cameraNode.position = SCNVector3(0, 0, AirPods3DSceneRig.cameraZ)
         scene.rootNode.addChildNode(cameraNode)
 
-        return AirPods3DSceneRig(
+        return DetachedRigComponents(
             model: model,
+            isOverEar: false,
             spec: spec,
             scene: scene,
             rootOffsetNode: rootOffsetNode,
@@ -562,6 +612,7 @@ enum AirPodsSceneKitBuilder {
         height: Float,
         depth: Float,
         cornerRadius: Float,
+        budOriginSpreadX: Float,
         materials: MaterialPalette
     ) -> SCNNode {
         let root = SCNNode()
@@ -595,7 +646,7 @@ enum AirPodsSceneKitBuilder {
             moldGeo.radialSegmentCount = 28
             moldGeo.firstMaterial = materials.lidMold
             let moldNode = SCNNode(geometry: moldGeo)
-            moldNode.position = SCNVector3(side * width * 0.215, -0.0025, 0.015)
+            moldNode.position = SCNVector3(side * budOriginSpreadX, -0.0025, 0.015)
             moldNode.scale = SCNVector3(1.08, 1.0, CGFloat((depth * 0.34) / max(0.05, width * 0.162)))
             root.addChildNode(moldNode)
         }
@@ -663,7 +714,7 @@ enum AirPodsSceneKitBuilder {
 
         let perimSteps = 48
         var vertices: [SCNVector3] = []
-        vertices.reserveCapacity(rings.count * perimSteps + 2)
+        vertices.reserveCapacity((rings.count + 1) * perimSteps + 2)
 
         for ring in rings {
             let pts = roundedRectPerimeter(hx: ring.hx, hz: ring.hz, r: ring.rc, count: perimSteps)
@@ -671,9 +722,7 @@ enum AirPodsSceneKitBuilder {
                 vertices.append(SCNVector3(p.x, ring.y, p.y))
             }
         }
-        // Rim center (sealing inner side inside deck) + Dome apex center
-        let rimCenterIdx = Int32(vertices.count)
-        vertices.append(SCNVector3(0, 0, 0))
+        // Dome apex center (outer shell smooth-shaded)
         let apexCenterIdx = Int32(vertices.count)
         vertices.append(SCNVector3(0, lastRing.y + signY * 0.009, 0))
 
@@ -711,11 +760,24 @@ enum AirPodsSceneKitBuilder {
             }
         }
 
-        // Close seam flat base inward so shell is watertight
+        // Compute smooth normals on the outer shell ONLY so the flat y=0 seam cap never pulls row 0 normals inward.
+        var normals = computeSmoothNormals(vertices: vertices, indices: indices)
+
+        // Separate duplicated perimeter ring + center vertex for the flat seam cap with exact (0, ∓1, 0) normals.
+        let rimCapStart = Int32(vertices.count)
+        let flatNormal = SCNVector3(0, isUpperLid ? -1 : 1, 0)
+        for j in 0..<perimSteps {
+            vertices.append(vertices[j])
+            normals.append(flatNormal)
+        }
+        let rimCenterIdx = Int32(vertices.count)
+        vertices.append(SCNVector3(0, 0, 0))
+        normals.append(flatNormal)
+
         for j in 0..<perimSteps {
             let nextJ = (j + 1) % perimSteps
-            let a = Int32(j)
-            let b = Int32(nextJ)
+            let a = rimCapStart + Int32(j)
+            let b = rimCapStart + Int32(nextJ)
             if isUpperLid {
                 indices.append(contentsOf: [a, b, rimCenterIdx])
             } else {
@@ -723,7 +785,6 @@ enum AirPodsSceneKitBuilder {
             }
         }
 
-        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
         let vertexSource = SCNGeometrySource(vertices: vertices)
         let normalSource = SCNGeometrySource(normals: normals)
         let element = SCNGeometryElement(indices: indices, primitiveType: .triangles)
@@ -1066,6 +1127,116 @@ enum AirPodsSceneKitBuilder {
         tipGroup.addChildNode(boreNode)
     }
 
+    private struct OpenFitRing {
+        let x: Float
+        let y: Float
+        let z: Float
+        let ry: Float
+        let rz: Float
+    }
+
+    private static func openFitHeadRings(w: Float, h: Float, isGen4: Bool) -> [OpenFitRing] {
+        if isGen4 {
+            return [
+                OpenFitRing(x: -0.235 * w, y:  0.004 * h, z: 0.000, ry: 0.075 * w, rz: 0.070 * w),
+                OpenFitRing(x: -0.195 * w, y:  0.010 * h, z: 0.002, ry: 0.185 * w, rz: 0.172 * w),
+                OpenFitRing(x: -0.110 * w, y:  0.016 * h, z: 0.006, ry: 0.248 * w, rz: 0.230 * w),
+                OpenFitRing(x:  0.000,     y:  0.012 * h, z: 0.010, ry: 0.262 * w, rz: 0.242 * w),
+                OpenFitRing(x:  0.105 * w, y:  0.002 * h, z: 0.014, ry: 0.245 * w, rz: 0.222 * w),
+                OpenFitRing(x:  0.180 * w, y: -0.012 * h, z: 0.018, ry: 0.212 * w, rz: 0.188 * w),
+                OpenFitRing(x:  0.220 * w, y: -0.020 * h, z: 0.020, ry: 0.162 * w, rz: 0.140 * w),
+                OpenFitRing(x:  0.236 * w, y: -0.024 * h, z: 0.022, ry: 0.108 * w, rz: 0.092 * w)
+            ]
+        } else {
+            return [
+                OpenFitRing(x: -0.255 * w, y:  0.005 * h, z: 0.000, ry: 0.080 * w, rz: 0.075 * w),
+                OpenFitRing(x: -0.210 * w, y:  0.012 * h, z: 0.002, ry: 0.198 * w, rz: 0.184 * w),
+                OpenFitRing(x: -0.115 * w, y:  0.020 * h, z: 0.006, ry: 0.268 * w, rz: 0.248 * w),
+                OpenFitRing(x:  0.000,     y:  0.015 * h, z: 0.010, ry: 0.282 * w, rz: 0.260 * w),
+                OpenFitRing(x:  0.115 * w, y:  0.002 * h, z: 0.014, ry: 0.262 * w, rz: 0.236 * w),
+                OpenFitRing(x:  0.200 * w, y: -0.014 * h, z: 0.018, ry: 0.225 * w, rz: 0.198 * w),
+                OpenFitRing(x:  0.245 * w, y: -0.024 * h, z: 0.022, ry: 0.174 * w, rz: 0.150 * w),
+                OpenFitRing(x:  0.264 * w, y: -0.028 * h, z: 0.024, ry: 0.114 * w, rz: 0.098 * w)
+            ]
+        }
+    }
+
+    private static func sampleOpenFitHeadSurface(
+        rings: [OpenFitRing],
+        u: Float,
+        theta: Float,
+        inwardSign: Float
+    ) -> (point: SIMD3<Float>, normal: SIMD3<Float>) {
+        let mirrorX = inwardSign < 0
+        func evalPoint(_ uVal: Float, _ th: Float) -> (pt: SIMD3<Float>, spine: SIMD3<Float>) {
+            let clampedU = min(max(uVal, 0), Float(rings.count - 1))
+            let idx0 = min(Int(floor(clampedU)), rings.count - 2)
+            let idx1 = idx0 + 1
+            let t = clampedU - Float(idx0)
+            let r0 = rings[idx0]
+            let r1 = rings[idx1]
+            let rx = r0.x + (r1.x - r0.x) * t
+            let ryCenter = r0.y + (r1.y - r0.y) * t
+            let rzCenter = r0.z + (r1.z - r0.z) * t
+            let ry = r0.ry + (r1.ry - r0.ry) * t
+            let rz = r0.rz + (r1.rz - r0.rz) * t
+            let x = mirrorX ? -rx : rx
+            let y = ryCenter + ry * cos(th)
+            let z = rzCenter + rz * sin(th)
+            return (SIMD3<Float>(x, y, z), SIMD3<Float>(x, ryCenter, rzCenter))
+        }
+
+        let center = evalPoint(u, theta)
+        let du: Float = 0.05
+        let dth: Float = 0.05
+        let pU0 = evalPoint(max(0, u - du), theta).pt
+        let pU1 = evalPoint(min(Float(rings.count - 1), u + du), theta).pt
+        let pT0 = evalPoint(u, theta - dth).pt
+        let pT1 = evalPoint(u, theta + dth).pt
+
+        var n = simd_normalize(simd_cross(pU1 - pU0, pT1 - pT0))
+        if simd_dot(n, center.pt - center.spine) < 0 {
+            n = -n
+        }
+        return (center.pt, n)
+    }
+
+    private static func makeFlushSurfaceCapsule(
+        point: SIMD3<Float>,
+        normal: SIMD3<Float>,
+        tangentHint: SIMD3<Float>,
+        radius: Float,
+        length: Float,
+        inset: Float,
+        zSquash: Float = 0.34,
+        material: SCNMaterial
+    ) -> SCNNode {
+        let n = simd_normalize(normal)
+        var t = tangentHint - n * simd_dot(tangentHint, n)
+        if simd_length_squared(t) < 1e-6 {
+            t = simd_cross(n, SIMD3<Float>(0, 0, 1))
+        }
+        t = simd_normalize(t)
+        let b = simd_normalize(simd_cross(t, n))
+        let pos = point - n * inset
+
+        let geo = SCNCapsule(capRadius: CGFloat(radius), height: CGFloat(length))
+        geo.radialSegmentCount = 16
+        geo.firstMaterial = material
+        let inner = SCNNode(geometry: geo)
+        inner.scale = SCNVector3(1.0, 1.0, zSquash)
+
+        let holder = SCNNode()
+        holder.transform = SCNMatrix4(
+            m11: CGFloat(b.x), m12: CGFloat(b.y), m13: CGFloat(b.z), m14: 0,
+            m21: CGFloat(t.x), m22: CGFloat(t.y), m23: CGFloat(t.z), m24: 0,
+            m31: CGFloat(n.x), m32: CGFloat(n.y), m33: CGFloat(n.z), m34: 0,
+            m41: CGFloat(pos.x), m42: CGFloat(pos.y), m43: CGFloat(pos.z), m44: 1
+        )
+        holder.addChildNode(inner)
+        return holder
+    }
+
     /// Builds a watertight, smoothly contoured open-ear glossy porcelain head (AirPods 3 / AirPods 4)
     /// with a compact rounded outer shell and broad blunt inward ear-concha face — zero conical snout or ear tip.
     private static func makeOpenFitHeadGeometry(
@@ -1075,31 +1246,7 @@ enum AirPodsSceneKitBuilder {
         isGen4: Bool,
         material: SCNMaterial
     ) -> SCNGeometry {
-        // Compact blunt-ended profile rings normalized around +X = inward, later mirrored in X for right bud.
-        let rings: [(x: Float, y: Float, z: Float, ry: Float, rz: Float)]
-        if isGen4 {
-            rings = [
-                (-0.235 * w,  0.004 * h, 0.000, 0.075 * w, 0.070 * w),
-                (-0.195 * w,  0.010 * h, 0.002, 0.185 * w, 0.172 * w),
-                (-0.110 * w,  0.016 * h, 0.006, 0.248 * w, 0.230 * w),
-                ( 0.000,      0.012 * h, 0.010, 0.262 * w, 0.242 * w),
-                ( 0.105 * w,  0.002 * h, 0.014, 0.245 * w, 0.222 * w),
-                ( 0.180 * w, -0.012 * h, 0.018, 0.205 * w, 0.182 * w),
-                ( 0.220 * w, -0.020 * h, 0.020, 0.145 * w, 0.125 * w),
-                ( 0.235 * w, -0.024 * h, 0.022, 0.070 * w, 0.060 * w)
-            ]
-        } else {
-            rings = [
-                (-0.255 * w,  0.005 * h, 0.000, 0.080 * w, 0.075 * w),
-                (-0.210 * w,  0.012 * h, 0.002, 0.198 * w, 0.184 * w),
-                (-0.115 * w,  0.020 * h, 0.006, 0.268 * w, 0.248 * w),
-                ( 0.000,      0.015 * h, 0.010, 0.282 * w, 0.260 * w),
-                ( 0.115 * w,  0.002 * h, 0.014, 0.262 * w, 0.236 * w),
-                ( 0.200 * w, -0.014 * h, 0.018, 0.218 * w, 0.192 * w),
-                ( 0.245 * w, -0.024 * h, 0.022, 0.155 * w, 0.132 * w),
-                ( 0.265 * w, -0.028 * h, 0.024, 0.075 * w, 0.064 * w)
-            ]
-        }
+        let rings = openFitHeadRings(w: w, h: h, isGen4: isGen4)
 
         let radialSteps = 26
         let mirrorX = inwardSign < 0
@@ -1174,8 +1321,8 @@ enum AirPodsSceneKitBuilder {
         isGen4: Bool,
         materials: MaterialPalette
     ) {
-        let stemRadius = CGFloat(w * (isGen4 ? 0.108 : 0.118))
-        let stemHeight = CGFloat(h * (isGen4 ? 0.54 : 0.60))
+        let stemRadius = CGFloat(w * (isGen4 ? 0.102 : 0.112))
+        let stemHeight = CGFloat(h * (isGen4 ? 0.54 : 0.59))
         let stemX = sign * w * (isGen4 ? 0.195 : 0.205)
 
         let stemGeo = SCNCapsule(capRadius: stemRadius, height: stemHeight)
@@ -1185,6 +1332,25 @@ enum AirPodsSceneKitBuilder {
         let stemNode = SCNNode(geometry: stemGeo)
         stemNode.position = SCNVector3(stemX, -h * (isGen4 ? 0.17 : 0.18), -0.02)
         root.addChildNode(stemNode)
+
+        // Subtle flat force-sensor indent along the front-outer face of the Gen 3 / Gen 4 stem.
+        let indentAngle: Float = sign * 0.28
+        let indentRadial = Float(stemRadius) * 0.905
+        let indentGeo = SCNBox(
+            width: stemRadius * 0.36,
+            height: stemHeight * 0.28,
+            length: stemRadius * 0.20,
+            chamferRadius: stemRadius * 0.09
+        )
+        indentGeo.firstMaterial = materials.innerDeck
+        let indentNode = SCNNode(geometry: indentGeo)
+        indentNode.eulerAngles.y = CGFloat(indentAngle)
+        indentNode.position = SCNVector3(
+            stemX + sin(indentAngle) * indentRadial,
+            -h * (isGen4 ? 0.22 : 0.24),
+            -0.02 + cos(indentAngle) * indentRadial
+        )
+        root.addChildNode(indentNode)
 
         let capGeo = SCNCylinder(radius: stemRadius * 0.96, height: CGFloat(h * 0.08))
         capGeo.radialSegmentCount = 18
@@ -1216,35 +1382,50 @@ enum AirPodsSceneKitBuilder {
         bridgeNode.position = SCNVector3(sign * w * 0.075, -h * 0.11, -0.015)
         headGroup.addChildNode(bridgeNode)
 
-        // Flush, recessed dark oval speaker mesh inlaid on blunt inward concha wall (zero protruding nozzle).
-        let grilleRadius = w * (isGen4 ? 0.052 : 0.056)
-        let grilleHeight = w * (isGen4 ? 0.145 : 0.160)
-        let grilleGeo = SCNCapsule(capRadius: CGFloat(grilleRadius), height: CGFloat(grilleHeight))
-        grilleGeo.radialSegmentCount = 16
-        grilleGeo.firstMaterial = materials.acousticVent
-        let grilleNode = SCNNode(geometry: grilleGeo)
-        grilleNode.position = SCNVector3(inwardSign * w * (isGen4 ? 0.232 : 0.260), -h * (isGen4 ? 0.022 : 0.026), 0.022)
-        grilleNode.scale = SCNVector3(0.32, 1.0, 0.85)
-        grilleNode.eulerAngles = SCNVector3(0, 0, CGFloat(inwardSign * -0.10))
-        headGroup.addChildNode(grilleNode)
-
-        // Flush upper-front-inward optical sensor / acoustic vent pill on upper porcelain dome
-        let domeRx = w * (isGen4 ? 0.235 : 0.260)
-        let domeRy = w * (isGen4 ? 0.262 : 0.282)
-        let domeRz = w * (isGen4 ? 0.242 : 0.260)
-        let ventNode = makeFlushEllipsoidVent(
-            rx: domeRx,
-            ry: domeRy,
-            rz: domeRz,
-            surfaceDir: SIMD3<Float>(inwardSign * 0.12, 0.42, 0.90),
-            tangentHint: SIMD3<Float>(inwardSign * 0.84, -0.54, 0),
-            radius: w * 0.030,
-            length: w * (isGen4 ? 0.130 : 0.170),
-            inset: w * 0.012,
+        // Flush, recessed dark oval speaker mesh inlaid well inside blunt inward concha wall (zero overhang).
+        let rings = openFitHeadRings(w: w, h: h, isGen4: isGen4)
+        let lastRing = rings[rings.count - 1]
+        let grilleRadius = w * (isGen4 ? 0.030 : 0.032)
+        let grilleLength = w * (isGen4 ? 0.105 : 0.115)
+        let grilleNode = makeFlushSurfaceCapsule(
+            point: SIMD3<Float>(inwardSign * (lastRing.x + w * 0.008), lastRing.y, lastRing.z),
+            normal: SIMD3<Float>(inwardSign, 0, 0),
+            tangentHint: SIMD3<Float>(0, 1, 0),
+            radius: grilleRadius,
+            length: grilleLength,
+            inset: w * 0.0068,
+            zSquash: 0.28,
             material: materials.acousticVent
         )
-        ventNode.position.y += CGFloat(h * 0.015)
+        headGroup.addChildNode(grilleNode)
+
+        // Flush upper-front-inward acoustic vent pill sampled directly on the lofted head surface.
+        let topVentSample = sampleOpenFitHeadSurface(rings: rings, u: 3.4, theta: 0.56, inwardSign: inwardSign)
+        let ventNode = makeFlushSurfaceCapsule(
+            point: topVentSample.point,
+            normal: topVentSample.normal,
+            tangentHint: SIMD3<Float>(inwardSign * 0.85, -0.52, 0),
+            radius: w * 0.025,
+            length: w * (isGen4 ? 0.110 : 0.145),
+            inset: w * 0.0074,
+            zSquash: 0.36,
+            material: materials.acousticVent
+        )
         headGroup.addChildNode(ventNode)
+
+        // Subtle inner-front skin-detect sensor dot on the lower-inward curve.
+        let skinSample = sampleOpenFitHeadSurface(rings: rings, u: 4.6, theta: 2.05, inwardSign: inwardSign)
+        let skinSensorNode = makeFlushSurfaceCapsule(
+            point: skinSample.point,
+            normal: skinSample.normal,
+            tangentHint: SIMD3<Float>(0, 1, 0),
+            radius: w * 0.020,
+            length: w * 0.044,
+            inset: w * 0.0054,
+            zSquash: 0.34,
+            material: materials.acousticVent
+        )
+        headGroup.addChildNode(skinSensorNode)
     }
 
     private static func buildGen1_2Earbud(
@@ -1255,30 +1436,34 @@ enum AirPodsSceneKitBuilder {
         inwardSign: Float,
         materials: MaterialPalette
     ) {
-        let stemRadius = CGFloat(w * 0.102)
+        // AirPods 1/2 physical proportions: 16.5 × 40.5 × 18.0 mm (slender long cylindrical stem).
+        let stemRadius = CGFloat(w * 0.088)
+        let stemHeight = CGFloat(h * 0.59)
         let stemX = inwardSign * w * 0.175
-        let stemGeo = SCNCapsule(capRadius: stemRadius, height: CGFloat(h * 0.72))
+        let stemGeo = SCNCylinder(radius: stemRadius, height: stemHeight)
         stemGeo.radialSegmentCount = 20
-        stemGeo.capSegmentCount = 8
         stemGeo.firstMaterial = materials.earbudShell
         let stemNode = SCNNode(geometry: stemGeo)
-        stemNode.position = SCNVector3(stemX, -h * 0.11, -0.008)
+        stemNode.position = SCNVector3(stemX, -h * 0.12, -0.008)
         root.addChildNode(stemNode)
 
-        let capGeo = SCNCylinder(radius: stemRadius * 0.96, height: CGFloat(h * 0.085))
+        let capHeight = max(CGFloat(h * 0.12), stemRadius * 2.02)
+        let capCylHalf = Float(capHeight - stemRadius * 2.0) * 0.5
+        let capGeo = SCNCapsule(capRadius: stemRadius, height: capHeight)
         capGeo.radialSegmentCount = 18
+        capGeo.capSegmentCount = 8
         capGeo.firstMaterial = materials.hingeMetal
         let capNode = SCNNode(geometry: capGeo)
-        capNode.position = SCNVector3(stemX, -h * 0.44, -0.008)
+        capNode.position = SCNVector3(stemX, -h * 0.415 - capCylHalf, -0.008)
         root.addChildNode(capNode)
 
         // Smooth porcelain neck fillet bridging upper inner stem cleanly into single round-oval head
-        let filletGeo = SCNCapsule(capRadius: stemRadius * 1.15, height: CGFloat(w * 0.28))
+        let filletGeo = SCNCapsule(capRadius: stemRadius * 1.02, height: CGFloat(w * 0.26))
         filletGeo.radialSegmentCount = 18
         filletGeo.firstMaterial = materials.earbudShell
         let filletNode = SCNNode(geometry: filletGeo)
-        filletNode.position = SCNVector3(inwardSign * w * 0.105, h * 0.165, -0.004)
-        filletNode.eulerAngles.z = CGFloat(sign * -0.46)
+        filletNode.position = SCNVector3(inwardSign * w * 0.120, h * 0.175, -0.002)
+        filletNode.eulerAngles.z = CGFloat(sign * -0.40)
         root.addChildNode(filletNode)
 
         let headGroup = SCNNode()
@@ -1287,8 +1472,8 @@ enum AirPodsSceneKitBuilder {
         root.addChildNode(headGroup)
 
         // Single smooth glossy open-ear rounded oval porcelain head (zero ear-tip or side lobe protrusion)
-        let domeRadius = w * 0.285
-        let domeScale = SIMD3<Float>(1.06, 0.92, 0.90)
+        let domeRadius = w * 0.282
+        let domeScale = SIMD3<Float>(1.04, 0.92, 0.92)
         let domeGeo = SCNSphere(radius: CGFloat(domeRadius))
         domeGeo.segmentCount = 32
         domeGeo.firstMaterial = materials.earbudShell
@@ -1303,8 +1488,8 @@ enum AirPodsSceneKitBuilder {
             rz: domeRadius * domeScale.z,
             surfaceDir: SIMD3<Float>(sign * 0.88, -0.04, 0.46),
             tangentHint: SIMD3<Float>(0, 1, 0),
-            radius: w * 0.044,
-            length: w * 0.130,
+            radius: w * 0.042,
+            length: w * 0.125,
             inset: w * 0.014,
             material: materials.acousticVent
         )
@@ -1318,7 +1503,7 @@ enum AirPodsSceneKitBuilder {
             surfaceDir: SIMD3<Float>(inwardSign * 0.16, -0.14, 0.97),
             tangentHint: SIMD3<Float>(0, 1, 0),
             radius: w * 0.022,
-            length: w * 0.045,
+            length: w * 0.044,
             inset: w * 0.010,
             material: materials.acousticVent
         )
@@ -1331,7 +1516,7 @@ enum AirPodsSceneKitBuilder {
             surfaceDir: SIMD3<Float>(inwardSign * 0.24, 0.74, 0.62),
             tangentHint: SIMD3<Float>(sign * 0.78, 0.62, 0),
             radius: w * 0.018,
-            length: w * 0.105,
+            length: w * 0.100,
             inset: w * 0.009,
             material: materials.acousticVent
         )
@@ -1526,7 +1711,7 @@ enum AirPodsSceneKitBuilder {
 
     // MARK: - Sculpted 3D Over-Ear Headsets (AirPods Max & Beats Studio Pro)
 
-    private static func buildOverEarRig(for model: AirPodsModel) -> AirPods3DSceneRig {
+    private static func buildOverEarDetachedComponents(for model: AirPodsModel) -> DetachedRigComponents {
         let isMax = model == .airPodsMax
         let spec = AirPodsCaseSpec.spec(for: .airPodsPro2)
         let scene = SCNScene()
@@ -1540,7 +1725,7 @@ enum AirPodsSceneKitBuilder {
         rootOffsetNode.addChildNode(pivotNode)
 
         // Calibrated directly to `OverEarHeadphoneGlyph`'s `28 × 26` box inside `54 × 28`.
-        let scale = AirPods3DSceneRig.unitScale * 0.965
+        let scale = AirPods3DSceneRig.unitScale * AirPods3DSceneRig.perspectiveScale
         func pt(_ u: Float, _ v: Float, z: Float = 0) -> SIMD3<Float> {
             SIMD3<Float>((u - 0.5) * 28.0 * scale, (0.5 - v) * 26.0 * scale, z)
         }
@@ -1566,7 +1751,7 @@ enum AirPodsSceneKitBuilder {
         scene.rootNode.addChildNode(cameraNode)
 
         let dummy = SCNNode()
-        return AirPods3DSceneRig(
+        return DetachedRigComponents(
             model: model,
             isOverEar: true,
             spec: spec,
@@ -2154,6 +2339,7 @@ enum AirPodsSceneKitBuilder {
 
     /// Benchmark-only helper rendering a 2×2 high-DPI multi-angle sheet (front seated, 3/4 left,
     /// 3/4 right, front left-lifted or side profile for over-ear headsets).
+    @MainActor
     static func renderMultiAngleVerificationSheet(for model: AirPodsModel, to url: URL) {
         let rig = buildRig(for: model)
         let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
