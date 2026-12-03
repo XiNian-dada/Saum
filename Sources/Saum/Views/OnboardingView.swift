@@ -381,9 +381,16 @@ struct OnboardingView: View {
                 Button(state.t("onboarding.action.back")) {
                     go(to: prev, direction: -1)
                 }
-                .saumGlassButton(prominent: false)
+                .buttonStyle(.bordered)
                 .controlSize(.large)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: -6)))
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(x: -6)),
+                            removal: .opacity.animation(.easeOut(duration: 0.12))
+                        )
+                )
             } else {
                 Picker(state.t("settings.language"), selection: $state.language) {
                     Text(state.t("settings.language.system")).tag(AppLanguage.system)
@@ -394,7 +401,14 @@ struct OnboardingView: View {
                 .pickerStyle(.segmented)
                 .controlSize(.regular)
                 .fixedSize()
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 6)))
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(x: 6)),
+                            removal: .opacity.animation(.easeOut(duration: 0.12))
+                        )
+                )
             }
 
             Spacer()
@@ -420,7 +434,7 @@ struct OnboardingView: View {
                     }
                     .padding(.horizontal, 4)
                 }
-                .saumGlassButton(prominent: true)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
             } else {
@@ -434,12 +448,12 @@ struct OnboardingView: View {
                     }
                     .padding(.horizontal, 4)
                 }
-                .saumGlassButton(prominent: true)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .animation(reduceMotion ? nil : SaumMotion.gentle, value: model.currentStep)
+        .animation(reduceMotion ? nil : SaumMotion.snappy, value: model.currentStep)
         .padding(.horizontal, 30)
         .padding(.vertical, 16)
     }
