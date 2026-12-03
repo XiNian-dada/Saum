@@ -58,6 +58,16 @@ enum MenuBarReading {
         }
     }
 
+    private static func nonNegative(_ value: Double) -> Double {
+        guard value.isFinite, value > 0 else { return 0 }
+        return value
+    }
+
+    private static func sanitizedRounded(_ value: Double) -> Double {
+        guard value.isFinite, abs(value) >= 0.5 else { return 0 }
+        return value
+    }
+
     func item(icon: MenuBarIcon) -> MenuBarRenderer.MetricItem {
         typealias Mark = MenuBarRenderer.MetricMark
         typealias Tone = MenuBarRenderer.StatusTone
@@ -68,20 +78,24 @@ enum MenuBarReading {
         var overlay: String?
         switch self {
         case let .gpu(value):
-            mark = .artwork(icon, fraction: value / 100)
+            let v = Self.nonNegative(value)
+            mark = .artwork(icon, fraction: v / 100)
             format = .percent
-            text = String(format: "%.0f%%", value)
+            text = String(format: "%.0f%%", Self.sanitizedRounded(v))
         case let .cpu(value):
-            mark = icon == .chip ? .meter(.processor, percent: value) : .artwork(icon, fraction: value / 100)
+            let v = Self.nonNegative(value)
+            mark = icon == .chip ? .meter(.processor, percent: v) : .artwork(icon, fraction: v / 100)
             format = .percent
-            text = String(format: "%.0f%%", value)
+            text = String(format: "%.0f%%", Self.sanitizedRounded(v))
         case let .memory(value, pressure):
-            mark = icon == .module ? .meter(.memory, percent: value) : .artwork(icon, fraction: value / 100)
+            let v = Self.nonNegative(value)
+            mark = icon == .module ? .meter(.memory, percent: v) : .artwork(icon, fraction: v / 100)
             tone = pressure == .critical ? .red : (pressure == .warning ? .orange : .monochrome)
             format = .percent
-            text = String(format: "%.0f%%", value)
+            text = String(format: "%.0f%%", Self.sanitizedRounded(v))
         case let .battery(percent, state):
-            var symbol = switch percent {
+            let pct = min(100, max(0, percent))
+            var symbol = switch pct {
             case ..<13: "battery.0percent"
             case 13..<38: "battery.25percent"
             case 38..<63: "battery.50percent"
@@ -100,51 +114,57 @@ enum MenuBarReading {
                 tone = .monochrome
             case .plugged: overlay = "powerplug.fill"
             case .onBattery:
-                switch HealthLevel.battery(percent: percent, isCharging: false) {
+                switch HealthLevel.battery(percent: pct, isCharging: false) {
                 case .critical: tone = .red
                 case .warning: tone = .orange
                 case .healthy: tone = .monochrome
                 }
             }
-            mark = icon == .battery ? .symbol(symbol) : .artwork(icon, fraction: Double(percent) / 100)
+            mark = icon == .battery ? .symbol(symbol) : .artwork(icon, fraction: Double(pct) / 100)
             format = .percent
-            text = "\(percent)%"
+            text = "\(pct)%"
         case let .power(watts):
+            let w = Self.nonNegative(watts)
             let symbol = switch icon {
             case .horizontalBolt: "bolt.horizontal"
             case .circledBolt: "bolt.circle"
             default: "bolt"
             }
-            mark = .symbol(watts >= 20 ? symbol + ".fill" : symbol)
-            tone = watts >= 45 ? .orange : .monochrome
+            mark = .symbol(w >= 20 ? symbol + ".fill" : symbol)
+            tone = w >= 45 ? .orange : .monochrome
             format = .watts
-            text = String(format: "%.0fW", watts)
+            text = String(format: "%.0fW", Self.sanitizedRounded(w))
         case let .temperature(degrees):
+            let deg = Self.sanitizedRounded(degrees)
             switch icon {
-            case .graduated: mark = .artwork(icon, fraction: (degrees - 25) / 75)
-            case .sun: mark = .symbol(degrees >= 75 ? "thermometer.sun.fill" : "thermometer.sun")
-            default: mark = .symbol(degrees >= 78 ? "thermometer.high" : (degrees >= 60 ? "thermometer.medium" : "thermometer.low"))
+            case .graduated: mark = .artwork(icon, fraction: (deg - 25) / 75)
+            case .sun: mark = .symbol(deg >= 75 ? "thermometer.sun.fill" : "thermometer.sun")
+            default: mark = .symbol(deg >= 78 ? "thermometer.high" : (deg >= 60 ? "thermometer.medium" : "thermometer.low"))
             }
-            tone = degrees >= 88 ? .red : (degrees >= 75 ? .orange : .monochrome)
+            tone = deg >= 88 ? .red : (deg >= 75 ? .orange : .monochrome)
             format = .degrees
-            text = String(format: "%.0f°", degrees)
+            text = String(format: "%.0f°", deg)
         case let .fan(rpm, maximum, manual):
+            let safeRPM = Self.nonNegative(rpm)
+            let safeMax = Self.nonNegative(maximum)
             switch icon {
-            case .speedRing where maximum > 0:
-                let level = rpm > 0 ? max(rpm / maximum, 1 / Double(MenuBarMeterArtwork.steps)) : 0
+            case .speedRing where safeMax > 0:
+                let level = safeRPM > 0 ? max(safeRPM / safeMax, 1 / Double(MenuBarMeterArtwork.steps)) : 0
                 mark = .artwork(.speedRing, fraction: level)
             case .blades, .speedRing:
-                mark = .artwork(.blades, fraction: rpm > 0 ? 1 : 0)
+                mark = .artwork(.blades, fraction: safeRPM > 0 ? 1 : 0)
             default:
-                mark = .symbol(rpm <= 0 ? "fan.slash" : ((manual || rpm >= 2600) ? "fan.fill" : "fan"))
+                mark = .symbol(safeRPM <= 0 ? "fan.slash" : ((manual || safeRPM >= 2600) ? "fan.fill" : "fan"))
             }
             tone = manual ? .orange : .monochrome
             format = .rpm
-            text = String(format: "%.0f", rpm)
+            text = String(format: "%.0f", Self.sanitizedRounded(safeRPM))
         case let .network(rx, tx):
+            let safeRx = Self.nonNegative(rx)
+            let safeTx = Self.nonNegative(tx)
             mark = .symbol(icon == .netSpeed ? "network" : "arrow.up.arrow.down")
             format = .networkRate
-            text = "↑\(SaumFormat.compactMenuBarRate(tx))\n↓\(SaumFormat.compactMenuBarRate(rx))"
+            text = "↑\(SaumFormat.compactMenuBarRate(safeTx))\n↓\(SaumFormat.compactMenuBarRate(safeRx))"
         }
         return .init(metric: metric, mark: mark, format: format, overlaySymbol: overlay, symbolTone: tone, text: text)
     }

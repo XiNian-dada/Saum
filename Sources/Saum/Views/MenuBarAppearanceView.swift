@@ -4,23 +4,47 @@ import SaumCore
 struct MenuBarAppearanceView: View {
     @Bindable var state: AppState
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let icons = state.prefs.menuBarIcons
         let samples = MenuBarMetric.allCases.map { MenuBarReading.example(for: $0).item(icon: icons[$0]) }
+        let hairline = 1.0 / max(1, displayScale)
+        let rowSeparatorColor = Color.primary.opacity(contrast == .increased ? 0.22 : 0.09)
+        let barBorderColor = Color.primary.opacity(
+            contrast == .increased ? 0.28 : (colorScheme == .dark ? 0.14 : 0.10)
+        )
+        let barShape = RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
 
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 ViewThatFits(in: .horizontal) {
                     previewStrip(samples)
-                    VStack(spacing: 3) {
+                    VStack(spacing: 4) {
                         previewStrip(Array(samples.prefix(4)))
+                        Rectangle()
+                            .fill(rowSeparatorColor)
+                            .frame(height: hairline)
+                            .padding(.horizontal, 8)
                         previewStrip(Array(samples.dropFirst(4)))
                     }
                 }
+                .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 34)
-                .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                .background {
+                    if reduceTransparency {
+                        barShape.fill(Color(nsColor: .controlBackgroundColor))
+                    } else {
+                        barShape.fill(.thinMaterial)
+                    }
+                }
+                .overlay {
+                    barShape.strokeBorder(barBorderColor, lineWidth: hairline)
+                }
+                .clipShape(barShape)
                 .accessibilityLabel(samples.map {
                     state.t($0.metric.titleKey) + " " + state.t(icons[$0.metric].titleKey) + " " + $0.text
                 }.joined(separator: ", "))
@@ -57,8 +81,15 @@ struct MenuBarAppearanceView: View {
     }
 
     private func previewStrip(_ items: [MenuBarRenderer.MetricItem]) -> some View {
-        Image(nsImage: MenuBarRenderer.render(statusSymbol: nil, tone: .monochrome, items: items, scale: displayScale))
-            .fixedSize()
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        return Image(nsImage: MenuBarRenderer.render(
+            statusSymbol: nil,
+            tone: .monochrome,
+            items: items,
+            appearance: appearance,
+            scale: displayScale
+        ))
+        .fixedSize()
     }
 
     @ViewBuilder private func iconPicker(for metric: MenuBarMetric) -> some View {

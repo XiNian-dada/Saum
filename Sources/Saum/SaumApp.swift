@@ -911,6 +911,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     btn.action = #selector(barrierClicked(_:))
                     btn.sendAction(on: [.leftMouseDown, .rightMouseDown])
                     btn.imagePosition = .imageOnly
+                    btn.imageScaling = .scaleNone
                 }
                 barrierStatusItem = barrier
                 overflowController?.attach(statusItem: statusItem, barrierStatusItem: barrier)
@@ -994,9 +995,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if safeLeft {
             if unfolded {
-                barrier.length = 18
+                barrier.length = 20
+                let config = NSImage.SymbolConfiguration(pointSize: 11.0, weight: .semibold).applying(.preferringMonochrome())
                 btn.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold))
+                    .withSymbolConfiguration(config)
                 btn.image?.isTemplate = true
                 btn.toolTip = state.t("overflow.barrier.tooltip_expanded")
             } else {
@@ -1006,8 +1008,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         } else {
             barrier.length = 22
+            let config = NSImage.SymbolConfiguration(pointSize: 12.0, weight: .semibold).applying(.preferringMonochrome())
             btn.image = NSImage(systemSymbolName: "arrow.left.to.line", accessibilityDescription: nil)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12.0, weight: .semibold))
+                .withSymbolConfiguration(config)
             btn.image?.isTemplate = true
             btn.toolTip = state.t("overflow.barrier.tooltip_place_left")
         }
@@ -1251,7 +1254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let yieldTone: MenuBarRenderer.StatusTone = switch state.healthLevel {
             case .critical: .red
             case .warning: .orange
-            case .healthy: .cyan
+            case .healthy: .monochrome
             }
             let rendered = MenuBarRenderer.render(
                 statusSymbol: isAligningCleanMinimal ? "waveform.path.ecg" : "chevron.right.2",

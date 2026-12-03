@@ -1987,6 +1987,7 @@ private struct OverflowShelfPanelView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
     @State private var refreshSpinCount = 0
     let state: AppState
     let items: [CapturedOverflowItem]
@@ -2006,21 +2007,31 @@ private struct OverflowShelfPanelView: View {
 
     var body: some View {
         let isSlimCapsule = hasScreenRecording && hasAccessibility && forwardingFeedback == nil
+        let hairline = 1.0 / max(1, displayScale)
+        let hairlineColor = Color.primary.opacity(contrast == .increased ? 0.26 : 0.12)
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 if isLoading && items.isEmpty {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(state.t("overflow.loading"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.readableSecondary)
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(state.t("overflow.loading"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                    .padding(.leading, 2)
+                    .frame(minHeight: 30)
                 } else if items.isEmpty {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.green)
-                    Text(state.t("overflow.empty"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.readableSecondary)
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.green)
+                        Text(state.t("overflow.empty"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.readableSecondary)
+                    }
+                    .padding(.leading, 2)
+                    .frame(minHeight: 30)
                 } else {
                     ScrollView(.horizontal) {
                         HStack(spacing: 3) {
@@ -2041,8 +2052,9 @@ private struct OverflowShelfPanelView: View {
                            height: 30)
                 }
 
-                Divider()
-                    .frame(height: 16)
+                Rectangle()
+                    .fill(hairlineColor)
+                    .frame(width: hairline, height: 15)
                     .accessibilityHidden(true)
 
                 HStack(spacing: 2) {
@@ -2063,8 +2075,8 @@ private struct OverflowShelfPanelView: View {
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
-                            .frame(width: 24, height: 24)
-                            .interactiveRow(cornerRadius: 8)
+                            .frame(width: 26, height: 26)
+                            .interactiveRow(cornerRadius: 13)
                     }
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
                     .help(state.t("overflow.action.refresh"))
@@ -2095,13 +2107,19 @@ private struct OverflowShelfPanelView: View {
             }
 
             if let forwardingFeedback {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Rectangle()
+                    .fill(hairlineColor)
+                    .frame(height: hairline)
+                    .accessibilityHidden(true)
+
+                HStack(alignment: .center, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .accessibilityHidden(true)
                     Text(forwardingFeedback)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
                     Button(state.t("overflow.action.yield_native"), action: onYieldNativeBar)
                         .compactPillButton(.neutral)
                         .fixedSize()
@@ -2111,6 +2129,11 @@ private struct OverflowShelfPanelView: View {
             }
 
             if !hasScreenRecording || !hasAccessibility {
+                Rectangle()
+                    .fill(hairlineColor)
+                    .frame(height: hairline)
+                    .accessibilityHidden(true)
+
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield")
                         .font(.system(size: 11))
@@ -2133,14 +2156,14 @@ private struct OverflowShelfPanelView: View {
                         .compactPillButton(.neutral)
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, 1)
             }
         }
         .padding(.leading, 12)
-        .padding(.trailing, isSlimCapsule ? 7 : 12)
-        .padding(.vertical, isSlimCapsule ? 4 : 8)
+        .padding(.trailing, isSlimCapsule ? 6 : 10)
+        .padding(.vertical, isSlimCapsule ? 5 : 8)
         .background {
-            let shape = RoundedRectangle(cornerRadius: isSlimCapsule ? 19 : 16, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: isSlimCapsule ? 20 : 16, style: .continuous)
             if reduceTransparency {
                 shape.fill(Color(nsColor: .windowBackgroundColor))
             } else {
@@ -2170,8 +2193,8 @@ private struct OverflowShelfPanelView: View {
             Image(systemName: symbol)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(Color.readableSecondary)
-                .frame(width: 24, height: 24)
-                .interactiveRow(cornerRadius: 8)
+                .frame(width: 26, height: 26)
+                .interactiveRow(cornerRadius: 13)
         }
         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
         .help(help)
@@ -2212,8 +2235,8 @@ private struct OverflowIconTile: View {
             }
         }
         .accessibilityHidden(true)
-        .frame(width: tileWidth, height: 26)
-        .interactiveRow(cornerRadius: 8)
+        .frame(width: tileWidth, height: 28)
+        .interactiveRow(cornerRadius: 9)
         .scaleEffect(isPressed && !reduceMotion ? 0.89 : 1.0)
         .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.28), value: isPressed)
         .overlay(
