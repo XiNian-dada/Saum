@@ -144,11 +144,17 @@ struct OnboardingView: View {
     let onComplete: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Namespace private var progressNamespace
     @State private var revealStage: Int = 0
+    @State private var stepRevealStage: Int = 0
     @State private var entranceTask: Task<Void, Never>?
+    @State private var stepRevealTask: Task<Void, Never>?
+    @State private var readyBadgePopped: Bool = false
+    @State private var permissionRefreshSpinNonce: Int = 0
 
     private var steps: [OnboardingStep] {
         OnboardingStepPlanner.orderedSteps(hasHardwareNotch: state.hasHardwareNotchScreen)
@@ -176,11 +182,11 @@ struct OnboardingView: View {
                     ? .opacity
                     : .asymmetric(
                         insertion: .opacity
-                            .combined(with: .offset(x: model.slideDirection * 24))
-                            .combined(with: .scale(scale: 0.985)),
+                            .combined(with: .offset(x: model.slideDirection * 22))
+                            .combined(with: .scale(scale: 0.975, anchor: model.slideDirection >= 0 ? .trailing : .leading)),
                         removal: .opacity
                             .combined(with: .offset(x: -model.slideDirection * 18))
-                            .combined(with: .scale(scale: 0.99))
+                            .combined(with: .scale(scale: 0.985, anchor: model.slideDirection >= 0 ? .leading : .trailing))
                             .animation(.easeOut(duration: 0.14))
                     )
 
@@ -200,8 +206,7 @@ struct OnboardingView: View {
                 .clipped()
                 .animation(reduceMotion ? nil : SaumMotion.panel, value: model.currentStep)
 
-                Divider()
-                    .opacity(0.55)
+                SaumHairlineDivider(prominent: true)
 
                 bottomNavigationBar
             }
@@ -211,13 +216,21 @@ struct OnboardingView: View {
         .onAppear {
             if reduceMotion {
                 revealStage = 3
+                stepRevealStage = 3
+                readyBadgePopped = (model.currentStep == .ready)
             } else {
                 startKeynoteEntrance()
+                triggerStepReveal(for: model.currentStep)
             }
+        }
+        .onChange(of: model.currentStep) { _, newStep in
+            triggerStepReveal(for: newStep)
         }
         .onDisappear {
             entranceTask?.cancel()
             entranceTask = nil
+            stepRevealTask?.cancel()
+            stepRevealTask = nil
         }
     }
 
@@ -239,20 +252,24 @@ struct OnboardingView: View {
     }
 
     private var keynoteBackdropAura: some View {
-        let showAura = (model.currentStep == .welcome || model.currentStep == .ready)
+        let isWelcome = (model.currentStep == .welcome)
+        let isReady = (model.currentStep == .ready)
+        let showAura = isWelcome || isReady
         let dark = (colorScheme == .dark)
+        let primaryTint: Color = isReady ? SaumPalette.normal : Color.accentColor
+        let secondaryTint: Color = isReady ? SaumPalette.info : Color.accentColor.opacity(0.65)
         return RadialGradient(
             colors: [
-                Color.accentColor.opacity(dark ? 0.14 : 0.08),
-                Color.accentColor.opacity(dark ? 0.04 : 0.025),
+                primaryTint.opacity(dark ? 0.15 : 0.085),
+                secondaryTint.opacity(dark ? 0.05 : 0.028),
                 Color.clear
             ],
             center: UnitPoint(x: 0.5, y: 0.28),
             startRadius: 24,
-            endRadius: 330
+            endRadius: 340
         )
         .opacity(showAura ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: showAura)
+        .animation(reduceMotion ? nil : SaumMotion.smooth, value: model.currentStep)
         .ignoresSafeArea()
     }
 
@@ -260,30 +277,80 @@ struct OnboardingView: View {
         entranceTask?.cancel()
         revealStage = 0
         entranceTask = Task { @MainActor in
-            withAnimation(.spring(duration: 0.42, bounce: 0.10)) { revealStage = 1 }
-            try? await Task.sleep(for: .milliseconds(85))
+            withAnimation(.spring(duration: 0.34, bounce: 0.14)) { revealStage = 1 }
+            try? await Task.sleep(for: .milliseconds(60))
             guard !Task.isCancelled else { return }
-            withAnimation(.spring(duration: 0.44, bounce: 0.12)) { revealStage = 2 }
-            try? await Task.sleep(for: .milliseconds(85))
+            withAnimation(.spring(duration: 0.34, bounce: 0.10)) { revealStage = 2 }
+            try? await Task.sleep(for: .milliseconds(60))
             guard !Task.isCancelled else { return }
-            withAnimation(.spring(duration: 0.42, bounce: 0.10)) { revealStage = 3 }
+            withAnimation(.spring(duration: 0.34, bounce: 0.12)) { revealStage = 3 }
+        }
+    }
+
+    private func triggerStepReveal(for step: OnboardingStep) {
+        stepRevealTask?.cancel()
+        if reduceMotion {
+            stepRevealStage = 3
+            readyBadgePopped = (step == .ready)
+            return
+        }
+        stepRevealStage = 0
+        readyBadgePopped = false
+        stepRevealTask = Task { @MainActor in
+            withAnimation(.spring(duration: 0.26, bounce: 0.08)) { stepRevealStage = 1 }
+            try? await Task.sleep(for: .milliseconds(45))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(duration: 0.28, bounce: 0.10)) { stepRevealStage = 2 }
+            try? await Task.sleep(for: .milliseconds(45))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(duration: 0.26, bounce: 0.14)) {
+                stepRevealStage = 3
+                if step == .ready {
+                    readyBadgePopped = true
+                }
+            }
         }
     }
 
     // MARK: - Top & Bottom Chrome
 
     private var topProgressBar: some View {
-        ZStack {
-            HStack(spacing: 7) {
+        let isHighContrast = (colorSchemeContrast == .increased)
+        return ZStack {
+            HStack(spacing: 6) {
                 ForEach(steps) { step in
+                    let idx = steps.firstIndex(of: step) ?? 0
                     let active = (step == model.currentStep)
-                    let passed = (steps.firstIndex(of: step) ?? 0) < currentStepIndex
-                    Capsule(style: .continuous)
-                        .fill(active ? Color.accentColor : (passed ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.16)))
-                        .frame(width: active ? 24 : 6.5, height: 6)
-                        .animation(reduceMotion ? nil : SaumMotion.snappy, value: model.currentStep)
+                    let passed = idx < currentStepIndex
+                    Button {
+                        guard step != model.currentStep else { return }
+                        let dir: CGFloat = idx > currentStepIndex ? 1 : -1
+                        go(to: step, direction: dir)
+                    } label: {
+                        ZStack {
+                            if active {
+                                Capsule(style: .continuous)
+                                    .fill(Color.accentColor)
+                                    .matchedGeometryEffect(id: "onboardingActiveStepPill", in: progressNamespace)
+                                    .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.28), radius: 4, y: 1)
+                            } else {
+                                Capsule(style: .continuous)
+                                    .fill(passed
+                                        ? Color.accentColor.opacity(isHighContrast ? 0.65 : 0.45)
+                                        : Color.primary.opacity(isHighContrast ? 0.30 : 0.16)
+                                    )
+                            }
+                        }
+                        .frame(width: active ? 26 : 7, height: 6)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 1.5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .accessibilityLabel(Text(verbatim: "\(idx + 1) / \(steps.count)"))
                 }
             }
+            .animation(reduceMotion ? nil : SaumMotion.snappy, value: model.currentStep)
 
             HStack {
                 Spacer()
@@ -291,18 +358,21 @@ struct OnboardingView: View {
                     Button(state.t("onboarding.action.skip")) {
                         onSkip()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.96))
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
+                    .foregroundStyle(Color.readableSecondary)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 5)
-                    .contentShape(Rectangle())
+                    .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08))
+                    .contentShape(Capsule())
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
+            .animation(reduceMotion ? nil : SaumMotion.gentle, value: isLastStep)
         }
         .padding(.horizontal, 28)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
     }
 
     private var bottomNavigationBar: some View {
@@ -311,8 +381,9 @@ struct OnboardingView: View {
                 Button(state.t("onboarding.action.back")) {
                     go(to: prev, direction: -1)
                 }
-                .buttonStyle(.bordered)
+                .saumGlassButton(prominent: false)
                 .controlSize(.large)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: -6)))
             } else {
                 Picker(state.t("settings.language"), selection: $state.language) {
                     Text(state.t("settings.language.system")).tag(AppLanguage.system)
@@ -323,33 +394,54 @@ struct OnboardingView: View {
                 .pickerStyle(.segmented)
                 .controlSize(.regular)
                 .fixedSize()
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 6)))
             }
 
             Spacer()
 
-            Text(verbatim: "\(currentStepIndex + 1) / \(steps.count)")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            HStack(spacing: 3) {
+                Text(verbatim: "\(currentStepIndex + 1)")
+                    .appleNumericRoll(value: Double(currentStepIndex + 1))
+                Text(verbatim: "/ \(steps.count)")
+                    .monospacedDigit()
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(Color.readableSecondary)
 
             if let next = OnboardingStepPlanner.nextStep(after: model.currentStep, in: steps) {
-                Button(state.t(model.currentStep == .welcome ? "onboarding.action.get_started" : "onboarding.action.next")) {
+                Button {
                     go(to: next, direction: 1)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(state.t(model.currentStep == .welcome ? "onboarding.action.get_started" : "onboarding.action.next"))
+                            .contentTransition(reduceMotion ? .identity : .opacity)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .padding(.horizontal, 4)
                 }
-                .buttonStyle(.borderedProminent)
+                .saumGlassButton(prominent: true)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
             } else {
-                Button(state.t("onboarding.action.finish")) {
+                Button {
                     onComplete()
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(state.t("onboarding.action.finish"))
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.bold))
+                    }
+                    .padding(.horizontal, 4)
                 }
-                .buttonStyle(.borderedProminent)
+                .saumGlassButton(prominent: true)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
             }
         }
+        .animation(reduceMotion ? nil : SaumMotion.gentle, value: model.currentStep)
         .padding(.horizontal, 30)
-        .padding(.vertical, 18)
+        .padding(.vertical, 16)
     }
 
     private func go(to step: OnboardingStep, direction: CGFloat) {
@@ -439,9 +531,7 @@ struct OnboardingView: View {
                     detail: state.t("onboarding.welcome.pillar.edge.detail")
                 )
 
-                Divider()
-                    .frame(height: 76)
-                    .padding(.top, 6)
+                welcomeVerticalHairline
 
                 welcomeKeynoteColumn(
                     symbol: "macbook",
@@ -450,9 +540,7 @@ struct OnboardingView: View {
                     detail: state.t("onboarding.welcome.pillar.notch.detail")
                 )
 
-                Divider()
-                    .frame(height: 76)
-                    .padding(.top, 6)
+                welcomeVerticalHairline
 
                 welcomeKeynoteColumn(
                     symbol: "lock.shield",
@@ -462,11 +550,20 @@ struct OnboardingView: View {
                 )
             }
             .padding(.horizontal, 30)
+            .scaleEffect(revealStage >= 3 ? 1.0 : 0.985)
             .opacity(revealStage >= 3 ? 1.0 : 0.0)
             .offset(y: revealStage >= 3 ? 0 : 8)
 
             Spacer(minLength: 18)
         }
+    }
+
+    private var welcomeVerticalHairline: some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
+        return Rectangle()
+            .fill(Color.primary.opacity(isHighContrast ? 0.26 : 0.085))
+            .frame(width: isHighContrast ? 1.0 : 0.5, height: 76)
+            .padding(.top, 6)
     }
 
     private func welcomeKeynoteColumn(symbol: String, accent: Color, title: String, detail: String) -> some View {
@@ -476,6 +573,10 @@ struct OnboardingView: View {
                 .foregroundStyle(accent)
                 .frame(width: 32, height: 32)
                 .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+                        .strokeBorder(accent.opacity(0.20), lineWidth: 0.5)
+                )
 
             Text(title)
                 .font(.headline)
@@ -484,7 +585,7 @@ struct OnboardingView: View {
 
             Text(detail)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -501,6 +602,8 @@ struct OnboardingView: View {
                 title: state.t("onboarding.permissions.title"),
                 subtitle: state.t("onboarding.permissions.subtitle")
             )
+            .opacity(stepRevealStage >= 1 ? 1.0 : 0.0)
+            .offset(y: stepRevealStage >= 1 ? 0 : 6)
 
             SurfaceCard(padding: 16) {
                 VStack(spacing: 13) {
@@ -511,7 +614,7 @@ struct OnboardingView: View {
                         granted: state.hasScreenRecordingPermission,
                         action: { state.onRequestScreenRecordingPermission?() }
                     )
-                    Divider()
+                    SaumHairlineDivider()
                     onboardingPermissionRow(
                         symbol: "hand.tap",
                         title: state.t("settings.shelf.perm.accessibility"),
@@ -519,7 +622,7 @@ struct OnboardingView: View {
                         granted: state.hasAccessibilityPermission,
                         action: { state.onRequestAccessibilityPermission?() }
                     )
-                    Divider()
+                    SaumHairlineDivider()
                     onboardingPermissionRow(
                         symbol: "calendar",
                         title: state.t("settings.notch.perm.calendar"),
@@ -527,7 +630,7 @@ struct OnboardingView: View {
                         granted: state.calendarAccessStatus == .authorized,
                         action: { state.onRequestCalendarAccess?() }
                     )
-                    Divider()
+                    SaumHairlineDivider()
                     onboardingPermissionRow(
                         symbol: "location",
                         title: state.t("settings.notch.weather.perm.title"),
@@ -537,6 +640,9 @@ struct OnboardingView: View {
                     )
                 }
             }
+            .scaleEffect(stepRevealStage >= 2 ? 1.0 : 0.985)
+            .opacity(stepRevealStage >= 2 ? 1.0 : 0.0)
+            .offset(y: stepRevealStage >= 2 ? 0 : 8)
 
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.shield.fill")
@@ -544,18 +650,26 @@ struct OnboardingView: View {
                     .foregroundStyle(SaumPalette.normal)
                 Text(state.t("onboarding.permissions.reassurance"))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 Button {
+                    permissionRefreshSpinNonce += 1
                     state.onRefreshNotchStatus?()
                     state.onRefreshOverflowPermissions?()
                 } label: {
-                    Label(state.t("settings.notch.refresh_status"), systemImage: "arrow.clockwise")
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                            .rotationEffect(.degrees(Double(permissionRefreshSpinNonce) * 360))
+                            .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: permissionRefreshSpinNonce)
+                        Text(state.t("settings.notch.refresh_status"))
+                    }
                 }
                 .compactPillButton(.neutral)
             }
             .padding(.horizontal, 2)
+            .opacity(stepRevealStage >= 3 ? 1.0 : 0.0)
+            .offset(y: stepRevealStage >= 3 ? 0 : 6)
 
             Spacer(minLength: 0)
         }
@@ -571,9 +685,10 @@ struct OnboardingView: View {
         action: @escaping () -> Void
     ) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: symbol)
+            Image(systemName: granted ? "checkmark.circle.fill" : symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(granted ? SaumPalette.normal : Color.accentColor)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
@@ -586,27 +701,35 @@ struct OnboardingView: View {
                         .font(.headline)
                     Text(state.t("onboarding.permissions.optional_badge"))
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.readableSecondary)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 1.5)
                         .background(Color.primary.opacity(0.065), in: Capsule())
                 }
                 Text(reason)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 8)
 
-            if granted {
-                Label(state.t("settings.shelf.perm.granted"), systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(SaumPalette.normal)
-            } else {
-                Button(state.t("settings.shelf.perm.authorize"), action: action)
-                    .compactPillButton(.neutral)
+            Group {
+                if granted {
+                    Label(state.t("settings.shelf.perm.granted"), systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(SaumPalette.normal)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(SaumPalette.normal.opacity(0.12), in: Capsule())
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                } else {
+                    Button(state.t("settings.shelf.perm.authorize"), action: action)
+                        .compactPillButton(.neutral)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                }
             }
+            .animation(reduceMotion ? nil : SaumMotion.snappy, value: granted)
         }
     }
 
@@ -621,7 +744,7 @@ struct OnboardingView: View {
                     .fill(
                         RadialGradient(
                             colors: [
-                                SaumPalette.normal.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                                SaumPalette.normal.opacity(colorScheme == .dark ? 0.18 : 0.11),
                                 Color.clear
                             ],
                             center: .center,
@@ -641,22 +764,29 @@ struct OnboardingView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.white, SaumPalette.normal)
+                        .symbolEffect(.bounce.up.byLayer, options: .nonRepeating, value: readyBadgePopped)
                         .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+                        .scaleEffect(readyBadgePopped ? 1.0 : 0.94)
+                        .opacity(readyBadgePopped ? 1.0 : 0.0)
                         .offset(x: 5, y: 3)
                 }
             }
+            .scaleEffect(stepRevealStage >= 1 ? 1.0 : 0.94)
+            .opacity(stepRevealStage >= 1 ? 1.0 : 0.0)
 
             VStack(spacing: 6) {
                 Text(state.t("onboarding.ready.title"))
                     .font(.largeTitle.bold())
                 Text(state.t("onboarding.ready.subtitle"))
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 8)
+            .opacity(stepRevealStage >= 2 ? 1.0 : 0.0)
+            .offset(y: stepRevealStage >= 2 ? 0 : 6)
 
             Spacer(minLength: 20)
 
@@ -668,7 +798,7 @@ struct OnboardingView: View {
                                 .font(.headline)
                             Text(state.t("onboarding.ready.login_hint"))
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.readableSecondary)
                         }
                         Spacer(minLength: 10)
                         Toggle(state.t("settings.launch_at_login"), isOn: Binding(
@@ -680,7 +810,7 @@ struct OnboardingView: View {
                         .controlSize(.small)
                     }
 
-                    Divider()
+                    SaumHairlineDivider()
 
                     readyGestureRow(
                         badge: state.t("onboarding.ready.gesture.click.badge"),
@@ -693,6 +823,9 @@ struct OnboardingView: View {
                 }
             }
             .padding(.horizontal, 32)
+            .scaleEffect(stepRevealStage >= 3 ? 1.0 : 0.985)
+            .opacity(stepRevealStage >= 3 ? 1.0 : 0.0)
+            .offset(y: stepRevealStage >= 3 ? 0 : 8)
 
             Spacer(minLength: 24)
         }
@@ -706,17 +839,17 @@ struct OnboardingView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
+                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
                         .fill(Color.primary.opacity(0.075))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.7)
+                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.5)
                 )
                 .frame(minWidth: 118, alignment: .center)
             Text(detail)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -728,7 +861,7 @@ struct OnboardingView: View {
                 .font(.largeTitle.bold())
             Text(subtitle)
                 .font(.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -736,7 +869,8 @@ struct OnboardingView: View {
 
 // MARK: - Isolated Subviews
 
-/// Self-contained Step 1 MacBook Pro aluminum top-edge horizon with dead-center breathing Notch Peninsula.
+/// Self-contained Step 1 MacBook Pro aluminum top-edge horizon with dead-center Notch Peninsula.
+/// Unfolds once cleanly on appear (zero idle wakeup loop) and responds to click.
 private struct WelcomeEdgeHorizon: View {
     let reduceMotion: Bool
     @Environment(\.colorScheme) private var colorScheme
@@ -758,7 +892,7 @@ private struct WelcomeEdgeHorizon: View {
                 .overlay(
                     RadialGradient(
                         colors: [
-                            Color.accentColor.opacity(expanded ? 0.20 : 0.12),
+                            Color.accentColor.opacity(expanded ? 0.22 : 0.12),
                             Color.clear
                         ],
                         center: UnitPoint(x: 0.5, y: 0.15),
@@ -781,7 +915,7 @@ private struct WelcomeEdgeHorizon: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.5)
                 )
 
             // Miniature translucent macOS menu bar
@@ -806,14 +940,14 @@ private struct WelcomeEdgeHorizon: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            // Authentic dead-center concave-ear Notch Peninsula breathing from the top edge
+            // Authentic dead-center concave-ear Notch Peninsula expanding smoothly from the top edge
             let ear: CGFloat = 7
             let shape = NotchPeninsulaShape(topEarRadius: ear, bottomCornerRadius: 10)
             HStack(spacing: 0) {
                 Circle()
                     .fill(Color.accentColor)
                     .frame(width: 6, height: 6)
-                    .opacity(expanded ? 1 : 0.45)
+                    .opacity(expanded ? 1 : 0.50)
                 Spacer(minLength: 0)
                 HStack(spacing: 1.8) {
                     ForEach(0..<4, id: \.self) { idx in
@@ -822,24 +956,36 @@ private struct WelcomeEdgeHorizon: View {
                             .frame(width: 1.8, height: expanded ? CGFloat([5, 10, 7, 4][idx]) : CGFloat([3, 5, 4, 3][idx]))
                     }
                 }
-                .opacity(expanded ? 1 : 0.48)
+                .opacity(expanded ? 1 : 0.55)
             }
             .padding(.horizontal, ear + 10)
             .frame(width: expanded ? 174 : 126, height: expanded ? 27 : 22)
             .background(Color.black, in: shape)
-            .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 0.6))
+            .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
         }
         .frame(width: 468, height: 66)
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 14, y: 6)
-        .task(id: reduceMotion) {
-            guard !reduceMotion else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(1900))
-                guard !Task.isCancelled else { return }
-                withAnimation(.spring(duration: 0.54, bounce: 0.14)) {
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if reduceMotion {
+                expanded.toggle()
+            } else {
+                withAnimation(SaumMotion.smooth) {
                     expanded.toggle()
                 }
+            }
+        }
+        .task(id: reduceMotion) {
+            if reduceMotion {
+                expanded = true
+                return
+            }
+            expanded = false
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled else { return }
+            withAnimation(SaumMotion.smooth) {
+                expanded = true
             }
         }
     }
