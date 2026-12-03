@@ -200,7 +200,6 @@ struct NotchAppleMusicLyricsStage: View {
     let onSeekToTime: (TimeInterval) -> Void
 
     @State private var syncNow = Date()
-    @State private var isNextLineHovered = false
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
     private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
@@ -407,28 +406,17 @@ struct NotchAppleMusicLyricsStage: View {
         let interactive = canSeek && seekTime != nil
         ZStack {
             if let text, !text.isEmpty {
-                Button {
-                    if interactive, let seekTime {
-                        onSeekToTime(seekTime)
+                NotchSecondaryLyricButton(
+                    text: text,
+                    interactive: interactive,
+                    baseOpacity: baseOpacity,
+                    reduceMotion: reduceMotion,
+                    onTap: {
+                        if interactive, let seekTime {
+                            onSeekToTime(seekTime)
+                        }
                     }
-                } label: {
-                    Text(verbatim: text)
-                        .font(NotchType.callout.weight(.medium))
-                        .foregroundStyle(.white.opacity(isNextLineHovered && interactive ? 0.72 : baseOpacity))
-                        .scaleEffect((isNextLineHovered && interactive) || reduceMotion ? 1.0 : 0.94, anchor: .center)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!interactive)
-                .onHover { hovering in
-                    guard interactive else { return }
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        isNextLineHovered = hovering
-                    }
-                }
+                )
                 .id(key)
                 .transition(reduceMotion ? .opacity : .asymmetric(
                     insertion: .opacity.combined(with: .offset(y: 9)),
@@ -438,6 +426,38 @@ struct NotchAppleMusicLyricsStage: View {
         }
         .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .center)
         .animation(nextLineAnimation, value: key)
+    }
+}
+
+/// Isolated secondary lyric row so hover highlights stay scoped to this button rather than re-evaluating the lyrics stage.
+private struct NotchSecondaryLyricButton: View {
+    let text: String
+    let interactive: Bool
+    let baseOpacity: Double
+    let reduceMotion: Bool
+    let onTap: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onTap) {
+            Text(verbatim: text)
+                .font(NotchType.callout.weight(.medium))
+                .foregroundStyle(.white.opacity(isHovered && interactive ? 0.72 : baseOpacity))
+                .scaleEffect((isHovered && interactive) || reduceMotion ? 1.0 : 0.94, anchor: .center)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!interactive)
+        .onHover { hovering in
+            guard interactive else { return }
+            withAnimation(.easeOut(duration: 0.15)) {
+                isHovered = hovering
+            }
+        }
     }
 }
 

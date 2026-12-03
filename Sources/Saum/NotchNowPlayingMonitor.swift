@@ -784,19 +784,31 @@ final class NotchNowPlayingMonitor {
     }
 
     private nonisolated static func downscaleArtwork(_ image: NSImage, maxSide: CGFloat) -> NSImage {
-        let target = NSSize(width: maxSide, height: maxSide)
-        let out = NSImage(size: target)
-        out.lockFocus()
-        NSGraphicsContext.current?.imageInterpolation = .high
-        let src = image.size
-        if src.width > 0 && src.height > 0 {
-            let scale = max(target.width / src.width, target.height / src.height)
-            let w = src.width * scale
-            let h = src.height * scale
-            image.draw(in: NSRect(x: (target.width - w) * 0.5, y: (target.height - h) * 0.5, width: w, height: h))
+        let side = max(1, Int(maxSide.rounded()))
+        let target = NSSize(width: CGFloat(side), height: CGFloat(side))
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let ctx = CGContext(
+                  data: nil,
+                  width: side,
+                  height: side,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return image
         }
-        out.unlockFocus()
-        return out
+        ctx.interpolationQuality = .high
+        let srcW = CGFloat(cgImage.width)
+        let srcH = CGFloat(cgImage.height)
+        if srcW > 0 && srcH > 0 {
+            let scale = max(target.width / srcW, target.height / srcH)
+            let w = srcW * scale
+            let h = srcH * scale
+            ctx.draw(cgImage, in: CGRect(x: (target.width - w) * 0.5, y: (target.height - h) * 0.5, width: w, height: h))
+        }
+        guard let scaledCG = ctx.makeImage() else { return image }
+        return NSImage(cgImage: scaledCG, size: target)
     }
 
     private nonisolated static let neutralLoadingTint = NSColor(srgbRed: 0.82, green: 0.85, blue: 0.90, alpha: 1.0)

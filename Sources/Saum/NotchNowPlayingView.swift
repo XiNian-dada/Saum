@@ -178,7 +178,6 @@ struct NotchNowPlayingCardView: View {
     let onCollapse: () -> Void
 
     @State private var dragScrubFraction: Double?
-    @State private var isScrubberHovered = false
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
 
@@ -361,72 +360,17 @@ struct NotchNowPlayingCardView: View {
 
             // Interactive Progress Scrubber
             if track.duration > 1.0 {
-                let isEngaged = canSeek && (dragScrubFraction != nil || isScrubberHovered)
-                HStack(spacing: 8) {
-                    Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(displayedElapsed))
-                        .font(NotchType.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
-                        .appleNumericRoll(value: floor(displayedElapsed))
-                        .frame(minWidth: 34, alignment: .leading)
-
-                    GeometryReader { geo in
-                        let w = max(1, geo.size.width)
-                        let trackHeight: CGFloat = isEngaged ? 6.0 : 4.0
-                        let fillW = max(liveFraction > 0.004 ? trackHeight : 0, w * CGFloat(liveFraction))
-                        ZStack(alignment: .leading) {
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(isEngaged ? 0.24 : 0.16))
-                                .frame(height: trackHeight)
-
-                            Capsule(style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            Color.white.opacity(isEngaged ? 0.96 : 0.84),
-                                            accentColor.opacity(isEngaged ? 0.95 : 0.85)
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: min(w, fillW), height: trackHeight)
-                                .animation(
-                                    (reduceMotion || dragScrubFraction != nil) ? nil : .linear(duration: 0.25),
-                                    value: liveFraction
-                                )
-                        }
-                        .clipShape(Capsule(style: .continuous))
-                        .frame(height: trackHeight)
-                        .frame(maxHeight: .infinity)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: isEngaged)
-                        .contentShape(Rectangle())
-                        .onHover { hovering in
-                            guard canSeek else { return }
-                            isScrubberHovered = hovering
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { val in
-                                    dragScrubFraction = min(max(Double(val.location.x / w), 0), 1)
-                                }
-                                .onEnded { val in
-                                    let target = min(max(Double(val.location.x / w), 0), 1)
-                                    dragScrubFraction = nil
-                                    onSeek(target)
-                                }
-                        )
-                    }
-                    .frame(height: 16)
-                    .allowsHitTesting(canSeek)
-
-                    Text(verbatim: "-\(NowPlayingTrack.formatClock(displayedRemaining))")
-                        .font(NotchType.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
-                        .appleNumericRoll(value: floor(displayedRemaining))
-                        .frame(minWidth: 38, alignment: .trailing)
-                }
+                NotchNowPlayingScrubberRow(
+                    track: track,
+                    canSeek: canSeek,
+                    liveFraction: liveFraction,
+                    displayedElapsed: displayedElapsed,
+                    displayedRemaining: displayedRemaining,
+                    accentColor: accentColor,
+                    reduceMotion: reduceMotion,
+                    dragScrubFraction: $dragScrubFraction,
+                    onSeek: onSeek
+                )
             }
 
             // Apple Music Synchronized 3-Line Lyrics Stage
@@ -588,13 +532,115 @@ private struct NotchTransportButton: View {
     }
 }
 
+/// Isolated scrubber row so local hover transitions do not invalidate the whole Now Playing card.
+private struct NotchNowPlayingScrubberRow: View {
+    let track: NowPlayingTrack
+    let canSeek: Bool
+    let liveFraction: Double
+    let displayedElapsed: TimeInterval
+    let displayedRemaining: TimeInterval
+    let accentColor: Color
+    let reduceMotion: Bool
+    @Binding var dragScrubFraction: Double?
+    let onSeek: (Double) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let isEngaged = canSeek && (dragScrubFraction != nil || isHovered)
+        HStack(spacing: 8) {
+            Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(displayedElapsed))
+                .font(NotchType.caption)
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
+                .appleNumericRoll(value: floor(displayedElapsed))
+                .frame(minWidth: 34, alignment: .leading)
+
+            GeometryReader { geo in
+                let w = max(1, geo.size.width)
+                let trackHeight: CGFloat = isEngaged ? 6.0 : 4.0
+                let fillW = max(liveFraction > 0.004 ? trackHeight : 0, w * CGFloat(liveFraction))
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(isEngaged ? 0.24 : 0.16))
+                        .frame(height: trackHeight)
+
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isEngaged ? 0.96 : 0.84),
+                                    accentColor.opacity(isEngaged ? 0.95 : 0.85)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: min(w, fillW), height: trackHeight)
+                        .animation(
+                            (reduceMotion || dragScrubFraction != nil) ? nil : .linear(duration: 0.25),
+                            value: liveFraction
+                        )
+                }
+                .clipShape(Capsule(style: .continuous))
+                .frame(height: trackHeight)
+                .frame(maxHeight: .infinity)
+                .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: isEngaged)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    guard canSeek else { return }
+                    isHovered = hovering
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            dragScrubFraction = min(max(Double(val.location.x / w), 0), 1)
+                        }
+                        .onEnded { val in
+                            let target = min(max(Double(val.location.x / w), 0), 1)
+                            dragScrubFraction = nil
+                            onSeek(target)
+                        }
+                )
+            }
+            .frame(height: 16)
+            .allowsHitTesting(canSeek)
+
+            Text(verbatim: "-\(NowPlayingTrack.formatClock(displayedRemaining))")
+                .font(NotchType.caption)
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
+                .appleNumericRoll(value: floor(displayedRemaining))
+                .frame(minWidth: 38, alignment: .trailing)
+        }
+    }
+}
+
 /// Deterministic offline vibrant album cover generator for Settings Preview and README showcase GIFs.
 @MainActor
 enum NotchNowPlayingArtworkFactory {
     static func previewCover(variant: Int = 0) -> (image: NSImage, accent: NSColor) {
-        let size = NSSize(width: 128, height: 128)
-        let img = NSImage(size: size)
-        img.lockFocus()
+        let side = 128
+        let size = NSSize(width: side, height: side)
+        let accent = variant == 0
+            ? NSColor(red: 0.98, green: 0.38, blue: 0.56, alpha: 1.0)
+            : NSColor(red: 0.22, green: 0.86, blue: 0.66, alpha: 1.0)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: side,
+            pixelsHigh: side,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let gfx = NSGraphicsContext(bitmapImageRep: rep) else {
+            return (NSImage(size: size), accent)
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = gfx
         let rect = NSRect(origin: .zero, size: size)
         let colors: [NSColor] = variant == 0
             ? [
@@ -619,10 +665,9 @@ enum NotchNowPlayingArtworkFactory {
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 34, weight: .semibold).applying(.init(hierarchicalColor: .white))) {
             sym.draw(in: NSRect(x: 45, y: 43, width: 38, height: 42))
         }
-        img.unlockFocus()
-        let accent = variant == 0
-            ? NSColor(red: 0.98, green: 0.38, blue: 0.56, alpha: 1.0)
-            : NSColor(red: 0.22, green: 0.86, blue: 0.66, alpha: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        let img = NSImage(size: size)
+        img.addRepresentation(rep)
         return (img, accent)
     }
 }
