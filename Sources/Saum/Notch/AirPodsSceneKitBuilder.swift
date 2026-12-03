@@ -20,6 +20,7 @@ final class AirPods3DSceneRig {
     }()
 
     let model: AirPodsModel
+    let isOverEar: Bool
     let spec: AirPodsCaseSpec
     let scene: SCNScene
     let rootOffsetNode: SCNNode
@@ -39,6 +40,7 @@ final class AirPods3DSceneRig {
 
     init(
         model: AirPodsModel,
+        isOverEar: Bool = false,
         spec: AirPodsCaseSpec,
         scene: SCNScene,
         rootOffsetNode: SCNNode,
@@ -53,6 +55,7 @@ final class AirPods3DSceneRig {
         openLidAngle: Float
     ) {
         self.model = model
+        self.isOverEar = isOverEar
         self.spec = spec
         self.scene = scene
         self.rootOffsetNode = rootOffsetNode
@@ -65,10 +68,14 @@ final class AirPods3DSceneRig {
         self.ledMaterial = ledMaterial
         self.seamY = seamY
         self.openLidAngle = openLidAngle
-        applyPose(lidOpen: 0, leftLift: 0, rightLift: 0)
+        applyPose(lidOpen: isOverEar ? 1 : 0, leftLift: 0, rightLift: 0)
     }
 
     func applyPose(lidOpen: CGFloat, leftLift: CGFloat, rightLift: CGFloat) {
+        guard !isOverEar else {
+            rootOffsetNode.position = SCNVector3Zero
+            return
+        }
         let clampedLid = min(max(lidOpen, 0), 1)
         let clampedLeft = min(max(leftLift, 0), 1)
         let clampedRight = min(max(rightLift, 0), 1)
@@ -126,11 +133,11 @@ final class AirPods3DSceneRig {
         let baseSeatedRaisePt: CGFloat
         switch model {
         case .airPodsGen1_2:
-            baseSeatedRaisePt = 1.90
+            baseSeatedRaisePt = 2.05
         case .airPodsGen3, .airPodsGen4:
             baseSeatedRaisePt = 2.08
         case .beatsEarbuds:
-            baseSeatedRaisePt = 2.00
+            baseSeatedRaisePt = 2.28
         default:
             baseSeatedRaisePt = 2.22
         }
@@ -157,6 +164,9 @@ enum AirPodsSceneKitBuilder {
     private static let studioEnvironmentImage: CGImage = makeStudioEnvironmentImage()
 
     static func buildRig(for model: AirPodsModel) -> AirPods3DSceneRig {
+        if model.isOverEar {
+            return buildOverEarRig(for: model)
+        }
         let spec = AirPodsCaseSpec.spec(for: model)
         let scene = SCNScene()
         scene.lightingEnvironment.contents = studioEnvironmentImage
@@ -1056,6 +1066,107 @@ enum AirPodsSceneKitBuilder {
         tipGroup.addChildNode(boreNode)
     }
 
+    /// Builds a watertight, smoothly contoured open-fit acoustic head (AirPods 3 / AirPods 4) sweeping from a
+    /// porcelain outer dome into a tapered downward-angled acoustic opening along `inwardSign` — zero sphere seams.
+    private static func makeOpenFitHeadGeometry(
+        w: Float,
+        h: Float,
+        inwardSign: Float,
+        isGen4: Bool,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        // Profile cross-sections in local space normalized around +X = inward, later mirrored in X for right bud.
+        let rings: [(x: Float, y: Float, z: Float, ry: Float, rz: Float)]
+        if isGen4 {
+            rings = [
+                (-0.245 * w,  0.004 * h, 0.000, 0.055 * w, 0.050 * w),
+                (-0.205 * w,  0.012 * h, 0.002, 0.165 * w, 0.152 * w),
+                (-0.115 * w,  0.020 * h, 0.006, 0.242 * w, 0.222 * w),
+                ( 0.000,      0.014 * h, 0.010, 0.255 * w, 0.232 * w),
+                ( 0.115 * w, -0.004 * h, 0.014, 0.232 * w, 0.205 * w),
+                ( 0.215 * w, -0.028 * h, 0.020, 0.188 * w, 0.162 * w),
+                ( 0.295 * w, -0.048 * h, 0.026, 0.145 * w, 0.122 * w),
+                ( 0.345 * w, -0.058 * h, 0.030, 0.105 * w, 0.088 * w),
+                ( 0.365 * w, -0.062 * h, 0.032, 0.052 * w, 0.044 * w)
+            ]
+        } else {
+            rings = [
+                (-0.265 * w,  0.005 * h, 0.000, 0.060 * w, 0.055 * w),
+                (-0.220 * w,  0.015 * h, 0.002, 0.180 * w, 0.165 * w),
+                (-0.120 * w,  0.024 * h, 0.006, 0.264 * w, 0.240 * w),
+                ( 0.000,      0.016 * h, 0.010, 0.278 * w, 0.252 * w),
+                ( 0.130 * w, -0.006 * h, 0.015, 0.248 * w, 0.218 * w),
+                ( 0.240 * w, -0.032 * h, 0.022, 0.198 * w, 0.170 * w),
+                ( 0.325 * w, -0.052 * h, 0.028, 0.152 * w, 0.128 * w),
+                ( 0.378 * w, -0.062 * h, 0.032, 0.108 * w, 0.090 * w),
+                ( 0.398 * w, -0.066 * h, 0.034, 0.055 * w, 0.046 * w)
+            ]
+        }
+
+        let radialSteps = 26
+        let mirrorX = inwardSign < 0
+        var vertices: [SCNVector3] = []
+        vertices.reserveCapacity(rings.count * radialSteps + 2)
+
+        for ring in rings {
+            let x = mirrorX ? -ring.x : ring.x
+            for j in 0..<radialSteps {
+                let theta = (Float(j) / Float(radialSteps)) * (2.0 * .pi)
+                let y = ring.y + ring.ry * cos(theta)
+                let z = ring.z + ring.rz * sin(theta)
+                vertices.append(SCNVector3(x, y, z))
+            }
+        }
+
+        let first = rings[0]
+        let last = rings[rings.count - 1]
+        let outerPoleIdx = Int32(vertices.count)
+        let ox = first.x - w * 0.018
+        vertices.append(SCNVector3(mirrorX ? -ox : ox, first.y, first.z))
+        let innerPoleIdx = Int32(vertices.count)
+        let ix = last.x + w * 0.012
+        vertices.append(SCNVector3(mirrorX ? -ix : ix, last.y, last.z))
+
+        var indices: [Int32] = []
+        @inline(__always)
+        func emitTri(_ i0: Int32, _ i1: Int32, _ i2: Int32) {
+            if mirrorX {
+                indices.append(contentsOf: [i0, i2, i1])
+            } else {
+                indices.append(contentsOf: [i0, i1, i2])
+            }
+        }
+
+        for r in 0..<(rings.count - 1) {
+            let row0 = r * radialSteps
+            let row1 = (r + 1) * radialSteps
+            for j in 0..<radialSteps {
+                let nextJ = (j + 1) % radialSteps
+                let a = Int32(row0 + j)
+                let b = Int32(row0 + nextJ)
+                let c = Int32(row1 + j)
+                let d = Int32(row1 + nextJ)
+                emitTri(a, b, c)
+                emitTri(b, d, c)
+            }
+        }
+
+        let lastRow = (rings.count - 1) * radialSteps
+        for j in 0..<radialSteps {
+            let nextJ = (j + 1) % radialSteps
+            emitTri(outerPoleIdx, Int32(nextJ), Int32(j))
+            emitTri(innerPoleIdx, Int32(lastRow + j), Int32(lastRow + nextJ))
+        }
+
+        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
+        let geo = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+        )
+        geo.materials = [material]
+        return geo
+    }
+
     private static func buildOpenFitEarbud(
         into root: SCNNode,
         w: Float,
@@ -1065,78 +1176,76 @@ enum AirPodsSceneKitBuilder {
         isGen4: Bool,
         materials: MaterialPalette
     ) {
-        let stemRadius = CGFloat(w * (isGen4 ? 0.118 : 0.124))
-        let stemX = sign * w * 0.20
+        let stemRadius = CGFloat(w * (isGen4 ? 0.108 : 0.118))
+        let stemHeight = CGFloat(h * (isGen4 ? 0.54 : 0.60))
+        let stemX = sign * w * (isGen4 ? 0.205 : 0.215)
 
-        let stemGeo = SCNCapsule(capRadius: stemRadius, height: CGFloat(h * 0.60))
+        let stemGeo = SCNCapsule(capRadius: stemRadius, height: stemHeight)
         stemGeo.radialSegmentCount = 20
+        stemGeo.capSegmentCount = 8
         stemGeo.firstMaterial = materials.earbudShell
         let stemNode = SCNNode(geometry: stemGeo)
-        stemNode.position = SCNVector3(stemX, -h * 0.18, -0.02)
+        stemNode.position = SCNVector3(stemX, -h * (isGen4 ? 0.17 : 0.18), -0.02)
         root.addChildNode(stemNode)
 
         let capGeo = SCNCylinder(radius: stemRadius * 0.96, height: CGFloat(h * 0.08))
         capGeo.radialSegmentCount = 18
         capGeo.firstMaterial = materials.hingeMetal
         let capNode = SCNNode(geometry: capGeo)
-        capNode.position = SCNVector3(stemX, -h * 0.44, -0.02)
+        capNode.position = SCNVector3(stemX, -h * (isGen4 ? 0.41 : 0.44), -0.02)
         root.addChildNode(capNode)
 
         let headGroup = SCNNode()
-        headGroup.position = SCNVector3(sign * w * 0.09, h * 0.18, 0.01)
-        headGroup.eulerAngles = SCNVector3(0, 0, CGFloat(inwardSign * -0.18))
+        headGroup.position = SCNVector3(sign * w * (isGen4 ? 0.135 : 0.125), h * 0.18, 0.0)
+        headGroup.eulerAngles = SCNVector3(0, 0, CGFloat(inwardSign * (isGen4 ? -0.22 : -0.18)))
         root.addChildNode(headGroup)
 
-        let headRadius = w * 0.295
-        let headScale = SIMD3<Float>(1.15, 0.92, 0.92)
-        let headGeo = SCNSphere(radius: CGFloat(headRadius))
-        headGeo.segmentCount = 26
-        headGeo.firstMaterial = materials.earbudShell
-        let headNode = SCNNode(geometry: headGeo)
-        headNode.scale = SCNVector3(headScale.x, headScale.y, headScale.z)
-        headGroup.addChildNode(headNode)
-
-        // Inward contoured open-fit acoustic nozzle + flush dark speaker grille
-        let nozzleRadius = w * 0.195
-        let nozzleScale = SIMD3<Float>(1.16, 0.92, 0.86)
-        let nozzleGeo = SCNSphere(radius: CGFloat(nozzleRadius))
-        nozzleGeo.segmentCount = 22
-        nozzleGeo.firstMaterial = materials.earbudShell
-        let nozzleNode = SCNNode(geometry: nozzleGeo)
-        nozzleNode.position = SCNVector3(inwardSign * w * 0.18, -h * 0.04, 0.015)
-        nozzleNode.scale = SCNVector3(nozzleScale.x, nozzleScale.y, nozzleScale.z)
-        headGroup.addChildNode(nozzleNode)
-
-        let grilleNode = makeFlushEllipsoidVent(
-            rx: nozzleRadius * nozzleScale.x,
-            ry: nozzleRadius * nozzleScale.y,
-            rz: nozzleRadius * nozzleScale.z,
-            surfaceDir: SIMD3<Float>(inwardSign * 0.94, -0.18, 0.28),
-            tangentHint: SIMD3<Float>(0, 1, 0),
-            radius: w * 0.072,
-            length: w * 0.20,
-            inset: w * 0.014,
-            material: materials.acousticVent
+        let headGeo = makeOpenFitHeadGeometry(
+            w: w,
+            h: h,
+            inwardSign: inwardSign,
+            isGen4: isGen4,
+            material: materials.earbudShell
         )
-        grilleNode.position = SCNVector3(
-            Float(grilleNode.position.x) + inwardSign * w * 0.18,
-            Float(grilleNode.position.y) - h * 0.04,
-            Float(grilleNode.position.z) + 0.015
-        )
+        headGroup.addChildNode(SCNNode(geometry: headGeo))
+
+        // Smooth porcelain neck joining lower outer head seamlessly into vertical stem (eliminates step notch on lift).
+        let bridgeGeo = SCNCapsule(capRadius: stemRadius * 1.15, height: CGFloat(w * 0.30))
+        bridgeGeo.radialSegmentCount = 18
+        bridgeGeo.firstMaterial = materials.earbudShell
+        let bridgeNode = SCNNode(geometry: bridgeGeo)
+        bridgeNode.eulerAngles.z = CGFloat(inwardSign * 0.68)
+        bridgeNode.position = SCNVector3(sign * w * 0.075, -h * 0.11, -0.015)
+        headGroup.addChildNode(bridgeNode)
+
+        // Flush, recessed oval speaker mesh tucked inside the inward acoustic opening (zero protruding nose).
+        let grilleRadius = w * (isGen4 ? 0.044 : 0.048)
+        let grilleHeight = w * (isGen4 ? 0.105 : 0.118)
+        let grilleGeo = SCNCapsule(capRadius: CGFloat(grilleRadius), height: CGFloat(grilleHeight))
+        grilleGeo.radialSegmentCount = 16
+        grilleGeo.firstMaterial = materials.acousticVent
+        let grilleNode = SCNNode(geometry: grilleGeo)
+        grilleNode.position = SCNVector3(inwardSign * w * (isGen4 ? 0.352 : 0.382), -h * (isGen4 ? 0.056 : 0.060), 0.030)
+        grilleNode.scale = SCNVector3(0.42, 1.0, 0.85)
+        grilleNode.eulerAngles = SCNVector3(0, 0, CGFloat(inwardSign * -0.20))
         headGroup.addChildNode(grilleNode)
 
-        // Flush upper-front-inward optical sensor / acoustic vent pill
+        // Flush upper-front-inward optical sensor / acoustic vent pill on upper porcelain dome
+        let domeRx = w * (isGen4 ? 0.255 : 0.275)
+        let domeRy = w * (isGen4 ? 0.255 : 0.278)
+        let domeRz = w * (isGen4 ? 0.232 : 0.252)
         let ventNode = makeFlushEllipsoidVent(
-            rx: headRadius * headScale.x,
-            ry: headRadius * headScale.y,
-            rz: headRadius * headScale.z,
-            surfaceDir: SIMD3<Float>(inwardSign * 0.14, 0.36, 0.92),
+            rx: domeRx,
+            ry: domeRy,
+            rz: domeRz,
+            surfaceDir: SIMD3<Float>(inwardSign * 0.12, 0.42, 0.90),
             tangentHint: SIMD3<Float>(inwardSign * 0.84, -0.54, 0),
-            radius: w * 0.040,
-            length: w * (isGen4 ? 0.155 : 0.180),
-            inset: w * 0.011,
+            radius: w * 0.032,
+            length: w * (isGen4 ? 0.135 : 0.175),
+            inset: w * 0.012,
             material: materials.acousticVent
         )
+        ventNode.position.y += CGFloat(h * 0.015)
         headGroup.addChildNode(ventNode)
     }
 
@@ -1148,60 +1257,167 @@ enum AirPodsSceneKitBuilder {
         inwardSign: Float,
         materials: MaterialPalette
     ) {
-        let stemRadius = CGFloat(w * 0.125)
-        let stemX = inwardSign * w * 0.20
-        let stemGeo = SCNCapsule(capRadius: stemRadius, height: CGFloat(h * 0.74))
+        let stemRadius = CGFloat(w * 0.104)
+        let stemX = inwardSign * w * 0.185
+        let stemGeo = SCNCapsule(capRadius: stemRadius, height: CGFloat(h * 0.72))
         stemGeo.radialSegmentCount = 20
+        stemGeo.capSegmentCount = 8
         stemGeo.firstMaterial = materials.earbudShell
         let stemNode = SCNNode(geometry: stemGeo)
-        stemNode.position = SCNVector3(stemX, -h * 0.11, -0.01)
+        stemNode.position = SCNVector3(stemX, -h * 0.11, -0.008)
         root.addChildNode(stemNode)
 
         let capGeo = SCNCylinder(radius: stemRadius * 0.96, height: CGFloat(h * 0.085))
         capGeo.radialSegmentCount = 18
         capGeo.firstMaterial = materials.hingeMetal
         let capNode = SCNNode(geometry: capGeo)
-        capNode.position = SCNVector3(stemX, -h * 0.45, -0.01)
+        capNode.position = SCNVector3(stemX, -h * 0.44, -0.008)
         root.addChildNode(capNode)
 
-        let headRadius = w * 0.285
-        let headScale = SIMD3<Float>(1.18, 0.88, 0.90)
+        // Smooth porcelain neck fillet bridging upper inner stem seamlessly outward into classic bulb
+        let filletGeo = SCNCapsule(capRadius: stemRadius * 1.18, height: CGFloat(w * 0.34))
+        filletGeo.radialSegmentCount = 18
+        filletGeo.firstMaterial = materials.earbudShell
+        let filletNode = SCNNode(geometry: filletGeo)
+        filletNode.position = SCNVector3(inwardSign * w * 0.09, h * 0.19, 0.0)
+        filletNode.eulerAngles.z = CGFloat(sign * -0.58)
+        root.addChildNode(filletNode)
+
         let headGroup = SCNNode()
-        headGroup.position = SCNVector3(sign * w * 0.04, h * 0.23, 0.015)
+        headGroup.position = SCNVector3(sign * w * 0.04, h * 0.245, 0.015)
+        headGroup.eulerAngles = SCNVector3(0, 0, CGFloat(sign * 0.12))
         root.addChildNode(headGroup)
 
-        let headGeo = SCNSphere(radius: CGFloat(headRadius))
-        headGeo.segmentCount = 26
-        headGeo.firstMaterial = materials.earbudShell
-        let headNode = SCNNode(geometry: headGeo)
-        headNode.scale = SCNVector3(headScale.x, headScale.y, headScale.z)
-        headGroup.addChildNode(headNode)
+        let domeRadius = w * 0.275
+        let domeScale = SIMD3<Float>(1.06, 0.90, 0.88)
+        let domeGeo = SCNSphere(radius: CGFloat(domeRadius))
+        domeGeo.segmentCount = 30
+        domeGeo.firstMaterial = materials.earbudShell
+        let domeNode = SCNNode(geometry: domeGeo)
+        domeNode.scale = SCNVector3(domeScale.x, domeScale.y, domeScale.z)
+        headGroup.addChildNode(domeNode)
 
-        let sensorNode = makeFlushEllipsoidVent(
-            rx: headRadius * headScale.x,
-            ry: headRadius * headScale.y,
-            rz: headRadius * headScale.z,
-            surfaceDir: SIMD3<Float>(sign * 0.34, 0.08, 0.93),
+        // Seamless outward acoustic lobe forming AirPods 1/2's signature curved teardrop silhouette
+        let lobeRadius = w * 0.215
+        let lobeScale = SIMD3<Float>(1.12, 0.86, 0.82)
+        let lobeOffset = SCNVector3(sign * w * 0.145, -h * 0.018, 0.025)
+        let lobeGeo = SCNSphere(radius: CGFloat(lobeRadius))
+        lobeGeo.segmentCount = 24
+        lobeGeo.firstMaterial = materials.earbudShell
+        let lobeNode = SCNNode(geometry: lobeGeo)
+        lobeNode.position = lobeOffset
+        lobeNode.scale = SCNVector3(lobeScale.x, lobeScale.y, lobeScale.z)
+        headGroup.addChildNode(lobeNode)
+
+        // Flush oval speaker mesh tucked subtly on outward acoustic lobe tip
+        let speakerNode = makeFlushEllipsoidVent(
+            rx: lobeRadius * lobeScale.x,
+            ry: lobeRadius * lobeScale.y,
+            rz: lobeRadius * lobeScale.z,
+            surfaceDir: SIMD3<Float>(sign * 0.92, -0.06, 0.36),
             tangentHint: SIMD3<Float>(0, 1, 0),
-            radius: w * 0.056,
-            length: w * 0.115,
-            inset: w * 0.014,
+            radius: w * 0.044,
+            length: w * 0.125,
+            inset: w * 0.015,
+            material: materials.acousticVent
+        )
+        speakerNode.position = SCNVector3(
+            Float(speakerNode.position.x) + Float(lobeOffset.x),
+            Float(speakerNode.position.y) + Float(lobeOffset.y),
+            Float(speakerNode.position.z) + Float(lobeOffset.z)
+        )
+        headGroup.addChildNode(speakerNode)
+
+        // Subtle miniature optical wear-detection dot on inner-front shell + slim upper acoustic vent
+        let sensorNode = makeFlushEllipsoidVent(
+            rx: domeRadius * domeScale.x,
+            ry: domeRadius * domeScale.y,
+            rz: domeRadius * domeScale.z,
+            surfaceDir: SIMD3<Float>(inwardSign * 0.18, -0.14, 0.97),
+            tangentHint: SIMD3<Float>(0, 1, 0),
+            radius: w * 0.024,
+            length: w * 0.050,
+            inset: w * 0.010,
             material: materials.acousticVent
         )
         headGroup.addChildNode(sensorNode)
 
-        let speakerNode = makeFlushEllipsoidVent(
-            rx: headRadius * headScale.x,
-            ry: headRadius * headScale.y,
-            rz: headRadius * headScale.z,
-            surfaceDir: SIMD3<Float>(inwardSign * 0.92, -0.08, 0.38),
-            tangentHint: SIMD3<Float>(0, 1, 0),
-            radius: w * 0.068,
-            length: w * 0.18,
-            inset: w * 0.016,
+        let crownVentNode = makeFlushEllipsoidVent(
+            rx: domeRadius * domeScale.x,
+            ry: domeRadius * domeScale.y,
+            rz: domeRadius * domeScale.z,
+            surfaceDir: SIMD3<Float>(inwardSign * 0.26, 0.72, 0.64),
+            tangentHint: SIMD3<Float>(sign * 0.78, 0.62, 0),
+            radius: w * 0.020,
+            length: w * 0.115,
+            inset: w * 0.009,
             material: materials.acousticVent
         )
-        headGroup.addChildNode(speakerNode)
+        headGroup.addChildNode(crownVentNode)
+    }
+
+    /// Generates a smooth tapered elliptical tube along a 3D spine (for sleek Beats Fit Pro flexible wingtips).
+    private static func makeTaperedSweptTubeGeometry(
+        points: [SIMD3<Float>],
+        radii: [Float],
+        aspectZ: Float,
+        radialSteps: Int,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        let n = points.count
+        guard n >= 2, radii.count == n else { return SCNGeometry() }
+        var vertices: [SCNVector3] = []
+        var indices: [Int32] = []
+        vertices.reserveCapacity(n * radialSteps + 2)
+
+        for i in 0..<n {
+            let pPrev = points[max(0, i - 1)]
+            let pNext = points[min(n - 1, i + 1)]
+            let tangent = simd_normalize(pNext - pPrev)
+            let radialRaw = SIMD3<Float>(-tangent.y, tangent.x, 0)
+            let nXY = simd_length(radialRaw) > 1e-5 ? simd_normalize(radialRaw) : SIMD3<Float>(0, 1, 0)
+            let binormal = simd_normalize(simd_cross(tangent, nXY))
+            let r = radii[i]
+            for j in 0..<radialSteps {
+                let theta = (Float(j) / Float(radialSteps)) * (2.0 * .pi)
+                let pt = points[i] + nXY * (cos(theta) * r) + binormal * (sin(theta) * r * aspectZ)
+                vertices.append(SCNVector3(pt.x, pt.y, pt.z))
+            }
+        }
+
+        let startCenterIdx = Int32(vertices.count)
+        vertices.append(SCNVector3(points[0].x, points[0].y, points[0].z))
+        let endCenterIdx = Int32(vertices.count)
+        let lastPt = points[n - 1]
+        vertices.append(SCNVector3(lastPt.x, lastPt.y, lastPt.z))
+
+        for i in 0..<(n - 1) {
+            let row0 = i * radialSteps
+            let row1 = (i + 1) * radialSteps
+            for j in 0..<radialSteps {
+                let nextJ = (j + 1) % radialSteps
+                let a = Int32(row0 + j)
+                let b = Int32(row0 + nextJ)
+                let c = Int32(row1 + j)
+                let d = Int32(row1 + nextJ)
+                indices.append(contentsOf: [a, b, d, a, d, c])
+            }
+        }
+
+        let lastRow = (n - 1) * radialSteps
+        for j in 0..<radialSteps {
+            let nextJ = (j + 1) % radialSteps
+            indices.append(contentsOf: [startCenterIdx, Int32(nextJ), Int32(j)])
+            indices.append(contentsOf: [endCenterIdx, Int32(lastRow + j), Int32(lastRow + nextJ)])
+        }
+
+        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
+        let geo = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+        )
+        geo.materials = [material]
+        return geo
     }
 
     private static func buildBeatsEarbud(
@@ -1212,59 +1428,750 @@ enum AirPodsSceneKitBuilder {
         inwardSign: Float,
         materials: MaterialPalette
     ) {
-        // Stemless graphite ergonomic pebble body
-        let bodyRadius = w * 0.285
-        let bodyScale = SIMD3<Float>(1.08, 0.96, 0.88)
+        // Ergonomic sculpted graphite superellipsoid body
+        let bodyRx = w * 0.295
+        let bodyRy = w * 0.255
+        let bodyRz = w * 0.245
         let bodyGroup = SCNNode()
-        bodyGroup.position = SCNVector3(sign * w * 0.10, -h * 0.04, 0.0)
+        bodyGroup.position = SCNVector3(sign * w * 0.08, -h * 0.01, 0.0)
         root.addChildNode(bodyGroup)
 
-        let bodyGeo = SCNSphere(radius: CGFloat(bodyRadius))
-        bodyGeo.segmentCount = 26
-        bodyGeo.firstMaterial = materials.earbudShell
-        let bodyNode = SCNNode(geometry: bodyGeo)
-        bodyNode.scale = SCNVector3(bodyScale.x, bodyScale.y, bodyScale.z)
-        bodyGroup.addChildNode(bodyNode)
+        let bodyGeo = makeSuperellipsoidGeometry(
+            rx: bodyRx,
+            ry: bodyRy,
+            rz: bodyRz,
+            e1: 0.72,
+            e2: 0.78,
+            latSteps: 18,
+            lonSteps: 26,
+            material: materials.earbudShell
+        )
+        bodyGroup.addChildNode(SCNNode(geometry: bodyGeo))
 
-        // Sweeping curved secure-fit wingtip
-        let wingGeo = SCNCapsule(capRadius: CGFloat(w * 0.076), height: CGFloat(h * 0.44))
-        wingGeo.radialSegmentCount = 16
-        wingGeo.firstMaterial = materials.earbudShell
-        let wingNode = SCNNode(geometry: wingGeo)
-        wingNode.eulerAngles = SCNVector3(0, 0, CGFloat(sign * 0.44))
-        wingNode.position = SCNVector3(sign * w * 0.06, h * 0.22, -0.02)
-        root.addChildNode(wingNode)
+        // Curved, tapered flexible silicone wingtip arch hugging smoothly along upper-outer shell contour
+        let wingMat = SCNMaterial()
+        wingMat.lightingModel = .physicallyBased
+        wingMat.diffuse.contents = NSColor(white: 0.20, alpha: 1.0)
+        wingMat.roughness.contents = NSColor(white: 0.64, alpha: 1.0)
+        wingMat.metalness.contents = NSColor(white: 0.02, alpha: 1.0)
 
-        // Inward-downward sculpted silicone ear tip (bilaterally symmetric, zero forward yaw skew)
+        let p0 = SIMD3<Float>(inwardSign * w * 0.02, h * 0.11, -0.014)
+        let c1 = SIMD3<Float>(sign * w * 0.06, h * 0.245, -0.022)
+        let c2 = SIMD3<Float>(sign * w * 0.22, h * 0.245, -0.022)
+        let p1 = SIMD3<Float>(sign * w * 0.30, h * 0.13, -0.014)
+        let wingSteps = 16
+        var wingPts: [SIMD3<Float>] = []
+        var wingRadii: [Float] = []
+        wingPts.reserveCapacity(wingSteps + 1)
+        wingRadii.reserveCapacity(wingSteps + 1)
+        for i in 0...wingSteps {
+            let t = Float(i) / Float(wingSteps)
+            wingPts.append(cubicBezierPoint(t: t, p0: p0, c1: c1, c2: c2, p1: p1))
+            let r = w * (0.070 * (1.0 - 0.62 * pow(t, 1.25)))
+            wingRadii.append(max(w * 0.024, r))
+        }
+        let wingGeo = makeTaperedSweptTubeGeometry(
+            points: wingPts,
+            radii: wingRadii,
+            aspectZ: 0.72,
+            radialSteps: 14,
+            material: wingMat
+        )
+        root.addChildNode(SCNNode(geometry: wingGeo))
+
+        // Inward-downward sculpted silicone ear tip
         let tipGroup = SCNNode()
-        tipGroup.position = SCNVector3(inwardSign * w * 0.15, -h * 0.02, 0.005)
-        tipGroup.eulerAngles = SCNVector3(0, 0, CGFloat(inwardSign * -1.84))
+        tipGroup.position = SCNVector3(inwardSign * w * 0.145, -h * 0.02, 0.005)
+        tipGroup.eulerAngles = SCNVector3(0, 0, CGFloat(inwardSign * -1.72))
         bodyGroup.addChildNode(tipGroup)
 
+        let tipBaseR = w * 0.220
+        let tipLength = w * 0.345
         let tipGeo = makeSiliconeEarTipGeometry(
-            baseRadius: w * 0.225,
-            length: w * 0.35,
+            baseRadius: tipBaseR,
+            length: tipLength,
             material: materials.siliconeTip
         )
         tipGroup.addChildNode(SCNNode(geometry: tipGeo))
 
-        // Flush signature crimson medallion dot on front outer face
-        let dotNode = makeFlushEllipsoidVent(
-            rx: bodyRadius * bodyScale.x,
-            ry: bodyRadius * bodyScale.y,
-            rz: bodyRadius * bodyScale.z,
+        let boreGeo = SCNCylinder(radius: CGFloat(tipBaseR * 0.31), height: CGFloat(w * 0.012))
+        boreGeo.radialSegmentCount = 16
+        boreGeo.firstMaterial = materials.acousticVent
+        let boreNode = SCNNode(geometry: boreGeo)
+        boreNode.scale = SCNVector3(1.06, 1.0, 0.96)
+        boreNode.position = SCNVector3(0, tipLength * 0.86, 0)
+        tipGroup.addChildNode(boreNode)
+
+        // Flush satin-graphite button medallion + tiny understated deep-crimson Beats accent on front face
+        let medallionMat = SCNMaterial()
+        medallionMat.lightingModel = .physicallyBased
+        medallionMat.diffuse.contents = NSColor(white: 0.15, alpha: 1.0)
+        medallionMat.roughness.contents = NSColor(white: 0.32, alpha: 1.0)
+        medallionMat.metalness.contents = NSColor(white: 0.42, alpha: 1.0)
+
+        let medallionNode = makeFlushEllipsoidVent(
+            rx: bodyRx,
+            ry: bodyRy,
+            rz: bodyRz,
             surfaceDir: SIMD3<Float>(sign * 0.08, 0.02, 0.99),
             tangentHint: SIMD3<Float>(0, 1, 0),
-            radius: w * 0.078,
-            length: w * 0.157,
-            inset: w * 0.016,
-            material: materials.beatsAccent
+            radius: w * 0.112,
+            length: w * 0.225,
+            inset: w * 0.024,
+            material: medallionMat
         )
-        bodyGroup.addChildNode(dotNode)
+        bodyGroup.addChildNode(medallionNode)
+
+        let subtleRedMat = SCNMaterial()
+        subtleRedMat.lightingModel = .physicallyBased
+        subtleRedMat.diffuse.contents = NSColor(srgbRed: 0.76, green: 0.13, blue: 0.17, alpha: 1.0)
+        subtleRedMat.roughness.contents = NSColor(white: 0.35, alpha: 1.0)
+        subtleRedMat.metalness.contents = NSColor(white: 0.18, alpha: 1.0)
+
+        let crimsonPin = makeFlushEllipsoidVent(
+            rx: bodyRx,
+            ry: bodyRy,
+            rz: bodyRz,
+            surfaceDir: SIMD3<Float>(sign * 0.08, 0.02, 0.99),
+            tangentHint: SIMD3<Float>(0, 1, 0),
+            radius: w * 0.033,
+            length: w * 0.067,
+            inset: w * 0.011,
+            material: subtleRedMat
+        )
+        bodyGroup.addChildNode(crimsonPin)
+    }
+
+    // MARK: - Sculpted 3D Over-Ear Headsets (AirPods Max & Beats Studio Pro)
+
+    private static func buildOverEarRig(for model: AirPodsModel) -> AirPods3DSceneRig {
+        let isMax = model == .airPodsMax
+        let spec = AirPodsCaseSpec.spec(for: .airPodsPro2)
+        let scene = SCNScene()
+        scene.lightingEnvironment.contents = studioEnvironmentImage
+        scene.lightingEnvironment.intensity = 1.08
+
+        let rootOffsetNode = SCNNode()
+        scene.rootNode.addChildNode(rootOffsetNode)
+
+        let pivotNode = SCNNode()
+        rootOffsetNode.addChildNode(pivotNode)
+
+        // Calibrated directly to `OverEarHeadphoneGlyph`'s `28 × 26` box inside `54 × 28`.
+        let scale = AirPods3DSceneRig.unitScale * 0.965
+        func pt(_ u: Float, _ v: Float, z: Float = 0) -> SIMD3<Float> {
+            SIMD3<Float>((u - 0.5) * 28.0 * scale, (0.5 - v) * 26.0 * scale, z)
+        }
+
+        let materials = MaterialPalette.make(isDarkShell: !isMax)
+
+        if isMax {
+            buildAirPodsMaxNodes(into: pivotNode, pt: pt, materials: materials)
+        } else {
+            buildBeatsStudioProNodes(into: pivotNode, pt: pt, materials: materials)
+        }
+
+        installLighting(into: scene)
+
+        let cameraNode = SCNNode()
+        let cam = SCNCamera()
+        cam.projectionDirection = .vertical
+        cam.fieldOfView = AirPods3DSceneRig.cameraFieldOfView
+        cam.zNear = 0.5
+        cam.zFar = 40.0
+        cameraNode.camera = cam
+        cameraNode.position = SCNVector3(0, 0, AirPods3DSceneRig.cameraZ)
+        scene.rootNode.addChildNode(cameraNode)
+
+        let dummy = SCNNode()
+        return AirPods3DSceneRig(
+            model: model,
+            isOverEar: true,
+            spec: spec,
+            scene: scene,
+            rootOffsetNode: rootOffsetNode,
+            pivotNode: pivotNode,
+            lidPivotNode: dummy,
+            budsContainerNode: dummy,
+            leftBudNode: dummy,
+            rightBudNode: dummy,
+            ledNode: dummy,
+            ledMaterial: materials.led,
+            seamY: 0,
+            openLidAngle: 0
+        )
+    }
+
+    private static func buildAirPodsMaxNodes(
+        into root: SCNNode,
+        pt: (Float, Float, Float) -> SIMD3<Float>,
+        materials: MaterialPalette
+    ) {
+        let steelMat = SCNMaterial()
+        steelMat.lightingModel = .physicallyBased
+        steelMat.diffuse.contents = NSColor(white: 0.90, alpha: 1.0)
+        steelMat.roughness.contents = NSColor(white: 0.18, alpha: 1.0)
+        steelMat.metalness.contents = NSColor(white: 0.88, alpha: 1.0)
+        steelMat.clearCoat.contents = 0.45
+
+        let aluminumMat = SCNMaterial()
+        aluminumMat.lightingModel = .physicallyBased
+        aluminumMat.diffuse.contents = NSColor(white: 0.89, alpha: 1.0)
+        aluminumMat.roughness.contents = NSColor(white: 0.24, alpha: 1.0)
+        aluminumMat.metalness.contents = NSColor(white: 0.78, alpha: 1.0)
+        aluminumMat.clearCoat.contents = 0.35
+
+        let cushionMat = SCNMaterial()
+        cushionMat.lightingModel = .physicallyBased
+        cushionMat.diffuse.contents = NSColor(white: 0.64, alpha: 1.0)
+        cushionMat.roughness.contents = NSColor(white: 0.76, alpha: 1.0)
+        cushionMat.metalness.contents = NSColor(white: 0.02, alpha: 1.0)
+
+        let canopyMat = SCNMaterial()
+        canopyMat.lightingModel = .physicallyBased
+        canopyMat.diffuse.contents = NSColor(white: 0.78, alpha: 0.56)
+        canopyMat.roughness.contents = NSColor(white: 0.82, alpha: 1.0)
+        canopyMat.metalness.contents = NSColor(white: 0.02, alpha: 1.0)
+        canopyMat.isDoubleSided = true
+
+        let steps = 36
+        let p0 = pt(0.165, 0.495, 0)
+        let c1 = pt(0.135, 0.045, 0)
+        let c2 = pt(0.865, 0.045, 0)
+        let p1 = pt(0.835, 0.495, 0)
+
+        var frontRail: [SIMD3<Float>] = []
+        var rearRail: [SIMD3<Float>] = []
+        var canopySpine: [SIMD3<Float>] = []
+        frontRail.reserveCapacity(steps + 1)
+        rearRail.reserveCapacity(steps + 1)
+        canopySpine.reserveCapacity(steps + 1)
+
+        for i in 0...steps {
+            let t = Float(i) / Float(steps)
+            let p = cubicBezierPoint(t: t, p0: p0, c1: c1, c2: c2, p1: p1)
+            let archFactor = pow(sin(t * .pi), 0.65)
+            let railHalfZ: Float = 0.088 + 0.056 * archFactor
+            frontRail.append(SIMD3<Float>(p.x, p.y, railHalfZ))
+            rearRail.append(SIMD3<Float>(p.x, p.y, -railHalfZ))
+            canopySpine.append(SIMD3<Float>(p.x, p.y - 0.010, 0))
+        }
+
+        let frontGeo = makeSweptTubeGeometry(points: frontRail, radiusInPlane: 0.038, radiusZ: 0.038, radialSteps: 16, material: steelMat)
+        let rearGeo = makeSweptTubeGeometry(points: rearRail, radiusInPlane: 0.038, radiusZ: 0.038, radialSteps: 16, material: steelMat)
+        root.addChildNode(SCNNode(geometry: frontGeo))
+        root.addChildNode(SCNNode(geometry: rearGeo))
+
+        let canopyGeo = makeSweptArchRibbonGeometry(points: canopySpine, halfWidthByStep: (0...steps).map { i in
+            let t = Float(i) / Float(steps)
+            return 0.082 + 0.052 * pow(sin(t * .pi), 0.65)
+        }, thickness: 0.016, material: canopyMat)
+        root.addChildNode(SCNNode(geometry: canopyGeo))
+
+        for side in [-1.0, 1.0] {
+            let s = Float(side)
+            let cupCenter = pt(side < 0 ? 0.215 : 0.785, 0.725, 0)
+            let yokeTop = pt(side < 0 ? 0.165 : 0.835, 0.495, 0)
+
+            // Visible telescoping stainless steel arm + sleek sleeve collar
+            let armVec = cupCenter - yokeTop
+            let armLen = max(0.05, simd_length(armVec))
+            let armGeo = SCNCylinder(radius: 0.034, height: CGFloat(armLen * 0.82))
+            armGeo.radialSegmentCount = 16
+            armGeo.firstMaterial = steelMat
+            let armNode = SCNNode(geometry: armGeo)
+            let midArm = (yokeTop + cupCenter) * 0.5
+            armNode.position = SCNVector3(midArm.x, midArm.y + 0.04, 0)
+            armNode.eulerAngles.z = CGFloat(atan2(-armVec.x, armVec.y))
+            root.addChildNode(armNode)
+
+            let collarGeo = SCNCylinder(radius: 0.054, height: 0.075)
+            collarGeo.radialSegmentCount = 18
+            collarGeo.firstMaterial = steelMat
+            let collarNode = SCNNode(geometry: collarGeo)
+            collarNode.position = SCNVector3(yokeTop.x, yokeTop.y, 0)
+            collarNode.eulerAngles.z = CGFloat(s * 0.14)
+            root.addChildNode(collarNode)
+
+            // Cant earcup inward 13° matching OverEarHeadphoneGlyph
+            let cupNode = SCNNode()
+            cupNode.position = SCNVector3(cupCenter.x, cupCenter.y, 0)
+            cupNode.eulerAngles.z = CGFloat(s * -0.227)
+            root.addChildNode(cupNode)
+
+            let shellGeo = makeSuperellipsoidGeometry(
+                rx: 0.175, ry: 0.55, rz: 0.42, e1: 0.38, e2: 0.54, latSteps: 24, lonSteps: 32, material: aluminumMat
+            )
+            let shellNode = SCNNode(geometry: shellGeo)
+            shellNode.position = SCNVector3(s * 0.055, 0, 0)
+            cupNode.addChildNode(shellNode)
+
+            let cushionGeo = makeOvalCushionTorusGeometry(
+                ringRadiusY: 0.42, ringRadiusZ: 0.30, tubeRadiusX: 0.125, tubeRadiusRadial: 0.105,
+                eShape: 0.50, ringSteps: 36, tubeSteps: 18, material: cushionMat
+            )
+            let cushionNode = SCNNode(geometry: cushionGeo)
+            cushionNode.position = SCNVector3(-s * 0.132, 0, 0)
+            cupNode.addChildNode(cushionNode)
+
+            let innerPlateGeo = makeFlatOvalDiscGeometry(
+                ry: 0.39, rz: 0.27, thicknessX: 0.04, eShape: 0.52, steps: 32, material: materials.acousticVent
+            )
+            let innerPlateNode = SCNNode(geometry: innerPlateGeo)
+            innerPlateNode.position = SCNVector3(-s * 0.088, 0, 0)
+            cupNode.addChildNode(innerPlateNode)
+
+            if side > 0 {
+                // Iconic Digital Crown + noise-control button on right earcup top rim
+                let crownGeo = SCNCylinder(radius: 0.062, height: 0.080)
+                crownGeo.radialSegmentCount = 20
+                crownGeo.firstMaterial = steelMat
+                let crownNode = SCNNode(geometry: crownGeo)
+                crownNode.position = SCNVector3(0.045, 0.565, -0.06)
+                crownNode.eulerAngles.x = 0.16
+                cupNode.addChildNode(crownNode)
+
+                let btnGeo = SCNCapsule(capRadius: 0.022, height: 0.12)
+                btnGeo.radialSegmentCount = 12
+                btnGeo.firstMaterial = steelMat
+                let btnNode = SCNNode(geometry: btnGeo)
+                btnNode.position = SCNVector3(0.045, 0.47, -0.25)
+                btnNode.eulerAngles.x = .pi * 0.5 + 0.55
+                cupNode.addChildNode(btnNode)
+            }
+        }
+    }
+
+    private static func buildBeatsStudioProNodes(
+        into root: SCNNode,
+        pt: (Float, Float, Float) -> SIMD3<Float>,
+        materials: MaterialPalette
+    ) {
+        let bandMat = SCNMaterial()
+        bandMat.lightingModel = .physicallyBased
+        bandMat.diffuse.contents = NSColor(white: 0.24, alpha: 1.0)
+        bandMat.roughness.contents = NSColor(white: 0.32, alpha: 1.0)
+        bandMat.metalness.contents = NSColor(white: 0.08, alpha: 1.0)
+        bandMat.clearCoat.contents = 0.28
+
+        let padMat = SCNMaterial()
+        padMat.lightingModel = .physicallyBased
+        padMat.diffuse.contents = NSColor(white: 0.12, alpha: 1.0)
+        padMat.roughness.contents = NSColor(white: 0.58, alpha: 1.0)
+        padMat.metalness.contents = NSColor(white: 0.02, alpha: 1.0)
+
+        let cupMat = SCNMaterial()
+        cupMat.lightingModel = .physicallyBased
+        cupMat.diffuse.contents = NSColor(white: 0.28, alpha: 1.0)
+        cupMat.roughness.contents = NSColor(white: 0.28, alpha: 1.0)
+        cupMat.metalness.contents = NSColor(white: 0.08, alpha: 1.0)
+        cupMat.clearCoat.contents = 0.34
+
+        let steps = 36
+        let p0 = pt(0.165, 0.59, 0)
+        let c1 = pt(0.13, 0.04, 0)
+        let c2 = pt(0.87, 0.04, 0)
+        let p1 = pt(0.835, 0.59, 0)
+
+        var spine: [SIMD3<Float>] = []
+        var innerPad: [SIMD3<Float>] = []
+        spine.reserveCapacity(steps + 1)
+        for i in 0...steps {
+            let t = Float(i) / Float(steps)
+            let p = cubicBezierPoint(t: t, p0: p0, c1: c1, c2: c2, p1: p1)
+            spine.append(p)
+            if t >= 0.22 && t <= 0.78 {
+                innerPad.append(SIMD3<Float>(p.x * 0.96, p.y - 0.075, 0))
+            }
+        }
+
+        let archGeo = makeSweptTubeGeometry(points: spine, radiusInPlane: 0.088, radiusZ: 0.255, radialSteps: 20, material: bandMat)
+        root.addChildNode(SCNNode(geometry: archGeo))
+
+        if innerPad.count >= 4 {
+            let padGeo = makeSweptTubeGeometry(points: innerPad, radiusInPlane: 0.056, radiusZ: 0.195, radialSteps: 16, material: padMat)
+            root.addChildNode(SCNNode(geometry: padGeo))
+        }
+
+        let gunmetalMat = SCNMaterial()
+        gunmetalMat.lightingModel = .physicallyBased
+        gunmetalMat.diffuse.contents = NSColor(white: 0.46, alpha: 1.0)
+        gunmetalMat.roughness.contents = NSColor(white: 0.28, alpha: 1.0)
+        gunmetalMat.metalness.contents = NSColor(white: 0.78, alpha: 1.0)
+
+        let capPlateMat = SCNMaterial()
+        capPlateMat.lightingModel = .physicallyBased
+        capPlateMat.diffuse.contents = NSColor(white: 0.19, alpha: 1.0)
+        capPlateMat.roughness.contents = NSColor(white: 0.26, alpha: 1.0)
+        capPlateMat.metalness.contents = NSColor(white: 0.72, alpha: 1.0)
+
+        let bezelMat = SCNMaterial()
+        bezelMat.lightingModel = .physicallyBased
+        bezelMat.diffuse.contents = NSColor(white: 0.42, alpha: 1.0)
+        bezelMat.roughness.contents = NSColor(white: 0.24, alpha: 1.0)
+        bezelMat.metalness.contents = NSColor(white: 0.80, alpha: 1.0)
+
+        let subtleRedMat = SCNMaterial()
+        subtleRedMat.lightingModel = .physicallyBased
+        subtleRedMat.diffuse.contents = NSColor(srgbRed: 0.76, green: 0.13, blue: 0.17, alpha: 1.0)
+        subtleRedMat.roughness.contents = NSColor(white: 0.34, alpha: 1.0)
+        subtleRedMat.metalness.contents = NSColor(white: 0.20, alpha: 1.0)
+
+        for side in [-1.0, 1.0] {
+            let s = Float(side)
+            let cupCenter = pt(side < 0 ? 0.225 : 0.775, 0.72, 0)
+            let hingePos = pt(side < 0 ? 0.165 : 0.835, 0.51, 0)
+
+            // Slim dark brushed-gunmetal folding hinge collar
+            let hingeGeo = SCNBox(width: 0.175, height: 0.068, length: 0.33, chamferRadius: 0.026)
+            hingeGeo.firstMaterial = gunmetalMat
+            let hingeNode = SCNNode(geometry: hingeGeo)
+            hingeNode.position = SCNVector3(hingePos.x, hingePos.y, 0)
+            hingeNode.eulerAngles.z = CGFloat(s * 0.18)
+            root.addChildNode(hingeNode)
+
+            let cupNode = SCNNode()
+            cupNode.position = SCNVector3(cupCenter.x, cupCenter.y, 0)
+            cupNode.eulerAngles.z = CGFloat(s * -0.244)
+            root.addChildNode(cupNode)
+
+            // Sleek sculpted oval outer earcup
+            let shellGeo = makeSuperellipsoidGeometry(
+                rx: 0.22, ry: 0.54, rz: 0.44, e1: 0.88, e2: 0.90, latSteps: 22, lonSteps: 32, material: cupMat
+            )
+            let shellNode = SCNNode(geometry: shellGeo)
+            shellNode.position = SCNVector3(s * 0.055, 0, 0)
+            cupNode.addChildNode(shellNode)
+
+            // Plush oval leatherette cushion + dark inner acoustic mesh
+            let cushionGeo = makeOvalCushionTorusGeometry(
+                ringRadiusY: 0.42, ringRadiusZ: 0.32, tubeRadiusX: 0.13, tubeRadiusRadial: 0.11,
+                eShape: 0.92, ringSteps: 36, tubeSteps: 18, material: padMat
+            )
+            let cushionNode = SCNNode(geometry: cushionGeo)
+            cushionNode.position = SCNVector3(-s * 0.145, 0, 0)
+            cupNode.addChildNode(cushionNode)
+
+            let innerPlateGeo = makeFlatOvalDiscGeometry(
+                ry: 0.38, rz: 0.28, thicknessX: 0.04, eShape: 0.92, steps: 32, material: materials.acousticVent
+            )
+            let innerPlateNode = SCNNode(geometry: innerPlateGeo)
+            innerPlateNode.position = SCNVector3(-s * 0.095, 0, 0)
+            cupNode.addChildNode(innerPlateNode)
+
+            // Brushed dark-gunmetal outer medallion plate + chrome bezel + subtle understated crimson Beats pin
+            let plateGeo = SCNCylinder(radius: 0.165, height: 0.022)
+            plateGeo.radialSegmentCount = 26
+            plateGeo.firstMaterial = capPlateMat
+            let plateNode = SCNNode(geometry: plateGeo)
+            plateNode.eulerAngles.z = .pi * 0.5
+            plateNode.position = SCNVector3(s * (0.055 + 0.208), 0, 0)
+            cupNode.addChildNode(plateNode)
+
+            let bezelGeo = SCNTorus(ringRadius: 0.165, pipeRadius: 0.011)
+            bezelGeo.ringSegmentCount = 28
+            bezelGeo.pipeSegmentCount = 10
+            bezelGeo.firstMaterial = bezelMat
+            let bezelNode = SCNNode(geometry: bezelGeo)
+            bezelNode.eulerAngles.z = .pi * 0.5
+            bezelNode.position = SCNVector3(s * (0.055 + 0.212), 0, 0)
+            cupNode.addChildNode(bezelNode)
+
+            let pinGeo = SCNCylinder(radius: 0.044, height: 0.026)
+            pinGeo.radialSegmentCount = 20
+            pinGeo.firstMaterial = subtleRedMat
+            let pinNode = SCNNode(geometry: pinGeo)
+            pinNode.eulerAngles.z = .pi * 0.5
+            pinNode.position = SCNVector3(s * (0.055 + 0.210), 0, 0)
+            cupNode.addChildNode(pinNode)
+        }
+    }
+
+    private static func cubicBezierPoint(t: Float, p0: SIMD3<Float>, c1: SIMD3<Float>, c2: SIMD3<Float>, p1: SIMD3<Float>) -> SIMD3<Float> {
+        let u = 1.0 - t
+        let tt = t * t
+        let uu = u * u
+        return p0 * (uu * u) + c1 * (3.0 * uu * t) + c2 * (3.0 * u * tt) + p1 * (tt * t)
+    }
+
+    private static func makeSweptTubeGeometry(
+        points: [SIMD3<Float>],
+        radiusInPlane: Float,
+        radiusZ: Float,
+        radialSteps: Int,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        var vertices: [SCNVector3] = []
+        var indices: [Int32] = []
+        let n = points.count
+        guard n >= 2 else { return SCNGeometry() }
+
+        for i in 0..<n {
+            let pPrev = points[max(0, i - 1)]
+            let pNext = points[min(n - 1, i + 1)]
+            let tangent = simd_normalize(pNext - pPrev)
+            let radialRaw = SIMD3<Float>(-tangent.y, tangent.x, 0)
+            let nXY = simd_length(radialRaw) > 1e-5 ? simd_normalize(radialRaw) : SIMD3<Float>(0, 1, 0)
+            let binormal = simd_normalize(simd_cross(tangent, nXY))
+
+            for j in 0..<radialSteps {
+                let theta = (Float(j) / Float(radialSteps)) * (2.0 * .pi)
+                let pt = points[i] + nXY * (cos(theta) * radiusInPlane) + binormal * (sin(theta) * radiusZ)
+                vertices.append(SCNVector3(pt.x, pt.y, pt.z))
+            }
+        }
+
+        let startCenterIdx = Int32(vertices.count)
+        vertices.append(SCNVector3(points[0].x, points[0].y, points[0].z))
+        let endCenterIdx = Int32(vertices.count)
+        let lastPt = points[n - 1]
+        vertices.append(SCNVector3(lastPt.x, lastPt.y, lastPt.z))
+
+        for i in 0..<(n - 1) {
+            let row0 = i * radialSteps
+            let row1 = (i + 1) * radialSteps
+            for j in 0..<radialSteps {
+                let nextJ = (j + 1) % radialSteps
+                let a = Int32(row0 + j)
+                let b = Int32(row0 + nextJ)
+                let c = Int32(row1 + j)
+                let d = Int32(row1 + nextJ)
+                indices.append(contentsOf: [a, b, d, a, d, c])
+            }
+        }
+
+        for j in 0..<radialSteps {
+            let nextJ = (j + 1) % radialSteps
+            indices.append(contentsOf: [startCenterIdx, Int32(nextJ), Int32(j)])
+            let lastRow = (n - 1) * radialSteps
+            indices.append(contentsOf: [endCenterIdx, Int32(lastRow + j), Int32(lastRow + nextJ)])
+        }
+
+        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
+        let geo = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+        )
+        geo.materials = [material]
+        return geo
+    }
+
+    private static func makeSweptArchRibbonGeometry(
+        points: [SIMD3<Float>],
+        halfWidthByStep: [Float],
+        thickness: Float,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        var vertices: [SCNVector3] = []
+        var indices: [Int32] = []
+        let n = points.count
+        guard n >= 2 else { return SCNGeometry() }
+
+        let halfT = thickness * 0.5
+        for i in 0..<n {
+            let pPrev = points[max(0, i - 1)]
+            let pNext = points[min(n - 1, i + 1)]
+            let tangent = simd_normalize(pNext - pPrev)
+            let nXY = simd_normalize(SIMD3<Float>(-tangent.y, tangent.x, 0))
+            let hw = halfWidthByStep[i]
+            let p = points[i]
+            // 4 corners around ribbon cross-section: top-front, top-back, bot-back, bot-front
+            let corners = [
+                p + nXY * halfT + SIMD3<Float>(0, 0, hw),
+                p + nXY * halfT - SIMD3<Float>(0, 0, hw),
+                p - nXY * halfT - SIMD3<Float>(0, 0, hw),
+                p - nXY * halfT + SIMD3<Float>(0, 0, hw)
+            ]
+            for c in corners {
+                vertices.append(SCNVector3(c.x, c.y, c.z))
+            }
+        }
+
+        for i in 0..<(n - 1) {
+            let r0 = i * 4
+            let r1 = (i + 1) * 4
+            for j in 0..<4 {
+                let nextJ = (j + 1) % 4
+                let a = Int32(r0 + j)
+                let b = Int32(r0 + nextJ)
+                let c = Int32(r1 + j)
+                let d = Int32(r1 + nextJ)
+                indices.append(contentsOf: [a, d, b, a, c, d])
+            }
+        }
+
+        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
+        let geo = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+        )
+        geo.materials = [material]
+        return geo
+    }
+
+    private static func makeSuperellipsoidGeometry(
+        rx: Float,
+        ry: Float,
+        rz: Float,
+        e1: Float,
+        e2: Float,
+        latSteps: Int,
+        lonSteps: Int,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        func signedPow(_ v: Float, _ e: Float) -> Float {
+            (v >= 0 ? 1 : -1) * pow(abs(v), e)
+        }
+
+        var vertices: [SCNVector3] = []
+        var indices: [Int32] = []
+        let rings = latSteps - 1
+        for i in 0..<rings {
+            let phi = -Float.pi * 0.5 + Float(i + 1) / Float(latSteps) * Float.pi
+            let cPhi = signedPow(cos(phi), e1)
+            let sPhi = signedPow(sin(phi), e1)
+            for j in 0..<lonSteps {
+                let theta = Float(j) / Float(lonSteps) * 2.0 * .pi
+                let x = rx * cPhi * signedPow(cos(theta), e2)
+                let y = ry * sPhi
+                let z = rz * cPhi * signedPow(sin(theta), e2)
+                vertices.append(SCNVector3(x, y, z))
+            }
+        }
+
+        let southPoleIdx = Int32(vertices.count)
+        vertices.append(SCNVector3(0, -ry, 0))
+        let northPoleIdx = Int32(vertices.count)
+        vertices.append(SCNVector3(0, ry, 0))
+
+        for i in 0..<(rings - 1) {
+            let r0 = i * lonSteps
+            let r1 = (i + 1) * lonSteps
+            for j in 0..<lonSteps {
+                let nextJ = (j + 1) % lonSteps
+                let a = Int32(r0 + j)
+                let b = Int32(r0 + nextJ)
+                let c = Int32(r1 + j)
+                let d = Int32(r1 + nextJ)
+                indices.append(contentsOf: [a, c, d, a, d, b])
+            }
+        }
+
+        let lastRow = (rings - 1) * lonSteps
+        for j in 0..<lonSteps {
+            let nextJ = (j + 1) % lonSteps
+            indices.append(contentsOf: [southPoleIdx, Int32(j), Int32(nextJ)])
+            indices.append(contentsOf: [northPoleIdx, Int32(lastRow + nextJ), Int32(lastRow + j)])
+        }
+
+        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
+        let geo = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+        )
+        geo.materials = [material]
+        return geo
+    }
+
+    private static func makeOvalCushionTorusGeometry(
+        ringRadiusY: Float,
+        ringRadiusZ: Float,
+        tubeRadiusX: Float,
+        tubeRadiusRadial: Float,
+        eShape: Float,
+        ringSteps: Int,
+        tubeSteps: Int,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        func signedPow(_ v: Float, _ e: Float) -> Float {
+            (v >= 0 ? 1 : -1) * pow(abs(v), e)
+        }
+
+        var vertices: [SCNVector3] = []
+        var indices: [Int32] = []
+        for i in 0..<ringSteps {
+            let u = Float(i) / Float(ringSteps) * 2.0 * .pi
+            let cy = ringRadiusY * signedPow(sin(u), eShape)
+            let cz = ringRadiusZ * signedPow(cos(u), eShape)
+            let out2D = simd_normalize(SIMD2<Float>(cy, cz))
+            for j in 0..<tubeSteps {
+                let v = Float(j) / Float(tubeSteps) * 2.0 * .pi
+                let dx = tubeRadiusX * cos(v)
+                let dRad = tubeRadiusRadial * sin(v)
+                vertices.append(SCNVector3(dx, cy + out2D.x * dRad, cz + out2D.y * dRad))
+            }
+        }
+
+        for i in 0..<ringSteps {
+            let nextI = (i + 1) % ringSteps
+            let r0 = i * tubeSteps
+            let r1 = nextI * tubeSteps
+            for j in 0..<tubeSteps {
+                let nextJ = (j + 1) % tubeSteps
+                let a = Int32(r0 + j)
+                let b = Int32(r0 + nextJ)
+                let c = Int32(r1 + j)
+                let d = Int32(r1 + nextJ)
+                indices.append(contentsOf: [a, d, b, a, c, d])
+            }
+        }
+
+        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
+        let geo = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+        )
+        geo.materials = [material]
+        return geo
+    }
+
+    private static func makeFlatOvalDiscGeometry(
+        ry: Float,
+        rz: Float,
+        thicknessX: Float,
+        eShape: Float,
+        steps: Int,
+        material: SCNMaterial
+    ) -> SCNGeometry {
+        func signedPow(_ v: Float, _ e: Float) -> Float {
+            (v >= 0 ? 1 : -1) * pow(abs(v), e)
+        }
+
+        let halfX = thicknessX * 0.5
+        var vertices: [SCNVector3] = [
+            SCNVector3(halfX, 0, 0),
+            SCNVector3(-halfX, 0, 0)
+        ]
+        for i in 0..<steps {
+            let u = Float(i) / Float(steps) * 2.0 * .pi
+            let y = ry * signedPow(sin(u), eShape)
+            let z = rz * signedPow(cos(u), eShape)
+            vertices.append(SCNVector3(halfX, y, z))
+            vertices.append(SCNVector3(-halfX, y, z))
+        }
+
+        var indices: [Int32] = []
+        for i in 0..<steps {
+            let next = (i + 1) % steps
+            let fp0 = Int32(2 + i * 2)
+            let fp1 = Int32(2 + next * 2)
+            let bp0 = Int32(3 + i * 2)
+            let bp1 = Int32(3 + next * 2)
+            indices.append(contentsOf: [0, fp0, fp1])
+            indices.append(contentsOf: [1, bp1, bp0])
+        }
+
+        let normals = computeSmoothNormals(vertices: vertices, indices: indices)
+        let geo = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+        )
+        geo.materials = [material]
+        return geo
     }
 
     /// Benchmark-only helper rendering a 2×2 high-DPI multi-angle sheet (front seated, 3/4 left,
-    /// 3/4 right, front left-lifted) to verify 3D symmetry, vent flushness, and seated height.
+    /// 3/4 right, front left-lifted or side profile for over-ear headsets).
     static func renderMultiAngleVerificationSheet(for model: AirPodsModel, to url: URL) {
         let rig = buildRig(for: model)
         let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
@@ -1290,10 +2197,12 @@ enum AirPodsSceneKitBuilder {
         ctx.fill(CGRect(x: 0, y: 0, width: sheetW, height: sheetH))
 
         let poses: [(pitch: Float, yaw: Float, leftLift: CGFloat, col: Int, row: Int)] = [
-            (0.06, 0.0, 0.0, 0, 1),     // Top-left: dead-on front seated
-            (0.14, -0.38, 0.0, 1, 1),   // Top-right: 3/4 left seated
-            (0.14, 0.38, 0.0, 0, 0),    // Bottom-left: 3/4 right seated
-            (0.0, 0.0, 1.0, 1, 0)       // Bottom-right: front left earbud lifted
+            (0.06, 0.0, 0.0, 0, 1),     // Top-left: dead-on front
+            (0.14, -0.38, 0.0, 1, 1),   // Top-right: 3/4 left
+            (0.14, 0.38, 0.0, 0, 0),    // Bottom-left: 3/4 right
+            model.isOverEar
+                ? (0.08, Float.pi * 0.48, 0.0, 1, 0) // Bottom-right: side profile for over-ear
+                : (0.0, 0.0, 1.0, 1, 0)              // Bottom-right: front left earbud lifted
         ]
 
         for p in poses {

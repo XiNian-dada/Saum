@@ -88,7 +88,9 @@ extension NotchIslandController {
         case .timerComplete: .milliseconds(4200)
         case .dropShelf, .nowPlaying: .seconds(4)
         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
-             .headphonesConnect, .airPodsConnect, .airPodsCaseOpen, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: nil
+             .headphonesConnect, .airPodsConnect, .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
+             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .beatsEarbudsCaseOpen, .beatsHeadphonesShowcase,
+             .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: nil
         }
         guard let duration else {
             // Let the event presenter own the same reading time and dismissal as a real attachment.
@@ -384,60 +386,21 @@ extension NotchIslandController {
                 }
             }
         case .airPodsCaseOpen:
-            let name = appState.t("notch.audio.preview_name")
-            let openPacket = AirPodsProximityPacket(
-                productID: AirPodsModel.airPodsPro2.defaultProductID,
-                model: .airPodsPro2,
-                leftPercent: 92,
-                rightPercent: 94,
-                casePercent: 76,
-                leftCharging: true,
-                rightCharging: true,
-                caseCharging: false,
-                leftInEar: false,
-                rightInEar: false,
-                leftInCase: true,
-                rightInCase: true,
-                isLidOpen: true,
-                lidOpenCounter: 1,
-                rssi: -46
-            )
-            let openUpdate = AirPodsProximityMonitor.ShowcaseUpdate(
-                packet: openPacket,
-                displayName: name,
-                isPairedToThisMac: true
-            )
-            presentAirPodsShowcase(openUpdate, forceImmediate: true)
-            let start = ContinuousClock.now
-            settingsPreviewTask?.cancel()
-            settingsPreviewTask = Task { [weak self] in
-                try? await Task.sleep(until: start.advanced(by: .milliseconds(2100)), clock: .continuous)
-                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .airPodsShowcase else { return }
-                let wornPacket = AirPodsProximityPacket(
-                    productID: openPacket.productID,
-                    model: openPacket.model,
-                    leftPercent: 92,
-                    rightPercent: 94,
-                    casePercent: 76,
-                    leftCharging: false,
-                    rightCharging: true,
-                    caseCharging: false,
-                    leftInEar: true,
-                    rightInEar: false,
-                    leftInCase: false,
-                    rightInCase: true,
-                    isLidOpen: true,
-                    lidOpenCounter: 1,
-                    rssi: -46
-                )
-                self.handoffAirPodsShowcaseToConnected(
-                    AirPodsProximityMonitor.ShowcaseUpdate(
-                        packet: wornPacket,
-                        displayName: name,
-                        isPairedToThisMac: true
-                    )
-                )
-            }
+            previewAirPods3DShowcase(model: .airPodsPro2, displayName: "AirPods Pro 2")
+        case .airPodsPro3CaseOpen:
+            previewAirPods3DShowcase(model: .airPodsPro3, displayName: "AirPods Pro 3")
+        case .airPodsGen4CaseOpen:
+            previewAirPods3DShowcase(model: .airPodsGen4, displayName: "AirPods 4", leftPercent: 95, rightPercent: 93, casePercent: 80)
+        case .airPodsGen3CaseOpen:
+            previewAirPods3DShowcase(model: .airPodsGen3, displayName: "AirPods (3)", leftPercent: 88, rightPercent: 90, casePercent: 72)
+        case .airPodsGen1_2CaseOpen:
+            previewAirPods3DShowcase(model: .airPodsGen1_2, displayName: "AirPods", leftPercent: 84, rightPercent: 86, casePercent: 68)
+        case .airPodsMaxShowcase:
+            previewAirPods3DShowcase(model: .airPodsMax, displayName: "AirPods Max", leftPercent: 88, rightPercent: nil, casePercent: nil)
+        case .beatsEarbudsCaseOpen:
+            previewAirPods3DShowcase(model: .beatsEarbuds, displayName: "Beats Fit Pro", leftPercent: 90, rightPercent: 92, casePercent: 74)
+        case .beatsHeadphonesShowcase:
+            previewAirPods3DShowcase(model: .beatsHeadphones, displayName: "Beats Studio Pro", leftPercent: 86, rightPercent: nil, casePercent: nil)
         case .airPodsGen4Connect:
             let battery = NotchAudioNotice.Battery(leftPercent: 94, rightPercent: 92, casePercent: 78)
             receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .airPodsGen4,
@@ -642,6 +605,69 @@ extension NotchIslandController {
             model.nowPlayingArtwork = cover.image
             model.nowPlayingAccentColor = cover.accent
             openNowPlaying()
+        }
+    }
+
+    private func previewAirPods3DShowcase(
+        model: AirPodsModel,
+        displayName: String,
+        leftPercent: Int? = 92,
+        rightPercent: Int? = 94,
+        casePercent: Int? = 76
+    ) {
+        let isOverEar = model.isOverEar
+        let openPacket = AirPodsProximityPacket(
+            productID: model.defaultProductID,
+            model: model,
+            leftPercent: leftPercent,
+            rightPercent: isOverEar ? nil : rightPercent,
+            casePercent: isOverEar ? nil : casePercent,
+            leftCharging: !isOverEar,
+            rightCharging: !isOverEar,
+            caseCharging: false,
+            leftInEar: false,
+            rightInEar: false,
+            leftInCase: !isOverEar,
+            rightInCase: !isOverEar,
+            isLidOpen: true,
+            lidOpenCounter: 1,
+            rssi: -46
+        )
+        let openUpdate = AirPodsProximityMonitor.ShowcaseUpdate(
+            packet: openPacket,
+            displayName: displayName,
+            isPairedToThisMac: true
+        )
+        presentAirPodsShowcase(openUpdate, forceImmediate: true)
+        let start = ContinuousClock.now
+        settingsPreviewTask?.cancel()
+        settingsPreviewTask = Task { [weak self] in
+            try? await Task.sleep(until: start.advanced(by: .milliseconds(2100)), clock: .continuous)
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .airPodsShowcase else { return }
+            let wornPacket = AirPodsProximityPacket(
+                productID: openPacket.productID,
+                model: openPacket.model,
+                leftPercent: leftPercent,
+                rightPercent: isOverEar ? nil : rightPercent,
+                casePercent: isOverEar ? nil : casePercent,
+                leftCharging: false,
+                rightCharging: !isOverEar,
+                caseCharging: false,
+                leftInEar: !isOverEar,
+                rightInEar: false,
+                leftInCase: false,
+                rightInCase: !isOverEar,
+                isLidOpen: true,
+                lidOpenCounter: 1,
+                rssi: -46
+            )
+            self.handoffAirPodsShowcaseToConnected(
+                AirPodsProximityMonitor.ShowcaseUpdate(
+                    packet: wornPacket,
+                    displayName: displayName,
+                    isPairedToThisMac: true
+                )
+            )
         }
     }
 

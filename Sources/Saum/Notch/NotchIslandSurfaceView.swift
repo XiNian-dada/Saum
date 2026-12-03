@@ -135,6 +135,7 @@ struct NotchIslandSurfaceView: View {
                             notchHeight: model.notchHeight,
                             wingWidth: model.audioWingWidth,
                             detailsRevealed: model.audioDetailsRevealed,
+                            seamlessFromShowcase: model.audioSeamlessFromShowcase,
                             reduceMotion: audioReduceMotion
                         )
                         .frame(height: height, alignment: .top)

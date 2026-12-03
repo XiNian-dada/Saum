@@ -179,10 +179,11 @@ struct NotchAirPodsShowcaseCard: View {
                         .fill(Color(red: 0.28, green: 0.88, blue: 0.48))
                         .frame(width: 5.5, height: 5.5)
                         .shadow(color: Color(red: 0.28, green: 0.88, blue: 0.48).opacity(0.65), radius: 3)
-                    Text(L10n.string("notch.airpods.case_open_badge", language: language))
+                    Text(L10n.string(packet.model.isOverEar ? "notch.airpods.over_ear_badge" : "notch.airpods.case_open_badge", language: language))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.76))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .padding(.leading, max(16, earRadius + 10))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -229,27 +230,38 @@ struct NotchAirPodsShowcaseCard: View {
                     .truncationMode(.middle)
 
                 HStack(spacing: 14) {
-                    if let left = packet.leftPercent {
-                        batteryBadge(
-                            label: L10n.string("notch.audio.left_short", language: language),
-                            percent: left,
-                            charging: packet.leftCharging
-                        )
-                    }
-                    if let right = packet.rightPercent {
-                        batteryBadge(
-                            label: L10n.string("notch.audio.right_short", language: language),
-                            percent: right,
-                            charging: packet.rightCharging
-                        )
-                    }
-                    if let casePct = packet.casePercent {
-                        batteryBadge(
-                            label: L10n.string("notch.airpods.case_short", language: language),
-                            percent: casePct,
-                            charging: packet.caseCharging,
-                            isCase: true
-                        )
+                    if packet.model.isOverEar {
+                        if let mainPct = packet.leftPercent ?? packet.rightPercent ?? packet.casePercent {
+                            batteryBadge(
+                                label: L10n.string("notch.airpods.headset_short", language: language),
+                                percent: mainPct,
+                                charging: packet.leftCharging || packet.rightCharging,
+                                isHeadset: true
+                            )
+                        }
+                    } else {
+                        if let left = packet.leftPercent {
+                            batteryBadge(
+                                label: L10n.string("notch.audio.left_short", language: language),
+                                percent: left,
+                                charging: packet.leftCharging
+                            )
+                        }
+                        if let right = packet.rightPercent {
+                            batteryBadge(
+                                label: L10n.string("notch.audio.right_short", language: language),
+                                percent: right,
+                                charging: packet.rightCharging
+                            )
+                        }
+                        if let casePct = packet.casePercent {
+                            batteryBadge(
+                                label: L10n.string("notch.airpods.case_short", language: language),
+                                percent: casePct,
+                                charging: packet.caseCharging,
+                                isCase: true
+                            )
+                        }
                     }
                 }
 
@@ -355,10 +367,16 @@ struct NotchAirPodsShowcaseCard: View {
                 view3D
                     .scaleEffect(isLive3D ? 1.0 : (1.0 - 0.08 * blend))
                     .opacity(op.video)
-                AirPodsCaseGlyph(model: packet.model, pose: heroPose)
-                    .frame(width: 54, height: 28)
-                    .scaleEffect(isLive3D ? Self.heroGlyphScale : Self.heroGlyphScale * (0.92 + 0.08 * blend))
-                    .opacity(op.vector)
+                Group {
+                    if packet.model.isOverEar {
+                        OverEarHeadphoneGlyph(model: packet.model, progress: 1.0)
+                    } else {
+                        AirPodsCaseGlyph(model: packet.model, pose: heroPose)
+                    }
+                }
+                .frame(width: 54, height: 28)
+                .scaleEffect(isLive3D ? Self.heroGlyphScale : Self.heroGlyphScale * (0.92 + 0.08 * blend))
+                .opacity(op.vector)
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.14) : nil, value: isShrinkingToWing)
         }
@@ -403,7 +421,13 @@ struct NotchAirPodsShowcaseCard: View {
         }
     }
 
-    private func batteryBadge(label: String, percent: Int, charging: Bool, isCase: Bool = false) -> some View {
+    private func batteryBadge(
+        label: String,
+        percent: Int,
+        charging: Bool,
+        isCase: Bool = false,
+        isHeadset: Bool = false
+    ) -> some View {
         let clamped = min(100, max(0, percent))
         let tint = NotchBatteryRingView<EmptyView>.ringColor(percent: clamped, isCharging: charging)
 
@@ -415,7 +439,11 @@ struct NotchAirPodsShowcaseCard: View {
                 lineWidth: 2.0,
                 trackOpacity: 0.15
             ) {
-                if isCase {
+                if isHeadset {
+                    Image(systemName: packet.model.deviceSymbolName)
+                        .font(.system(size: 8.0, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                } else if isCase {
                     Image(systemName: packet.model.caseSymbolName)
                         .font(.system(size: 8.0, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
@@ -639,9 +667,10 @@ private struct AirPodsLive3DStageView: NSViewRepresentable {
             goalLidOpen = goal.lidOpen ? 1 : 0
             goalLeftLift = goal.leftLifted ? 1 : 0
             goalRightLift = goal.rightLifted ? 1 : 0
-            let poseAlreadySettled = abs(startLidOpen - goalLidOpen) < 0.001
-                && abs(startLeftLift - goalLeftLift) < 0.001
-                && abs(startRightLift - goalRightLift) < 0.001
+            let poseAlreadySettled = (rig?.isOverEar == true)
+                || (abs(startLidOpen - goalLidOpen) < 0.001
+                    && abs(startLeftLift - goalLeftLift) < 0.001
+                    && abs(startRightLift - goalRightLift) < 0.001)
             let liftDuration = poseAlreadySettled ? 0.0 : AirPodsTurntableAlignment.earbudLiftDuration
             let settleBeat = AirPodsTurntableAlignment.postLiftSettleBeat
 
@@ -835,11 +864,15 @@ private struct AirPodsLive3DStageView: NSViewRepresentable {
             if let pivot = coord.rig?.pivotNode {
                 coord.startTurntableIfNeeded(on: pivot)
             }
-            coord.isOpening = true
-            coord.animateOpenPose(
-                to: AirPodsCasePose(lidOpen: true, leftLifted: false, rightLifted: false),
-                duration: 0.52
-            )
+            if coord.rig?.isOverEar == true {
+                coord.snapPose(lidOpen: 1, leftLift: 0, rightLift: 0)
+            } else {
+                coord.isOpening = true
+                coord.animateOpenPose(
+                    to: AirPodsCasePose(lidOpen: true, leftLifted: false, rightLifted: false),
+                    duration: 0.52
+                )
+            }
         }
     }
 
@@ -878,15 +911,22 @@ private struct AirPodsLive3DStageView: NSViewRepresentable {
             view.isPlaying = false
         } else {
             rig.pivotNode.eulerAngles = SCNVector3(0.14, -0.28, 0)
-            coordinator.snapPose(lidOpen: 0, leftLift: 0, rightLift: 0)
-            view.scene = rig.scene
-            view.isPlaying = true
-            coordinator.startTurntableIfNeeded(on: rig.pivotNode)
-            coordinator.isOpening = true
-            coordinator.animateOpenPose(
-                to: AirPodsCasePose(lidOpen: true, leftLifted: false, rightLifted: false),
-                duration: 0.52
-            )
+            if rig.isOverEar {
+                coordinator.snapPose(lidOpen: 1, leftLift: 0, rightLift: 0)
+                view.scene = rig.scene
+                view.isPlaying = true
+                coordinator.startTurntableIfNeeded(on: rig.pivotNode)
+            } else {
+                coordinator.snapPose(lidOpen: 0, leftLift: 0, rightLift: 0)
+                view.scene = rig.scene
+                view.isPlaying = true
+                coordinator.startTurntableIfNeeded(on: rig.pivotNode)
+                coordinator.isOpening = true
+                coordinator.animateOpenPose(
+                    to: AirPodsCasePose(lidOpen: true, leftLifted: false, rightLifted: false),
+                    duration: 0.52
+                )
+            }
         }
     }
 }

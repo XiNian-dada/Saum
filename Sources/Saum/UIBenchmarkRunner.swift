@@ -603,10 +603,12 @@ final class UIBenchmarkRunner {
                         case .schedule, .countdown: .schedulePeek
                         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
                         case .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: .audioConnection
-                        case .airPodsCaseOpen: .airPodsShowcase
+                        case .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
+                             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .beatsEarbudsCaseOpen, .beatsHeadphonesShowcase: .airPodsShowcase
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
-                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .airPodsListeningMode: .systemEvent
+                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline,
+                             .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .airPodsListeningMode: .systemEvent
                         case .dropShelf: .dropShelf
                         case .nowPlaying: .nowPlaying
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
@@ -776,10 +778,12 @@ final class UIBenchmarkRunner {
                         }
                         if effect == .airPodsCaseOpen, let preview = hooks.settingsPreviewController() {
                             if let dir = captureDirectory {
-                                AirPodsSceneKitBuilder.renderMultiAngleVerificationSheet(
-                                    for: .airPodsPro2,
-                                    to: dir.appendingPathComponent("02_audio_airPods3D_angles.png")
-                                )
+                                for m in [AirPodsModel.airPodsPro2, .airPodsPro3, .airPodsGen4, .airPodsGen3, .airPodsGen1_2, .airPodsMax, .beatsEarbuds, .beatsHeadphones] {
+                                    AirPodsSceneKitBuilder.renderMultiAngleVerificationSheet(
+                                        for: m,
+                                        to: dir.appendingPathComponent("02_audio_3D_\(m.rawValue)_angles.png")
+                                    )
+                                }
                             }
                             try? await Task.sleep(for: .milliseconds(520))
                             if let window = preview.panelContentViewForBench?.window {
@@ -800,6 +804,33 @@ final class UIBenchmarkRunner {
                                 if let view = preview.panelContentViewForBench {
                                     captureViewSnapshot(view, filename: "02_audio_airPodsCaseOpen_handoff.png")
                                 }
+                            }
+                        } else if [.airPodsMaxShowcase, .beatsEarbudsCaseOpen].contains(effect), let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(520))
+                            if let window = preview.panelContentViewForBench?.window {
+                                await captureWindowSnapshot(window, filename: "02_audio_\(effect.rawValue).png")
+                            } else if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_audio_\(effect.rawValue).png")
+                            }
+                            let handoffDeadline = ContinuousClock.now.advanced(by: .seconds(4.8))
+                            while preview.model.phase != .audioConnection, ContinuousClock.now < handoffDeadline {
+                                try? await Task.sleep(for: .milliseconds(40))
+                            }
+                            if preview.model.phase != .audioConnection {
+                                log("UI_BENCH_ASSERT_FAIL \(effect.rawValue) failed to hand off to audioConnection (phase=\(preview.model.phase))")
+                                exitStatus = 2
+                            } else {
+                                try? await Task.sleep(for: .milliseconds(260))
+                                if let view = preview.panelContentViewForBench {
+                                    captureViewSnapshot(view, filename: "02_audio_\(effect.rawValue)_handoff.png")
+                                }
+                            }
+                        } else if [.airPodsPro3CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen, .airPodsGen1_2CaseOpen, .beatsHeadphonesShowcase].contains(effect), let preview = hooks.settingsPreviewController() {
+                            try? await Task.sleep(for: .milliseconds(480))
+                            if let window = preview.panelContentViewForBench?.window {
+                                await captureWindowSnapshot(window, filename: "02_audio_\(effect.rawValue).png")
+                            } else if let view = preview.panelContentViewForBench {
+                                captureViewSnapshot(view, filename: "02_audio_\(effect.rawValue).png")
                             }
                         }
                         if [.airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect].contains(effect), let preview = hooks.settingsPreviewController() {

@@ -11,6 +11,7 @@ struct NotchAudioConnectionCard: View {
     let notchHeight: CGFloat
     let wingWidth: CGFloat?
     let detailsRevealed: Bool
+    var seamlessFromShowcase: Bool = false
     let reduceMotion: Bool
     @State private var wiredLinked = false
     @State private var sequencer = AirPodsMotionSequencer()
@@ -152,7 +153,7 @@ struct NotchAudioConnectionCard: View {
         } else if resolvedModel.isOverEar {
             OverEarHeadphoneGlyph(
                 model: resolvedModel,
-                progress: (reduceMotion || batteryRingAppeared) ? 1 : 0
+                progress: (reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1 : 0
             )
             .accessibilityHidden(true)
         } else {

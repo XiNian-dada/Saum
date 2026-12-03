@@ -78,6 +78,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case capsOn, capsOff
     case usbDrive, usbIPhone, usbIPad, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
     case headphonesConnect, airPodsConnect, airPodsCaseOpen, airPodsGen4Connect, airPodsMaxConnect, beatsConnect, airPodsListeningMode
+    case airPodsPro3CaseOpen, airPodsGen4CaseOpen, airPodsGen3CaseOpen, airPodsGen1_2CaseOpen, airPodsMaxShowcase, beatsEarbudsCaseOpen, beatsHeadphonesShowcase
     case bluetoothKeyboard, bluetoothMouse
     case volumeUp, volumeMute, brightnessDisplay
     case privacyCamera, privacyMic, privacyScreenRecording

@@ -1048,7 +1048,9 @@
 
 /* AirPods Case-Open Proximity Showcase */
 "notch.airpods.case_open_badge" = "已开盖";
+"notch.airpods.over_ear_badge" = "已就绪";
 "notch.airpods.case_short" = "充电盒";
+"notch.airpods.headset_short" = "电量";
 "notch.airpods.connect" = "连接";
 "notch.airpods.connecting" = "连接中…";
 "notch.dismiss" = "收起";
@@ -1056,4 +1058,12 @@
 "settings.notch.airpods_case_open.help" = "通过低功耗蓝牙识别附近 AirPods 开盖并以内置实时 3D 模型展开灵动半岛；戴上耳机后模型转正并平滑取出对应单耳、同步缩放到左翼图标。支持可选覆盖自定义 .mov / .usdz 素材。";
 "settings.notch.airpods_custom_assets" = "使用自定义 3D 模型 / 视频";
 "settings.notch.airpods_assets_folder" = "自定义模型 / 视频目录…";
-"settings.notch.preview.airPodsCaseOpen" = "AirPods 开盖";
+"settings.notch.preview.audio3D" = "3D 耳机";
+"settings.notch.preview.airPodsCaseOpen" = "AirPods Pro 2";
+"settings.notch.preview.airPodsPro3CaseOpen" = "AirPods Pro 3";
+"settings.notch.preview.airPodsGen4CaseOpen" = "AirPods 4";
+"settings.notch.preview.airPodsGen3CaseOpen" = "AirPods 3";
+"settings.notch.preview.airPodsGen1_2CaseOpen" = "AirPods 1/2";
+"settings.notch.preview.airPodsMaxShowcase" = "AirPods Max";
+"settings.notch.preview.beatsEarbudsCaseOpen" = "Beats Fit Pro";
+"settings.notch.preview.beatsHeadphonesShowcase" = "Beats Studio Pro";

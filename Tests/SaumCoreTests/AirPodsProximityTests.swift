@@ -389,4 +389,68 @@ final class AirPodsProximityTests: XCTestCase {
         XCTAssertEqual(ready.liftProgress, 1.0, accuracy: 0.001)
         XCTAssertTrue(ready.readyForWingShrink)
     }
+
+    func testOverEarShowcaseAudioBatteryMapsMainPercentAndEarbudsKeepLRCase() {
+        let maxPacket = AirPodsProximityPacket(
+            productID: AirPodsModel.airPodsMax.defaultProductID,
+            model: .airPodsMax,
+            leftPercent: 88,
+            rightPercent: nil,
+            casePercent: nil,
+            leftCharging: false,
+            rightCharging: false,
+            caseCharging: false,
+            leftInEar: false,
+            rightInEar: false,
+            leftInCase: false,
+            rightInCase: false,
+            isLidOpen: true,
+            lidOpenCounter: 1,
+            rssi: -46
+        )
+        XCTAssertEqual(maxPacket.audioBattery.mainPercent, 88)
+        XCTAssertNil(maxPacket.audioBattery.leftPercent)
+        XCTAssertNil(maxPacket.audioBattery.casePercent)
+
+        let beatsPacket = AirPodsProximityPacket(
+            productID: AirPodsModel.beatsHeadphones.defaultProductID,
+            model: .beatsHeadphones,
+            leftPercent: 86,
+            rightPercent: nil,
+            casePercent: nil,
+            leftCharging: false,
+            rightCharging: false,
+            caseCharging: false,
+            leftInEar: false,
+            rightInEar: false,
+            leftInCase: false,
+            rightInCase: false,
+            isLidOpen: true,
+            lidOpenCounter: 1,
+            rssi: -48
+        )
+        XCTAssertEqual(beatsPacket.audioBattery.mainPercent, 86)
+
+        let budsPacket = AirPodsProximityPacket(
+            productID: AirPodsModel.beatsEarbuds.defaultProductID,
+            model: .beatsEarbuds,
+            leftPercent: 90,
+            rightPercent: 92,
+            casePercent: 74,
+            leftCharging: true,
+            rightCharging: true,
+            caseCharging: false,
+            leftInEar: false,
+            rightInEar: false,
+            leftInCase: true,
+            rightInCase: true,
+            isLidOpen: true,
+            lidOpenCounter: 2,
+            rssi: -45
+        )
+        XCTAssertEqual(budsPacket.audioBattery.leftPercent, 90)
+        XCTAssertEqual(budsPacket.audioBattery.rightPercent, 92)
+        XCTAssertEqual(budsPacket.audioBattery.casePercent, 74)
+        XCTAssertNil(budsPacket.audioBattery.mainPercent)
+    }
 }
