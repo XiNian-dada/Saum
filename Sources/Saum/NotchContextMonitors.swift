@@ -11,9 +11,9 @@ public enum CalendarAccessStatus: String, Sendable, Equatable {
 }
 
 /// Low-overhead macOS Focus / Do Not Disturb monitor combining:
-/// 1. High-fidelity Focus DB parsing (`~/Library/DoNotDisturb/DB/*.json`) when Full Disk Access is granted,
-/// 2. Zero-permission Distributed & Darwin notifications for instant enter/exit prompts,
-/// 3. Lightweight 10-second `com.apple.controlcenter` UserDefaults fallback (0 forks).
+/// 1. High-fidelity Focus DB parsing (`~/Library/DoNotDisturb/DB/*.json`) off `@MainActor` when Full Disk Access is granted,
+/// 2. Zero-permission Distributed & Darwin notifications + `DispatchSource` directory watcher for instant transitions,
+/// 3. Coarse 120-second fallback only when the Focus DB directory cannot be watched (0 forks).
 @MainActor
 final class FocusModeMonitor {
     var onStateChange: ((FocusModeState, Bool) -> Void)? // (newState, isUserTransition)
@@ -25,16 +25,52 @@ final class FocusModeMonitor {
     private var language: AppLanguage
     private var isRunning = false
     private var distributedObservers: [NSObjectProtocol] = []
+    private var wakeObserver: NSObjectProtocol?
     private var darwinObserverToken: UnsafeMutableRawPointer?
+    private var dbDirWatcher: DirectoryWatcher?
     private var fallbackTimerTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var needsAnotherRefresh = false
+    private var pendingRefreshEmitTransition = false
+    private var refreshGeneration = 0
     private var cachedConfigs: [String: FocusDatabaseParser.ModeMetadata] = [:]
     private var lastConfigLoadAt: Date?
     private var explicitNotificationActive: Bool?
 
-    private static let assertionsURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/DoNotDisturb/DB/Assertions.json")
-    private static let modeConfigsURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/DoNotDisturb/DB/ModeConfigurations.json")
+    private static let focusDBDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/DoNotDisturb/DB", isDirectory: true)
+    private static let assertionsURL = focusDBDirectoryURL.appendingPathComponent("Assertions.json")
+    private static let modeConfigsURL = focusDBDirectoryURL.appendingPathComponent("ModeConfigurations.json")
+
+    private final class DirectoryWatcher {
+        private var source: DispatchSourceFileSystemObject?
+        private let queue = DispatchQueue(label: "com.saum.focus-db-watcher", qos: .utility)
+
+        init?(url: URL, onChange: @escaping @Sendable () -> Void) {
+            let fd = open(url.path, O_EVTONLY)
+            guard fd >= 0 else { return nil }
+            let src = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .rename, .delete, .extend],
+                queue: queue
+            )
+            src.setEventHandler(handler: onChange)
+            src.setCancelHandler {
+                close(fd)
+            }
+            self.source = src
+            src.resume()
+        }
+
+        func cancel() {
+            source?.cancel()
+            source = nil
+        }
+
+        deinit {
+            cancel()
+        }
+    }
 
     init(language: AppLanguage) {
         self.language = language
@@ -94,17 +130,40 @@ final class FocusModeMonitor {
             distributedObservers.append(obs)
         }
 
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.explicitNotificationActive = nil
+                self.refresh(emitTransition: true)
+            }
+        }
+
         registerDarwinObserver()
+
+        dbDirWatcher = DirectoryWatcher(url: Self.focusDBDirectoryURL) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.explicitNotificationActive = nil
+                self.refresh(emitTransition: true)
+            }
+        }
 
         // Initial baseline read (do not fire transient banner on launch).
         refresh(emitTransition: false)
 
-        // Lightweight fallback poll every 10s (zero subprocess forks; only reads cached defaults or tiny JSON).
-        fallbackTimerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                guard !Task.isCancelled, let self, self.isRunning else { break }
-                self.refresh(emitTransition: true)
+        // Zero-poll when the directory watcher is active; coarse 120s fallback only if the DB directory
+        // could not be watched yet (e.g., before Full Disk Access is granted or directory is created).
+        if dbDirWatcher == nil {
+            fallbackTimerTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(120))
+                    guard !Task.isCancelled, let self, self.isRunning else { break }
+                    self.refresh(emitTransition: true)
+                }
             }
         }
     }
@@ -112,9 +171,23 @@ final class FocusModeMonitor {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        refreshGeneration &+= 1
+
+        refreshTask?.cancel()
+        refreshTask = nil
+        needsAnotherRefresh = false
+        pendingRefreshEmitTransition = false
+
+        dbDirWatcher?.cancel()
+        dbDirWatcher = nil
 
         fallbackTimerTask?.cancel()
         fallbackTimerTask = nil
+
+        if let wake = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wake)
+            wakeObserver = nil
+        }
 
         let dnc = DistributedNotificationCenter.default()
         for obs in distributedObservers {
@@ -129,60 +202,105 @@ final class FocusModeMonitor {
         refresh(emitTransition: false)
     }
 
+    private struct DatabaseReadResult: Sendable {
+        let state: FocusModeState?
+        let updatedConfigs: [String: FocusDatabaseParser.ModeMetadata]?
+        let configsLoadedAt: Date?
+    }
+
     private func refresh(emitTransition: Bool) {
-        let resolved: FocusModeState
-        if let dbState = tryReadDetailedFocusDatabase() {
-            if !hasDetailedFocusAccess {
-                hasDetailedFocusAccess = true
-                onDetailedAccessChanged?(true)
-            }
-            resolved = dbState
-        } else {
-            if hasDetailedFocusAccess {
-                hasDetailedFocusAccess = false
-                onDetailedAccessChanged?(false)
-            }
-            let ccActive = UserDefaults(suiteName: "com.apple.controlcenter")?
-                .bool(forKey: "NSStatusItem Visible FocusModes") ?? false
-            let isActive = explicitNotificationActive ?? ccActive
-            if isActive {
-                resolved = FocusModeState(
-                    isActive: true,
-                    modeIdentifier: "com.apple.donotdisturb.mode.default",
-                    displayName: L10n.string("notch.focus.dnd", language: language),
-                    symbolName: "moon.fill",
-                    tint: .indigo
-                )
-            } else {
-                resolved = .inactive
-            }
+        guard isRunning else { return }
+        if refreshTask != nil {
+            needsAnotherRefresh = true
+            pendingRefreshEmitTransition = pendingRefreshEmitTransition || emitTransition
+            return
         }
 
-        if resolved != currentState {
-            currentState = resolved
-            onStateChange?(resolved, emitTransition)
+        let generation = refreshGeneration
+        let lang = language
+        let existingConfigs = cachedConfigs
+        let now = Date()
+        let shouldReloadConfigs = existingConfigs.isEmpty || (lastConfigLoadAt.map { now.timeIntervalSince($0) > 120 } ?? true)
+        let assertionsURL = Self.assertionsURL
+        let modeConfigsURL = Self.modeConfigsURL
+
+        refreshTask = Task { [weak self] in
+            let dbResult = await Task.detached(priority: .utility) { () -> DatabaseReadResult in
+                guard !Task.isCancelled,
+                      let assertionsData = try? Data(contentsOf: assertionsURL) else {
+                    return DatabaseReadResult(state: nil, updatedConfigs: nil, configsLoadedAt: nil)
+                }
+
+                var configs = existingConfigs
+                var updatedConfigs: [String: FocusDatabaseParser.ModeMetadata]?
+                var loadedAt: Date?
+                if shouldReloadConfigs, let cfgData = try? Data(contentsOf: modeConfigsURL) {
+                    let parsed = FocusDatabaseParser.parseModeConfigurations(from: cfgData)
+                    configs = parsed
+                    updatedConfigs = parsed
+                    loadedAt = Date()
+                }
+
+                let activeID = FocusDatabaseParser.parseActiveModeIdentifier(fromAssertionsData: assertionsData)
+                let resolved = FocusDatabaseParser.resolveState(
+                    activeIdentifier: activeID,
+                    configurations: configs,
+                    language: lang
+                )
+                return DatabaseReadResult(state: resolved, updatedConfigs: updatedConfigs, configsLoadedAt: loadedAt)
+            }.value
+
+            guard let self, self.isRunning, self.refreshGeneration == generation else { return }
+            self.refreshTask = nil
+
+            if let updatedConfigs = dbResult.updatedConfigs {
+                self.cachedConfigs = updatedConfigs
+                self.lastConfigLoadAt = dbResult.configsLoadedAt
+            }
+
+            let resolved: FocusModeState
+            if let dbState = dbResult.state {
+                if !self.hasDetailedFocusAccess {
+                    self.hasDetailedFocusAccess = true
+                    self.onDetailedAccessChanged?(true)
+                }
+                resolved = self.sanitizeSymbolIfNeeded(dbState)
+            } else {
+                if self.hasDetailedFocusAccess {
+                    self.hasDetailedFocusAccess = false
+                    self.onDetailedAccessChanged?(false)
+                }
+                let ccActive = UserDefaults(suiteName: "com.apple.controlcenter")?
+                    .bool(forKey: "NSStatusItem Visible FocusModes") ?? false
+                let isActive = self.explicitNotificationActive ?? ccActive
+                if isActive {
+                    resolved = FocusModeState(
+                        isActive: true,
+                        modeIdentifier: "com.apple.donotdisturb.mode.default",
+                        displayName: L10n.string("notch.focus.dnd", language: self.language),
+                        symbolName: "moon.fill",
+                        tint: .indigo
+                    )
+                } else {
+                    resolved = .inactive
+                }
+            }
+
+            if resolved != self.currentState {
+                self.currentState = resolved
+                self.onStateChange?(resolved, emitTransition)
+            }
+
+            if self.needsAnotherRefresh {
+                let nextEmit = self.pendingRefreshEmitTransition
+                self.needsAnotherRefresh = false
+                self.pendingRefreshEmitTransition = false
+                self.refresh(emitTransition: nextEmit)
+            }
         }
     }
 
-    private func tryReadDetailedFocusDatabase() -> FocusModeState? {
-        guard let assertionsData = try? Data(contentsOf: Self.assertionsURL) else {
-            return nil
-        }
-
-        let now = Date()
-        if cachedConfigs.isEmpty || (lastConfigLoadAt.map { now.timeIntervalSince($0) > 120 } ?? true) {
-            if let cfgData = try? Data(contentsOf: Self.modeConfigsURL) {
-                cachedConfigs = FocusDatabaseParser.parseModeConfigurations(from: cfgData)
-                lastConfigLoadAt = now
-            }
-        }
-
-        let activeID = FocusDatabaseParser.parseActiveModeIdentifier(fromAssertionsData: assertionsData)
-        let resolved = FocusDatabaseParser.resolveState(
-            activeIdentifier: activeID,
-            configurations: cachedConfigs,
-            language: language
-        )
+    private func sanitizeSymbolIfNeeded(_ resolved: FocusModeState) -> FocusModeState {
         guard resolved.isActive else { return resolved }
         // Guard against Focus database SF Symbols unavailable on the host macOS version (e.g. iOS-only symbols
         // like `person.lanyardcard.fill`) which otherwise render as invisible 0x0 views on the right notch ear.
@@ -242,7 +360,7 @@ final class CalendarEventMonitor {
     private var eventStore: CalendarEventStore?
     private var storeGeneration = 0
     private var wakeObserver: NSObjectProtocol?
-    private var minuteTickTask: Task<Void, Never>?
+    private var scheduledRefreshTask: Task<Void, Never>?
     private var exactWakeTask: Task<Void, Never>?
     private var accessRequestTask: Task<Void, Never>?
     private var hasAttemptedAccessPrompt = false
@@ -270,15 +388,6 @@ final class CalendarEventMonitor {
         guard !isRunning else { return }
         isRunning = true
         refreshIfAuthorized()
-
-        // Low-frequency 60s tick solely to keep countdown labels & upcoming reminders accurate.
-        minuteTickTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                guard !Task.isCancelled, let self, self.isRunning else { break }
-                self.refreshIfAuthorized()
-            }
-        }
 
         // Refresh immediately when the Mac wakes from sleep so synced iCalendar alarms aren't missed.
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -312,10 +421,12 @@ final class CalendarEventMonitor {
     func stop() {
         guard isRunning else { return }
         isRunning = false
-        minuteTickTask?.cancel()
-        minuteTickTask = nil
+        scheduledRefreshTask?.cancel()
+        scheduledRefreshTask = nil
         exactWakeTask?.cancel()
         exactWakeTask = nil
+        accessRequestTask?.cancel()
+        accessRequestTask = nil
         if let wake = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wake)
             wakeObserver = nil
@@ -371,6 +482,7 @@ final class CalendarEventMonitor {
         let accessChanged = lastAccessStatus != status
         lastAccessStatus = status
         guard status == .authorized else {
+            scheduleNextRefresh(events: nil, status: status)
             if accessChanged {
                 discardSnapshot()
                 onEventsUpdated?([], status)
@@ -380,6 +492,7 @@ final class CalendarEventMonitor {
 
         let window = NotchCalendarWindow(now: Date())
         if let events = snapshot?.cachedEvents(in: window, reload: reload) {
+            scheduleNextRefresh(events: events, status: .authorized)
             onEventsUpdated?(events, .authorized)
             return
         }
@@ -415,8 +528,75 @@ final class CalendarEventMonitor {
                 return
             }
             self.snapshot = result
+            self.scheduleNextRefresh(events: result.events, status: .authorized)
             self.onEventsUpdated?(result.events, .authorized)
             if needsReload { self.refreshIfAuthorized(reload: true) }
+        }
+    }
+
+    /// Schedules the next refresh dynamically based on the next meaningful state transition:
+    /// - When an event is in progress or starts within 1 hour: tick at most every 60s (or earlier at start/end) for countdown labels.
+    /// - When the next upcoming event is > 1 hour away: sleep until it enters the 1-hour window, capped at a 15-minute fallback.
+    /// - When no timed events are upcoming: use a coarse 15-minute fallback (or midnight rollover if sooner).
+    private func scheduleNextRefresh(events: [CalendarEventSummary]?, status: CalendarAccessStatus) {
+        scheduledRefreshTask?.cancel()
+        scheduledRefreshTask = nil
+        guard isRunning, status == .authorized else { return }
+
+        let now = Date()
+        let countdownWindow: TimeInterval = 3600
+        let coarseFallback: TimeInterval = 900
+
+        var hasActiveOrImminent = false
+        var earliestBoundary: Date?
+        var earliestFarStart: Date?
+
+        if let events {
+            for event in events where !event.isAllDay {
+                if event.startDate <= now && event.endDate > now {
+                    hasActiveOrImminent = true
+                    if earliestBoundary.map({ event.endDate < $0 }) ?? true {
+                        earliestBoundary = event.endDate
+                    }
+                } else if event.startDate > now {
+                    let untilStart = event.startDate.timeIntervalSince(now)
+                    if untilStart <= countdownWindow {
+                        hasActiveOrImminent = true
+                        if earliestBoundary.map({ event.startDate < $0 }) ?? true {
+                            earliestBoundary = event.startDate
+                        }
+                    } else if earliestFarStart.map({ event.startDate < $0 }) ?? true {
+                        earliestFarStart = event.startDate
+                    }
+                }
+            }
+        }
+
+        if let midnight = Calendar.current.nextDate(
+            after: now,
+            matching: DateComponents(hour: 0, minute: 0, second: 1),
+            matchingPolicy: .nextTime
+        ), earliestBoundary.map({ midnight < $0 }) ?? true {
+            earliestBoundary = midnight
+        }
+
+        let delay: TimeInterval
+        if hasActiveOrImminent {
+            let boundaryDelay = earliestBoundary.map { max(1.0, $0.timeIntervalSince(now) + 0.25) } ?? 60.0
+            delay = min(60.0, boundaryDelay)
+        } else if let farStart = earliestFarStart {
+            let enterWindowDelay = max(1.0, farStart.addingTimeInterval(-countdownWindow).timeIntervalSince(now) + 0.25)
+            let boundaryDelay = earliestBoundary.map { max(1.0, $0.timeIntervalSince(now) + 0.25) } ?? coarseFallback
+            delay = min(coarseFallback, min(enterWindowDelay, boundaryDelay))
+        } else {
+            let boundaryDelay = earliestBoundary.map { max(1.0, $0.timeIntervalSince(now) + 0.25) } ?? coarseFallback
+            delay = min(coarseFallback, boundaryDelay)
+        }
+
+        scheduledRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            self.refreshIfAuthorized()
         }
     }
 
