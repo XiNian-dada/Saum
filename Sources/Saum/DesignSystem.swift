@@ -89,14 +89,6 @@ extension Color {
     }
 }
 
-enum SaumRadius {
-    static let card: CGFloat = 16
-    static let subcard: CGFloat = 12
-    static let row: CGFloat = 10
-    static let control: CGFloat = 8
-    static let menuItem: CGFloat = 7
-}
-
 struct SaumHairlineDivider: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     var leadingInset: CGFloat = 0

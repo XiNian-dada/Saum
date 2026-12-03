@@ -49,10 +49,16 @@ enum SaumPalette {
 enum SaumRadius {
     /// Popover cards and grouped sections.
     static let card: CGFloat = 16
+    /// Nested secondary cards and inspector drawers inside a card.
+    static let subcard: CGFloat = 12
     /// Tiles and inset panels inside a card.
     static let tile: CGFloat = 10
     /// Hover rows, list rows, text fields.
     static let row: CGFloat = 8
+    /// Compact interactive controls inside rows/headers.
+    static let control: CGFloat = 8
+    /// Menu items inside popovers/dropdowns.
+    static let menuItem: CGFloat = 7
     /// Small chips and badges.
     static let chip: CGFloat = 5
 }
