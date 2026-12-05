@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if isBenchMode {
             state.suppressPreferencesPersistence = true
             state.hardwareControlEnabled = false
+            state.keepAwakeAssertionsEnabled = false
         }
         self.appState = state
 
@@ -221,6 +222,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         state.onProcessExitCompleted = { [weak self] notice in
             self?.notchIslandController?.presentProcessExitNotice(notice)
+        }
+        state.onKeepAwakeStateChanged = { [weak self] keepAwake in
+            self?.notchIslandController?.syncKeepAwakeState(keepAwake)
+        }
+        state.onKeepAwakeReleased = { [weak self] notice in
+            self?.notchIslandController?.presentKeepAwakeReleaseNotice(notice)
         }
         state.onRequestCalendarAccess = { [weak self] in
             self?.notchIslandController?.requestCalendarAccess()

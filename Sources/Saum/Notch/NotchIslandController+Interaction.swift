@@ -460,6 +460,7 @@ extension NotchIslandController {
             model.volumeState = nil
             model.systemEvent = nil
             model.showTimerPresetBar = false
+            model.showKeepAwakePresetBar = false
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
@@ -534,6 +535,7 @@ extension NotchIslandController {
                 model.volumeState = nil
                 model.systemEvent = nil
                 model.showTimerPresetBar = false
+                model.showKeepAwakePresetBar = false
                 model.previewEvent = nil
                 model.isPersistentSchedulePeek = false
             }
@@ -568,6 +570,7 @@ extension NotchIslandController {
                 model.volumeState = nil
                 model.systemEvent = nil
                 model.showTimerPresetBar = false
+                model.showKeepAwakePresetBar = false
             }
             presentSchedulePeek(for: countdown, now: Date(), persistent: true)
             if model.activeTimer != nil { scheduleNextTimerTick() }
@@ -614,6 +617,7 @@ extension NotchIslandController {
                 model.volumeState = nil
                 model.systemEvent = nil
                 model.showTimerPresetBar = false
+                model.showKeepAwakePresetBar = false
                 model.isDropTargeted = false
                 model.phase = .collapsed
             }

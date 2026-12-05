@@ -29,6 +29,10 @@ struct NotchIslandSurfaceView: View {
     let onToggleTimerPause: () -> Void
     let onCancelTimer: () -> Void
     let onToggleTimerPresets: () -> Void
+    let onStartKeepAwakeTimed: (TimeInterval) -> Void
+    let onStartKeepAwakeIndefinite: () -> Void
+    let onStopKeepAwake: () -> Void
+    let onToggleKeepAwakePresets: () -> Void
     let onOpenDropShelf: () -> Void
     let onCaptureScreenshot: () -> Void
     let onPasteDropShelf: () -> Void
@@ -63,14 +67,14 @@ struct NotchIslandSurfaceView: View {
         case .hoverPeek:
             if model.hasCollapsedChinContent { return 15 }
             let hoverBand = model.notchHeight + 7
-            if model.hasScheduleBadge || model.hasTimerBadge { return min(19.5, hoverBand * 0.5) }
+            if model.hasScheduleBadge || model.hasTimerBadge || model.hasKeepAwakeBadge { return min(19.5, hoverBand * 0.5) }
             return model.showsNowPlayingArtworkOnLeftEar ? min(16.5, hoverBand * 0.5) : 14
         case .focusHUD, .volumeHUD: return 14
         case .collapsed:
             if model.hasCollapsedChinContent { return 14 }
             // True Apple concentric outer radius: matches inner circular ring (r=9 + inset=7 => 16)
             // or rounded album cover squircle (r=7 + inset=6 => 13).
-            if model.hasScheduleBadge || model.hasTimerBadge { return min(15.5, model.notchHeight * 0.5) }
+            if model.hasScheduleBadge || model.hasTimerBadge || model.hasKeepAwakeBadge { return min(15.5, model.notchHeight * 0.5) }
             if model.showsNowPlayingArtworkOnLeftEar { return 13 }
             return 11
         }
@@ -132,6 +136,12 @@ struct NotchIslandSurfaceView: View {
                 return isBreak ? SaumPalette.normal : SaumPalette.warning
             case .processExited:
                 return SaumPalette.normal
+            case .keepAwakeReleased(let notice):
+                switch notice.reason {
+                case .lowBattery: return SaumPalette.warning
+                case .processExited: return SaumPalette.normal
+                case .manual, .timedCompleted: return Color(red: 0.96, green: 0.78, blue: 0.44)
+                }
             case .listeningMode(let notice):
                 switch notice.mode {
                 case .noiseCancellation: return SaumPalette.info
@@ -471,6 +481,15 @@ struct NotchIslandSurfaceView: View {
                         }
                         break
                     }
+                    if case .keepAwakeReleased(let notice) = model.systemEvent,
+                       case .processExited(_, _, let appPID, _) = notice.reason {
+                        if let appPID {
+                            onActivateProcessApp(appPID)
+                        } else {
+                            onCollapse()
+                        }
+                        break
+                    }
                     onCollapse()
                 case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
                     break
@@ -745,6 +764,33 @@ struct NotchIslandSurfaceView: View {
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
                             .help("\(timerTitle) · \(timer.formattedClock(at: now))")
                             .accessibilityLabel("\(timerTitle) \(timer.formattedClock(at: now))")
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        } else if let awake = model.keepAwakeState {
+                            let now = model.clockTick
+                            let tint = Color(red: 0.96, green: 0.78, blue: 0.44)
+                            let statusTip = "\(appState.t("keep_awake.title")) · \(awake.formattedStatusSummary(at: now, language: appState.language))"
+                            ZStack {
+                                if let fraction = awake.remainingFraction(at: now) {
+                                    ScheduleCountdownRing(
+                                        remainingFraction: fraction,
+                                        color: tint.opacity(0.68),
+                                        size: ringSize,
+                                        lineWidth: 2.2
+                                    )
+                                } else {
+                                    Circle()
+                                        .inset(by: 1.1)
+                                        .stroke(tint.opacity(0.42), lineWidth: 1.8)
+                                }
+                                Image(systemName: "cup.and.saucer.fill")
+                                    .font(.system(size: 7.5, weight: .semibold))
+                                    .foregroundStyle(tint.opacity(0.84))
+                            }
+                            .frame(width: ringSize, height: ringSize)
+                            .scaleEffect(badgeHoverScale)
+                            .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
+                            .help(statusTip)
+                            .accessibilityLabel(statusTip)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
                             let concentricRadius = max(5.0, min(7.5, bottomRadius - artConcentricInset))

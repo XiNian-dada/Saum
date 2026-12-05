@@ -75,6 +75,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case notification, notificationPair, notificationBurst, alert
     case schedule, countdown
     case powerConnected, powerDisconnected, batteryLimitReached, batteryLow
+    case keepAwakeLowBattery
     case capsOn, capsOff
     case usbDrive, usbIPhone, usbIPad, usbDevice, usbEject, usbDisconnect, usbUnsafeRemoval, displayConnect, displayDisconnect
     case headphonesConnect, airPodsConnect, airPodsCaseOpen, airPodsGen4Connect, airPodsMaxConnect, beatsConnect, airPodsListeningMode
@@ -167,6 +168,8 @@ final class NotchIslandModel {
     var systemEventDetailsRevealed = false
     var activeTimer: NotchTimerState?
     var showTimerPresetBar: Bool = false
+    var keepAwakeState: KeepAwakeState?
+    var showKeepAwakePresetBar: Bool = false
     var showCountdownHints: Bool = true
     var activeCountdownHint: NotchCountdownHint?
     var dropShelfItems: [NotchDropItem] = []
@@ -223,6 +226,10 @@ final class NotchIslandModel {
         return !activeTimer.isFinished(at: clockTick)
     }
 
+    var hasKeepAwakeBadge: Bool {
+        keepAwakeState != nil
+    }
+
     var showsPrivacyDotOnRightEar: Bool {
         privacySensorSnapshot.hasAnyActive
     }
@@ -236,7 +243,7 @@ final class NotchIslandModel {
     }
 
     var showsNowPlayingArtworkOnLeftEar: Bool {
-        !hasScheduleBadge && !hasTimerBadge && nowPlayingTrack != nil
+        !hasScheduleBadge && !hasTimerBadge && !hasKeepAwakeBadge && nowPlayingTrack != nil
     }
 
     var showsNowPlayingSpectrumOnRightEar: Bool {
@@ -265,7 +272,7 @@ final class NotchIslandModel {
     }
 
     var hasLeftEarContent: Bool {
-        hasScheduleBadge || hasTimerBadge || showsNowPlayingArtworkOnLeftEar
+        hasScheduleBadge || hasTimerBadge || hasKeepAwakeBadge || showsNowPlayingArtworkOnLeftEar
     }
 
     var hasRightEarContent: Bool {
@@ -273,7 +280,7 @@ final class NotchIslandModel {
     }
 
     func restingLayout(isHovering: Bool) -> NotchRestingLayout {
-        let isCompactMusicOnlyLeft = !hasScheduleBadge && !hasTimerBadge && showsNowPlayingArtworkOnLeftEar
+        let isCompactMusicOnlyLeft = !hasScheduleBadge && !hasTimerBadge && !hasKeepAwakeBadge && showsNowPlayingArtworkOnLeftEar
         return NotchRestingLayout(
             notchWidth: notchWidth, hasSchedule: hasLeftEarContent,
             hasSystemHint: hasRightEarContent, isHovering: isHovering,

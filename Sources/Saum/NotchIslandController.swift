@@ -53,6 +53,7 @@ final class NotchIslandController {
     var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?
     var pendingSystemEvent: (payload: NotchSystemEventPayload, receivedAt: ContinuousClock.Instant)?
     var timerTickTask: Task<Void, Never>?
+    var keepAwakeTickTask: Task<Void, Never>?
     var countdownHintTask: Task<Void, Never>?
     var countdownHintDismissTask: Task<Void, Never>?
     var triggeredCountdownHintKeys: Set<String> = []

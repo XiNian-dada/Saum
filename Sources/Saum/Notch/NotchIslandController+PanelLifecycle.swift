@@ -102,6 +102,7 @@ extension NotchIslandController {
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
         model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
         syncNotificationMonitor()
+        syncKeepAwakeState(appState.keepAwakeState)
         positionPanel(on: screen)
         installPointerMonitors()
         syncPanelVisibility()
@@ -134,6 +135,8 @@ extension NotchIslandController {
         batteryMilestoneTracker.reset()
         timerTickTask?.cancel()
         timerTickTask = nil
+        keepAwakeTickTask?.cancel()
+        keepAwakeTickTask = nil
         countdownHintTask?.cancel()
         countdownHintTask = nil
         countdownHintDismissTask?.cancel()
@@ -183,6 +186,8 @@ extension NotchIslandController {
         model.systemEventDetailsRevealed = false
         model.activeTimer = nil
         model.showTimerPresetBar = false
+        model.keepAwakeState = nil
+        model.showKeepAwakePresetBar = false
         model.activeCountdownHint = nil
         cancelDropShelfThumbnailTasks()
         let clearedDropItems = dropShelfQueue.clear()
@@ -314,6 +319,18 @@ extension NotchIslandController {
             },
             onToggleTimerPresets: { [weak self] in
                 self?.toggleTimerPresetBar()
+            },
+            onStartKeepAwakeTimed: { [weak self] duration in
+                self?.appState.startKeepAwake(duration: duration)
+            },
+            onStartKeepAwakeIndefinite: { [weak self] in
+                self?.appState.startKeepAwakeIndefinitely()
+            },
+            onStopKeepAwake: { [weak self] in
+                self?.appState.stopKeepAwake(reason: .manual)
+            },
+            onToggleKeepAwakePresets: { [weak self] in
+                self?.toggleKeepAwakePresetBar()
             },
             onOpenDropShelf: { [weak self] in
                 self?.openDropShelf(targeted: false)

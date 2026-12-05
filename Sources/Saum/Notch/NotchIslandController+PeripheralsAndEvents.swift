@@ -449,6 +449,8 @@ extension NotchIslandController {
         let holdMs: Int = switch payload {
         case .timerComplete: 12_000
         case .processExited: 8_000
+        case .keepAwakeReleased(let notice):
+            if case .processExited = notice.reason { 8_000 } else { 4_800 }
         case .listeningMode: 2_600
         default: 4_200
         }
@@ -503,6 +505,62 @@ extension NotchIslandController {
         collapse(userInitiated: true)
     }
 
+    func presentKeepAwakeReleaseNotice(_ notice: KeepAwakeReleaseNotice) {
+        guard isSurfaceActive else { return }
+        if !isPreviewSurface && !appState.suppressPreferencesPersistence,
+           case .processExited = notice.reason {
+            NSSound(named: NSSound.Name("Glass"))?.play()
+        }
+        receiveSystemEvent(.keepAwakeReleased(notice), forceImmediate: true)
+    }
+
+    func syncKeepAwakeState(_ state: KeepAwakeState?) {
+        keepAwakeTickTask?.cancel()
+        keepAwakeTickTask = nil
+        model.keepAwakeState = state
+        model.showKeepAwakePresetBar = false
+        model.clockTick = Date()
+        if isSurfaceActive {
+            refreshRestingSideClearance(animated: false)
+            syncPanelMousePassThrough()
+            scheduleNextKeepAwakeTick()
+        }
+    }
+
+    func toggleKeepAwakePresetBar() {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
+            model.showTimerPresetBar = false
+            model.showKeepAwakePresetBar.toggle()
+        }
+    }
+
+    func scheduleNextKeepAwakeTick() {
+        keepAwakeTickTask?.cancel()
+        keepAwakeTickTask = nil
+        guard isSurfaceActive,
+              let awake = model.keepAwakeState,
+              case .timed = awake.mode,
+              let remaining = awake.remainingSeconds(at: Date()),
+              remaining > 0.2 else {
+            return
+        }
+        let sleepSeconds: TimeInterval
+        if remaining <= 60.5 {
+            let frac = remaining - floor(remaining)
+            sleepSeconds = max(0.2, min(1.0, frac > 0.05 ? frac : 1.0))
+        } else {
+            let currentMinuteBucket = ceil(remaining / 60.0)
+            let nextBoundary = max(60.0, (currentMinuteBucket - 1.0) * 60.0)
+            sleepSeconds = max(0.5, remaining - nextBoundary + 0.05)
+        }
+        keepAwakeTickTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(sleepSeconds))
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.keepAwakeState != nil else { return }
+            self.model.clockTick = Date()
+            self.scheduleNextKeepAwakeTick()
+        }
+    }
+
     func toggleDefaultFocusTimer() {
         guard isSurfaceActive else { return }
         if model.activeTimer != nil {
@@ -519,6 +577,7 @@ extension NotchIslandController {
             model.clockTick = now
             model.activeTimer = NotchTimerState(totalDuration: duration, startedAt: now, isBreak: isBreak)
             model.showTimerPresetBar = false
+            model.showKeepAwakePresetBar = false
             if model.phase == .systemEvent {
                 model.systemEvent = nil
                 model.phase = .collapsed
@@ -560,6 +619,7 @@ extension NotchIslandController {
         withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.activeTimer = nil
             model.showTimerPresetBar = false
+            model.showKeepAwakePresetBar = false
         }
         syncCountdownHintAndScheduleTick()
         syncPanelMousePassThrough()
@@ -567,6 +627,7 @@ extension NotchIslandController {
 
     func toggleTimerPresetBar() {
         withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
+            model.showKeepAwakePresetBar = false
             model.showTimerPresetBar.toggle()
         }
     }

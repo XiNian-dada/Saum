@@ -81,7 +81,7 @@ extension NotchIslandController {
         case .expand, .schedule, .countdown, .alert: .seconds(5)
         case .weatherSunny, .weatherRainCold: .milliseconds(4200)
         case .volumeUp, .volumeMute, .brightnessDisplay: .milliseconds(2400)
-        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .airPodsListeningMode:
+        case .batteryLimitReached, .batteryLow, .keepAwakeLowBattery, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .airPodsListeningMode:
             .milliseconds(3600)
         case .privacyCamera, .privacyMic, .privacyScreenRecording:
             .milliseconds(2400)
@@ -174,6 +174,10 @@ extension NotchIslandController {
                 onToggleTimerPause: {},
                 onCancelTimer: {},
                 onToggleTimerPresets: {},
+                onStartKeepAwakeTimed: { _ in },
+                onStartKeepAwakeIndefinite: {},
+                onStopKeepAwake: {},
+                onToggleKeepAwakePresets: {},
                 onOpenDropShelf: {},
                 onCaptureScreenshot: {},
                 onPasteDropShelf: {},
@@ -504,6 +508,11 @@ extension NotchIslandController {
         case .batteryLow:
             receiveSystemEvent(
                 .battery(BatteryMilestoneNotice(kind: .low20, chargePercent: 20)),
+                forceImmediate: true
+            )
+        case .keepAwakeLowBattery:
+            receiveSystemEvent(
+                .keepAwakeReleased(KeepAwakeReleaseNotice(reason: .lowBattery(percent: 19))),
                 forceImmediate: true
             )
         case .bluetoothKeyboard:

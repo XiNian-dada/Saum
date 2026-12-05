@@ -610,7 +610,7 @@ final class UIBenchmarkRunner {
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
                         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline,
-                             .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .processExited, .airPodsListeningMode: .systemEvent
+                             .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .processExited, .keepAwakeLowBattery, .airPodsListeningMode: .systemEvent
                         case .dropShelf: .dropShelf
                         case .nowPlaying: .nowPlaying
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
@@ -640,7 +640,7 @@ final class UIBenchmarkRunner {
                                 captureViewSnapshot(view, filename: "02_vol_\(effect.rawValue).png")
                             }
                         }
-                        if [.batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .processExited, .airPodsListeningMode].contains(effect), let preview = hooks.settingsPreviewController() {
+                        if [.batteryLimitReached, .batteryLow, .keepAwakeLowBattery, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .processExited, .airPodsListeningMode].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.systemEventWingWidth == nil {
                                 log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
                                 exitStatus = 2

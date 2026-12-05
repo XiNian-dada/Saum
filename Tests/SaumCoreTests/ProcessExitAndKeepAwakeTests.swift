@@ -96,3 +96,168 @@ final class ProcessExitAndKeepAwakeTests: XCTestCase {
         XCTAssertEqual(watcher.activeWatchedPIDCount, 0)
     }
 }
+
+
+private final class MockPowerAssertionBacking: PowerAssertionBacking, @unchecked Sendable {
+    private let lock = NSLock()
+    var nextID: UInt32 = 100
+    var shouldFail = false
+    var acquired: [(id: UInt32, kind: KeepAwakeAssertionKind, reason: String)] = []
+    var released: [UInt32] = []
+
+    func acquire(kind: KeepAwakeAssertionKind, reason: String) -> UInt32? {
+        lock.lock()
+        defer { lock.unlock() }
+        if shouldFail { return nil }
+        let id = nextID
+        nextID += 1
+        acquired.append((id: id, kind: kind, reason: reason))
+        return id
+    }
+
+    func release(id: UInt32) {
+        lock.lock()
+        defer { lock.unlock() }
+        released.append(id)
+    }
+}
+
+final class KeepAwakeTests: XCTestCase {
+    private func makeBattery(chargePercent: Int, isExternalConnected: Bool, isPresent: Bool = true) -> BatteryTelemetry {
+        BatteryTelemetry(
+            isPresent: isPresent,
+            chargePercent: chargePercent,
+            isExternalConnected: isExternalConnected,
+            isCharging: isExternalConnected,
+            isFullyCharged: false,
+            timeRemainingMinutes: nil,
+            designCapacityMah: 5000,
+            rawMaxCapacityMah: 4900,
+            nominalMaxCapacityMah: 4900,
+            rawCurrentCapacityMah: chargePercent * 49,
+            cycleCount: 12,
+            batteryTempC: 30.0,
+            batteryAmperageMa: 0,
+            batteryVoltageMv: 12000,
+            batteryPowerW: nil,
+            systemPowerW: nil,
+            adapterPowerW: nil,
+            adapterWatts: nil,
+            adapterVoltageMv: nil,
+            adapterAmperageMa: nil,
+            adapterName: nil,
+            adapterManufacturer: nil,
+            adapterSerial: nil,
+            batterySerial: nil,
+            isLowPowerModeEnabled: false,
+            isChargingInhibitedSMC: false,
+            isAdapterInhibitedSMC: false,
+            supportsChargeControl: true,
+            supportsDischargeControl: true
+        )
+    }
+
+    func testAssertionManagerLifecycleAndGaplessModeSwitch() {
+        let backing = MockPowerAssertionBacking()
+        let manager = KeepAwakeAssertionManager(backing: backing)
+
+        XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Timed"))
+        XCTAssertEqual(manager.currentAssertionIDForTesting, 100)
+        XCTAssertEqual(backing.acquired.count, 1)
+        XCTAssertEqual(backing.released, [])
+
+        // Activating the same assertion kind reuses the existing assertion cleanly.
+        XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Timed 2"))
+        XCTAssertEqual(backing.acquired.count, 1)
+        XCTAssertEqual(backing.released, [])
+
+        // Switching to process-bound system-only sleep acquires the new ID before releasing the old ID.
+        XCTAssertTrue(manager.activate(kind: .preventSystemSleepOnly, reason: "xcodebuild"))
+        XCTAssertEqual(manager.currentAssertionIDForTesting, 101)
+        XCTAssertEqual(backing.acquired.count, 2)
+        XCTAssertEqual(backing.acquired[1].kind, .preventSystemSleepOnly)
+        XCTAssertEqual(backing.released, [100])
+
+        // Idempotent deactivation.
+        manager.deactivate()
+        XCTAssertNil(manager.currentAssertionIDForTesting)
+        XCTAssertEqual(backing.released, [100, 101])
+        manager.deactivate()
+        XCTAssertEqual(backing.released, [100, 101])
+    }
+
+    func testAssertionManagerDeinitReleasesActiveAssertion() {
+        let backing = MockPowerAssertionBacking()
+        do {
+            let manager = KeepAwakeAssertionManager(backing: backing)
+            XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Scoped"))
+            XCTAssertEqual(backing.released, [])
+        }
+        XCTAssertEqual(backing.released, [100])
+    }
+
+    func testAssertionManagerRetainsPreviousOnFailure() {
+        let backing = MockPowerAssertionBacking()
+        let manager = KeepAwakeAssertionManager(backing: backing)
+        XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Initial"))
+
+        backing.shouldFail = true
+        XCTAssertFalse(manager.activate(kind: .preventSystemSleepOnly, reason: "Fallback"))
+        XCTAssertEqual(manager.currentAssertionIDForTesting, 100)
+        XCTAssertEqual(backing.released, [])
+    }
+
+    func testLowBatteryPolicyThresholds() {
+        XCTAssertFalse(KeepAwakePolicy.shouldAutoReleaseForLowBattery(telemetry: nil, isActive: true))
+        XCTAssertFalse(KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: makeBattery(chargePercent: 21, isExternalConnected: false),
+            isActive: true
+        ))
+        XCTAssertTrue(KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: makeBattery(chargePercent: 20, isExternalConnected: false),
+            isActive: true
+        ))
+        XCTAssertTrue(KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: makeBattery(chargePercent: 14, isExternalConnected: false),
+            isActive: true
+        ))
+        XCTAssertFalse(KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: makeBattery(chargePercent: 14, isExternalConnected: true),
+            isActive: true
+        ))
+        XCTAssertFalse(KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: makeBattery(chargePercent: 10, isExternalConnected: false),
+            isActive: false
+        ))
+    }
+
+    func testKeepAwakeStateRemainingFractionExpirationAndLabels() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let timed = KeepAwakeState(mode: .timed(duration: 3600, startedAt: start, endDate: start.addingTimeInterval(3600)))
+        XCTAssertEqual(timed.assertionKind, .preventDisplayAndSystemSleep)
+        XCTAssertEqual(timed.remainingSeconds(at: start.addingTimeInterval(900)) ?? -1, 2700, accuracy: 0.001)
+        XCTAssertEqual(timed.remainingFraction(at: start.addingTimeInterval(900)) ?? -1, 0.75, accuracy: 0.001)
+        XCTAssertFalse(timed.isExpired(at: start.addingTimeInterval(3599)))
+        XCTAssertTrue(timed.isExpired(at: start.addingTimeInterval(3600)))
+        XCTAssertEqual(timed.formattedCompactLabel(at: start, language: .en), "1h")
+        XCTAssertEqual(timed.formattedCompactLabel(at: start.addingTimeInterval(1800), language: .en), "30m")
+
+        let indefinite = KeepAwakeState(mode: .indefinite(startedAt: start))
+        XCTAssertEqual(indefinite.assertionKind, .preventDisplayAndSystemSleep)
+        XCTAssertNil(indefinite.remainingSeconds(at: start))
+        XCTAssertFalse(indefinite.isExpired(at: start.addingTimeInterval(99_999)))
+        XCTAssertEqual(indefinite.formattedCompactLabel(at: start, language: .en), "∞")
+
+        let processBound = KeepAwakeState(mode: .untilProcessExits(
+            pid: 4242,
+            name: "xcodebuild",
+            startedAt: start,
+            processStartedAt: start,
+            appBundlePID: nil,
+            appDisplayName: nil
+        ))
+        XCTAssertEqual(processBound.assertionKind, .preventSystemSleepOnly)
+        XCTAssertEqual(processBound.formattedCompactLabel(at: start, language: .zhHans), "xcodebuild")
+        XCTAssertTrue(processBound.formattedStatusSummary(at: start, language: .en).contains("xcodebuild"))
+    }
+}

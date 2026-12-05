@@ -255,7 +255,8 @@ extension NotchIslandSurfaceView {
 
                 Spacer(minLength: 4)
 
-                if !model.showTimerPresetBar, let track = model.nowPlayingTrack {
+                let hidingSecondaryFooterControls = model.showTimerPresetBar || model.showKeepAwakePresetBar
+                if !hidingSecondaryFooterControls, let track = model.nowPlayingTrack {
                     let musicTint = Color(nsColor: model.nowPlayingAccentColor)
                     Button(action: onOpenNowPlaying) {
                         HStack(spacing: 4) {
@@ -287,7 +288,7 @@ extension NotchIslandSurfaceView {
                     .accessibilityLabel(appState.t("notch.music.open_card"))
                 }
 
-                if !model.showTimerPresetBar && appState.prefs.notchDropShelfEnabled {
+                if !hidingSecondaryFooterControls && appState.prefs.notchDropShelfEnabled {
                     Button(action: onCaptureScreenshot) {
                         Image(systemName: "camera.viewfinder")
                             .font(.system(size: 10, weight: .medium))
@@ -331,9 +332,15 @@ extension NotchIslandSurfaceView {
                     .accessibilityLabel(appState.t("notch.drop.open_help"))
                 }
 
-                footerTimerControl
+                if !model.showTimerPresetBar {
+                    footerKeepAwakeControl
+                }
 
-                if !model.showTimerPresetBar && appState.prefs.menuBarShelfMode != .off {
+                if !model.showKeepAwakePresetBar {
+                    footerTimerControl
+                }
+
+                if !hidingSecondaryFooterControls && appState.prefs.menuBarShelfMode != .off {
                     Button(action: onTriggerMenuBarShelf) {
                         HStack(spacing: 4) {
                             Image(systemName: appState.prefs.menuBarShelfMode == .bartenderBar ? "menubar.dock.rectangle" : "arrow.left.to.line")
@@ -490,6 +497,116 @@ extension NotchIslandSurfaceView {
             .help(appState.t("notch.timer.start_help"))
             .accessibilityLabel(appState.t("notch.timer.start_help"))
         }
+    }
+
+    @ViewBuilder
+    var footerKeepAwakeControl: some View {
+        let warmGold = Color(red: 0.96, green: 0.78, blue: 0.44)
+        if let awake = model.keepAwakeState {
+            let statusTip = "\(appState.t("keep_awake.title")) · \(awake.formattedStatusSummary(at: model.clockTick, language: appState.language))"
+            if model.activeTimer != nil {
+                Button(action: onStopKeepAwake) {
+                    Image(systemName: "cup.and.saucer.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(warmGold)
+                        .frame(width: 24, height: 22)
+                        .background(warmGold.opacity(0.18), in: Capsule())
+                        .overlay(Capsule().strokeBorder(warmGold.opacity(0.36), lineWidth: 0.5))
+                }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                .help("\(statusTip) (\(appState.t("keep_awake.stop")))")
+                .accessibilityLabel("\(statusTip) \(appState.t("keep_awake.stop"))")
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "cup.and.saucer.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(warmGold)
+                    Text(verbatim: awake.formattedCompactLabel(at: model.clockTick, language: appState.language))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.90))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 64)
+                    Button(action: onStopKeepAwake) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .scaleEffect(0.80)
+                            .foregroundStyle(.white.opacity(0.68))
+                            .frame(width: 16, height: 16)
+                            .background(Color.white.opacity(0.10), in: Circle())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .help(appState.t("keep_awake.stop"))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(warmGold.opacity(0.16), in: Capsule())
+                .overlay(Capsule().strokeBorder(warmGold.opacity(0.34), lineWidth: 0.5))
+                .fixedSize()
+                .help(statusTip)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+            }
+        } else if model.showKeepAwakePresetBar {
+            HStack(spacing: 4) {
+                keepAwakePresetButton(appState.t("keep_awake.preset.short_30m")) {
+                    onStartKeepAwakeTimed(30 * 60)
+                }
+                keepAwakePresetButton(appState.t("keep_awake.preset.short_1h")) {
+                    onStartKeepAwakeTimed(60 * 60)
+                }
+                keepAwakePresetButton(appState.t("keep_awake.preset.short_indef")) {
+                    onStartKeepAwakeIndefinite()
+                }
+                Button(action: onToggleKeepAwakePresets) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .scaleEffect(0.85)
+                        .foregroundStyle(.white.opacity(0.62))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.10), in: Circle())
+                }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+            }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+        } else {
+            Button(action: onToggleKeepAwakePresets) {
+                Image(systemName: "cup.and.saucer")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .frame(width: 22, height: 22)
+                    .background(
+                        ZStack {
+                            Circle().fill(Color.white.opacity(0.10))
+                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                        }
+                    )
+                    .clipShape(Circle())
+            }
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+            .help(appState.t("keep_awake.start_help"))
+            .accessibilityLabel(appState.t("keep_awake.start_help"))
+        }
+    }
+
+    private func keepAwakePresetButton(_ title: String, action: @escaping () -> Void) -> some View {
+        let warmGold = Color(red: 0.96, green: 0.78, blue: 0.44)
+        return Button(title, action: action)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(0.90))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                ZStack {
+                    Capsule().fill(warmGold.opacity(0.18))
+                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
+                }
+            )
+            .clipShape(Capsule())
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
     }
 
     @ViewBuilder

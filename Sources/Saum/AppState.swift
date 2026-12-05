@@ -262,6 +262,8 @@ public final class AppState {
     @ObservationIgnored var onPreviewNotchEffect: ((NotchPreviewEffect) -> Void)?
     @ObservationIgnored public var onNotchAlertNotification: ((Anomaly) -> Void)?
     @ObservationIgnored public var onProcessExitCompleted: ((ProcessExitNotice) -> Void)?
+    @ObservationIgnored public var onKeepAwakeStateChanged: ((KeepAwakeState?) -> Void)?
+    @ObservationIgnored public var onKeepAwakeReleased: ((KeepAwakeReleaseNotice) -> Void)?
     @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
     @ObservationIgnored public var onRequestWeatherLocationAccess: (() -> Void)?
     @ObservationIgnored public var onRefreshWeatherGreetingNow: (() -> Void)?
@@ -289,6 +291,11 @@ public final class AppState {
     @ObservationIgnored private var terminationMonitorTasks: [Int32: Task<Void, Never>] = [:]
     @ObservationIgnored let processExitWatcher = ProcessExitWatcher()
     public private(set) var watchedExitProcessesByPID: [Int32: WatchedProcessInfo] = [:]
+    public private(set) var keepAwakeState: KeepAwakeState?
+    @ObservationIgnored var keepAwakeAssertionsEnabled = true
+    @ObservationIgnored private let keepAwakeAssertionManager = KeepAwakeAssertionManager()
+    @ObservationIgnored private var keepAwakeExpiryTask: Task<Void, Never>?
+    @ObservationIgnored private var keepAwakeProcessWatchToken: UUID?
     @ObservationIgnored public var suppressPreferencesPersistence = false
     @ObservationIgnored var hardwareControlEnabled = true
     @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
@@ -1018,7 +1025,207 @@ public final class AppState {
         }
         terminationMonitorTasks.removeAll(keepingCapacity: false)
         watchedExitProcessesByPID.removeAll(keepingCapacity: false)
+        stopKeepAwake(reason: .manual, silent: true)
         processExitWatcher.cancelAll()
+    }
+
+    // MARK: - Keep Awake (IOPMAssertion + Optional Process Binding)
+
+    public func isKeepingAwakeForProcess(pid: Int32) -> Bool {
+        guard let active = keepAwakeState,
+              case .untilProcessExits(let activePID, _, _, _, _, _) = active.mode else {
+            return false
+        }
+        return activePID == pid
+    }
+
+    public func startKeepAwake(duration: TimeInterval) {
+        let clamped = max(60, duration)
+        guard !KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: latestSampledBattery ?? battery,
+            isActive: true
+        ) else {
+            setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), isError: true)
+            return
+        }
+
+        if keepAwakeAssertionsEnabled {
+            let reason = "Saum Keep Awake (\(Int(round(clamped / 60)))m)"
+            guard keepAwakeAssertionManager.activate(kind: .preventDisplayAndSystemSleep, reason: reason) else {
+                setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+                return
+            }
+        }
+
+        clearKeepAwakeTimersAndWatchers()
+        let now = Date()
+        let endDate = now.addingTimeInterval(clamped)
+        let state = KeepAwakeState(mode: .timed(duration: clamped, startedAt: now, endDate: endDate))
+        let sessionID = state.id
+        keepAwakeState = state
+        onKeepAwakeStateChanged?(state)
+
+        keepAwakeExpiryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(clamped))
+            guard !Task.isCancelled, let self, self.keepAwakeState?.id == sessionID else { return }
+            self.stopKeepAwake(reason: .timedCompleted(duration: clamped))
+        }
+
+        let durText = SaumFormat.duration(clamped, language: language)
+        setActionFeedback(f("feedback.keep_awake_timed_fmt", durText), isError: false)
+    }
+
+    public func startKeepAwakeIndefinitely() {
+        guard !KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: latestSampledBattery ?? battery,
+            isActive: true
+        ) else {
+            setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), isError: true)
+            return
+        }
+
+        if keepAwakeAssertionsEnabled {
+            guard keepAwakeAssertionManager.activate(
+                kind: .preventDisplayAndSystemSleep,
+                reason: "Saum Keep Awake (Indefinite)"
+            ) else {
+                setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+                return
+            }
+        }
+
+        clearKeepAwakeTimersAndWatchers()
+        let state = KeepAwakeState(mode: .indefinite(startedAt: Date()))
+        keepAwakeState = state
+        onKeepAwakeStateChanged?(state)
+        setActionFeedback(t("feedback.keep_awake_indefinite"), isError: false)
+    }
+
+    public func startKeepAwakeUntilProcessExits(pid: Int32, name: String) {
+        guard !KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: latestSampledBattery ?? battery,
+            isActive: true
+        ) else {
+            setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), isError: true)
+            return
+        }
+
+        let appInfo = resolveActivatableParentApp(for: pid)
+        let watchToken = UUID()
+        let result = processExitWatcher.watch(pid: pid, token: watchToken) { [weak self] exitedAt in
+            Task { @MainActor [weak self] in
+                self?.handleKeepAwakeProcessExited(pid: pid, token: watchToken, exitedAt: exitedAt)
+            }
+        }
+
+        let identity: ProcessIdentity
+        switch result {
+        case .watching(_, let id):
+            identity = id
+        case .alreadyExited:
+            setActionFeedback(f("feedback.process_watch_already_exited_fmt", name, pid), isError: true)
+            return
+        case .permissionDenied, .failed:
+            setActionFeedback(f("feedback.process_watch_failed_fmt", name, pid), isError: true)
+            return
+        }
+
+        if keepAwakeAssertionsEnabled {
+            let reason = "Saum Keep Awake until \(name) (\(pid)) exits"
+            guard keepAwakeAssertionManager.activate(kind: .preventSystemSleepOnly, reason: reason) else {
+                processExitWatcher.cancel(token: watchToken)
+                setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+                return
+            }
+        }
+
+        clearKeepAwakeTimersAndWatchers()
+        keepAwakeProcessWatchToken = watchToken
+        let state = KeepAwakeState(
+            id: watchToken,
+            mode: .untilProcessExits(
+                pid: pid,
+                name: name,
+                startedAt: Date(),
+                processStartedAt: identity.startedAt,
+                appBundlePID: appInfo?.pid,
+                appDisplayName: appInfo.flatMap { $0.name.isEmpty ? nil : $0.name }
+            )
+        )
+        keepAwakeState = state
+        onKeepAwakeStateChanged?(state)
+        setActionFeedback(f("feedback.keep_awake_process_fmt", name, pid), isError: false)
+    }
+
+    public func stopKeepAwake(reason: KeepAwakeReleaseReason = .manual, silent: Bool = false) {
+        let wasActive = (keepAwakeState != nil)
+        clearKeepAwakeTimersAndWatchers()
+        keepAwakeAssertionManager.deactivate()
+        if wasActive {
+            keepAwakeState = nil
+            onKeepAwakeStateChanged?(nil)
+        }
+        guard wasActive && !silent else { return }
+
+        switch reason {
+        case .manual:
+            setActionFeedback(t("feedback.keep_awake_stopped"), isError: false)
+        case .timedCompleted:
+            setActionFeedback(t("feedback.keep_awake_completed"), isError: false)
+            emitKeepAwakeReleaseNotice(KeepAwakeReleaseNotice(reason: reason))
+        case .lowBattery(let percent):
+            setActionFeedback(f("feedback.keep_awake_low_battery_fmt", percent), isError: true)
+            emitKeepAwakeReleaseNotice(KeepAwakeReleaseNotice(reason: reason))
+        case .processExited(let name, let elapsed, _, _):
+            let durText = SaumFormat.duration(elapsed, language: language)
+            setActionFeedback(f("feedback.keep_awake_process_done_fmt", name, durText), isError: false)
+            emitKeepAwakeReleaseNotice(KeepAwakeReleaseNotice(reason: reason))
+        }
+    }
+
+    private func handleKeepAwakeProcessExited(pid: Int32, token: UUID, exitedAt: Date) {
+        guard let active = keepAwakeState,
+              active.id == token,
+              case .untilProcessExits(_, let name, let startedAt, let procStartedAt, let appPID, let appName) = active.mode else {
+            return
+        }
+        keepAwakeProcessWatchToken = nil
+        if let separateWatch = watchedExitProcessesByPID.removeValue(forKey: pid) {
+            processExitWatcher.cancel(token: separateWatch.id)
+        }
+        let elapsed = max(0, exitedAt.timeIntervalSince(procStartedAt ?? startedAt))
+        stopKeepAwake(reason: .processExited(
+            name: name,
+            elapsedSeconds: elapsed,
+            appToActivatePID: appPID,
+            appDisplayName: appName
+        ))
+    }
+
+    private func emitKeepAwakeReleaseNotice(_ notice: KeepAwakeReleaseNotice) {
+        if prefs.notchIslandEnabled && hasHardwareNotchScreen {
+            onKeepAwakeReleased?(notice)
+        } else if prefs.notificationsEnabled,
+                  case .processExited(let name, let elapsed, let appPID, let appName) = notice.reason {
+            let exitNotice = ProcessExitNotice(
+                id: notice.id,
+                pid: 0,
+                name: name,
+                elapsedSeconds: elapsed,
+                appToActivatePID: appPID,
+                appDisplayName: appName
+            )
+            NotificationManager.shared.notifyProcessExited(exitNotice, language: language)
+        }
+    }
+
+    private func clearKeepAwakeTimersAndWatchers() {
+        keepAwakeExpiryTask?.cancel()
+        keepAwakeExpiryTask = nil
+        if let token = keepAwakeProcessWatchToken {
+            keepAwakeProcessWatchToken = nil
+            processExitWatcher.cancel(token: token)
+        }
     }
 
     public func toggleStartupItem(_ item: StartupItem) {
@@ -1873,6 +2080,12 @@ public final class AppState {
         }
         if resolution.telemetry?.isExternalConnected == true && !prefs.snoozedAnomalyUntilAC.isEmpty {
             prefs.snoozedAnomalyUntilAC = []
+        }
+        if KeepAwakePolicy.shouldAutoReleaseForLowBattery(
+            telemetry: resolution.telemetry,
+            isActive: keepAwakeState != nil
+        ) {
+            stopKeepAwake(reason: .lowBattery(percent: resolution.telemetry?.chargePercent ?? KeepAwakePolicy.lowBatteryAutoReleasePercent))
         }
         return resolution.isFreshPresent
     }

@@ -165,15 +165,18 @@ struct ProcessesTabView: View {
                     let quittingLabel = state.t("processes.quitting")
                     let forceKillShortLabel = state.t("processes.force_quit_short")
                     let watchingBadgeTooltip = state.t("processes.watching_badge")
+                    let keepAwakeBadgeTooltip = state.t("keep_awake.badge")
                     ForEach(display.rows) { row in
                         let forceTarget = state.forceKillEligibleTargetsByPID[row.id]
                         let isWatchingExit = state.isWatchingProcessExit(pid: row.id)
+                        let isKeepingAwake = state.isKeepingAwakeForProcess(pid: row.id)
                         ProcessRowCell(
                             row: row,
                             isSpotlighted: state.recentlyLocatedProcessPID == row.id,
                             isTerminating: state.terminatingPIDs.contains(row.id),
                             canForceKill: forceTarget != nil,
                             isWatchingExit: isWatchingExit,
+                            isKeepingAwake: isKeepingAwake,
                             inspectTooltip: inspectTooltip,
                             expandedLabel: expandedLabel,
                             collapsedLabel: collapsedLabel,
@@ -182,6 +185,7 @@ struct ProcessesTabView: View {
                             quittingLabel: quittingLabel,
                             forceKillShortLabel: forceKillShortLabel,
                             watchingBadgeTooltip: watchingBadgeTooltip,
+                            keepAwakeBadgeTooltip: keepAwakeBadgeTooltip,
                             onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
                             onToggleInspect: { state.toggleProcessInspected(pid: row.id) },
                             onRequestForceKill: {
@@ -211,6 +215,18 @@ struct ProcessesTabView: View {
                                         Label(
                                             state.t(isWatchingExit ? "processes.unwatch_exit" : "processes.watch_exit"),
                                             systemImage: isWatchingExit ? "bell.slash" : "bell"
+                                        )
+                                    }
+                                    Button {
+                                        if isKeepingAwake {
+                                            state.stopKeepAwake(reason: .manual)
+                                        } else {
+                                            state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name)
+                                        }
+                                    } label: {
+                                        Label(
+                                            state.t(isKeepingAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"),
+                                            systemImage: isKeepingAwake ? "cup.and.saucer" : "cup.and.saucer.fill"
                                         )
                                     }
                                     Divider()
@@ -267,6 +283,7 @@ private struct ProcessRowCell: View, Equatable {
     let isTerminating: Bool
     let canForceKill: Bool
     let isWatchingExit: Bool
+    let isKeepingAwake: Bool
     let inspectTooltip: String
     let expandedLabel: String
     let collapsedLabel: String
@@ -275,6 +292,7 @@ private struct ProcessRowCell: View, Equatable {
     let quittingLabel: String
     let forceKillShortLabel: String
     let watchingBadgeTooltip: String
+    let keepAwakeBadgeTooltip: String
     let onToggleExpand: () -> Void
     let onToggleInspect: () -> Void
     let onRequestForceKill: () -> Void
@@ -285,6 +303,7 @@ private struct ProcessRowCell: View, Equatable {
             && lhs.isTerminating == rhs.isTerminating
             && lhs.canForceKill == rhs.canForceKill
             && lhs.isWatchingExit == rhs.isWatchingExit
+            && lhs.isKeepingAwake == rhs.isKeepingAwake
             && lhs.inspectTooltip == rhs.inspectTooltip
             && lhs.expandedLabel == rhs.expandedLabel
             && lhs.collapsedLabel == rhs.collapsedLabel
@@ -346,6 +365,12 @@ private struct ProcessRowCell: View, Equatable {
                                     .font(.caption2)
                                     .foregroundStyle(Color.accentColor)
                                     .help(watchingBadgeTooltip)
+                            }
+                            if isKeepingAwake {
+                                Image(systemName: "cup.and.saucer.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(Color(red: 0.96, green: 0.72, blue: 0.26))
+                                    .help(keepAwakeBadgeTooltip)
                             }
                             if isTerminating {
                                 Text(quittingLabel)

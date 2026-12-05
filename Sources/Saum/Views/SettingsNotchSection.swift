@@ -323,7 +323,7 @@ extension SettingsView {
         NotchPreviewCategory("settings.notch.displays", [.displayConnect, .displayDisconnect]),
         NotchPreviewCategory("settings.notch.preview.volume", [.volumeUp, .volumeMute, .brightnessDisplay]),
         NotchPreviewCategory("settings.notch.preview.power", [.powerConnected, .powerDisconnected]),
-        NotchPreviewCategory("settings.notch.preview.battery", [.batteryLimitReached, .batteryLow]),
+        NotchPreviewCategory("settings.notch.preview.battery", [.batteryLimitReached, .batteryLow, .keepAwakeLowBattery]),
         NotchPreviewCategory("settings.notch.preview.privacy", [.privacyCamera, .privacyMic, .privacyScreenRecording]),
         NotchPreviewCategory("settings.notch.preview.network", [.networkHotspot, .networkOffline]),
         NotchPreviewCategory("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold]),

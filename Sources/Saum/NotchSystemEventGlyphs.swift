@@ -10,6 +10,7 @@ enum NotchSystemEventPayload: Equatable {
     case privacy(PrivacySensorNotice)
     case timerComplete(id: UUID, duration: TimeInterval, isBreak: Bool = false)
     case processExited(ProcessExitNotice)
+    case keepAwakeReleased(KeepAwakeReleaseNotice)
     case listeningMode(AirPodsListeningModeNotice)
 
     var stableID: String {
@@ -20,6 +21,7 @@ enum NotchSystemEventPayload: Equatable {
         case .privacy(let n): return "privacy-\(n.kind.rawValue)-\(n.isActive)-\(n.id.uuidString)"
         case .timerComplete(let id, _, _): return "timer-\(id.uuidString)"
         case .processExited(let n): return "proc-exit-\(n.id.uuidString)"
+        case .keepAwakeReleased(let n): return "keep-awake-rel-\(n.id.uuidString)"
         case .listeningMode(let n): return "airpods-mode-\(n.deviceKey)"
         }
     }
@@ -558,6 +560,23 @@ struct NotchSystemEventCard: View {
             )
             .frame(width: compact ? 22 : 26, height: 22)
             .scaleEffect(compact ? 1.05 : 1.25)
+        case .keepAwakeReleased(let notice):
+            let spec: (symbol: String, color: Color, swing: Bool) = switch notice.reason {
+            case .lowBattery:
+                ("battery.25percent", SaumPalette.warning, true)
+            case .processExited:
+                ("checkmark.circle.fill", SaumPalette.normal, false)
+            case .timedCompleted, .manual:
+                ("cup.and.saucer.fill", Color(red: 0.96, green: 0.72, blue: 0.26), false)
+            }
+            NotchBellGlyph(
+                symbolName: spec.symbol,
+                color: spec.color,
+                triggerID: notice.id.uuidString,
+                shouldSwing: spec.swing
+            )
+            .frame(width: compact ? 22 : 26, height: 22)
+            .scaleEffect(compact ? 1.05 : 1.22)
         case .listeningMode(let notice):
             NotchAirPodsListeningModeGlyph(mode: notice.mode, compact: compact, reduceMotion: reduceMotion)
         }
@@ -645,6 +664,30 @@ struct NotchSystemEventCard: View {
                 .foregroundStyle(SaumPalette.normal)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
+
+        case .keepAwakeReleased(let notice):
+            switch notice.reason {
+            case .lowBattery(let percent):
+                Text(verbatim: "\(percent)%")
+                    .font(.system(size: compact ? 12 : 14, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(SaumPalette.warning)
+            case .timedCompleted:
+                Text(verbatim: L10n.string("notch.keep_awake.ended_badge", language: language))
+                    .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.72, blue: 0.26))
+                    .lineLimit(1)
+            case .manual:
+                Text(verbatim: L10n.string("keep_awake.stop", language: language))
+                    .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .lineLimit(1)
+            case .processExited(_, let elapsedSeconds, _, _):
+                Text(verbatim: SaumFormat.duration(elapsedSeconds, language: language))
+                    .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(SaumPalette.normal)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
 
         case .listeningMode(let notice):
             let style: AnyShapeStyle = switch notice.mode {
@@ -769,6 +812,44 @@ struct NotchSystemEventCard: View {
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
             }
+        case .keepAwakeReleased(let notice):
+            let titleText: String = switch notice.reason {
+            case .lowBattery:
+                L10n.string("notch.keep_awake.low_battery_title", language: language)
+            case .timedCompleted:
+                L10n.string("notch.keep_awake.ended_title", language: language)
+            case .manual:
+                L10n.string("feedback.keep_awake_stopped", language: language)
+            case .processExited(let name, _, _, _):
+                L10n.format("notch.keep_awake.process_done_fmt", language: language, name)
+            }
+            HStack(spacing: 6) {
+                Text(verbatim: titleText)
+                    .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                if !compact,
+                   case .processExited(_, _, let appPID, _) = notice.reason,
+                   let pid = appPID,
+                   let onActivateProcessApp {
+                    Spacer(minLength: 4)
+                    Button(L10n.string("notch.process_exit.open", language: language)) {
+                        onActivateProcessApp(pid)
+                        onDismiss?()
+                    }
+                    .font(NotchType.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(SaumPalette.normal.opacity(0.24), in: Capsule())
+                    .overlay(Capsule().strokeBorder(SaumPalette.normal.opacity(0.40), lineWidth: 0.5))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                }
+            }
         default:
             Text(verbatim: accessibilityTitle)
                 .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
@@ -824,6 +905,17 @@ struct NotchSystemEventCard: View {
             return L10n.string(isBreak ? "notch.timer.break_complete_title" : "notch.timer.complete_title", language: language)
         case .processExited(let notice):
             return L10n.format("notch.process_exit.title_fmt", language: language, notice.name)
+        case .keepAwakeReleased(let notice):
+            switch notice.reason {
+            case .lowBattery(let percent):
+                return "\(L10n.string("notch.keep_awake.low_battery_title", language: language)) (\(percent)%)"
+            case .timedCompleted:
+                return L10n.string("notch.keep_awake.ended_title", language: language)
+            case .manual:
+                return L10n.string("feedback.keep_awake_stopped", language: language)
+            case .processExited(let name, _, _, _):
+                return L10n.format("notch.keep_awake.process_done_fmt", language: language, name)
+            }
         case .listeningMode(let notice):
             let trimmed = notice.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? L10n.string("notch.audio.airpods", language: language) : trimmed
