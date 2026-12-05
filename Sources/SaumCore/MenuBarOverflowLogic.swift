@@ -520,6 +520,33 @@ public enum MenuBarOverflowPlanner {
         return canCaptureImages || canResolveOwners
     }
 
+    /// Returns the off-screen overflow items that a temporary yield must bring back onto this display.
+    /// Only snapshots currently reported off-screen are tracked, so intentionally collected items in the
+    /// right safe zone do not make a yield appear to fail.
+    public static func offscreenOverflowItemsToReveal(
+        _ snapshots: [StatusBarWindowSnapshot]
+    ) -> [StatusBarWindowSnapshot] {
+        snapshots.filter { !$0.isOnscreen && $0.layer == statusWindowLayer }
+    }
+
+    /// Returns tracked items that have not actually reappeared in the visible display bounds.
+    /// The WindowServer `isOnscreen` bit alone is insufficient because notch/edge-clipped windows can
+    /// still be reported on-screen.
+    public static func unrevealedStatusItemIDs(
+        expected: [StatusBarWindowSnapshot],
+        current: [StatusBarWindowSnapshot],
+        displayBounds: CGRect
+    ) -> Set<UInt32> {
+        Set(expected.compactMap { item in
+            let isVisible = current.contains { live in
+                guard live.windowID == item.windowID, live.ownerPID == item.ownerPID,
+                      live.layer == statusWindowLayer, live.isOnscreen else { return false }
+                return displayBounds.contains(live.bounds)
+            }
+            return isVisible ? nil : item.windowID
+        })
+    }
+
     /// Matches a live AX item to a WindowServer status item, including hidden items and secondary displays.
     public static func matchesAccessibilityFrame(_ axFrame: CGRect, windowFrame: CGRect) -> Bool {
         guard !axFrame.isEmpty, !windowFrame.isEmpty else { return false }

@@ -10,6 +10,56 @@ final class MenuBarOverflowTests: XCTestCase {
         XCTAssertFalse(MenuBarOverflowPlanner.canSafelyCollapseBarrier(barrierMinX: .nan, mainItemMinX: 1014))
     }
 
+    func testYieldVisibilityTracksOnlyOffscreenOverflowItems() {
+        let visible = StatusBarWindowSnapshot(
+            windowID: 1, ownerPID: 10, ownerName: "Visible",
+            bounds: CGRect(x: 1200, y: 0, width: 32, height: 33), isOnscreen: true
+        )
+        let hidden = StatusBarWindowSnapshot(
+            windowID: 2, ownerPID: 20, ownerName: "Hidden",
+            bounds: CGRect(x: -40, y: 0, width: 32, height: 33), isOnscreen: false
+        )
+        XCTAssertEqual(
+            MenuBarOverflowPlanner.offscreenOverflowItemsToReveal([visible, hidden]).map(\.windowID),
+            [2]
+        )
+    }
+
+    func testYieldVisibilityRequiresWindowServerAndOnDisplayBounds() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let expected = [
+            StatusBarWindowSnapshot(windowID: 1, ownerPID: 10, ownerName: "First",
+                                   bounds: CGRect(x: -40, y: 0, width: 32, height: 33), isOnscreen: false),
+            StatusBarWindowSnapshot(windowID: 2, ownerPID: 20, ownerName: "Second",
+                                   bounds: CGRect(x: -80, y: 0, width: 32, height: 33), isOnscreen: false)
+        ]
+        let firstVisible = StatusBarWindowSnapshot(windowID: 1, ownerPID: 10, ownerName: "First",
+                                                   bounds: CGRect(x: 1200, y: 0, width: 32, height: 33), isOnscreen: true)
+        let wrongOwner = StatusBarWindowSnapshot(windowID: 2, ownerPID: 99, ownerName: "Second",
+                                                  bounds: CGRect(x: 1240, y: 0, width: 32, height: 33), isOnscreen: true)
+        XCTAssertEqual(
+            MenuBarOverflowPlanner.unrevealedStatusItemIDs(
+                expected: expected, current: [firstVisible, wrongOwner], displayBounds: display
+            ),
+            [2]
+        )
+
+        let clipped = StatusBarWindowSnapshot(windowID: 2, ownerPID: 20, ownerName: "Second",
+                                               bounds: CGRect(x: -2, y: 0, width: 32, height: 33), isOnscreen: true)
+        XCTAssertEqual(
+            MenuBarOverflowPlanner.unrevealedStatusItemIDs(
+                expected: expected, current: [firstVisible, clipped], displayBounds: display
+            ),
+            [2]
+        )
+
+        let bothVisible = StatusBarWindowSnapshot(windowID: 2, ownerPID: 20, ownerName: "Second",
+                                                   bounds: CGRect(x: 1240, y: 0, width: 32, height: 33), isOnscreen: true)
+        XCTAssertTrue(MenuBarOverflowPlanner.unrevealedStatusItemIDs(
+            expected: expected, current: [firstVisible, bothVisible], displayBounds: display
+        ).isEmpty)
+    }
+
     func testRecommendedRightZoneWidthRespectsNotchAndClamps() {
         // Real 16" MBP geometry: width 1728, aux top-right starts at 956 (772pt clear of notch) -> 772 - 120 = 652 -> 650pt
         let mbp16 = MenuBarOverflowPlanner.recommendedRightZoneWidth(

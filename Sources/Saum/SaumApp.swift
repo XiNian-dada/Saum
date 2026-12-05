@@ -475,23 +475,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         onboardingController?.dismiss(markCompleted: false, completedNormally: false)
         onboardingController = nil
         hotkeyManager.stop()
-        // Collapse length on exit without mutating `isVisible = false` (which persists `VisibleCC = 0`),
-        // without stripping `autosaveName`, and without calling `removeStatusItem` so ControlCenter tears
-        // down `Saum.Barrier` cleanly while keeping `Preferred Position Saum.Barrier`.
-        isBarrierTemporarilyUnfolded = false
-        if let obs = barrierMoveObserver {
-            NotificationCenter.default.removeObserver(obs)
-            barrierMoveObserver = nil
-        }
-        barrierStatusItem?.length = 0
-        barrierStatusItem = nil
-        lastBarrierVisualState = nil
-        if let obs = mainStatusMoveObserver {
-            NotificationCenter.default.removeObserver(obs)
-            mainStatusMoveObserver = nil
-        }
-        appearanceObservation?.invalidate()
-        appearanceObservation = nil
+        // Remove both status items cleanly while preserving their `Preferred Position` defaults
+        // so ControlCenter on macOS 26 does not retain orphaned proxy or barrier windows across restarts.
+        removeHideBarrier()
+        removePrimaryStatusItem()
         isTrackingStatusBar = false
         statusBarObservationGeneration &+= 1
     }
@@ -1018,7 +1005,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func barrierClicked(_ sender: AnyObject?) {
-        toggleYieldMenuBarSpace()
+        guard let state = appState else { return }
+        if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
+            isBarrierTemporarilyUnfolded = false
+            setYieldMenuBarSpace(false, scheduleAutoRestore: false)
+        } else {
+            setYieldMenuBarSpace(true, scheduleAutoRestore: true)
+        }
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
