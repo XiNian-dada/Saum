@@ -177,49 +177,8 @@ extension NotchIslandSurfaceView {
                     .modifier(NotchTierReveal(delay: SaumChoreography.wingDelay, offsetY: 5))
             }
 
-            // Tier 3: Clean Single Footer Strip (Quiet CPU/RAM readout matching menu bar icons + inline Alerts + Focus Timer + Menu Bar Shelf trigger)
-            HStack(spacing: 8) {
-                if appState.prefs.notchShowSystemPulse, let v = appState.vitals {
-                    let cpuItem = MenuBarReading.cpu(v.cpuTotalPercent)
-                        .item(icon: appState.prefs.menuBarIcons[.cpu])
-                    let memItem = MenuBarReading.memory(v.memoryUsedPercent, v.memoryPressure)
-                        .item(icon: appState.prefs.menuBarIcons[.memory])
-                    let cpuGlyph = MenuBarRenderer.darkNotchGlyph(cpuItem, scale: displayScale)
-                    let memGlyph = MenuBarRenderer.darkNotchGlyph(memItem, scale: displayScale)
-                    Button(action: onOpenMainPopover) {
-                        HStack(spacing: 8) {
-                            HStack(spacing: 3.5) {
-                                Image(nsImage: cpuGlyph)
-                                    .interpolation(.high)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(height: 15)
-                                    .opacity(cpuItem.symbolTone == .monochrome ? 0.76 : 1.0)
-                                Text(String(format: "%.0f%%", v.cpuTotalPercent))
-                                    .appleNumericRoll(value: v.cpuTotalPercent.rounded())
-                            }
-                            HStack(spacing: 3.5) {
-                                Image(nsImage: memGlyph)
-                                    .interpolation(.high)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(height: 15)
-                                    .opacity(memItem.symbolTone == .monochrome ? 0.76 : 1.0)
-                                Text(String(format: "%.0f%%", v.memoryUsedPercent))
-                                    .appleNumericRoll(value: v.memoryUsedPercent.rounded())
-                            }
-                        }
-                        .font(NotchType.caption)
-                        .foregroundStyle(.white.opacity(0.76))
-                        .monospacedDigit()
-                        .fixedSize()
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(appState.t("notch.action.open_saum"))
-                }
-
+            // Tier 3: Clean Footer Strip (inline Alerts or Open Saum on left · Accented status pills + Unified Utility Rail on right)
+            HStack(spacing: 6) {
                 if let topAlert = appState.anomalies.first {
                     Button(action: onOpenMainPopover) {
                         HStack(spacing: 4.5) {
@@ -230,25 +189,31 @@ extension NotchIslandSurfaceView {
                             Text(alertSummaryText)
                                 .font(NotchType.caption)
                                 .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.86))
+                                .foregroundStyle(.white.opacity(0.88))
                                 .lineLimit(1)
+                                .fixedSize()
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background((topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning).opacity(0.14))
                         .clipShape(Capsule())
+                        .fixedSize()
                     }
                     .buttonStyle(.plain)
-                } else if !appState.prefs.notchShowSystemPulse {
+                } else {
                     Button(action: onOpenMainPopover) {
                         HStack(spacing: 5) {
                             Image(systemName: "waveform.path.ecg")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.65))
+                                .foregroundStyle(.white.opacity(0.62))
                             Text(appState.t("notch.action.open_saum"))
                                 .font(NotchType.caption)
-                                .foregroundStyle(.white.opacity(0.72))
+                                .foregroundStyle(.white.opacity(0.68))
+                                .lineLimit(1)
+                                .fixedSize()
                         }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -288,40 +253,21 @@ extension NotchIslandSurfaceView {
                     .accessibilityLabel(appState.t("notch.music.open_card"))
                 }
 
-                if !hidingSecondaryFooterControls && appState.prefs.notchDropShelfEnabled {
-                    Button(action: onCaptureScreenshot) {
-                        Image(systemName: "camera.viewfinder")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(Color.white.opacity(0.10))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
-                                }
-                            )
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
-                    .help(appState.t("menu.capture_screenshot"))
-                    .accessibilityLabel(appState.t("menu.capture_screenshot"))
-
+                if !hidingSecondaryFooterControls && appState.prefs.notchDropShelfEnabled && !model.dropShelfItems.isEmpty {
                     Button(action: onOpenDropShelf) {
                         HStack(spacing: 3.5) {
-                            Image(systemName: model.dropShelfItems.isEmpty ? "tray.and.arrow.down" : "tray.full.fill")
+                            Image(systemName: "tray.full.fill")
                                 .font(.system(size: 10, weight: .medium))
-                            if !model.dropShelfItems.isEmpty {
-                                Text(verbatim: "\(model.dropShelfItems.count)")
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                    .monospacedDigit()
-                            }
+                            Text(verbatim: "\(model.dropShelfItems.count)")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
                         }
-                        .foregroundStyle(model.dropShelfItems.isEmpty ? .white.opacity(0.76) : Color.accentColor)
-                        .padding(.horizontal, model.dropShelfItems.isEmpty ? 7 : 8)
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 8)
                         .frame(height: 22)
                         .background(
                             ZStack {
-                                Capsule().fill(model.dropShelfItems.isEmpty ? Color.white.opacity(0.10) : Color.accentColor.opacity(0.18))
+                                Capsule().fill(Color.accentColor.opacity(0.18))
                                 HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
                             }
                         )
@@ -330,6 +276,10 @@ extension NotchIslandSurfaceView {
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .help(appState.t("notch.drop.open_help"))
                     .accessibilityLabel(appState.t("notch.drop.open_help"))
+                }
+
+                if !hidingSecondaryFooterControls {
+                    footerUtilityRail
                 }
 
                 if !model.showTimerPresetBar {
@@ -347,6 +297,8 @@ extension NotchIslandSurfaceView {
                                 .font(.system(size: 10, weight: .medium))
                             Text(shelfActionTitle)
                                 .font(NotchType.caption)
+                                .lineLimit(1)
+                                .fixedSize()
                         }
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.horizontal, 9)
@@ -358,6 +310,7 @@ extension NotchIslandSurfaceView {
                             }
                         )
                         .clipShape(Capsule())
+                        .fixedSize()
                     }
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
@@ -366,6 +319,52 @@ extension NotchIslandSurfaceView {
         }
         .padding(.horizontal, earRadius + 14)
         .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    var footerUtilityRail: some View {
+        let showScreenshot = appState.prefs.notchDropShelfEnabled
+        let showIdleDropShelf = appState.prefs.notchDropShelfEnabled && model.dropShelfItems.isEmpty
+        let showIdleKeepAwake = model.keepAwakeState == nil
+        let showIdleTimer = model.activeTimer == nil
+
+        if showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer {
+            HStack(spacing: 1) {
+                if showScreenshot {
+                    footerRailIconButton("camera.viewfinder", help: appState.t("menu.capture_screenshot"), action: onCaptureScreenshot)
+                }
+                if showIdleDropShelf {
+                    footerRailIconButton("tray.and.arrow.down", help: appState.t("notch.drop.open_help"), action: onOpenDropShelf)
+                }
+                if showIdleKeepAwake {
+                    footerRailIconButton("cup.and.saucer", help: appState.t("keep_awake.start_help"), action: onToggleKeepAwakePresets)
+                }
+                if showIdleTimer {
+                    footerRailIconButton("timer", help: appState.t("notch.timer.start_help"), action: onToggleTimerPresets)
+                }
+            }
+            .padding(.horizontal, 3)
+            .frame(height: 22)
+            .background(Color.white.opacity(0.08), in: Capsule())
+            .clipShape(Capsule())
+            .fixedSize()
+        }
+    }
+
+    private func footerRailIconButton(_ symbolName: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.78))
+                .frame(width: 24, height: 22)
+                .background(
+                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                )
+                .clipShape(Capsule())
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     @ViewBuilder
@@ -479,23 +478,6 @@ extension NotchIslandSurfaceView {
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
-        } else {
-            Button(action: onToggleTimerPresets) {
-                Image(systemName: "timer")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.76))
-                    .frame(width: 24, height: 22)
-                    .background(
-                        ZStack {
-                            Capsule().fill(Color.white.opacity(0.10))
-                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
-                        }
-                    )
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
-            .help(appState.t("notch.timer.start_help"))
-            .accessibilityLabel(appState.t("notch.timer.start_help"))
         }
     }
 
@@ -575,23 +557,6 @@ extension NotchIslandSurfaceView {
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
-        } else {
-            Button(action: onToggleKeepAwakePresets) {
-                Image(systemName: "cup.and.saucer")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.76))
-                    .frame(width: 22, height: 22)
-                    .background(
-                        ZStack {
-                            Circle().fill(Color.white.opacity(0.10))
-                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
-                        }
-                    )
-                    .clipShape(Circle())
-            }
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
-            .help(appState.t("keep_awake.start_help"))
-            .accessibilityLabel(appState.t("keep_awake.start_help"))
         }
     }
 

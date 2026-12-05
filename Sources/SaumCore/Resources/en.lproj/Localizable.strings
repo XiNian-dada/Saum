@@ -657,7 +657,7 @@
 "notch.countdown_hint.hours_minutes_left_fmt" = "%dh %dm left";
 "notch.countdown_hint.minutes_left_fmt" = "%d min left";
 "notch.countdown_hint.seconds_left_fmt" = "%ds left";
-"settings.notch.system_pulse" = "Mini Vitals Strip";
+"settings.notch.system_pulse" = "Expanded Battery Pill";
 "settings.notch.perm.calendar" = "Calendar";
 "settings.notch.perm.calendar.granted" = "Shows today's events and upcoming reminders";
 "settings.notch.perm.calendar.missing" = "Authorize to show today's events and reminders";

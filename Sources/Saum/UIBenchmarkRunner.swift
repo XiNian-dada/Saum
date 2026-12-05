@@ -1463,6 +1463,15 @@ final class UIBenchmarkRunner {
                 }
                 appState.prefs.menuBarIcons = savedIcons
 
+                appState.startKeepAwakeIndefinitely()
+                try? await Task.sleep(for: .milliseconds(180))
+                if let notchView = hooks.notchPanelViewProvider() {
+                    notchView.window?.layoutIfNeeded()
+                    notchView.window?.displayIfNeeded()
+                    captureViewSnapshot(notchView, filename: "06c_notch_expanded_keep_awake.png")
+                }
+                appState.stopKeepAwake(reason: .manual, silent: true)
+
                 for _ in 0..<6 {
                     hooks.collapseNotch()
                     try? await Task.sleep(for: .milliseconds(320))

@@ -657,7 +657,7 @@
 "notch.countdown_hint.hours_minutes_left_fmt" = "剩余 %d 小时 %d 分";
 "notch.countdown_hint.minutes_left_fmt" = "剩余 %d 分钟";
 "notch.countdown_hint.seconds_left_fmt" = "剩余 %d 秒";
-"settings.notch.system_pulse" = "展开显示系统微遥测";
+"settings.notch.system_pulse" = "展开显示电量胶囊";
 "settings.notch.perm.calendar" = "日历";
 "settings.notch.perm.calendar.granted" = "已显示今日日程与临近提醒";
 "settings.notch.perm.calendar.missing" = "授权后可显示今日日程与临近提醒";
