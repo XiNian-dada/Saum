@@ -399,8 +399,15 @@ final class NotchIslandModel {
             let bottomPad: CGFloat = 14
             return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(48, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
         case .usbConnection:
-            let detailsHeight: CGFloat = usbLayout?.usesWings == true ? 34 : 52
-            return notchHeight + detailsHeight + (usbNotice?.usage == nil ? 0 : 5)
+            let baseDetailsHeight: CGFloat = usbLayout?.usesWings == true ? 34 : 58
+            let secondaryRowHeight: CGFloat = if usbNotice?.usage != nil {
+                24
+            } else if usbNotice?.kind == .unsafeRemoval {
+                18
+            } else {
+                0
+            }
+            return notchHeight + baseDetailsHeight + secondaryRowHeight
         case .audioConnection:
             guard audioDetailsRevealed else { return notchHeight }
             if audioWingWidth != nil { return notchHeight + NotchAudioConnectionCard.wideDetailsHeight }

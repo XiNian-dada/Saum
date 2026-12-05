@@ -304,6 +304,9 @@ extension NotchIslandController {
 
         let alreadyVisible = (model.phase == .volumeHUD)
         let sameKind = alreadyVisible && (model.volumeState?.kind == next.kind)
+        let prevState = sameKind ? model.volumeState : nil
+        let wasAtMax = prevState.map { !$0.isMuted && $0.level >= 0.995 } ?? false
+        let wasAtMin = prevState.map { $0.isMuted || $0.level <= 0.005 } ?? false
         let hitMax = !next.isMuted && next.level >= 0.995
         let hitMin = next.isMuted || next.level <= 0.005
         var nextImpulse = model.volumeBoundaryImpulse
@@ -313,6 +316,9 @@ extension NotchIslandController {
         } else if hitMin {
             volumeBoundaryStep += 1
             nextImpulse = -volumeBoundaryStep
+        }
+        if !isPreviewSurface && !appState.suppressPreferencesPersistence && ((hitMax && !wasAtMax) || (hitMin && !wasAtMin)) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         }
 
         if sameKind {
@@ -497,7 +503,6 @@ extension NotchIslandController {
     func startTimer(duration: TimeInterval) {
         guard isSurfaceActive else { return }
         let now = Date()
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
             model.clockTick = now
@@ -516,7 +521,6 @@ extension NotchIslandController {
     func toggleTimerPause() {
         guard let current = model.activeTimer else { return }
         let now = Date()
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
             model.clockTick = now
@@ -529,7 +533,6 @@ extension NotchIslandController {
     func cancelTimer() {
         timerTickTask?.cancel()
         timerTickTask = nil
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
             model.activeTimer = nil

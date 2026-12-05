@@ -16,7 +16,7 @@ final class NotchIslandController {
     static let hoverPeekSpring: Animation = .spring(duration: 0.34, bounce: 0.14)
     static let expandSpring: Animation = .spring(duration: 0.46, bounce: 0.24)
     static let collapseSpring: Animation = .spring(duration: 0.32, bounce: 0.08)
-    static let hudSpring: Animation = .spring(duration: 0.44, bounce: 0.26)
+    static let hudSpring: Animation = .spring(duration: 0.36, bounce: 0.14)
     static let morphSpring: Animation = .spring(duration: 0.38, bounce: 0.18)
 
     let appState: AppState

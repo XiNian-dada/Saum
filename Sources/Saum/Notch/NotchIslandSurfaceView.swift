@@ -120,6 +120,7 @@ struct NotchIslandSurfaceView: View {
                 case .usbConnection:
                     if let device = model.usbNotice {
                         usbConnectionCard(device)
+                            .frame(height: height, alignment: .top)
                             .id(device.id)
                             .transition(topAnchorTransition(offsetY: 5, scale: 0.95))
                     }
@@ -381,19 +382,25 @@ struct NotchIslandSurfaceView: View {
             let format = ByteCountFormatStyle(style: .file, locale: locale)
             return appState.f("notch.usb.usage", usage.used.formatted(format), usage.total.formatted(format))
         }
-        let detail = HStack(spacing: 8) {
-            name
+        let detail = VStack(spacing: 4) {
+            ZStack {
+                name
+            }
+            .frame(maxWidth: .infinity, minHeight: 17, alignment: .center)
             if let usage, let fraction = device.usage?.fraction {
-                Spacer(minLength: 0)
                 NotchUSBUsageMeter(text: usage, fraction: fraction)
-                    .layoutPriority(1)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 4)).animation(.spring(duration: 0.28, bounce: 0.04).delay(0.06)))
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .offset(y: 4))
+                                .animation(.spring(duration: 0.28, bounce: 0.04).delay(0.06))
+                    )
             } else if device.kind == .unsafeRemoval {
                 Text(appState.t("notch.usb.eject_first"))
                     .font(NotchType.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 4)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
             }
         }
         return VStack(spacing: 0) {
@@ -418,18 +425,18 @@ struct NotchIslandSurfaceView: View {
                 .frame(height: model.notchHeight)
                 detail
                     .padding(.horizontal, earRadius + 14)
-                    .padding(.top, 2)
-                    .padding(.bottom, 9)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, 5)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                VStack(spacing: 3) {
+                VStack(spacing: 4) {
                     HStack(spacing: 5) { glyph; indicator; caption }
                     detail
                 }
                 .padding(.horizontal, earRadius + 12)
                 .padding(.top, model.notchHeight + 4)
                 .padding(.bottom, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
         .foregroundStyle(.white)

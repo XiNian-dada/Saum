@@ -234,7 +234,7 @@ extension NotchIslandController {
             self?.handleScrollGesture(deltaY: deltaY)
         }
         p.onHorizontalDayStep = { [weak self] step in
-            self?.stepDay(by: step)
+            self?.stepDay(by: step, haptic: true)
         }
         p.isExpandedProvider = { [weak self] in
             self?.model.phase == .expanded || self?.model.phase == .dropShelf
@@ -245,7 +245,6 @@ extension NotchIslandController {
         p.onRightClickDismiss = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
             if self.model.phase == .notificationStack {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.dismissAllNotifications(userInitiated: true)
             } else if self.showingPeripheralNotice
                 || self.model.phase == .weatherGreeting
@@ -290,7 +289,7 @@ extension NotchIslandController {
                 self?.dismissSchedulePeek(suppressPersistent: true)
             },
             onSelectDayOffset: { [weak self] offset in
-                self?.selectDayOffset(offset, haptic: true)
+                self?.selectDayOffset(offset, haptic: false)
             },
             onOpenNotification: { [weak self] item in
                 self?.openNotificationItem(item)

@@ -11,7 +11,6 @@ extension NotchIslandController {
         guard isSurfaceActive else { return }
         switch model.phase {
         case .collapsed, .hoverPeek:
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             if model.nowPlayingTrack?.isPlaying == true
                 || (model.nowPlayingTrack != nil && !model.hasScheduleBadge && !model.hasTimerBadge) {
                 openNowPlaying()
@@ -19,7 +18,6 @@ extension NotchIslandController {
                 expand()
             }
         case .focusHUD, .volumeHUD:
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             expand()
         case .weatherGreeting:
             collapse(userInitiated: true)
@@ -208,7 +206,6 @@ extension NotchIslandController {
 
     func toggleNowPlayingPlayPause() {
         guard isSurfaceActive, let cur = model.nowPlayingTrack else { return }
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         if isPreviewSurface || appState.suppressPreferencesPersistence {
             let next = cur.updating(isPlaying: !cur.isPlaying, snapshotDate: Date())
             handleNowPlayingUpdate(track: next, artwork: model.nowPlayingArtwork, tint: model.nowPlayingAccentColor)
@@ -220,7 +217,6 @@ extension NotchIslandController {
     func nextNowPlayingTrack() {
         guard isSurfaceActive else { return }
         model.nowPlayingSkipDirection = 1
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         if isPreviewSurface {
             cyclePreviewMusicTrack()
         } else {
@@ -231,7 +227,6 @@ extension NotchIslandController {
     func previousNowPlayingTrack() {
         guard isSurfaceActive else { return }
         model.nowPlayingSkipDirection = -1
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         if isPreviewSurface {
             cyclePreviewMusicTrack()
         } else {
@@ -244,7 +239,6 @@ extension NotchIslandController {
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if isPreviewSurface {
             withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
@@ -268,7 +262,6 @@ extension NotchIslandController {
 
     func toggleCollapsedLyrics() {
         guard isSurfaceActive, appState.prefs.notchIslandEnabled, appState.prefs.notchShowNowPlaying else { return }
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let next = !appState.prefs.notchShowCollapsedLyrics
         appState.prefs.notchShowCollapsedLyrics = next
@@ -589,12 +582,16 @@ extension NotchIslandController {
         }
         let combined = sensorDropTargeted || panelDropTargeted
         if combined {
+            let enteredDropTarget = !(model.phase == .dropShelf && model.isDropTargeted)
             dropUntargetTask?.cancel()
             dropUntargetTask = nil
             dropReleaseCleanupTask?.cancel()
             hoverLeaveTask?.cancel()
             panel?.ignoresMouseEvents = false
             isPointerInsideIsland = true
+            if enteredDropTarget && !isPreviewSurface && !appState.suppressPreferencesPersistence {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
             if model.phase != .dropShelf {
                 openDropShelf(targeted: true)
             } else if !model.isDropTargeted {
@@ -633,7 +630,7 @@ extension NotchIslandController {
         }
     }
 
-    func handleDroppedFiles(_ urls: [URL]) {
+    func handleDroppedFiles(_ urls: [URL], fromDragDrop: Bool = true) {
         guard isSurfaceActive, appState.prefs.notchDropShelfEnabled else { return }
         dropUntargetTask?.cancel()
         dropUntargetTask = nil
@@ -653,7 +650,9 @@ extension NotchIslandController {
         let result = dropShelfQueue.addReturningEvicted(incoming)
         deleteManagedTempFiles(result.evicted)
         guard result.addedCount > 0 else { return }
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        if fromDragDrop && !isPreviewSurface && !appState.suppressPreferencesPersistence {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
         syncDropShelfModel()
         if model.phase != .dropShelf {
             openDropShelf(targeted: false)
@@ -680,7 +679,7 @@ extension NotchIslandController {
         ) as? [URL] {
             let existing = urls.filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
             if !existing.isEmpty {
-                handleDroppedFiles(existing)
+                handleDroppedFiles(existing, fromDragDrop: false)
                 return true
             }
         }
@@ -689,7 +688,7 @@ extension NotchIslandController {
                 .map { URL(fileURLWithPath: $0) }
                 .filter { FileManager.default.fileExists(atPath: $0.path) }
             if !existing.isEmpty {
-                handleDroppedFiles(existing)
+                handleDroppedFiles(existing, fromDragDrop: false)
                 return true
             }
         }
@@ -711,7 +710,6 @@ extension NotchIslandController {
            FileManager.default.fileExists(atPath: existing.url.path) {
             let promoted = dropShelfQueue.addReturningEvicted([existing])
             deleteManagedTempFiles(promoted.evicted)
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             model.dropShelfStatusMessage = nil
             syncDropShelfModel()
             return true
@@ -767,7 +765,6 @@ extension NotchIslandController {
 
         let result = dropShelfQueue.addReturningEvicted([item])
         deleteManagedTempFiles(result.evicted)
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         model.dropShelfStatusMessage = nil
         syncDropShelfModel()
         if model.phase != .dropShelf {
@@ -792,7 +789,6 @@ extension NotchIslandController {
            FileManager.default.fileExists(atPath: existing.url.path) {
             let promoted = dropShelfQueue.addReturningEvicted([existing])
             deleteManagedTempFiles(promoted.evicted)
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             model.dropShelfStatusMessage = nil
             syncDropShelfModel()
             revealDropShelfAfterScreenshotIngestIfEnabled()
@@ -843,7 +839,6 @@ extension NotchIslandController {
 
         let result = dropShelfQueue.addReturningEvicted([item])
         deleteManagedTempFiles(result.evicted)
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         model.dropShelfStatusMessage = nil
         syncDropShelfModel()
         revealDropShelfAfterScreenshotIngestIfEnabled()

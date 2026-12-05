@@ -634,9 +634,9 @@ extension NotchIslandController {
         syncPanelMousePassThrough()
     }
 
-    func stepDay(by delta: Int) {
+    func stepDay(by delta: Int, haptic: Bool = false) {
         guard isSurfaceActive, model.phase == .expanded, appState.prefs.notchShowCalendar else { return }
-        selectDayOffset(model.selectedDayOffset + delta, haptic: true)
+        selectDayOffset(model.selectedDayOffset + delta, haptic: haptic)
     }
 
     func selectDayOffset(_ rawOffset: Int, haptic: Bool) {
