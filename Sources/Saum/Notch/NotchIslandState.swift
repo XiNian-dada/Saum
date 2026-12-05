@@ -86,6 +86,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case networkHotspot, networkOffline
     case weatherSunny, weatherRainCold
     case timerComplete
+    case processExited
     case dropShelf
     case nowPlaying
 

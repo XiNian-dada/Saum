@@ -261,6 +261,7 @@ public final class AppState {
     @ObservationIgnored var onSettingsSectionChanged: ((SettingsSection) -> Void)?
     @ObservationIgnored var onPreviewNotchEffect: ((NotchPreviewEffect) -> Void)?
     @ObservationIgnored public var onNotchAlertNotification: ((Anomaly) -> Void)?
+    @ObservationIgnored public var onProcessExitCompleted: ((ProcessExitNotice) -> Void)?
     @ObservationIgnored public var onRequestCalendarAccess: (() -> Void)?
     @ObservationIgnored public var onRequestWeatherLocationAccess: (() -> Void)?
     @ObservationIgnored public var onRefreshWeatherGreetingNow: (() -> Void)?
@@ -286,6 +287,8 @@ public final class AppState {
     public private(set) var terminatingPIDs: Set<Int32> = []
     public private(set) var forceKillEligibleTargetsByPID: [Int32: SystemActions.ProcessTerminationTarget] = [:]
     @ObservationIgnored private var terminationMonitorTasks: [Int32: Task<Void, Never>] = [:]
+    @ObservationIgnored let processExitWatcher = ProcessExitWatcher()
+    public private(set) var watchedExitProcessesByPID: [Int32: WatchedProcessInfo] = [:]
     @ObservationIgnored public var suppressPreferencesPersistence = false
     @ObservationIgnored var hardwareControlEnabled = true
     @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
@@ -921,6 +924,101 @@ public final class AppState {
                 forceKillEligibleTargetsByPID.removeValue(forKey: pid)
             }
         }
+    }
+
+    public func isWatchingProcessExit(pid: Int32) -> Bool {
+        watchedExitProcessesByPID[pid] != nil
+    }
+
+    public func toggleWatchProcessExit(pid: Int32, name: String) {
+        if watchedExitProcessesByPID[pid] != nil {
+            cancelWatchProcessExit(pid: pid)
+        } else {
+            watchProcessExit(pid: pid, name: name)
+        }
+    }
+
+    public func watchProcessExit(pid: Int32, name: String) {
+        guard watchedExitProcessesByPID[pid] == nil else { return }
+        let appInfo = resolveActivatableParentApp(for: pid)
+        let watchToken = UUID()
+        let result = processExitWatcher.watch(pid: pid, token: watchToken) { [weak self] exitedAt in
+            Task { @MainActor [weak self] in
+                self?.handleWatchedProcessExited(pid: pid, token: watchToken, exitedAt: exitedAt)
+            }
+        }
+        switch result {
+        case .watching(let token, let identity):
+            let info = WatchedProcessInfo(
+                id: token,
+                pid: pid,
+                name: name,
+                appBundlePID: appInfo?.pid,
+                appDisplayName: appInfo.flatMap { $0.name.isEmpty ? nil : $0.name },
+                startedWatchingAt: Date(),
+                processStartedAt: identity.startedAt
+            )
+            watchedExitProcessesByPID[pid] = info
+            setActionFeedback(f("feedback.process_watch_started_fmt", name, pid), isError: false)
+        case .alreadyExited:
+            setActionFeedback(f("feedback.process_watch_already_exited_fmt", name, pid), isError: true)
+        case .permissionDenied, .failed:
+            setActionFeedback(f("feedback.process_watch_failed_fmt", name, pid), isError: true)
+        }
+    }
+
+    public func cancelWatchProcessExit(pid: Int32) {
+        guard let info = watchedExitProcessesByPID.removeValue(forKey: pid) else { return }
+        processExitWatcher.cancel(token: info.id)
+        setActionFeedback(f("feedback.process_watch_cancelled_fmt", info.name, pid), isError: false)
+    }
+
+    func resolveActivatableParentApp(for pid: Int32) -> (pid: Int32, name: String)? {
+        if let chain = ancestorChainByPID[pid] {
+            for ancestor in chain.reversed() {
+                if let app = NSRunningApplication(processIdentifier: ancestor.pid),
+                   app.activationPolicy == .regular {
+                    return (app.processIdentifier, app.localizedName ?? ancestor.name)
+                }
+            }
+        }
+        if let app = NSRunningApplication(processIdentifier: pid),
+           app.activationPolicy == .regular {
+            return (app.processIdentifier, app.localizedName ?? "")
+        }
+        return nil
+    }
+
+    private func handleWatchedProcessExited(pid: Int32, token: UUID, exitedAt: Date) {
+        guard let info = watchedExitProcessesByPID[pid], info.id == token else { return }
+        watchedExitProcessesByPID.removeValue(forKey: pid)
+
+        let elapsed = info.effectiveDuration(at: exitedAt)
+        let notice = ProcessExitNotice(
+            id: token,
+            pid: pid,
+            name: info.name,
+            elapsedSeconds: elapsed,
+            appToActivatePID: info.appBundlePID,
+            appDisplayName: info.appDisplayName
+        )
+        let durText = SaumFormat.duration(elapsed, language: language)
+        setActionFeedback(f("feedback.process_finished_fmt", info.name, durText), isError: false)
+
+        if prefs.notchIslandEnabled && hasHardwareNotchScreen {
+            onProcessExitCompleted?(notice)
+        } else if prefs.notificationsEnabled {
+            NotificationManager.shared.notifyProcessExited(notice, language: language)
+        }
+    }
+
+    public func shutdownBackgroundResources() {
+        for task in terminationMonitorTasks.values {
+            task.cancel()
+        }
+        terminationMonitorTasks.removeAll(keepingCapacity: false)
+        watchedExitProcessesByPID.removeAll(keepingCapacity: false)
+        processExitWatcher.cancelAll()
     }
 
     public func toggleStartupItem(_ item: StartupItem) {

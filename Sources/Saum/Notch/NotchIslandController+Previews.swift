@@ -85,7 +85,7 @@ extension NotchIslandController {
             .milliseconds(3600)
         case .privacyCamera, .privacyMic, .privacyScreenRecording:
             .milliseconds(2400)
-        case .timerComplete: .milliseconds(4200)
+        case .timerComplete, .processExited: .milliseconds(4200)
         case .dropShelf, .nowPlaying: .seconds(4)
         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
              .headphonesConnect, .airPodsConnect, .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsPro1CaseOpen,
@@ -205,6 +205,7 @@ extension NotchIslandController {
                 onAirPodsShowcaseFrontAligned: { [weak self] in
                     self?.handleAirPodsShowcaseFrontAligned()
                 },
+                onActivateProcessApp: { _ in },
                 onCollapse: {}
             )
         )
@@ -582,6 +583,18 @@ extension NotchIslandController {
         case .timerComplete:
             receiveSystemEvent(
                 .timerComplete(id: UUID(), duration: 25 * 60, isBreak: false),
+                forceImmediate: true
+            )
+        case .processExited:
+            receiveSystemEvent(
+                .processExited(ProcessExitNotice(
+                    id: UUID(),
+                    pid: 0,
+                    name: "xcodebuild",
+                    elapsedSeconds: 272,
+                    appToActivatePID: nil,
+                    appDisplayName: "Xcode"
+                )),
                 forceImmediate: true
             )
         case .dropShelf:

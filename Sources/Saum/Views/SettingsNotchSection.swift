@@ -307,7 +307,7 @@ extension SettingsView {
     private static let notchPreviewCategories: [NotchPreviewCategory] = [
         NotchPreviewCategory("settings.notch.preview.island", [.hover, .expand, .collapse]),
         NotchPreviewCategory("settings.notch.preview.music", [.nowPlaying]),
-        NotchPreviewCategory("settings.notch.preview.timer", [.timerComplete, .dropShelf]),
+        NotchPreviewCategory("settings.notch.preview.timer", [.timerComplete, .processExited, .dropShelf]),
         NotchPreviewCategory("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert]),
         NotchPreviewCategory("settings.notch.preview.agenda", [.schedule, .countdown]),
         NotchPreviewCategory("settings.notch.preview.focus", [.focusWork, .focusDND, .focusOff]),

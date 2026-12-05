@@ -84,6 +84,9 @@
 "processes.quitting" = "Quitting…";
 "processes.inspect_tree" = "Inspect hierarchy & command";
 "processes.copy_cmd" = "Copy command line";
+"processes.watching_badge" = "Watching exit";
+"processes.watch_exit" = "Notify When Finished";
+"processes.unwatch_exit" = "Cancel Exit Alert";
 "processes.inspector.lineage" = "Parent Chain";
 "processes.inspector.command" = "Command";
 "processes.inspector.executable" = "Executable";
@@ -210,6 +213,11 @@
 "feedback.app_quit_fmt" = "Requested %@ (%d) to quit gracefully.";
 "feedback.sigkill_fmt" = "Sent SIGKILL to force quit %@ (%d).";
 "feedback.process_still_running_fmt" = "%@ (%d) is still running. You can Force Quit (SIGKILL) it in place.";
+"feedback.process_watch_started_fmt" = "Watching %@ (%d) — you'll be notified when it finishes.";
+"feedback.process_watch_cancelled_fmt" = "Stopped watching %@ (%d).";
+"feedback.process_watch_already_exited_fmt" = "%@ (%d) has already exited.";
+"feedback.process_watch_failed_fmt" = "Could not watch %@ (%d) for exit.";
+"feedback.process_finished_fmt" = "%@ finished (%@).";
 "feedback.enabled_fmt" = "Enabled %@.";
 "feedback.disabled_fmt" = "Disabled %@.";
 "feedback.report_copied" = "Copied diagnostic report to clipboard.";
@@ -938,6 +946,7 @@
 "settings.notch.preview.networkOffline" = "Offline";
 "settings.notch.preview.timer" = "Focus Timer";
 "settings.notch.preview.timerComplete" = "Timer Done";
+"settings.notch.preview.processExited" = "Process Done";
 "settings.notch.preview.dropShelf" = "Drop Shelf";
 "settings.notch.preview.music" = "Music";
 "settings.notch.preview.nowPlaying" = "Now Playing";
@@ -996,6 +1005,8 @@
 "notch.timer.adjust_minus_fmt" = "-%d min";
 "notch.timer.preset_fmt" = "%dm";
 "notch.timer.start_help" = "Start Focus Timer";
+"notch.process_exit.title_fmt" = "%@ finished";
+"notch.process_exit.open" = "Open";
 "notch.drop.title" = "Drop Shelf";
 "notch.drop.empty_hint" = "Drop files here, or press ⌘V to paste an image";
 "notch.drop.release_hint" = "Release to stow in Notch";

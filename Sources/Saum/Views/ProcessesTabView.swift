@@ -164,13 +164,16 @@ struct ProcessesTabView: View {
                     let inspectDetailFormat = state.t("processes.a11y.inspect_detail_fmt")
                     let quittingLabel = state.t("processes.quitting")
                     let forceKillShortLabel = state.t("processes.force_quit_short")
+                    let watchingBadgeTooltip = state.t("processes.watching_badge")
                     ForEach(display.rows) { row in
                         let forceTarget = state.forceKillEligibleTargetsByPID[row.id]
+                        let isWatchingExit = state.isWatchingProcessExit(pid: row.id)
                         ProcessRowCell(
                             row: row,
                             isSpotlighted: state.recentlyLocatedProcessPID == row.id,
                             isTerminating: state.terminatingPIDs.contains(row.id),
                             canForceKill: forceTarget != nil,
+                            isWatchingExit: isWatchingExit,
                             inspectTooltip: inspectTooltip,
                             expandedLabel: expandedLabel,
                             collapsedLabel: collapsedLabel,
@@ -178,6 +181,7 @@ struct ProcessesTabView: View {
                             inspectDetailFormat: inspectDetailFormat,
                             quittingLabel: quittingLabel,
                             forceKillShortLabel: forceKillShortLabel,
+                            watchingBadgeTooltip: watchingBadgeTooltip,
                             onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
                             onToggleInspect: { state.toggleProcessInspected(pid: row.id) },
                             onRequestForceKill: {
@@ -200,6 +204,15 @@ struct ProcessesTabView: View {
                                     state.actionFeedbackIsError = false
                                 }
                                 if entry.isOwnedByCurrentUser {
+                                    Divider()
+                                    Button {
+                                        state.toggleWatchProcessExit(pid: entry.pid, name: entry.name)
+                                    } label: {
+                                        Label(
+                                            state.t(isWatchingExit ? "processes.unwatch_exit" : "processes.watch_exit"),
+                                            systemImage: isWatchingExit ? "bell.slash" : "bell"
+                                        )
+                                    }
                                     Divider()
                                     if let forceTarget {
                                         Button(state.t("processes.force_quit"), role: .destructive) {
@@ -253,6 +266,7 @@ private struct ProcessRowCell: View, Equatable {
     let isSpotlighted: Bool
     let isTerminating: Bool
     let canForceKill: Bool
+    let isWatchingExit: Bool
     let inspectTooltip: String
     let expandedLabel: String
     let collapsedLabel: String
@@ -260,6 +274,7 @@ private struct ProcessRowCell: View, Equatable {
     let inspectDetailFormat: String
     let quittingLabel: String
     let forceKillShortLabel: String
+    let watchingBadgeTooltip: String
     let onToggleExpand: () -> Void
     let onToggleInspect: () -> Void
     let onRequestForceKill: () -> Void
@@ -269,6 +284,7 @@ private struct ProcessRowCell: View, Equatable {
             && lhs.isSpotlighted == rhs.isSpotlighted
             && lhs.isTerminating == rhs.isTerminating
             && lhs.canForceKill == rhs.canForceKill
+            && lhs.isWatchingExit == rhs.isWatchingExit
             && lhs.inspectTooltip == rhs.inspectTooltip
             && lhs.expandedLabel == rhs.expandedLabel
             && lhs.collapsedLabel == rhs.collapsedLabel
@@ -276,6 +292,7 @@ private struct ProcessRowCell: View, Equatable {
             && lhs.inspectDetailFormat == rhs.inspectDetailFormat
             && lhs.quittingLabel == rhs.quittingLabel
             && lhs.forceKillShortLabel == rhs.forceKillShortLabel
+            && lhs.watchingBadgeTooltip == rhs.watchingBadgeTooltip
     }
 
     var body: some View {
@@ -323,6 +340,12 @@ private struct ProcessRowCell: View, Equatable {
                                     .foregroundStyle(SaumPalette.warning)
                                     .lineLimit(1)
                                     .fixedSize()
+                            }
+                            if isWatchingExit {
+                                Image(systemName: "bell.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.accentColor)
+                                    .help(watchingBadgeTooltip)
                             }
                             if isTerminating {
                                 Text(quittingLabel)
@@ -440,6 +463,16 @@ private struct ProcessInspectorDrawer: View {
                 }
 
                 if entry.isOwnedByCurrentUser {
+                    let isWatching = state.isWatchingProcessExit(pid: entry.pid)
+                    Button {
+                        state.toggleWatchProcessExit(pid: entry.pid, name: entry.name)
+                    } label: {
+                        Image(systemName: isWatching ? "bell.fill" : "bell")
+                    }
+                    .compactPillButton(isWatching ? .prominent : .neutral)
+                    .help(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
+                    .accessibilityLabel(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
+
                     if let forceTarget = state.forceKillEligibleTargetsByPID[entry.pid] {
                         Button(state.t("processes.force_quit"), role: .destructive) {
                             processPendingTermination = .forceKill(forceTarget)

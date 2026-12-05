@@ -47,6 +47,7 @@ struct NotchIslandSurfaceView: View {
     let onConnectAirPodsShowcase: () -> Void
     let onDismissAirPodsShowcase: () -> Void
     let onAirPodsShowcaseFrontAligned: () -> Void
+    let onActivateProcessApp: (Int32) -> Void
     let onCollapse: () -> Void
 
     var earRadius: CGFloat {
@@ -129,6 +130,8 @@ struct NotchIslandSurfaceView: View {
                 }
             case .timerComplete(_, _, let isBreak):
                 return isBreak ? SaumPalette.normal : SaumPalette.warning
+            case .processExited:
+                return SaumPalette.normal
             case .listeningMode(let notice):
                 switch notice.mode {
                 case .noiseCancellation: return SaumPalette.info
@@ -350,6 +353,7 @@ struct NotchIslandSurfaceView: View {
                             reduceMotion: reduceMotion,
                             defaultFocusMinutes: appState.prefs.primaryFocusTimerMinutes,
                             onStartTimer: { duration, isBreak in onStartTimer(duration, isBreak) },
+                            onActivateProcessApp: onActivateProcessApp,
                             onDismiss: onCollapse
                         )
                         .frame(height: height, alignment: .top)
@@ -459,6 +463,14 @@ struct NotchIslandSurfaceView: View {
                     onCollapse()
                 case .systemEvent:
                     if case .timerComplete = model.systemEvent { break }
+                    if case .processExited(let notice) = model.systemEvent {
+                        if let pid = notice.appToActivatePID {
+                            onActivateProcessApp(pid)
+                        } else {
+                            onCollapse()
+                        }
+                        break
+                    }
                     onCollapse()
                 case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
                     break

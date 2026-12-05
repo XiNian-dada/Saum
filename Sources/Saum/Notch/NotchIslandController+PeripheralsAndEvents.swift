@@ -448,6 +448,7 @@ extension NotchIslandController {
         let stableID = payload.stableID
         let holdMs: Int = switch payload {
         case .timerComplete: 12_000
+        case .processExited: 8_000
         case .listeningMode: 2_600
         default: 4_200
         }
@@ -485,6 +486,21 @@ extension NotchIslandController {
                 self.collapse()
             }
         }
+    }
+
+    func presentProcessExitNotice(_ notice: ProcessExitNotice) {
+        guard isSurfaceActive else { return }
+        if !isPreviewSurface && !appState.suppressPreferencesPersistence {
+            NSSound(named: NSSound.Name("Glass"))?.play()
+        }
+        receiveSystemEvent(.processExited(notice), forceImmediate: true)
+    }
+
+    func activateProcessApp(pid: Int32) {
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            app.activate()
+        }
+        collapse(userInitiated: true)
     }
 
     func toggleDefaultFocusTimer() {

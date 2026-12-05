@@ -374,6 +374,9 @@ extension NotchIslandController {
             onAirPodsShowcaseFrontAligned: { [weak self] in
                 self?.handleAirPodsShowcaseFrontAligned()
             },
+            onActivateProcessApp: { [weak self] pid in
+                self?.activateProcessApp(pid: pid)
+            },
             onCollapse: { [weak self] in
                 self?.collapse(userInitiated: true)
             }

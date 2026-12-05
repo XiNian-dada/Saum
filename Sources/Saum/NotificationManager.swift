@@ -53,6 +53,25 @@ final class NotificationManager {
         }
     }
 
+    func notifyProcessExited(_ notice: ProcessExitNotice, language: AppLanguage) {
+        guard isBundledApp else { return }
+        let content = UNMutableNotificationContent()
+        content.title = L10n.format("notch.process_exit.title_fmt", language: language, notice.name)
+        content.body = L10n.format(
+            "feedback.process_finished_fmt",
+            language: language,
+            notice.name,
+            SaumFormat.duration(notice.elapsedSeconds, language: language)
+        )
+        content.sound = .default
+        let req = UNNotificationRequest(
+            identifier: "saum-proc-exit-\(notice.id.uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(req)
+    }
+
     private func pruneExpiredCooldowns(now: Date, cooldownSeconds: TimeInterval) {
         guard !lastNotifiedAt.isEmpty else { return }
         let expiry = max(cooldownSeconds, 60)

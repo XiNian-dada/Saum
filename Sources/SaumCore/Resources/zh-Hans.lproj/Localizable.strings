@@ -84,6 +84,9 @@
 "processes.quitting" = "正在退出…";
 "processes.inspect_tree" = "查看进程血缘与命令行";
 "processes.copy_cmd" = "复制命令行";
+"processes.watching_badge" = "已设结束提醒";
+"processes.watch_exit" = "结束时提醒我";
+"processes.unwatch_exit" = "取消结束提醒";
 "processes.inspector.lineage" = "父进程链路";
 "processes.inspector.command" = "完整命令行";
 "processes.inspector.executable" = "可执行文件";
@@ -210,6 +213,11 @@
 "feedback.app_quit_fmt" = "已请求应用 %@ (%d) 优雅退出。";
 "feedback.sigkill_fmt" = "已向 %@ (%d) 发送 SIGKILL 强制退出。";
 "feedback.process_still_running_fmt" = "进程 %@ (%d) 仍未退出，可在原位置使用强制退出 (SIGKILL)。";
+"feedback.process_watch_started_fmt" = "已监听 %@ (%d)，结束时将提醒。";
+"feedback.process_watch_cancelled_fmt" = "已取消对 %@ (%d) 的结束提醒。";
+"feedback.process_watch_already_exited_fmt" = "进程 %@ (%d) 已结束。";
+"feedback.process_watch_failed_fmt" = "无法监听进程 %@ (%d) 的退出事件。";
+"feedback.process_finished_fmt" = "%@ 已结束（用时 %@）。";
 "feedback.enabled_fmt" = "已启用 %@。";
 "feedback.disabled_fmt" = "已禁用 %@。";
 "feedback.report_copied" = "诊断报告已复制到剪贴板。";
@@ -938,6 +946,7 @@
 "settings.notch.preview.networkOffline" = "网络断开";
 "settings.notch.preview.timer" = "专注计时";
 "settings.notch.preview.timerComplete" = "计时结束";
+"settings.notch.preview.processExited" = "进程结束";
 "settings.notch.preview.dropShelf" = "暂存托盘";
 "settings.notch.preview.music" = "正在播放";
 "settings.notch.preview.nowPlaying" = "音乐卡片";
@@ -996,6 +1005,8 @@
 "notch.timer.adjust_minus_fmt" = "-%d 分钟";
 "notch.timer.preset_fmt" = "%d分";
 "notch.timer.start_help" = "开启专注倒计时";
+"notch.process_exit.title_fmt" = "%@ 已结束";
+"notch.process_exit.open" = "打开";
 "notch.drop.title" = "暂存托盘";
 "notch.drop.empty_hint" = "拖入文件暂存，或按 ⌘V 粘贴图片";
 "notch.drop.release_hint" = "松手即可放入刘海暂存";

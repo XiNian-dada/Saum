@@ -219,6 +219,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.onNotchAlertNotification = { [weak self] anomaly in
             self?.notchIslandController?.presentSaumAlert(anomaly)
         }
+        state.onProcessExitCompleted = { [weak self] notice in
+            self?.notchIslandController?.presentProcessExitNotice(notice)
+        }
         state.onRequestCalendarAccess = { [weak self] in
             self?.notchIslandController?.requestCalendarAccess()
         }
@@ -471,6 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         benchmarkAppsObservation?.invalidate()
         benchmarkAppsObservation = nil
+        appState?.shutdownBackgroundResources()
         appState?.flushPendingPreferencesSave()
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
