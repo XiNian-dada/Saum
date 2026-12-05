@@ -1055,21 +1055,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 140)
     }
 
-    private func updateHideBarrierLayout() {
+    private func updateHideBarrierLayout(allowSettleRetry: Bool = true) {
         guard let state = appState, let barrier = barrierStatusItem, let btn = barrier.button else { return }
         guard let barrierWin = btn.window, let mainWin = statusItem?.button?.window else { return }
 
-        if barrierWin.screen != mainWin.screen
-            || !MenuBarOverflowPlanner.areOnSameMenuBarStrip(
-                barrierFrame: barrierWin.frame,
-                mainFrame: mainWin.frame
-            ) {
+        // Note: Do NOT compare `barrierWin.screen != mainWin.screen` — an offscreen barrier window
+        // (pushed past x < 0 when expanded or displaced) reports `screen == nil` in AppKit while
+        // still sharing the exact same `minY` menu bar strip as `mainWin`.
+        if !MenuBarOverflowPlanner.areOnSameMenuBarStrip(
+            barrierFrame: barrierWin.frame,
+            mainFrame: mainWin.frame
+        ) {
             barrierLayoutSettleTask?.cancel()
-            barrierLayoutSettleTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
-                self?.barrierLayoutSettleTask = nil
-                self?.updateHideBarrierLayout()
+            barrierLayoutSettleTask = nil
+            if allowSettleRetry {
+                barrierLayoutSettleTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return }
+                    self?.barrierLayoutSettleTask = nil
+                    self?.updateHideBarrierLayout(allowSettleRetry: false)
+                }
             }
             return
         }
@@ -1087,8 +1092,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         let unfolded = state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded
+        let expectedLength: CGFloat = safeLeft ? (unfolded ? 0 : 10000) : 22
         let nextVisual = (safeLeft: safeLeft, unfolded: unfolded)
-        if let prev = lastBarrierVisualState, prev.safeLeft == nextVisual.safeLeft && prev.unfolded == nextVisual.unfolded {
+        if let prev = lastBarrierVisualState,
+           prev.safeLeft == nextVisual.safeLeft,
+           prev.unfolded == nextVisual.unfolded,
+           abs(barrier.length - expectedLength) < 0.5 {
             return
         }
         lastBarrierVisualState = nextVisual
