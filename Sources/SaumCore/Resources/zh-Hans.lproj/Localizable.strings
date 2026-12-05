@@ -1172,3 +1172,29 @@
 "screenshot.action.cancel" = "取消";
 "screenshot.permission.required" = "需要「屏幕录制」权限才能进行框选截图。";
 "notch.drop.screenshot_stowed" = "截图已复制并收进半岛";
+
+/* Software Updates */
+"settings.section.updates" = "软件更新";
+"settings.updates.current_version" = "当前版本";
+"settings.updates.channel" = "更新频道";
+"settings.updates.channel.stable" = "稳定版";
+"settings.updates.channel.beta" = "测试版";
+"settings.updates.channel.footer" = "稳定版仅推送正式发布版本；测试版会包含 GitHub 预发布（Beta / RC）版本。";
+"settings.updates.auto_check" = "自动检查更新";
+"settings.updates.auto_check.subtitle" = "启动后每 24 小时低频检查一次 GitHub Releases，不会静默下载。";
+"settings.updates.check_now" = "检查更新";
+"settings.updates.checking" = "正在检查…";
+"settings.updates.up_to_date_fmt" = "已是最新版本（%@）";
+"settings.updates.available_fmt" = "发现新版本 %@";
+"settings.updates.prerelease_badge" = "测试版";
+"settings.updates.download_dmg" = "下载安装包";
+"settings.updates.view_release" = "查看发布说明";
+"settings.updates.skip_version" = "跳过此版本";
+"settings.updates.skipped_fmt" = "已跳过 %@";
+"settings.updates.restore_skipped" = "恢复提醒";
+"settings.updates.error.rate_limited" = "GitHub API 请求频率受限，请稍后再试或直接前往发布页。";
+"settings.updates.error.network" = "无法连接 GitHub Releases，请检查网络或代理设置。";
+"settings.updates.error.invalid" = "更新信息格式异常，请直接前往 GitHub Releases 查看。";
+"settings.updates.open_releases" = "打开发布页";
+"menu.check_for_updates" = "检查更新…";
+"header.settings.update_help_fmt" = "设置 · 发现新版本 %@";

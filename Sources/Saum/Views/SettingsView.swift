@@ -68,6 +68,8 @@ struct SettingsView: View {
             }
         }
 
+        updatesSection
+
         Section {
             ForEach(SystemProfile.allCases) { profile in
                 let isSelected = (state.activeSystemProfile == profile)
@@ -120,6 +122,163 @@ struct SettingsView: View {
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.globalHotkeysEnabled)
+    }
+
+    @ViewBuilder
+    private var updatesSection: some View {
+        let installed = state.installedReleaseInfo
+        let isChecking = (state.updateCheckState == .checking)
+
+        Section {
+            LabeledContent(state.t("settings.updates.current_version")) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Text(verbatim: "Saum \(installed.displayVersion) (\(installed.buildNumber))")
+                            .font(.callout.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        if installed.version.isPrerelease {
+                            StatusBadge(text: state.t("settings.updates.prerelease_badge"), color: SaumPalette.warning)
+                        }
+                    }
+
+                    Button {
+                        state.checkForUpdates(userInitiated: true)
+                    } label: {
+                        if isChecking {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(state.t("settings.updates.checking"))
+                            }
+                        } else {
+                            Text(state.t("settings.updates.check_now"))
+                        }
+                    }
+                    .disabled(isChecking)
+                }
+            }
+
+            Picker(state.t("settings.updates.channel"), selection: $state.prefs.updateChannel) {
+                Text(state.t("settings.updates.channel.stable")).tag(UpdateChannel.stable)
+                Text(state.t("settings.updates.channel.beta")).tag(UpdateChannel.beta)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: state.prefs.updateChannel) { _, _ in
+                state.handleUpdateChannelChanged()
+            }
+
+            alignedSwitchRow(
+                state.t("settings.updates.auto_check"),
+                subtitle: state.t("settings.updates.auto_check.subtitle"),
+                isOn: $state.prefs.autoCheckUpdates
+            )
+            .onChange(of: state.prefs.autoCheckUpdates) { _, enabled in
+                if enabled {
+                    state.scheduleAutomaticUpdateCheckIfNeeded()
+                }
+            }
+
+            switch state.updateCheckState {
+            case .idle, .checking:
+                EmptyView()
+            case .upToDate:
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(SaumPalette.normal)
+                    Text(state.f("settings.updates.up_to_date_fmt", installed.displayVersion))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            case .failed(let message):
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(SaumPalette.warning)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button(state.t("settings.updates.open_releases")) {
+                        state.openGitHubReleasesPage()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                }
+            case .available(let candidate):
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                        Text(state.f("settings.updates.available_fmt", candidate.displayVersion))
+                            .font(.callout.weight(.semibold))
+                        if candidate.isPrerelease {
+                            StatusBadge(text: state.t("settings.updates.prerelease_badge"), color: SaumPalette.warning)
+                        }
+                        Spacer(minLength: 6)
+                        if let size = candidate.dmgSizeBytes, size > 0 {
+                            let archLabel = AppUpdateEvaluator.currentArchitecture == "arm64" ? "Apple Silicon" : "Intel"
+                            Text(verbatim: "\(archLabel) · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if !candidate.releaseNotesSummary.isEmpty {
+                        Text(verbatim: candidate.releaseNotesSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(6)
+                            .textSelection(.enabled)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button(state.t("settings.updates.download_dmg")) {
+                            state.downloadUpdate(candidate)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button(state.t("settings.updates.view_release")) {
+                            state.openReleasePage(candidate)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Spacer()
+
+                        if state.prefs.skippedUpdateTag != candidate.tagName {
+                            Button(state.t("settings.updates.skip_version")) {
+                                state.skipUpdate(candidate)
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            if let skipped = state.prefs.skippedUpdateTag,
+               !(state.updateCheckState.isAvailable(forTag: skipped)) {
+                LabeledContent {
+                    Button(state.t("settings.updates.restore_skipped")) {
+                        state.clearSkippedUpdate()
+                    }
+                    .buttonStyle(.link)
+                } label: {
+                    Text(state.f("settings.updates.skipped_fmt", skipped))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text(state.t("settings.section.updates"))
+        } footer: {
+            Text(state.t("settings.updates.channel.footer"))
+        }
     }
 
     private func hotkeyRow(_ action: GlobalHotkeyAction, isOn: Binding<Bool>) -> some View {

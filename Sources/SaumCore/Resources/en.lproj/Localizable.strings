@@ -1172,3 +1172,29 @@
 "screenshot.action.cancel" = "Cancel";
 "screenshot.permission.required" = "Screen Recording permission is required to capture screenshots.";
 "notch.drop.screenshot_stowed" = "Screenshot copied & stowed";
+
+/* Software Updates */
+"settings.section.updates" = "Software Updates";
+"settings.updates.current_version" = "Current Version";
+"settings.updates.channel" = "Update Channel";
+"settings.updates.channel.stable" = "Stable";
+"settings.updates.channel.beta" = "Beta";
+"settings.updates.channel.footer" = "Stable only notifies for official releases. Beta includes GitHub pre-releases (Beta / RC).";
+"settings.updates.auto_check" = "Check for Updates Automatically";
+"settings.updates.auto_check.subtitle" = "Checks GitHub Releases at most once every 24 hours after launch without downloading in the background.";
+"settings.updates.check_now" = "Check for Updates";
+"settings.updates.checking" = "Checking…";
+"settings.updates.up_to_date_fmt" = "You’re up to date (%@)";
+"settings.updates.available_fmt" = "Update Available: %@";
+"settings.updates.prerelease_badge" = "Beta";
+"settings.updates.download_dmg" = "Download Installer";
+"settings.updates.view_release" = "Release Notes";
+"settings.updates.skip_version" = "Skip Version";
+"settings.updates.skipped_fmt" = "Skipped %@";
+"settings.updates.restore_skipped" = "Restore";
+"settings.updates.error.rate_limited" = "GitHub API rate limit reached. Try again later or open the Releases page.";
+"settings.updates.error.network" = "Could not reach GitHub Releases. Check your network or proxy connection.";
+"settings.updates.error.invalid" = "Unexpected release response. Check GitHub Releases directly.";
+"settings.updates.open_releases" = "Open Releases";
+"menu.check_for_updates" = "Check for Updates…";
+"header.settings.update_help_fmt" = "Settings · Update available (%@)";

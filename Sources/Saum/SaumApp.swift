@@ -413,15 +413,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 )
                 await runner.run(filter: filter)
             }
-        } else if OnboardingStepPlanner.shouldPresentOnLaunch(
-            hasCompletedOnboarding: state.prefs.hasCompletedOnboarding,
-            isBenchMode: isBenchMode
-        ) {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(380))
-                guard let self, let st = self.appState, !st.prefs.hasCompletedOnboarding else { return }
-                self.presentOnboarding(initialStep: .welcome, activateApp: true)
+        } else {
+            if OnboardingStepPlanner.shouldPresentOnLaunch(
+                hasCompletedOnboarding: state.prefs.hasCompletedOnboarding,
+                isBenchMode: isBenchMode
+            ) {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(380))
+                    guard let self, let st = self.appState, !st.prefs.hasCompletedOnboarding else { return }
+                    self.presentOnboarding(initialStep: .welcome, activateApp: true)
+                }
             }
+            state.scheduleAutomaticUpdateCheckIfNeeded()
         }
     }
 

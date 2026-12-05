@@ -5,6 +5,19 @@ import os
 import ServiceManagement
 import SaumCore
 
+public enum AppUpdateCheckState: Equatable, Sendable {
+    case idle
+    case checking
+    case upToDate(Date)
+    case available(AppUpdateCandidate)
+    case failed(String)
+
+    func isAvailable(forTag tag: String) -> Bool {
+        guard case .available(let candidate) = self else { return false }
+        return candidate.tagName == tag
+    }
+}
+
 @MainActor
 @Observable
 public final class AppState {
@@ -231,6 +244,25 @@ public final class AppState {
 
     public var launchAtLogin = false
     public var showQuitFanGuard = false
+
+    // Software Updates (GitHub Releases — Stable / Beta)
+    public let installedReleaseInfo = InstalledReleaseInfo.fromBundle()
+    public var updateCheckState: AppUpdateCheckState = .idle
+    @ObservationIgnored private var updateCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var autoUpdateStartupTask: Task<Void, Never>?
+
+    public var hasAvailableUnignoredUpdate: Bool {
+        guard case .available(let candidate) = updateCheckState else { return false }
+        return candidate.tagName != prefs.skippedUpdateTag
+    }
+
+    public var availableUnignoredUpdate: AppUpdateCandidate? {
+        guard case .available(let candidate) = updateCheckState,
+              candidate.tagName != prefs.skippedUpdateTag else {
+            return nil
+        }
+        return candidate
+    }
 
     // Menu Bar Shelf & Overflow live state
     public var isYieldingMenuBarSpace = false
@@ -1020,6 +1052,10 @@ public final class AppState {
     }
 
     public func shutdownBackgroundResources() {
+        updateCheckTask?.cancel()
+        updateCheckTask = nil
+        autoUpdateStartupTask?.cancel()
+        autoUpdateStartupTask = nil
         for task in terminationMonitorTasks.values {
             task.cancel()
         }
@@ -1027,6 +1063,116 @@ public final class AppState {
         watchedExitProcessesByPID.removeAll(keepingCapacity: false)
         stopKeepAwake(reason: .manual, silent: true)
         processExitWatcher.cancelAll()
+    }
+
+    // MARK: - Software Updates (GitHub Releases)
+
+    public func scheduleAutomaticUpdateCheckIfNeeded() {
+        guard !suppressPreferencesPersistence else { return }
+        autoUpdateStartupTask?.cancel()
+        autoUpdateStartupTask = nil
+        let lastChecked = prefs.lastUpdateCheckTimestamp > 0
+            ? Date(timeIntervalSince1970: prefs.lastUpdateCheckTimestamp)
+            : nil
+        guard AppUpdateEvaluator.shouldPerformAutomaticCheck(
+            enabled: prefs.autoCheckUpdates,
+            lastCheckedAt: lastChecked
+        ) else {
+            return
+        }
+        autoUpdateStartupTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, let self, !self.suppressPreferencesPersistence, self.prefs.autoCheckUpdates else {
+                return
+            }
+            self.checkForUpdates(userInitiated: false)
+        }
+    }
+
+    public func openSettingsForUpdateCheck() {
+        selectedSettingsSection = .general
+        showSettings = true
+        checkForUpdates(userInitiated: true)
+    }
+
+    public func checkForUpdates(userInitiated: Bool) {
+        guard !suppressPreferencesPersistence else { return }
+        updateCheckTask?.cancel()
+        if userInitiated {
+            updateCheckState = .checking
+        }
+        let channel = prefs.updateChannel
+        let skippedTag = prefs.skippedUpdateTag
+        let installed = installedReleaseInfo
+
+        updateCheckTask = Task { @MainActor [weak self] in
+            let result = await AppUpdateChecker.fetchReleases(userAgentVersion: installed.version.semanticVersion)
+            guard !Task.isCancelled, let self else { return }
+
+            switch result {
+            case .success(let releases):
+                let now = Date()
+                self.prefs.lastUpdateCheckTimestamp = now.timeIntervalSince1970
+                if let candidate = AppUpdateEvaluator.selectUpdate(
+                    from: releases,
+                    currentVersion: installed.version,
+                    channel: channel,
+                    skippedTag: skippedTag,
+                    ignoreSkipped: userInitiated
+                ) {
+                    self.updateCheckState = .available(candidate)
+                } else if userInitiated {
+                    self.updateCheckState = .upToDate(now)
+                } else if case .available = self.updateCheckState {
+                    self.updateCheckState = .idle
+                }
+            case .failure(let error):
+                guard userInitiated else { return }
+                switch error {
+                case .rateLimited:
+                    self.updateCheckState = .failed(self.t("settings.updates.error.rate_limited"))
+                case .invalidResponse, .responseTooLarge, .decodeFailed, .httpStatus:
+                    self.updateCheckState = .failed(self.t("settings.updates.error.invalid"))
+                case .networkFailed:
+                    self.updateCheckState = .failed(self.t("settings.updates.error.network"))
+                }
+            }
+        }
+    }
+
+    public func handleUpdateChannelChanged() {
+        switch updateCheckState {
+        case .upToDate, .available, .failed:
+            updateCheckState = .idle
+        case .idle, .checking:
+            break
+        }
+    }
+
+    public func skipUpdate(_ candidate: AppUpdateCandidate) {
+        prefs.skippedUpdateTag = candidate.tagName
+        if case .available(let current) = updateCheckState, current.tagName == candidate.tagName {
+            updateCheckState = .idle
+        }
+    }
+
+    public func clearSkippedUpdate() {
+        prefs.skippedUpdateTag = nil
+        if case .upToDate = updateCheckState {
+            updateCheckState = .idle
+        }
+    }
+
+    public func downloadUpdate(_ candidate: AppUpdateCandidate) {
+        NSWorkspace.shared.open(candidate.dmgDownloadURL ?? candidate.releasePageURL)
+    }
+
+    public func openReleasePage(_ candidate: AppUpdateCandidate) {
+        NSWorkspace.shared.open(candidate.releasePageURL)
+    }
+
+    public func openGitHubReleasesPage() {
+        NSWorkspace.shared.open(AppUpdateEvaluator.releasesPageURL)
     }
 
     // MARK: - Keep Awake (IOPMAssertion + Optional Process Binding)

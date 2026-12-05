@@ -221,17 +221,32 @@ private struct PopoverHeaderBar: View {
                     .accessibilityLabel(state.t("header.refresh.help"))
 
                     Button {
+                        if state.hasAvailableUnignoredUpdate {
+                            state.selectedSettingsSection = .general
+                        }
                         state.showSettings = true
                     } label: {
                         Image(systemName: "gearshape")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
+                            .overlay(alignment: .topTrailing) {
+                                if state.hasAvailableUnignoredUpdate {
+                                    Circle()
+                                        .fill(Color.accentColor)
+                                        .frame(width: 6, height: 6)
+                                        .offset(x: 3, y: -2)
+                                }
+                            }
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
                     .keyboardShortcut(",", modifiers: .command)
-                    .help(state.t("settings.title"))
+                    .help(
+                        state.availableUnignoredUpdate.map {
+                            state.f("header.settings.update_help_fmt", $0.displayVersion)
+                        } ?? state.t("settings.title")
+                    )
                     .accessibilityLabel(state.t("settings.title"))
                 }
             }
@@ -1034,6 +1049,9 @@ private struct PopoverFooterBar: View {
                     Menu {
                         Button(state.t("settings.title")) {
                             state.showSettings = true
+                        }
+                        Button(state.t("menu.check_for_updates")) {
+                            state.openSettingsForUpdateCheck()
                         }
                         Divider()
                         Button(state.t("footer.quit"), role: .destructive) {
