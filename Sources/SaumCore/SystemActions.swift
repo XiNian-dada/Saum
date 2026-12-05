@@ -93,12 +93,19 @@ public enum SystemActions {
         }
     }
 
-    public struct ProcessTerminationTarget: Sendable {
+    public struct ProcessTerminationTarget: Sendable, Equatable, Hashable {
         public let pid: Int32
         public let name: String
+        public let isGUIApplication: Bool
         fileprivate let uid: UInt32
         fileprivate let startedAtSeconds: Int
         fileprivate let startedAtMicroseconds: Int32
+    }
+
+    public enum ProcessTerminationMethod: Sendable, Equatable {
+        case gracefulAppQuit
+        case sigterm
+        case sigkill
     }
 
     public static func processTerminationTarget(pid: Int32, name: String) -> ProcessTerminationTarget? {
@@ -110,11 +117,28 @@ public enum SystemActions {
               size == MemoryLayout<kinfo_proc>.size, process.kp_proc.p_pid == pid,
               process.kp_eproc.e_ucred.cr_uid == getuid(),
               process.kp_proc.p_starttime.tv_sec > 0 else { return nil }
+        let isGUIApp: Bool = {
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+            return app.activationPolicy != .prohibited && app.bundleIdentifier != nil
+        }()
         return ProcessTerminationTarget(
-            pid: pid, name: name, uid: process.kp_eproc.e_ucred.cr_uid,
+            pid: pid,
+            name: name,
+            isGUIApplication: isGUIApp,
+            uid: process.kp_eproc.e_ucred.cr_uid,
             startedAtSeconds: process.kp_proc.p_starttime.tv_sec,
             startedAtMicroseconds: process.kp_proc.p_starttime.tv_usec
         )
+    }
+
+    /// Revalidates that the exact same user process instance (PID + UID + start time) is still alive.
+    public static func isProcessStillRunning(_ target: ProcessTerminationTarget) -> Bool {
+        guard let current = processTerminationTarget(pid: target.pid, name: target.name) else {
+            return false
+        }
+        return current.uid == target.uid
+            && current.startedAtSeconds == target.startedAtSeconds
+            && current.startedAtMicroseconds == target.startedAtMicroseconds
     }
 
     /// Revalidate the live process identity immediately before sending SIGTERM.
@@ -122,9 +146,7 @@ public enum SystemActions {
         _ target: ProcessTerminationTarget,
         language: AppLanguage = .system
     ) -> Result<Void, ActionError> {
-        guard let current = processTerminationTarget(pid: target.pid, name: target.name),
-              current.uid == target.uid, current.startedAtSeconds == target.startedAtSeconds,
-              current.startedAtMicroseconds == target.startedAtMicroseconds else {
+        guard isProcessStillRunning(target) else {
             return .failure(.processError(L10n.string("error.process.identity_changed", language: language)))
         }
         if kill(target.pid, SIGTERM) == 0 {
@@ -132,6 +154,46 @@ public enum SystemActions {
         }
         return .failure(.processError(L10n.format(
             "error.process.kill_failed_fmt", language: language, target.pid, String(cString: strerror(errno))
+        )))
+    }
+
+    /// Requests a GUI `.app` to quit via `NSRunningApplication.terminate()` (so it can save documents),
+    /// falling back to `SIGTERM` for CLI/background processes or when `terminate()` declines.
+    public static func requestGracefulTermination(
+        _ target: ProcessTerminationTarget,
+        language: AppLanguage = .system
+    ) -> Result<ProcessTerminationMethod, ActionError> {
+        guard isProcessStillRunning(target) else {
+            return .failure(.processError(L10n.string("error.process.identity_changed", language: language)))
+        }
+        if target.isGUIApplication,
+           let app = NSRunningApplication(processIdentifier: target.pid),
+           app.activationPolicy != .prohibited,
+           app.bundleIdentifier != nil,
+           app.terminate() {
+            return .success(.gracefulAppQuit)
+        }
+        switch terminateUserProcess(target, language: language) {
+        case .success:
+            return .success(.sigterm)
+        case .failure(let error):
+            return .failure(error)
+        }
+    }
+
+    /// Revalidates live process identity immediately before sending `SIGKILL`.
+    public static func forceTerminateUserProcess(
+        _ target: ProcessTerminationTarget,
+        language: AppLanguage = .system
+    ) -> Result<Void, ActionError> {
+        guard isProcessStillRunning(target) else {
+            return .failure(.processError(L10n.string("error.process.identity_changed", language: language)))
+        }
+        if kill(target.pid, SIGKILL) == 0 {
+            return .success(())
+        }
+        return .failure(.processError(L10n.format(
+            "error.process.sigkill_failed_fmt", language: language, target.pid, String(cString: strerror(errno))
         )))
     }
 

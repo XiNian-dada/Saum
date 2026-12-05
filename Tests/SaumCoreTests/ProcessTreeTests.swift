@@ -36,6 +36,43 @@ final class ProcessTreeTests: XCTestCase {
         }
     }
 
+    func testGracefulTerminationEscalatesToForceKillWhenSIGTERMIsIgnored() throws {
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/bin/sh")
+        fixture.arguments = ["-c", "trap '' TERM; sleep 30"]
+        try fixture.run()
+        let pid = fixture.processIdentifier
+        defer {
+            if fixture.isRunning {
+                kill(pid, SIGKILL)
+                fixture.waitUntilExit()
+            }
+        }
+
+        // Wait briefly for `/bin/sh` to install the SIGTERM trap before testing escalation.
+        Thread.sleep(forTimeInterval: 0.15)
+
+        let target = try XCTUnwrap(SystemActions.processTerminationTarget(pid: pid, name: "sh"))
+        XCTAssertFalse(target.isGUIApplication)
+
+        guard case .success(.sigterm) = SystemActions.requestGracefulTermination(target, language: .en) else {
+            return XCTFail("Expected CLI process graceful termination to use SIGTERM")
+        }
+
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertTrue(SystemActions.isProcessStillRunning(target), "Process ignoring SIGTERM should remain alive")
+
+        guard case .success = SystemActions.forceTerminateUserProcess(target, language: .en) else {
+            return XCTFail("Expected SIGKILL to force-terminate stubborn process")
+        }
+        fixture.waitUntilExit()
+
+        XCTAssertFalse(SystemActions.isProcessStillRunning(target))
+        guard case .failure(.processError) = SystemActions.forceTerminateUserProcess(target, language: .en) else {
+            return XCTFail("An exited process must fail identity revalidation before SIGKILL")
+        }
+    }
+
     func testIdentityExtractionForRuntimesAndAppHelpers() {
         let nodeCmd = "/opt/homebrew/Cellar/node/23.11.0/bin/node tests/scene.test.mjs"
         let nodeId = ProcessMonitor.extractIdentity(fromCommandLine: nodeCmd)

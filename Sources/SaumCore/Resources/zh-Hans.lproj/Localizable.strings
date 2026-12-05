@@ -79,6 +79,9 @@
 "processes.children_fmt" = "%d 子进程";
 "processes.reveal_finder" = "在访达中显示";
 "processes.terminate" = "终止进程 (SIGTERM)";
+"processes.force_quit" = "强制退出 (SIGKILL)";
+"processes.force_quit_short" = "强制退出";
+"processes.quitting" = "正在退出…";
 "processes.inspect_tree" = "查看进程血缘与命令行";
 "processes.copy_cmd" = "复制命令行";
 "processes.inspector.lineage" = "父进程链路";
@@ -88,6 +91,12 @@
 "processes.confirm_term.title" = "确认终止进程？";
 "processes.confirm_term.action" = "向 %@ (%d) 发送 SIGTERM";
 "processes.confirm_term.message" = "将向当前用户进程 %@ (PID %d) 发送 SIGTERM 优雅终止。";
+"processes.confirm_quit_app.title" = "确认退出应用？";
+"processes.confirm_quit_app.action" = "优雅退出 %@ (%d)";
+"processes.confirm_quit_app.message" = "将请求应用 %@ (PID %d) 正常退出，以便保存未存文档。";
+"processes.confirm_sigkill.title" = "确认强制退出进程？";
+"processes.confirm_sigkill.action" = "强制退出 %@ (%d) (SIGKILL)";
+"processes.confirm_sigkill.message" = "进程 %@ (PID %d) 未响应优雅终止。发送 SIGKILL 将立即强制结束该进程，未保存的数据可能会丢失。";
 
 "startup.issues_only" = "仅看异常";
 "startup.count_summary_fmt" = "%d 项 · %d 处异常";
@@ -198,6 +207,9 @@
 "common.collapsed" = "已收起";
 
 "feedback.sigterm_fmt" = "已向 %@ (%d) 发送 SIGTERM。";
+"feedback.app_quit_fmt" = "已请求应用 %@ (%d) 优雅退出。";
+"feedback.sigkill_fmt" = "已向 %@ (%d) 发送 SIGKILL 强制退出。";
+"feedback.process_still_running_fmt" = "进程 %@ (%d) 仍未退出，可在原位置使用强制退出 (SIGKILL)。";
 "feedback.enabled_fmt" = "已启用 %@。";
 "feedback.disabled_fmt" = "已禁用 %@。";
 "feedback.report_copied" = "诊断报告已复制到剪贴板。";
@@ -229,6 +241,7 @@
 "error.permission.refuse_pid_fmt" = "出于安全考虑，拒绝终止 PID %d。";
 "error.permission.daemon_readonly" = "系统级 LaunchDaemon 需 root 权限，此处仅支持只读查看。";
 "error.process.kill_failed_fmt" = "kill(%d, SIGTERM) 失败：%@。";
+"error.process.sigkill_failed_fmt" = "kill(%d, SIGKILL) 失败：%@。";
 "error.launchctl.enable_failed" = "launchctl enable 执行失败。";
 "error.launchctl.disable_failed" = "launchctl disable 执行失败。";
 "error.helper.not_found" = "未找到内置的 'saum-smc' 助手程序。";
@@ -478,6 +491,7 @@
 "alerts.action.view_process" = "查看进程";
 "alerts.action.view_processes" = "排查进程";
 "alerts.action.terminate" = "终止";
+"alerts.action.force_quit" = "强制退出";
 "alerts.action.check_memory_procs" = "按内存排查";
 "alerts.action.scan_caches" = "扫描缓存";
 "alerts.action.storage_settings" = "储存设置";

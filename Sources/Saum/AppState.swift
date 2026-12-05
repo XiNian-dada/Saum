@@ -281,6 +281,9 @@ public final class AppState {
     @ObservationIgnored private var inFlightProcessDeriveTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTabRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var pendingVitalsRefreshTask: Task<Void, Never>?
+    public private(set) var terminatingPIDs: Set<Int32> = []
+    public private(set) var forceKillEligibleTargetsByPID: [Int32: SystemActions.ProcessTerminationTarget] = [:]
+    @ObservationIgnored private var terminationMonitorTasks: [Int32: Task<Void, Never>] = [:]
     @ObservationIgnored public var suppressPreferencesPersistence = false
     @ObservationIgnored var hardwareControlEnabled = true
     @ObservationIgnored private var pendingPrefsSaveTask: Task<Void, Never>?
@@ -517,6 +520,7 @@ public final class AppState {
         processSpotlightTask = nil
         recentlyLocatedProcessPID = nil
         derivedProcessDisplay = .empty
+        pruneExitedForceKillTargets()
         ProcessIconCache.shared.clearCache()
     }
 
@@ -783,17 +787,80 @@ public final class AppState {
     }
 
     public func terminateProcess(_ process: SystemActions.ProcessTerminationTarget) {
-        let result = SystemActions.terminateUserProcess(process, language: language)
+        let result = SystemActions.requestGracefulTermination(process, language: language)
         switch result {
-        case .success:
-            setActionFeedback(f("feedback.sigterm_fmt", process.name, process.pid), isError: false)
-            Task {
+        case .success(let method):
+            let key = (method == .gracefulAppQuit) ? "feedback.app_quit_fmt" : "feedback.sigterm_fmt"
+            setActionFeedback(f(key, process.name, process.pid), isError: false)
+            terminatingPIDs.insert(process.pid)
+            forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
+            terminationMonitorTasks[process.pid]?.cancel()
+            terminationMonitorTasks[process.pid] = Task { [weak self] in
+                guard let self else { return }
+                defer { self.terminationMonitorTasks.removeValue(forKey: process.pid) }
+
                 try? await Task.sleep(for: .milliseconds(350))
-                await requestFullProcessRefresh(force: true)
-                await refreshAuditsOnce()
+                guard !Task.isCancelled else { return }
+                await self.requestFullProcessRefresh(force: true)
+                await self.refreshAuditsOnce()
+
+                if !SystemActions.isProcessStillRunning(process) {
+                    self.terminatingPIDs.remove(process.pid)
+                    self.forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
+                    return
+                }
+
+                try? await Task.sleep(for: .milliseconds(2650))
+                guard !Task.isCancelled else { return }
+                self.terminatingPIDs.remove(process.pid)
+
+                if SystemActions.isProcessStillRunning(process) {
+                    self.forceKillEligibleTargetsByPID[process.pid] = process
+                    await self.requestFullProcessRefresh(force: true)
+                    await self.refreshAuditsOnce()
+                    self.setActionFeedback(self.f("feedback.process_still_running_fmt", process.name, process.pid), isError: true)
+                } else {
+                    self.forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
+                    await self.requestFullProcessRefresh(force: true)
+                    await self.refreshAuditsOnce()
+                }
             }
         case .failure(let error):
             setActionFeedback(error.localizedDescription, isError: true)
+        }
+    }
+
+    public func forceTerminateProcess(_ process: SystemActions.ProcessTerminationTarget) {
+        terminationMonitorTasks[process.pid]?.cancel()
+        terminationMonitorTasks.removeValue(forKey: process.pid)
+        terminatingPIDs.remove(process.pid)
+        forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
+
+        let result = SystemActions.forceTerminateUserProcess(process, language: language)
+        switch result {
+        case .success:
+            setActionFeedback(f("feedback.sigkill_fmt", process.name, process.pid), isError: false)
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let self else { return }
+                await self.requestFullProcessRefresh(force: true)
+                await self.refreshAuditsOnce()
+            }
+        case .failure(let error):
+            setActionFeedback(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func pruneExitedForceKillTargets(livePIDs: Set<Int32>? = nil) {
+        guard !forceKillEligibleTargetsByPID.isEmpty else { return }
+        for (pid, target) in forceKillEligibleTargetsByPID {
+            if let livePIDs, !livePIDs.contains(pid) {
+                forceKillEligibleTargetsByPID.removeValue(forKey: pid)
+                continue
+            }
+            if !SystemActions.isProcessStillRunning(target) {
+                forceKillEligibleTargetsByPID.removeValue(forKey: pid)
+            }
         }
     }
 
@@ -2002,6 +2069,7 @@ public final class AppState {
                 self.processTreeRoots = finalComputed.0.roots
                 self.ancestorChainByPID = finalComputed.0.ancestorChainByPID
                 self.lastFullProcessSampleAt = Date()
+                self.pruneExitedForceKillTargets(livePIDs: Set(full.map(\.pid)))
 
                 if !sortStillCurrent {
                     // Sort mode kept flipping during retries: schedule a clean rebuild against the committed snapshot.

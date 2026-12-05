@@ -6,7 +6,7 @@ struct ProcessesTabView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
-    @State private var processPendingTermination: SystemActions.ProcessTerminationTarget?
+    @State private var processPendingTermination: PendingProcessTermination?
 
     var body: some View {
         let display = state.derivedProcessDisplay
@@ -26,24 +26,7 @@ struct ProcessesTabView: View {
         .onChange(of: state.focusedProcessPID) { _, _ in
             state.consumeFocusedProcessPID()
         }
-        .confirmationDialog(
-            state.t("processes.confirm_term.title"),
-            isPresented: Binding(
-                get: { processPendingTermination != nil },
-                set: { if !$0 { processPendingTermination = nil } }
-            ),
-            presenting: processPendingTermination
-        ) { proc in
-            Button(state.f("processes.confirm_term.action", proc.name, proc.pid), role: .destructive) {
-                state.terminateProcess(proc)
-                processPendingTermination = nil
-            }
-            Button(state.t("common.cancel"), role: .cancel) {
-                processPendingTermination = nil
-            }
-        } message: { proc in
-            Text(state.f("processes.confirm_term.message", proc.name, proc.pid))
-        }
+        .processTerminationDialog($processPendingTermination, state: state)
     }
 
     private func controlsCard(display: DerivedProcessDisplay) -> some View {
@@ -179,17 +162,29 @@ struct ProcessesTabView: View {
                     let collapsedLabel = state.t("common.collapsed")
                     let expandChildrenFormat = state.t("processes.a11y.expand_children_fmt")
                     let inspectDetailFormat = state.t("processes.a11y.inspect_detail_fmt")
+                    let quittingLabel = state.t("processes.quitting")
+                    let forceKillShortLabel = state.t("processes.force_quit_short")
                     ForEach(display.rows) { row in
+                        let forceTarget = state.forceKillEligibleTargetsByPID[row.id]
                         ProcessRowCell(
                             row: row,
                             isSpotlighted: state.recentlyLocatedProcessPID == row.id,
+                            isTerminating: state.terminatingPIDs.contains(row.id),
+                            canForceKill: forceTarget != nil,
                             inspectTooltip: inspectTooltip,
                             expandedLabel: expandedLabel,
                             collapsedLabel: collapsedLabel,
                             expandChildrenFormat: expandChildrenFormat,
                             inspectDetailFormat: inspectDetailFormat,
+                            quittingLabel: quittingLabel,
+                            forceKillShortLabel: forceKillShortLabel,
                             onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
-                            onToggleInspect: { state.toggleProcessInspected(pid: row.id) }
+                            onToggleInspect: { state.toggleProcessInspected(pid: row.id) },
+                            onRequestForceKill: {
+                                if let target = state.forceKillEligibleTargetsByPID[row.id] {
+                                    processPendingTermination = .forceKill(target)
+                                }
+                            }
                         )
                         .equatable()
                         .contextMenu {
@@ -206,8 +201,16 @@ struct ProcessesTabView: View {
                                 }
                                 if entry.isOwnedByCurrentUser {
                                     Divider()
-                                    Button(state.t("processes.terminate"), role: .destructive) {
-                                        processPendingTermination = state.prepareProcessTermination(pid: entry.pid, name: entry.name)
+                                    if let forceTarget {
+                                        Button(state.t("processes.force_quit"), role: .destructive) {
+                                            processPendingTermination = .forceKill(forceTarget)
+                                        }
+                                    } else {
+                                        Button(state.t("processes.terminate"), role: .destructive) {
+                                            if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
+                                                processPendingTermination = .graceful(target)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -248,22 +251,31 @@ private struct ProcessRowCell: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: DerivedProcessRow
     let isSpotlighted: Bool
+    let isTerminating: Bool
+    let canForceKill: Bool
     let inspectTooltip: String
     let expandedLabel: String
     let collapsedLabel: String
     let expandChildrenFormat: String
     let inspectDetailFormat: String
+    let quittingLabel: String
+    let forceKillShortLabel: String
     let onToggleExpand: () -> Void
     let onToggleInspect: () -> Void
+    let onRequestForceKill: () -> Void
 
     nonisolated static func == (lhs: ProcessRowCell, rhs: ProcessRowCell) -> Bool {
         lhs.row == rhs.row
             && lhs.isSpotlighted == rhs.isSpotlighted
+            && lhs.isTerminating == rhs.isTerminating
+            && lhs.canForceKill == rhs.canForceKill
             && lhs.inspectTooltip == rhs.inspectTooltip
             && lhs.expandedLabel == rhs.expandedLabel
             && lhs.collapsedLabel == rhs.collapsedLabel
             && lhs.expandChildrenFormat == rhs.expandChildrenFormat
             && lhs.inspectDetailFormat == rhs.inspectDetailFormat
+            && lhs.quittingLabel == rhs.quittingLabel
+            && lhs.forceKillShortLabel == rhs.forceKillShortLabel
     }
 
     var body: some View {
@@ -312,6 +324,13 @@ private struct ProcessRowCell: View, Equatable {
                                     .lineLimit(1)
                                     .fixedSize()
                             }
+                            if isTerminating {
+                                Text(quittingLabel)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
                         }
                         Text(row.subtitle)
                             .font(.subheadline)
@@ -323,17 +342,19 @@ private struct ProcessRowCell: View, Equatable {
 
                     Spacer(minLength: 4)
 
-                    Text(row.cpuText)
-                        .font(.callout.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(row.isHighCPU ? SaumPalette.warning : .primary)
-                        .frame(width: 54, alignment: .trailing)
+                    if !canForceKill {
+                        Text(row.cpuText)
+                            .font(.callout.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(row.isHighCPU ? SaumPalette.warning : .primary)
+                            .frame(width: 54, alignment: .trailing)
 
-                    Text(row.rssText)
-                        .font(.callout.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.readableSecondary)
-                        .frame(width: 64, alignment: .trailing)
+                        Text(row.rssText)
+                            .font(.callout.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.readableSecondary)
+                            .frame(width: 64, alignment: .trailing)
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -342,6 +363,11 @@ private struct ProcessRowCell: View, Equatable {
             .accessibilityLabel(String(format: inspectDetailFormat, row.title))
             .accessibilityHint(inspectTooltip)
             .accessibilityValue("\(row.isInspected ? expandedLabel : collapsedLabel), \(row.cpuText), \(row.rssText)")
+
+            if canForceKill {
+                Button(forceKillShortLabel, role: .destructive, action: onRequestForceKill)
+                    .compactPillButton(.destructive)
+            }
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 6)
@@ -364,7 +390,7 @@ private struct ProcessInspectorDrawer: View {
     let entry: ProcessEntry
     let chain: [ProcessEntry]
     @Bindable var state: AppState
-    @Binding var processPendingTermination: SystemActions.ProcessTerminationTarget?
+    @Binding var processPendingTermination: PendingProcessTermination?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -414,10 +440,19 @@ private struct ProcessInspectorDrawer: View {
                 }
 
                 if entry.isOwnedByCurrentUser {
-                    Button(state.t("processes.terminate"), role: .destructive) {
-                        processPendingTermination = state.prepareProcessTermination(pid: entry.pid, name: entry.name)
+                    if let forceTarget = state.forceKillEligibleTargetsByPID[entry.pid] {
+                        Button(state.t("processes.force_quit"), role: .destructive) {
+                            processPendingTermination = .forceKill(forceTarget)
+                        }
+                        .compactPillButton(.destructive)
+                    } else {
+                        Button(state.t("processes.terminate"), role: .destructive) {
+                            if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
+                                processPendingTermination = .graceful(target)
+                            }
+                        }
+                        .compactPillButton(.destructive)
                     }
-                    .compactPillButton(.destructive)
                 }
             }
         }
@@ -428,5 +463,80 @@ private struct ProcessInspectorDrawer: View {
             RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
         )
+    }
+}
+
+enum PendingProcessTermination: Identifiable {
+    case graceful(SystemActions.ProcessTerminationTarget)
+    case forceKill(SystemActions.ProcessTerminationTarget)
+
+    var id: String {
+        switch self {
+        case .graceful(let t): return "graceful-\(t.pid)"
+        case .forceKill(let t): return "force-\(t.pid)"
+        }
+    }
+
+    @MainActor
+    func title(state: AppState) -> String {
+        switch self {
+        case .graceful(let target):
+            return state.t(target.isGUIApplication ? "processes.confirm_quit_app.title" : "processes.confirm_term.title")
+        case .forceKill:
+            return state.t("processes.confirm_sigkill.title")
+        }
+    }
+
+    @MainActor
+    func actionLabel(state: AppState) -> String {
+        switch self {
+        case .graceful(let target):
+            let key = target.isGUIApplication ? "processes.confirm_quit_app.action" : "processes.confirm_term.action"
+            return state.f(key, target.name, target.pid)
+        case .forceKill(let target):
+            return state.f("processes.confirm_sigkill.action", target.name, target.pid)
+        }
+    }
+
+    @MainActor
+    func message(state: AppState) -> String {
+        switch self {
+        case .graceful(let target):
+            let key = target.isGUIApplication ? "processes.confirm_quit_app.message" : "processes.confirm_term.message"
+            return state.f(key, target.name, target.pid)
+        case .forceKill(let target):
+            return state.f("processes.confirm_sigkill.message", target.name, target.pid)
+        }
+    }
+}
+
+extension View {
+    func processTerminationDialog(
+        _ pending: Binding<PendingProcessTermination?>,
+        state: AppState
+    ) -> some View {
+        confirmationDialog(
+            pending.wrappedValue?.title(state: state) ?? state.t("processes.confirm_term.title"),
+            isPresented: Binding(
+                get: { pending.wrappedValue != nil },
+                set: { if !$0 { pending.wrappedValue = nil } }
+            ),
+            presenting: pending.wrappedValue
+        ) { item in
+            Button(item.actionLabel(state: state), role: .destructive) {
+                switch item {
+                case .graceful(let target):
+                    state.terminateProcess(target)
+                case .forceKill(let target):
+                    state.forceTerminateProcess(target)
+                }
+                pending.wrappedValue = nil
+            }
+            Button(state.t("common.cancel"), role: .cancel) {
+                pending.wrappedValue = nil
+            }
+        } message: { item in
+            Text(item.message(state: state))
+        }
     }
 }

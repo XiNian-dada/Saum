@@ -29,7 +29,7 @@ private struct OverviewAnomaliesSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expandedAnomalyID: String?
     @State private var showSuppressed = false
-    @State private var pendingTerminate: SystemActions.ProcessTerminationTarget?
+    @State private var pendingTerminate: PendingProcessTermination?
     @State private var pendingDisableStartup: (id: String, label: String)?
 
     private var summaryBreakdown: String {
@@ -105,27 +105,7 @@ private struct OverviewAnomaliesSection: View {
                     }
                 }
             }
-            .confirmationDialog(
-                state.t("processes.confirm_term.title"),
-                isPresented: Binding(
-                    get: { pendingTerminate != nil },
-                    set: { if !$0 { pendingTerminate = nil } }
-                )
-            ) {
-                if let target = pendingTerminate {
-                    Button(state.f("processes.confirm_term.action", target.name, target.pid), role: .destructive) {
-                        state.terminateProcess(target)
-                        pendingTerminate = nil
-                    }
-                }
-                Button(state.t("common.cancel"), role: .cancel) {
-                    pendingTerminate = nil
-                }
-            } message: {
-                if let target = pendingTerminate {
-                    Text(state.f("processes.confirm_term.message", target.name, target.pid))
-                }
-            }
+            .processTerminationDialog($pendingTerminate, state: state)
             .confirmationDialog(
                 state.t("startup.confirm.disable_title"),
                 isPresented: Binding(
@@ -265,10 +245,19 @@ private struct OverviewAnomaliesSection: View {
                 }
                 Spacer(minLength: 0)
                 if user == currentUser {
-                    Button(state.t("alerts.action.terminate"), role: .destructive) {
-                        pendingTerminate = state.prepareProcessTermination(pid: pid, name: command)
+                    if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
+                        Button(state.t("alerts.action.force_quit"), role: .destructive) {
+                            pendingTerminate = .forceKill(forceTarget)
+                        }
+                        .compactPillButton(.destructive)
+                    } else {
+                        Button(state.t("alerts.action.terminate"), role: .destructive) {
+                            if let target = state.prepareProcessTermination(pid: pid, name: command) {
+                                pendingTerminate = .graceful(target)
+                            }
+                        }
+                        .compactPillButton(.destructive)
                     }
-                    .compactPillButton(.destructive)
                 }
             }
 
@@ -335,10 +324,19 @@ private struct OverviewAnomaliesSection: View {
                 }
                 .compactPillButton(.prominent)
                 if canTerminate {
-                    Button(state.t("alerts.action.terminate"), role: .destructive) {
-                        pendingTerminate = state.prepareProcessTermination(pid: pid, name: name)
+                    if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
+                        Button(state.t("alerts.action.force_quit"), role: .destructive) {
+                            pendingTerminate = .forceKill(forceTarget)
+                        }
+                        .compactPillButton(.destructive)
+                    } else {
+                        Button(state.t("alerts.action.terminate"), role: .destructive) {
+                            if let target = state.prepareProcessTermination(pid: pid, name: name) {
+                                pendingTerminate = .graceful(target)
+                            }
+                        }
+                        .compactPillButton(.destructive)
                     }
-                    .compactPillButton(.destructive)
                 }
                 Spacer(minLength: 0)
                 Button(state.t("alerts.action.snooze_1h")) {

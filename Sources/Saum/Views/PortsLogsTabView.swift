@@ -5,7 +5,7 @@ import SaumCore
 struct PortsLogsTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var portPendingTermination: SystemActions.ProcessTerminationTarget?
+    @State private var portPendingTermination: PendingProcessTermination?
 
     var body: some View {
         let activeSection: AppState.PortsSubSection = (!state.prefs.showCacheScannerInPorts && state.selectedPortsSection == .caches)
@@ -59,24 +59,7 @@ struct PortsLogsTabView: View {
         .animation(reduceMotion ? nil : SaumMotion.panel, value: activeSection)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.hideExpectedSystemPorts)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.devCaches.count)
-        .confirmationDialog(
-            state.t("processes.confirm_term.title"),
-            isPresented: Binding(
-                get: { portPendingTermination != nil },
-                set: { if !$0 { portPendingTermination = nil } }
-            ),
-            presenting: portPendingTermination
-        ) { target in
-            Button(state.f("processes.confirm_term.action", target.name, target.pid), role: .destructive) {
-                state.terminateProcess(target)
-                portPendingTermination = nil
-            }
-            Button(state.t("common.cancel"), role: .cancel) {
-                portPendingTermination = nil
-            }
-        } message: { target in
-            Text(state.f("processes.confirm_term.message", target.name, target.pid))
-        }
+        .processTerminationDialog($portPendingTermination, state: state)
     }
 
     private func auditBanner(incomplete: Bool) -> some View {
@@ -202,8 +185,16 @@ struct PortsLogsTabView: View {
                                     }
                                     if !port.isExpectedSystemService && port.user == currentUser {
                                         Divider()
-                                        Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
-                                            portPendingTermination = state.prepareProcessTermination(pid: port.pid, name: displayName)
+                                        if let forceTarget = state.forceKillEligibleTargetsByPID[port.pid] {
+                                            Button(state.t("processes.force_quit"), role: .destructive) {
+                                                portPendingTermination = .forceKill(forceTarget)
+                                            }
+                                        } else {
+                                            Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
+                                                if let target = state.prepareProcessTermination(pid: port.pid, name: displayName) {
+                                                    portPendingTermination = .graceful(target)
+                                                }
+                                            }
                                         }
                                     }
                                 } label: {
@@ -262,8 +253,16 @@ struct PortsLogsTabView: View {
                                 }
                                 if !port.isExpectedSystemService && port.user == currentUser {
                                     Divider()
-                                    Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
-                                        portPendingTermination = state.prepareProcessTermination(pid: port.pid, name: displayName)
+                                    if let forceTarget = state.forceKillEligibleTargetsByPID[port.pid] {
+                                        Button(state.t("processes.force_quit"), role: .destructive) {
+                                            portPendingTermination = .forceKill(forceTarget)
+                                        }
+                                    } else {
+                                        Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
+                                            if let target = state.prepareProcessTermination(pid: port.pid, name: displayName) {
+                                                portPendingTermination = .graceful(target)
+                                            }
+                                        }
                                     }
                                 }
                             }

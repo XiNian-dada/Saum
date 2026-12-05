@@ -79,6 +79,9 @@
 "processes.children_fmt" = "%d sub";
 "processes.reveal_finder" = "Reveal in Finder";
 "processes.terminate" = "Terminate (SIGTERM)";
+"processes.force_quit" = "Force Quit (SIGKILL)";
+"processes.force_quit_short" = "Force Quit";
+"processes.quitting" = "Quitting…";
 "processes.inspect_tree" = "Inspect hierarchy & command";
 "processes.copy_cmd" = "Copy command line";
 "processes.inspector.lineage" = "Parent Chain";
@@ -88,6 +91,12 @@
 "processes.confirm_term.title" = "Terminate process?";
 "processes.confirm_term.action" = "Send SIGTERM to %@ (%d)";
 "processes.confirm_term.message" = "Terminates user-owned process %@ (PID %d) gracefully with SIGTERM.";
+"processes.confirm_quit_app.title" = "Quit application?";
+"processes.confirm_quit_app.action" = "Quit %@ (%d)";
+"processes.confirm_quit_app.message" = "Requests %@ (PID %d) to quit gracefully so it can save open documents.";
+"processes.confirm_sigkill.title" = "Force quit process?";
+"processes.confirm_sigkill.action" = "Force Quit %@ (%d) (SIGKILL)";
+"processes.confirm_sigkill.message" = "%@ (PID %d) did not exit gracefully. Sending SIGKILL terminates it immediately and unsaved data may be lost.";
 
 "startup.issues_only" = "Issues Only";
 "startup.count_summary_fmt" = "%d items · %d issues";
@@ -198,6 +207,9 @@
 "common.collapsed" = "Collapsed";
 
 "feedback.sigterm_fmt" = "Sent SIGTERM to %@ (%d).";
+"feedback.app_quit_fmt" = "Requested %@ (%d) to quit gracefully.";
+"feedback.sigkill_fmt" = "Sent SIGKILL to force quit %@ (%d).";
+"feedback.process_still_running_fmt" = "%@ (%d) is still running. You can Force Quit (SIGKILL) it in place.";
 "feedback.enabled_fmt" = "Enabled %@.";
 "feedback.disabled_fmt" = "Disabled %@.";
 "feedback.report_copied" = "Copied diagnostic report to clipboard.";
@@ -229,6 +241,7 @@
 "error.permission.refuse_pid_fmt" = "Refusing to terminate PID %d.";
 "error.permission.daemon_readonly" = "System-wide LaunchDaemons require root privileges and are read-only here.";
 "error.process.kill_failed_fmt" = "kill(%d, SIGTERM) failed: %@.";
+"error.process.sigkill_failed_fmt" = "kill(%d, SIGKILL) failed: %@.";
 "error.launchctl.enable_failed" = "launchctl enable failed.";
 "error.launchctl.disable_failed" = "launchctl disable failed.";
 "error.helper.not_found" = "Bundled 'saum-smc' helper executable was not found.";
@@ -478,6 +491,7 @@
 "alerts.action.view_process" = "View Process";
 "alerts.action.view_processes" = "Processes";
 "alerts.action.terminate" = "Terminate";
+"alerts.action.force_quit" = "Force Quit";
 "alerts.action.check_memory_procs" = "Top RAM";
 "alerts.action.scan_caches" = "Scan Caches";
 "alerts.action.storage_settings" = "Storage";
