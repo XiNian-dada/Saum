@@ -190,7 +190,7 @@ PLIST
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_ID" "$CONTENTS_DIR/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$CONTENTS_DIR/Info.plist"
-if [ -d "$ROOT_DIR/Assets/AppIcon.icon" ] && command -v xcrun >/dev/null 2>&1; then
+if [ -d "$ROOT_DIR/Assets/AppIcon.icon" ] && command -v xcrun >/dev/null 2>&1 && xcrun --find actool >/dev/null 2>&1; then
     PARTIAL_ICON_PLIST="$(mktemp -t saum-actool-info.XXXXXX.plist)"
     xcrun actool "$ROOT_DIR/Assets/AppIcon.icon" \
         --compile "$RESOURCES_DIR" \
@@ -203,6 +203,10 @@ if [ -d "$ROOT_DIR/Assets/AppIcon.icon" ] && command -v xcrun >/dev/null 2>&1; t
         --platform macosx \
         --output-partial-info-plist "$PARTIAL_ICON_PLIST"
     rm -f "$PARTIAL_ICON_PLIST"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$CONTENTS_DIR/Info.plist"
+elif [ -f "$ROOT_DIR/Assets/Assets.car" ]; then
+    echo "Notice: actool unavailable; using precompiled Assets/Assets.car" >&2
+    cp "$ROOT_DIR/Assets/Assets.car" "$RESOURCES_DIR/Assets.car"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$CONTENTS_DIR/Info.plist"
 fi
 # QQ Music's windowless Now Playing session is exposed through MediaRemote. Recent macOS
