@@ -118,6 +118,7 @@ final class NotchIslandController {
     var globalClickMonitor: Any?
     var localKeyMonitor: Any?
     var hoverEnterTask: Task<Void, Never>?
+    var rubberBandResetTask: Task<Void, Never>?
     var hoverAutoExpandTask: Task<Void, Never>?
     var hoverLeaveTask: Task<Void, Never>?
     var hudDismissTask: Task<Void, Never>?

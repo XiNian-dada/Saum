@@ -95,6 +95,7 @@ extension NotchIslandController {
 
     func openNowPlaying() {
         guard isSurfaceActive, model.nowPlayingTrack != nil else { return }
+        resetRubberBandStretch(animated: false)
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
@@ -528,6 +529,7 @@ extension NotchIslandController {
 
     func openDropShelf(targeted: Bool) {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchDropShelfEnabled else { return }
+        resetRubberBandStretch(animated: false)
         if !didPruneStaleClipboardStaging && !isPreviewSurface && !appState.suppressPreferencesPersistence {
             didPruneStaleClipboardStaging = true
             pruneStaleClipboardStagingFiles()

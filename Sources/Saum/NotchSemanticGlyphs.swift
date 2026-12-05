@@ -122,6 +122,7 @@ struct NotchRailIconButton: View {
 }
 
 /// Tactile press-compression button style for interactive controls inside the Notch Island.
+/// Keeps foreground luminance crisp (no muddy press dimming) and snaps back with a high-stiffness micro-switch spring.
 struct NotchTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var pressScale: CGFloat = 0.93
@@ -129,8 +130,7 @@ struct NotchTactileButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? pressScale : 1.0)
-            .opacity(configuration.isPressed ? 0.84 : 1.0)
-            .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: configuration.isPressed)
     }
 }
 

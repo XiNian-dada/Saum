@@ -189,33 +189,43 @@ extension NotchIslandSurfaceView {
                             Text(alertSummaryText)
                                 .font(NotchType.caption)
                                 .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.88))
+                                .foregroundStyle(NotchInk.primary)
                                 .lineLimit(1)
                                 .fixedSize()
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background((topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning).opacity(0.14))
+                        .background(
+                            ZStack {
+                                Capsule().fill((topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning).opacity(0.14))
+                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
+                            }
+                        )
                         .clipShape(Capsule())
                         .fixedSize()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle())
                 } else {
                     Button(action: onOpenMainPopover) {
                         HStack(spacing: 5) {
                             Image(systemName: "waveform.path.ecg")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.62))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(NotchInk.secondary.opacity(0.85))
                             Text(appState.t("notch.action.open_saum"))
                                 .font(NotchType.caption)
-                                .foregroundStyle(.white.opacity(0.68))
+                                .foregroundStyle(NotchInk.secondary)
                                 .lineLimit(1)
                                 .fixedSize()
                         }
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.10)
+                        )
+                        .clipShape(Capsule())
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle())
                 }
 
                 Spacer(minLength: 4)
@@ -248,7 +258,7 @@ extension NotchIslandSurfaceView {
                         )
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(appState.t("notch.music.open_card"))
                     .accessibilityLabel(appState.t("notch.music.open_card"))
                 }
@@ -273,7 +283,7 @@ extension NotchIslandSurfaceView {
                         )
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(appState.t("notch.drop.open_help"))
                     .accessibilityLabel(appState.t("notch.drop.open_help"))
                 }
@@ -384,7 +394,7 @@ extension NotchIslandSurfaceView {
                         .frame(height: 16)
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                .buttonStyle(NotchTactileButtonStyle())
                 .help(appState.t("notch.timer.add_5m"))
                 .accessibilityLabel(appState.t("notch.timer.add_5m"))
 
@@ -455,7 +465,7 @@ extension NotchIslandSurfaceView {
                         }
                     )
                     .clipShape(Capsule())
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                 }
                 Button(action: onToggleTimerPresets) {
                     Image(systemName: "xmark")
@@ -486,7 +496,7 @@ extension NotchIslandSurfaceView {
                         .background(warmGold.opacity(0.18), in: Capsule())
                         .overlay(Capsule().strokeBorder(warmGold.opacity(0.36), lineWidth: 0.5))
                 }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                .buttonStyle(NotchTactileButtonStyle())
                 .help("\(statusTip) (\(appState.t("keep_awake.stop")))")
                 .accessibilityLabel("\(statusTip) \(appState.t("keep_awake.stop"))")
                 .contextMenu {
@@ -593,7 +603,7 @@ extension NotchIslandSurfaceView {
                 }
             )
             .clipShape(Capsule())
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+            .buttonStyle(NotchTactileButtonStyle())
     }
 
     @ViewBuilder
@@ -622,7 +632,7 @@ extension NotchIslandSurfaceView {
                     .padding(.vertical, 4.5)
                     .background(Color.white.opacity(0.92))
                     .clipShape(Capsule())
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle())
                 }
             } else {
                 // Sleek 7-day Switcher Header (Arrows + Relative Day Label | 7 Interactive Day Pips with Event Dots)
@@ -740,7 +750,7 @@ extension NotchIslandSurfaceView {
                                     }
                                 }
                             }
-                            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                            .buttonStyle(NotchTactileButtonStyle())
                             .accessibilityLabel(dayHeaderTitle(for: item))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -767,16 +777,19 @@ extension NotchIslandSurfaceView {
                             HStack(spacing: 8) {
                                 Image(systemName: "calendar")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.white.opacity(0.48))
+                                    .foregroundStyle(NotchInk.tertiary)
                                 Text(appState.t(agenda.dayOffset == 0 ? "notch.calendar.empty" : "notch.calendar.day_empty"))
                                     .font(NotchType.caption)
-                                    .foregroundStyle(.white.opacity(0.62))
+                                    .foregroundStyle(NotchInk.secondary.opacity(0.78))
                                 Spacer()
                             }
+                            .padding(.horizontal, 6)
                             .frame(maxWidth: .infinity, minHeight: 32)
-                            .contentShape(Rectangle())
+                            .background(HoverHighlightBackdrop(cornerRadius: 8, hoverColor: .white, hoverAlpha: 0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
                     } else {
                         ScrollView(.vertical, showsIndicators: true) {
                             LazyVStack(alignment: .leading, spacing: 6) {
@@ -870,9 +883,14 @@ extension NotchIslandSurfaceView {
 
                     Spacer(minLength: 4)
                 }
-                .contentShape(Rectangle())
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(HoverHighlightBackdrop(cornerRadius: 8, hoverColor: .white, hoverAlpha: 0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, -4)
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
 
             if showJoin, let url = event.meetingURL {
                 Button(appState.t("notch.calendar.join")) {
@@ -890,7 +908,7 @@ extension NotchIslandSurfaceView {
                     }
                 )
                 .clipShape(Capsule())
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                .buttonStyle(NotchTactileButtonStyle())
             } else if inProgress {
                 ZStack {
                     ScheduleCountdownRing(

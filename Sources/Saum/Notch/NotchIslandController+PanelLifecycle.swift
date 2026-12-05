@@ -159,6 +159,8 @@ extension NotchIslandController {
         tearDownDropSensorPanel()
         dropUntargetTask?.cancel()
         dropUntargetTask = nil
+        rubberBandResetTask?.cancel()
+        rubberBandResetTask = nil
         sensorDropTargeted = false
         panelDropTargeted = false
 
@@ -167,6 +169,7 @@ extension NotchIslandController {
         panel?.contentView = nil
         panel = nil
         model.phase = .collapsed
+        model.rubberBandStretch = 0
         model.usbNotice = nil
         model.audioNotice = nil
         model.audioCardSessionID = nil
@@ -243,6 +246,26 @@ extension NotchIslandController {
         }
         p.isExpandedProvider = { [weak self] in
             self?.model.phase == .expanded || self?.model.phase == .dropShelf
+        }
+        p.canRubberBandProvider = { [weak self] in
+            guard let self, self.isSurfaceActive, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                return false
+            }
+            switch self.model.phase {
+            case .dropShelf:
+                return true
+            case .nowPlaying:
+                return !self.model.showLyrics
+            case .expanded:
+                return !self.model.showCalendarSection
+                    || self.model.calendarAccess != .authorized
+                    || self.model.currentDayAgenda.totalCount <= 3
+            default:
+                return false
+            }
+        }
+        p.onRubberBandChange = { [weak self] stretch, isDiscreteWheel in
+            self?.handleRubberBandChange(stretch, isDiscreteWheel: isDiscreteWheel)
         }
         p.onDirectNotchClick = { [weak self] in
             self?.handleDirectNotchTap()

@@ -203,6 +203,8 @@ struct NotchIslandSurfaceView: View {
         let shape = NotchPeninsulaShape(topEarRadius: earRadius, bottomCornerRadius: effectiveBottomRadius)
         let width = model.currentWidth
         let height = model.currentHeight
+        let rubberStretch: CGFloat = reduceMotion ? 0 : model.rubberBandStretch
+        let renderedHeight = height + rubberStretch
         let ambientTint = semanticAmbientTint
 
         VStack(spacing: 0) {
@@ -404,6 +406,7 @@ struct NotchIslandSurfaceView: View {
                         onAirDropAll: onAirDropShelf,
                         onCollapse: onCollapse
                     )
+                    .offset(y: rubberStretch * 0.35)
                     .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                 case .nowPlaying:
                     if let track = model.nowPlayingTrack {
@@ -432,14 +435,16 @@ struct NotchIslandSurfaceView: View {
                             onOpenAgenda: onOpenAgendaFromMusic,
                             onCollapse: onCollapse
                         )
+                        .offset(y: rubberStretch * 0.35)
                         .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                     }
                 case .expanded:
                     expandedContent
+                        .offset(y: rubberStretch * 0.35)
                         .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                 }
             }
-            .frame(width: width, height: height)
+            .frame(width: width, height: renderedHeight)
             .clipShape(shape)
             .shadow(
                 color: .black.opacity(elevation.shadowOpacity),
@@ -1178,7 +1183,7 @@ struct NotchIslandSurfaceView: View {
                             }
                         )
                         .clipShape(Capsule())
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                        .buttonStyle(NotchTactileButtonStyle())
                     } else if !isFinalCountdown {
                         Text(badgeText)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))

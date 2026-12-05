@@ -485,7 +485,7 @@ struct NotchDropShelfContentView: View {
                         .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5))
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.drop.airdrop_help", language: language))
 
                     if items.count >= 2 {
@@ -522,8 +522,8 @@ struct NotchDropShelfContentView: View {
                             )
                         }
                         .fixedSize()
-                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.94 : 1.0)
-                        .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: isDragAllPressed)
+                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.93 : 1.0)
+                        .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isDragAllPressed)
                     }
                 }
             }
@@ -615,19 +615,19 @@ private struct DropShelfItemTile: View {
                     }
                 )
             )
-            .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
-            .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: isPressed)
+            .scaleEffect(isPressed && !reduceMotion ? 0.93 : 1.0)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isPressed)
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .scaleEffect(0.75)
-                    .foregroundStyle(.white.opacity(0.84))
+                    .font(.system(size: 10, weight: .semibold))
+                    .scaleEffect(0.78)
+                    .foregroundStyle(NotchInk.secondary)
                     .frame(width: 16, height: 16)
                     .background(Color.black.opacity(0.78), in: Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5))
             }
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+            .buttonStyle(NotchTactileButtonStyle())
             .offset(x: 3, y: -3)
             .help(L10n.string("notch.drop.remove_item", language: language))
         }

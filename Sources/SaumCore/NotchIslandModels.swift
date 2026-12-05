@@ -91,6 +91,26 @@ public enum NotchElevation: Sendable, Equatable {
     }
 }
 
+/// Pure logarithmic rubber-band damper for expanded Notch Island vertical overscroll.
+/// Asymptotically bounds downward pull within `[0, maxStretch]` so the pure-black silhouette
+/// responds with tactile silicone tension while staying safely inside panel canvas bounds.
+public enum NotchRubberBand {
+    public static let defaultMaxStretch: CGFloat = 5.0
+    public static let defaultResistance: CGFloat = 46.0
+
+    public static func stretch(
+        forAccumulatedPull pull: CGFloat,
+        maxStretch: CGFloat = defaultMaxStretch,
+        resistance: CGFloat = defaultResistance
+    ) -> CGFloat {
+        guard pull.isFinite, maxStretch.isFinite, resistance.isFinite,
+              pull > 0, maxStretch > 0, resistance > 0 else {
+            return 0
+        }
+        return maxStretch * (1.0 - exp(-pull / resistance))
+    }
+}
+
 /// Resting peninsula geometry, centered on the physical notch regardless of which badge is visible.
 package struct NotchRestingLayout {
     package let wingWidth: CGFloat

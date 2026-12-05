@@ -205,7 +205,7 @@ struct NotchNowPlayingCardView: View {
                     .padding(.vertical, 2)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                .buttonStyle(NotchTactileButtonStyle())
                 .help(L10n.string("notch.music.open_player", language: language))
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -320,7 +320,7 @@ struct NotchNowPlayingCardView: View {
                     .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: track.isPlaying)
                     .frame(width: 48, height: 48)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
                 .help(L10n.string("notch.music.open_player", language: language))
 
                 VStack(alignment: .leading, spacing: 2.5) {

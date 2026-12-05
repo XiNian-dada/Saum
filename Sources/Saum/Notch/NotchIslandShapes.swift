@@ -1,4 +1,5 @@
 import AppKit
+import SaumCore
 import SwiftUI
 
 // MARK: - Gesture-Aware Non-Activating Notch Panel
@@ -8,12 +9,19 @@ final class NotchGesturePanel: NSPanel {
     var onVerticalSwipeDelta: ((CGFloat) -> Void)?
     var onHorizontalDayStep: ((Int) -> Void)?
     var isExpandedProvider: (() -> Bool)?
+    var canRubberBandProvider: (() -> Bool)?
+    var onRubberBandChange: ((CGFloat, Bool) -> Void)?
     var onDirectNotchClick: (() -> Void)?
     var onRightClickDismiss: (() -> Void)?
 
     private var horizontalAccumulatedX: CGFloat = 0
     private var horizontalConsumedInGesture = false
     private var lastHorizontalStepAt: CFAbsoluteTime = 0
+    private var rubberBandAccumulatedPull: CGFloat = 0
+
+    func resetRubberBand() {
+        rubberBandAccumulatedPull = 0
+    }
 
     // Allow placing flush with the absolute top edge of the display above the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
@@ -62,6 +70,53 @@ final class NotchGesturePanel: NSPanel {
                 }
             }
             return
+        }
+
+        // Elastic downward rubber-band stretch on expanded non-scrolling surfaces (trackpad pull & wheel downward nudge).
+        if abs(dy) >= abs(dx), canRubberBandProvider?() == true {
+            let physicalDownDelta: CGFloat = event.isDirectionInvertedFromDevice ? dy : -dy
+            let isDiscreteWheel = (event.phase == [] && event.momentumPhase == [])
+            if isDiscreteWheel {
+                if physicalDownDelta > 0 {
+                    rubberBandAccumulatedPull = min(220, rubberBandAccumulatedPull + physicalDownDelta * 12)
+                    onRubberBandChange?(NotchRubberBand.stretch(forAccumulatedPull: rubberBandAccumulatedPull), true)
+                    return
+                } else if rubberBandAccumulatedPull > 0 {
+                    rubberBandAccumulatedPull = 0
+                    onRubberBandChange?(0, false)
+                    return
+                }
+            } else {
+                if event.momentumPhase != [] {
+                    if rubberBandAccumulatedPull > 0 {
+                        rubberBandAccumulatedPull = 0
+                        onRubberBandChange?(0, false)
+                    }
+                    return
+                }
+                if event.phase == .began {
+                    rubberBandAccumulatedPull = 0
+                }
+                if event.phase == .ended || event.phase == .cancelled {
+                    if rubberBandAccumulatedPull > 0 {
+                        rubberBandAccumulatedPull = 0
+                        onRubberBandChange?(0, false)
+                        return
+                    }
+                } else {
+                    let nextPull = max(0, min(260, rubberBandAccumulatedPull + physicalDownDelta))
+                    if nextPull != rubberBandAccumulatedPull {
+                        rubberBandAccumulatedPull = nextPull
+                        onRubberBandChange?(NotchRubberBand.stretch(forAccumulatedPull: nextPull), false)
+                    }
+                    if nextPull > 0 {
+                        return
+                    }
+                }
+            }
+        } else if rubberBandAccumulatedPull > 0 {
+            rubberBandAccumulatedPull = 0
+            onRubberBandChange?(0, false)
         }
 
         if event.phase == .ended || event.phase == .cancelled {

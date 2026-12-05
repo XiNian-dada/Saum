@@ -951,4 +951,25 @@ final class NotchIslandTests: XCTestCase {
         }
         XCTAssertEqual(NotchElevation.sheet.rimOpacity, 0.14, accuracy: 0.0001)
     }
+
+    func testRubberBandDamperIsMonotonicAsymptoticAndGuardsInvalidInput() {
+        XCTAssertEqual(NotchRubberBand.stretch(forAccumulatedPull: 0), 0)
+        XCTAssertEqual(NotchRubberBand.stretch(forAccumulatedPull: -25), 0)
+        XCTAssertEqual(NotchRubberBand.stretch(forAccumulatedPull: .nan), 0)
+        XCTAssertEqual(NotchRubberBand.stretch(forAccumulatedPull: .infinity), 0)
+        XCTAssertEqual(NotchRubberBand.stretch(forAccumulatedPull: 40, maxStretch: 0), 0)
+        XCTAssertEqual(NotchRubberBand.stretch(forAccumulatedPull: 40, resistance: -1), 0)
+
+        let s10 = NotchRubberBand.stretch(forAccumulatedPull: 10)
+        let s40 = NotchRubberBand.stretch(forAccumulatedPull: 40)
+        let s120 = NotchRubberBand.stretch(forAccumulatedPull: 120)
+        let s1000 = NotchRubberBand.stretch(forAccumulatedPull: 1000)
+
+        XCTAssertGreaterThan(s10, 0)
+        XCTAssertLessThan(s10, s40)
+        XCTAssertLessThan(s40, s120)
+        XCTAssertLessThan(s120, s1000)
+        XCTAssertLessThanOrEqual(s1000, NotchRubberBand.defaultMaxStretch)
+        XCTAssertGreaterThan(s1000, NotchRubberBand.defaultMaxStretch * 0.99)
+    }
 }

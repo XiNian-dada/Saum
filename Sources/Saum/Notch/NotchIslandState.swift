@@ -130,6 +130,8 @@ final class NotchIslandModel {
     var hardwareNotchCenterOffset: CGFloat = 0
     var restingSideClearance: CGFloat = .greatestFiniteMagnitude
     var phase: NotchIslandPhase = .collapsed
+    /// Elastic downward pull (`0...5pt`) driven by trackpad/wheel rubber-banding on expanded sheets.
+    var rubberBandStretch: CGFloat = 0
     var focusState: FocusModeState = .inactive
     var isCapsLockActive: Bool = false
     var privacySensorSnapshot: PrivacySensorSnapshot = PrivacySensorSnapshot()

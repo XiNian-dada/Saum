@@ -431,6 +431,7 @@ extension NotchIslandController {
     func expand() {
         guard isSurfaceActive else { return }
         let previousPhase = model.phase
+        resetRubberBandStretch(animated: false)
         cardShrinkAnchorRect = nil
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
@@ -491,6 +492,7 @@ extension NotchIslandController {
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
         let previousPhase = model.phase
+        resetRubberBandStretch(animated: false)
         cardShrinkAnchorRect = nil
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
@@ -676,6 +678,38 @@ extension NotchIslandController {
             lastScrollGestureAt = now
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             dismissAllNotifications(userInitiated: true)
+        }
+    }
+
+    func handleRubberBandChange(_ stretch: CGFloat, isDiscreteWheel: Bool) {
+        rubberBandResetTask?.cancel()
+        rubberBandResetTask = nil
+        let clamped = max(0, min(NotchRubberBand.defaultMaxStretch, stretch))
+        if clamped > 0.01 {
+            model.rubberBandStretch = clamped
+            if isDiscreteWheel {
+                rubberBandResetTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(130))
+                    guard !Task.isCancelled, let self else { return }
+                    self.resetRubberBandStretch(animated: true)
+                }
+            }
+        } else {
+            resetRubberBandStretch(animated: true)
+        }
+    }
+
+    func resetRubberBandStretch(animated: Bool) {
+        rubberBandResetTask?.cancel()
+        rubberBandResetTask = nil
+        (panel as? NotchGesturePanel)?.resetRubberBand()
+        guard model.rubberBandStretch != 0 else { return }
+        if animated {
+            withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
+                model.rubberBandStretch = 0
+            }
+        } else {
+            model.rubberBandStretch = 0
         }
     }
 
