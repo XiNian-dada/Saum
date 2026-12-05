@@ -461,6 +461,9 @@
 
 "feedback.alert_muted_fmt" = "已忽略告警：%@（可在概览底部或设置中恢复）";
 "feedback.alert_snoozed_fmt" = "已将「%@」暂缓提醒 %@。";
+"feedback.alert_snoozed_today_fmt" = "已将「%@」暂缓提醒至今天结束。";
+"feedback.alert_snoozed_reboot_fmt" = "已将「%@」暂缓提醒至系统重启。";
+"feedback.alert_snoozed_ac_fmt" = "已将「%@」暂缓提醒至接通电源。";
 "feedback.alert_restored" = "已恢复该告警提醒。";
 "feedback.alert_restored_all" = "已恢复全部被忽略或暂缓的告警。";
 
@@ -481,11 +484,17 @@
 "alerts.suppressed_header" = "已静默的告警";
 "alerts.muted_permanently" = "已永久忽略";
 "alerts.snoozed_remaining_fmt" = "暂缓剩余 %@";
+"alerts.snoozed_until_reboot" = "暂缓至重启";
+"alerts.snoozed_until_ac" = "暂缓至接通电源";
 "alerts.restore" = "恢复";
 "alerts.restore_all" = "全部恢复";
 "alerts.action.inspect" = "查看详情";
 "alerts.action.ignore" = "忽略";
+"alerts.action.snooze" = "暂缓";
 "alerts.action.snooze_1h" = "暂缓 1h";
+"alerts.action.snooze_today" = "今天内";
+"alerts.action.snooze_reboot" = "直到重启";
+"alerts.action.snooze_ac" = "直到接上电源";
 "alerts.action.trust_port" = "信任此端口";
 "alerts.action.trust_port_app" = "信任此程序";
 "alerts.action.view_process" = "查看进程";

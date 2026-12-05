@@ -27,6 +27,7 @@ struct OverviewTabView: View {
 private struct OverviewAnomaliesSection: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var expandedAnomalyID: String?
     @State private var showSuppressed = false
     @State private var pendingTerminate: PendingProcessTermination?
@@ -267,11 +268,7 @@ private struct OverviewAnomaliesSection: View {
                     state.inspectMemoryConsumers()
                 }
                 .compactPillButton(.prominent)
-                Button(state.t("alerts.action.snooze_1h")) {
-                    expandedAnomalyID = nil
-                    state.snoozeAnomaly(anomaly, duration: 3600)
-                }
-                .compactPillButton(.neutral)
+                snoozeMenu(for: anomaly)
                 Spacer(minLength: 0)
                 Button(state.t("alerts.action.ignore")) {
                     expandedAnomalyID = nil
@@ -291,11 +288,7 @@ private struct OverviewAnomaliesSection: View {
                 }
                 .compactPillButton(.neutral)
                 Spacer(minLength: 0)
-                Button(state.t("alerts.action.snooze_1h")) {
-                    expandedAnomalyID = nil
-                    state.snoozeAnomaly(anomaly, duration: 3600)
-                }
-                .compactPillButton(.neutral)
+                snoozeMenu(for: anomaly)
             }
 
         case .diskWrite:
@@ -304,11 +297,7 @@ private struct OverviewAnomaliesSection: View {
                     state.routeToAnomaly(anomaly)
                 }
                 .compactPillButton(.prominent)
-                Button(state.t("alerts.action.snooze_1h")) {
-                    expandedAnomalyID = nil
-                    state.snoozeAnomaly(anomaly, duration: 3600)
-                }
-                .compactPillButton(.neutral)
+                snoozeMenu(for: anomaly)
                 Spacer(minLength: 0)
                 Button(state.t("alerts.action.ignore")) {
                     expandedAnomalyID = nil
@@ -339,11 +328,7 @@ private struct OverviewAnomaliesSection: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Button(state.t("alerts.action.snooze_1h")) {
-                    expandedAnomalyID = nil
-                    state.snoozeAnomaly(anomaly, duration: 3600)
-                }
-                .compactPillButton(.neutral)
+                snoozeMenu(for: anomaly)
                 Button(state.t("alerts.action.ignore")) {
                     expandedAnomalyID = nil
                     state.muteAnomaly(anomaly)
@@ -383,6 +368,63 @@ private struct OverviewAnomaliesSection: View {
                 .compactPillButton(.neutral)
             }
         }
+    }
+
+    private func snoozeMenu(for anomaly: Anomaly) -> some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
+        return Menu {
+            Button(state.t("alerts.action.snooze_1h")) {
+                expandedAnomalyID = nil
+                state.snoozeAnomaly(anomaly, preset: .oneHour)
+            }
+            Button(state.t("alerts.action.snooze_today")) {
+                expandedAnomalyID = nil
+                state.snoozeAnomaly(anomaly, preset: .restOfToday)
+            }
+            Button(state.t("alerts.action.snooze_reboot")) {
+                expandedAnomalyID = nil
+                state.snoozeAnomaly(anomaly, preset: .untilReboot)
+            }
+            if state.battery?.isExternalConnected == false {
+                Divider()
+                Button(state.t("alerts.action.snooze_ac")) {
+                    expandedAnomalyID = nil
+                    state.snoozeAnomaly(anomaly, preset: .untilPluggedIn)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(state.t("alerts.action.snooze"))
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.readableSecondary)
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5.5)
+            .frame(minHeight: 26)
+            .background {
+                ZStack {
+                    Capsule().fill(Color.primary.opacity(isHighContrast ? 0.14 : 0.10))
+                    HoverHighlightBackdrop(
+                        cornerRadius: 0,
+                        isCapsule: true,
+                        hoverColor: .labelColor,
+                        hoverAlpha: 0.09
+                    )
+                }
+            }
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(isHighContrast ? 0.48 : 0.22), lineWidth: isHighContrast ? 1.0 : 0.75)
+            }
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 }
 
@@ -460,12 +502,24 @@ private struct SuppressedAnomaliesList: View {
                             .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(1)
-                        if let remaining = state.snoozeRemaining(for: anomaly.muteKey) {
+                        let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey)
+                        let snoozeStatus = state.activeSnoozeStatus(for: anomaly.muteKey)
+                            ?? appKey.flatMap { state.activeSnoozeStatus(for: $0) }
+                        switch snoozeStatus {
+                        case .timed(let remaining):
                             Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(remaining, language: state.language)))
                                 .font(.caption)
                                 .foregroundStyle(Color.readableSecondary.opacity(0.8))
                                 .monospacedDigit()
-                        } else {
+                        case .untilReboot:
+                            Text(state.t("alerts.snoozed_until_reboot"))
+                                .font(.caption)
+                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
+                        case .untilPluggedIn:
+                            Text(state.t("alerts.snoozed_until_ac"))
+                                .font(.caption)
+                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
+                        case nil:
                             Text(state.t("alerts.muted_permanently"))
                                 .font(.caption)
                                 .foregroundStyle(Color.readableSecondary.opacity(0.8))

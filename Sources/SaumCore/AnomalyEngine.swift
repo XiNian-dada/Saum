@@ -1,4 +1,15 @@
+import Darwin
 import Foundation
+
+/// Duration or lifecycle trigger preset for snoozing an anomaly alert.
+public enum AnomalySnoozePreset: String, CaseIterable, Identifiable, Sendable {
+    case oneHour
+    case restOfToday
+    case untilReboot
+    case untilPluggedIn
+
+    public var id: String { rawValue }
+}
 
 /// Result of filtering anomalies against user mute and timed snooze rules.
 public struct FilteredAnomalies: Sendable, Equatable {
@@ -41,6 +52,42 @@ public enum AnomalyEngine {
     public static let memoryMuteKey = "mem-pressure"
     public static let diskSpaceMuteKey = "disk-low"
     public static let diskWriteMuteKey = "disk-write-burst"
+
+    /// Stable identifier for the current macOS boot session (`kern.bootsessionuuid`).
+    public static let currentBootSessionID: String = {
+        var size: Int = 0
+        if sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 {
+            var buffer = [CChar](repeating: 0, count: size)
+            if sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 {
+                let raw = String(decoding: buffer.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty {
+                    return raw
+                }
+            }
+        }
+        return ProcessInfo.processInfo.globallyUniqueString
+    }()
+
+    /// Computes the deadline `Date` for time-bounded snooze presets (`nil` for event-bound presets).
+    public static func snoozeDeadline(
+        for preset: AnomalySnoozePreset,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Date? {
+        switch preset {
+        case .oneHour:
+            return now.addingTimeInterval(3600)
+        case .restOfToday:
+            return calendar.nextDate(
+                after: now,
+                matching: DateComponents(hour: 0, minute: 0, second: 0),
+                matchingPolicy: .nextTime
+            ) ?? now.addingTimeInterval(12 * 3600)
+        case .untilReboot, .untilPluggedIn:
+            return nil
+        }
+    }
 
     /// Evaluates high-frequency dynamic telemetry rules (runaway CPU, memory pressure/swap, disk capacity & write burst).
     public static func evaluateTelemetryAnomalies(
@@ -309,6 +356,10 @@ public enum AnomalyEngine {
         anomalies: [Anomaly],
         mutedKeys: Set<String>,
         snoozedUntil: [String: Date],
+        snoozedUntilReboot: [String: String] = [:],
+        currentBootSessionID: String = AnomalyEngine.currentBootSessionID,
+        snoozedUntilAC: Set<String> = [],
+        isExternalPowerConnected: Bool = false,
         now: Date = Date()
     ) -> FilteredAnomalies {
         guard !anomalies.isEmpty else {
@@ -326,9 +377,17 @@ public enum AnomalyEngine {
             let appPortKey = portAppMuteKey(forPortMuteKey: anomaly.muteKey)
             let isMuted = mutedKeys.contains(anomaly.muteKey)
                 || (appPortKey.map { mutedKeys.contains($0) } ?? false)
-            let isSnoozed = (snoozedUntil[anomaly.muteKey].map { $0 > now } ?? false)
+            let isTimedSnoozed = (snoozedUntil[anomaly.muteKey].map { $0 > now } ?? false)
                 || (appPortKey.flatMap { snoozedUntil[$0] }.map { $0 > now } ?? false)
-            if isMuted || isSnoozed {
+            let isRebootSnoozed = !currentBootSessionID.isEmpty && (
+                snoozedUntilReboot[anomaly.muteKey] == currentBootSessionID
+                || (appPortKey.flatMap { snoozedUntilReboot[$0] } == currentBootSessionID)
+            )
+            let isACSnoozed = !isExternalPowerConnected && (
+                snoozedUntilAC.contains(anomaly.muteKey)
+                || (appPortKey.map { snoozedUntilAC.contains($0) } ?? false)
+            )
+            if isMuted || isTimedSnoozed || isRebootSnoozed || isACSnoozed {
                 suppressed.append(anomaly)
             } else {
                 active.append(anomaly)

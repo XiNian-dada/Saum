@@ -179,9 +179,19 @@ struct SettingsView: View {
 
         if state.totalSavedSuppressionRulesCount > 0 {
             let now = Date()
+            let bootID = AnomalyEngine.currentBootSessionID
             let activeSnoozes = state.prefs.snoozedAnomalyUntil
                 .filter { $0.value > now }
                 .sorted { $0.key < $1.key }
+            let activeRebootSnoozes = bootID.isEmpty
+                ? []
+                : state.prefs.snoozedAnomalyUntilReboot
+                    .filter { $0.value == bootID }
+                    .map(\.key)
+                    .sorted()
+            let activeACSnoozes = (state.battery?.isExternalConnected == true)
+                ? []
+                : state.prefs.snoozedAnomalyUntilAC.sorted()
             let mutedKeys = state.prefs.mutedAnomalyKeys
 
             Section {
@@ -208,6 +218,32 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(entry.value.timeIntervalSince(now), language: state.language)))
+                    }
+                }
+
+                ForEach(activeRebootSnoozes, id: \.self) { key in
+                    LabeledContent {
+                        Button(state.t("alerts.restore")) {
+                            state.unmuteAnomalyKey(key)
+                        }
+                    } label: {
+                        Text(readableLabel(forMuteKey: key))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(state.t("alerts.snoozed_until_reboot"))
+                    }
+                }
+
+                ForEach(activeACSnoozes, id: \.self) { key in
+                    LabeledContent {
+                        Button(state.t("alerts.restore")) {
+                            state.unmuteAnomalyKey(key)
+                        }
+                    } label: {
+                        Text(readableLabel(forMuteKey: key))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(state.t("alerts.snoozed_until_ac"))
                     }
                 }
             } header: {

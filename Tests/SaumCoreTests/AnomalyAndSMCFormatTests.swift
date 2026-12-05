@@ -481,6 +481,90 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         let roundTrip = try JSONDecoder().decode(UserPreferences.self, from: encoded)
         XCTAssertEqual(roundTrip.mutedAnomalyKeys, prefs.mutedAnomalyKeys)
         XCTAssertEqual(roundTrip.snoozedAnomalyUntil, prefs.snoozedAnomalyUntil)
+        XCTAssertEqual(decodedLegacy.snoozedAnomalyUntilReboot, [:])
+        XCTAssertEqual(decodedLegacy.snoozedAnomalyUntilAC, [])
+
+        prefs.snoozedAnomalyUntilReboot = ["disk-write-burst": "BOOT-UUID-1"]
+        prefs.snoozedAnomalyUntilAC = ["mem-pressure"]
+        let encodedMulti = try JSONEncoder().encode(prefs)
+        let roundTripMulti = try JSONDecoder().decode(UserPreferences.self, from: encodedMulti)
+        XCTAssertEqual(roundTripMulti.snoozedAnomalyUntilReboot, prefs.snoozedAnomalyUntilReboot)
+        XCTAssertEqual(roundTripMulti.snoozedAnomalyUntilAC, prefs.snoozedAnomalyUntilAC)
+    }
+
+    func testMultiOptionSnoozePresetsAndLifecycleTriggers() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let noon = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12, minute: 30)))
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 0, minute: 0)))
+
+        XCTAssertEqual(
+            AnomalyEngine.snoozeDeadline(for: .oneHour, now: noon, calendar: calendar),
+            noon.addingTimeInterval(3600)
+        )
+        XCTAssertEqual(
+            AnomalyEngine.snoozeDeadline(for: .restOfToday, now: noon, calendar: calendar),
+            midnight
+        )
+        XCTAssertNil(AnomalyEngine.snoozeDeadline(for: .untilReboot, now: noon, calendar: calendar))
+        XCTAssertNil(AnomalyEngine.snoozeDeadline(for: .untilPluggedIn, now: noon, calendar: calendar))
+
+        let memAnomaly = Anomaly(
+            id: "mem-pressure",
+            muteKey: AnomalyEngine.memoryMuteKey,
+            severity: .warning,
+            title: "Memory pressure",
+            detail: "Swap used",
+            advice: "",
+            category: .memory,
+            target: .memory
+        )
+
+        // Snoozed until reboot suppresses only while boot session matches.
+        let rebootSuppressed = AnomalyEngine.filter(
+            anomalies: [memAnomaly],
+            mutedKeys: [],
+            snoozedUntil: [:],
+            snoozedUntilReboot: [AnomalyEngine.memoryMuteKey: "boot-A"],
+            currentBootSessionID: "boot-A",
+            now: noon
+        )
+        XCTAssertTrue(rebootSuppressed.active.isEmpty)
+        XCTAssertEqual(rebootSuppressed.suppressed.count, 1)
+
+        let afterReboot = AnomalyEngine.filter(
+            anomalies: [memAnomaly],
+            mutedKeys: [],
+            snoozedUntil: [:],
+            snoozedUntilReboot: [AnomalyEngine.memoryMuteKey: "boot-A"],
+            currentBootSessionID: "boot-B",
+            now: noon
+        )
+        XCTAssertEqual(afterReboot.active.count, 1)
+        XCTAssertTrue(afterReboot.suppressed.isEmpty)
+
+        // Snoozed until AC suppresses on battery and clears once plugged in.
+        let onBattery = AnomalyEngine.filter(
+            anomalies: [memAnomaly],
+            mutedKeys: [],
+            snoozedUntil: [:],
+            snoozedUntilAC: [AnomalyEngine.memoryMuteKey],
+            isExternalPowerConnected: false,
+            now: noon
+        )
+        XCTAssertTrue(onBattery.active.isEmpty)
+        XCTAssertEqual(onBattery.suppressed.count, 1)
+
+        let onAC = AnomalyEngine.filter(
+            anomalies: [memAnomaly],
+            mutedKeys: [],
+            snoozedUntil: [:],
+            snoozedUntilAC: [AnomalyEngine.memoryMuteKey],
+            isExternalPowerConnected: true,
+            now: noon
+        )
+        XCTAssertEqual(onAC.active.count, 1)
+        XCTAssertTrue(onAC.suppressed.isEmpty)
     }
 
     func testFormatDisplayValuesMatchFormattedPrecision() {

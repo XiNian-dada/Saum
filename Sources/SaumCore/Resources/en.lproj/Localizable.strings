@@ -461,6 +461,9 @@
 
 "feedback.alert_muted_fmt" = "Muted alert: %@ (restore from Overview or Settings)";
 "feedback.alert_snoozed_fmt" = "Snoozed \"%@\" for %@.";
+"feedback.alert_snoozed_today_fmt" = "Snoozed \"%@\" for the rest of today.";
+"feedback.alert_snoozed_reboot_fmt" = "Snoozed \"%@\" until reboot.";
+"feedback.alert_snoozed_ac_fmt" = "Snoozed \"%@\" until plugged in.";
 "feedback.alert_restored" = "Alert restored.";
 "feedback.alert_restored_all" = "Restored all muted and snoozed alerts.";
 
@@ -481,11 +484,17 @@
 "alerts.suppressed_header" = "Suppressed Alerts";
 "alerts.muted_permanently" = "Permanently muted";
 "alerts.snoozed_remaining_fmt" = "Snoozed · %@ left";
+"alerts.snoozed_until_reboot" = "Snoozed until reboot";
+"alerts.snoozed_until_ac" = "Snoozed until plugged in";
 "alerts.restore" = "Restore";
 "alerts.restore_all" = "Restore All";
 "alerts.action.inspect" = "Details";
 "alerts.action.ignore" = "Ignore";
+"alerts.action.snooze" = "Snooze";
 "alerts.action.snooze_1h" = "Snooze 1h";
+"alerts.action.snooze_today" = "Rest of Today";
+"alerts.action.snooze_reboot" = "Until Reboot";
+"alerts.action.snooze_ac" = "Until Plugged In";
 "alerts.action.trust_port" = "Trust Port";
 "alerts.action.trust_port_app" = "Trust App";
 "alerts.action.view_process" = "View Process";

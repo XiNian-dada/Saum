@@ -73,7 +73,9 @@ public final class AppState {
                 recomputeTelemetryAnomalies()
             }
             if prefs.mutedAnomalyKeys != oldValue.mutedAnomalyKeys
-                || prefs.snoozedAnomalyUntil != oldValue.snoozedAnomalyUntil {
+                || prefs.snoozedAnomalyUntil != oldValue.snoozedAnomalyUntil
+                || prefs.snoozedAnomalyUntilReboot != oldValue.snoozedAnomalyUntilReboot
+                || prefs.snoozedAnomalyUntilAC != oldValue.snoozedAnomalyUntilAC {
                 publishMergedAnomalies()
             }
             if prefs.runawayThresholdSeconds != oldValue.runawayThresholdSeconds {
@@ -687,6 +689,12 @@ public final class AppState {
 
     // MARK: - Alert Suppression (Mute / Snooze)
 
+    public enum ActiveSnoozeStatus: Equatable, Sendable {
+        case timed(remaining: TimeInterval)
+        case untilReboot
+        case untilPluggedIn
+    }
+
     public func isMuteKeyPermanentlyMuted(_ muteKey: String) -> Bool {
         prefs.mutedAnomalyKeys.contains(muteKey)
     }
@@ -695,10 +703,22 @@ public final class AppState {
         if prefs.mutedAnomalyKeys.contains(muteKey) {
             return true
         }
-        if let until = prefs.snoozedAnomalyUntil[muteKey], until > now {
-            return true
+        return activeSnoozeStatus(for: muteKey, now: now) != nil
+    }
+
+    public func activeSnoozeStatus(for muteKey: String, now: Date = Date()) -> ActiveSnoozeStatus? {
+        if let remaining = snoozeRemaining(for: muteKey, now: now) {
+            return .timed(remaining: remaining)
         }
-        return false
+        let bootID = AnomalyEngine.currentBootSessionID
+        if !bootID.isEmpty && prefs.snoozedAnomalyUntilReboot[muteKey] == bootID {
+            return .untilReboot
+        }
+        let isAC = (latestSampledBattery ?? battery)?.isExternalConnected == true
+        if !isAC && prefs.snoozedAnomalyUntilAC.contains(muteKey) {
+            return .untilPluggedIn
+        }
+        return nil
     }
 
     public func snoozeRemaining(for muteKey: String, now: Date = Date()) -> TimeInterval? {
@@ -709,8 +729,12 @@ public final class AppState {
 
     public var totalSavedSuppressionRulesCount: Int {
         let now = Date()
-        let activeSnoozes = prefs.snoozedAnomalyUntil.values.filter { $0 > now }.count
-        return prefs.mutedAnomalyKeys.count + activeSnoozes
+        let bootID = AnomalyEngine.currentBootSessionID
+        let isAC = (latestSampledBattery ?? battery)?.isExternalConnected == true
+        let activeTimed = prefs.snoozedAnomalyUntil.values.filter { $0 > now }.count
+        let activeReboot = bootID.isEmpty ? 0 : prefs.snoozedAnomalyUntilReboot.values.filter { $0 == bootID }.count
+        let activeAC = isAC ? 0 : prefs.snoozedAnomalyUntilAC.count
+        return prefs.mutedAnomalyKeys.count + activeTimed + activeReboot + activeAC
     }
 
     public func muteAnomaly(_ anomaly: Anomaly) {
@@ -718,50 +742,85 @@ public final class AppState {
     }
 
     public func muteAnomalyKey(_ muteKey: String, displayName: String) {
-        var nextMuted = prefs.mutedAnomalyKeys
-        if !nextMuted.contains(muteKey) {
-            nextMuted.append(muteKey)
-            nextMuted.sort()
+        var nextPrefs = prefs
+        if !nextPrefs.mutedAnomalyKeys.contains(muteKey) {
+            nextPrefs.mutedAnomalyKeys.append(muteKey)
+            nextPrefs.mutedAnomalyKeys.sort()
         }
-        prefs.mutedAnomalyKeys = nextMuted
-        if prefs.snoozedAnomalyUntil[muteKey] != nil {
-            var nextSnooze = prefs.snoozedAnomalyUntil
-            nextSnooze.removeValue(forKey: muteKey)
-            prefs.snoozedAnomalyUntil = nextSnooze
-        }
+        clearSnoozeRules(for: muteKey, in: &nextPrefs)
+        prefs = nextPrefs
         setActionFeedback(f("feedback.alert_muted_fmt", displayName), isError: false)
     }
 
     public func snoozeAnomaly(_ anomaly: Anomaly, duration: TimeInterval = 3600) {
-        var nextSnooze = prefs.snoozedAnomalyUntil
-        nextSnooze[anomaly.muteKey] = Date().addingTimeInterval(duration)
-        prefs.snoozedAnomalyUntil = nextSnooze
+        var nextPrefs = prefs
+        clearSnoozeRules(for: anomaly.muteKey, in: &nextPrefs)
+        nextPrefs.snoozedAnomalyUntil[anomaly.muteKey] = Date().addingTimeInterval(duration)
+        prefs = nextPrefs
         let durText = SaumFormat.duration(duration, language: language)
         setActionFeedback(f("feedback.alert_snoozed_fmt", anomaly.title, durText), isError: false)
     }
 
+    public func snoozeAnomaly(_ anomaly: Anomaly, preset: AnomalySnoozePreset) {
+        let now = Date()
+        var nextPrefs = prefs
+        clearSnoozeRules(for: anomaly.muteKey, in: &nextPrefs)
+        switch preset {
+        case .oneHour:
+            let deadline = AnomalyEngine.snoozeDeadline(for: .oneHour, now: now) ?? now.addingTimeInterval(3600)
+            nextPrefs.snoozedAnomalyUntil[anomaly.muteKey] = deadline
+            prefs = nextPrefs
+            let durText = SaumFormat.duration(deadline.timeIntervalSince(now), language: language)
+            setActionFeedback(f("feedback.alert_snoozed_fmt", anomaly.title, durText), isError: false)
+        case .restOfToday:
+            let deadline = AnomalyEngine.snoozeDeadline(for: .restOfToday, now: now) ?? now.addingTimeInterval(12 * 3600)
+            nextPrefs.snoozedAnomalyUntil[anomaly.muteKey] = deadline
+            prefs = nextPrefs
+            setActionFeedback(f("feedback.alert_snoozed_today_fmt", anomaly.title), isError: false)
+        case .untilReboot:
+            nextPrefs.snoozedAnomalyUntilReboot[anomaly.muteKey] = AnomalyEngine.currentBootSessionID
+            prefs = nextPrefs
+            setActionFeedback(f("feedback.alert_snoozed_reboot_fmt", anomaly.title), isError: false)
+        case .untilPluggedIn:
+            if (latestSampledBattery ?? battery)?.isExternalConnected == true {
+                prefs = nextPrefs
+                return
+            }
+            nextPrefs.snoozedAnomalyUntilAC.append(anomaly.muteKey)
+            nextPrefs.snoozedAnomalyUntilAC = Array(Set(nextPrefs.snoozedAnomalyUntilAC)).sorted()
+            prefs = nextPrefs
+            setActionFeedback(f("feedback.alert_snoozed_ac_fmt", anomaly.title), isError: false)
+        }
+    }
+
     public func unmuteAnomalyKey(_ muteKey: String) {
-        var changed = false
-        if prefs.mutedAnomalyKeys.contains(muteKey) {
-            prefs.mutedAnomalyKeys.removeAll { $0 == muteKey }
-            changed = true
-        }
-        if prefs.snoozedAnomalyUntil[muteKey] != nil {
-            var nextSnooze = prefs.snoozedAnomalyUntil
-            nextSnooze.removeValue(forKey: muteKey)
-            prefs.snoozedAnomalyUntil = nextSnooze
-            changed = true
-        }
-        if changed {
+        var nextPrefs = prefs
+        nextPrefs.mutedAnomalyKeys.removeAll { $0 == muteKey }
+        clearSnoozeRules(for: muteKey, in: &nextPrefs)
+        if nextPrefs != prefs {
+            prefs = nextPrefs
             setActionFeedback(t("feedback.alert_restored"), isError: false)
         }
     }
 
     public func restoreAllSuppressedAnomalies() {
-        guard !prefs.mutedAnomalyKeys.isEmpty || !prefs.snoozedAnomalyUntil.isEmpty else { return }
-        prefs.mutedAnomalyKeys = []
-        prefs.snoozedAnomalyUntil = [:]
+        guard !prefs.mutedAnomalyKeys.isEmpty
+            || !prefs.snoozedAnomalyUntil.isEmpty
+            || !prefs.snoozedAnomalyUntilReboot.isEmpty
+            || !prefs.snoozedAnomalyUntilAC.isEmpty else { return }
+        var nextPrefs = prefs
+        nextPrefs.mutedAnomalyKeys = []
+        nextPrefs.snoozedAnomalyUntil = [:]
+        nextPrefs.snoozedAnomalyUntilReboot = [:]
+        nextPrefs.snoozedAnomalyUntilAC = []
+        prefs = nextPrefs
         setActionFeedback(t("feedback.alert_restored_all"), isError: false)
+    }
+
+    private func clearSnoozeRules(for muteKey: String, in targetPrefs: inout UserPreferences) {
+        targetPrefs.snoozedAnomalyUntil.removeValue(forKey: muteKey)
+        targetPrefs.snoozedAnomalyUntilReboot.removeValue(forKey: muteKey)
+        targetPrefs.snoozedAnomalyUntilAC.removeAll { $0 == muteKey }
     }
 
     public func disableStartupItemByID(_ id: String) {
@@ -1714,6 +1773,9 @@ public final class AppState {
                 self.battery = resolution.telemetry
             }
         }
+        if resolution.telemetry?.isExternalConnected == true && !prefs.snoozedAnomalyUntilAC.isEmpty {
+            prefs.snoozedAnomalyUntilAC = []
+        }
         return resolution.isFreshPresent
     }
 
@@ -2442,8 +2504,21 @@ public final class AppState {
 
     private func publishMergedAnomalies() {
         let now = Date()
-        if prefs.snoozedAnomalyUntil.values.contains(where: { $0 <= now }) {
-            prefs.snoozedAnomalyUntil = prefs.snoozedAnomalyUntil.filter { $0.value > now }
+        let isAC = (latestSampledBattery ?? battery)?.isExternalConnected == true
+        let bootID = AnomalyEngine.currentBootSessionID
+
+        var nextPrefs = prefs
+        if nextPrefs.snoozedAnomalyUntil.values.contains(where: { $0 <= now }) {
+            nextPrefs.snoozedAnomalyUntil = nextPrefs.snoozedAnomalyUntil.filter { $0.value > now }
+        }
+        if nextPrefs.snoozedAnomalyUntilReboot.values.contains(where: { $0 != bootID }) {
+            nextPrefs.snoozedAnomalyUntilReboot = nextPrefs.snoozedAnomalyUntilReboot.filter { $0.value == bootID }
+        }
+        if isAC && !nextPrefs.snoozedAnomalyUntilAC.isEmpty {
+            nextPrefs.snoozedAnomalyUntilAC = []
+        }
+        if nextPrefs != prefs {
+            prefs = nextPrefs
             return
         }
 
@@ -2455,6 +2530,10 @@ public final class AppState {
             anomalies: evaluation.anomalies,
             mutedKeys: Set(prefs.mutedAnomalyKeys),
             snoozedUntil: prefs.snoozedAnomalyUntil,
+            snoozedUntilReboot: prefs.snoozedAnomalyUntilReboot,
+            currentBootSessionID: bootID,
+            snoozedUntilAC: Set(prefs.snoozedAnomalyUntilAC),
+            isExternalPowerConnected: isAC,
             now: now
         )
 

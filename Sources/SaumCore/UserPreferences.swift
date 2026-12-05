@@ -173,6 +173,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var showCacheScannerInPorts: Bool = true
     public var mutedAnomalyKeys: [String] = []
     public var snoozedAnomalyUntil: [String: Date] = [:]
+    public var snoozedAnomalyUntilReboot: [String: String] = [:]
+    public var snoozedAnomalyUntilAC: [String] = []
 
     public var primaryFocusTimerMinutes: Int {
         Self.sanitizedFocusTimerPresets(focusTimerPresetsMinutes).last ?? 25
@@ -294,6 +296,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.showCacheScannerInPorts = try c.decodeIfPresent(Bool.self, forKey: .showCacheScannerInPorts) ?? d.showCacheScannerInPorts
         self.mutedAnomalyKeys = try c.decodeIfPresent([String].self, forKey: .mutedAnomalyKeys) ?? d.mutedAnomalyKeys
         self.snoozedAnomalyUntil = try c.decodeIfPresent([String: Date].self, forKey: .snoozedAnomalyUntil) ?? d.snoozedAnomalyUntil
+        self.snoozedAnomalyUntilReboot = try c.decodeIfPresent([String: String].self, forKey: .snoozedAnomalyUntilReboot) ?? d.snoozedAnomalyUntilReboot
+        self.snoozedAnomalyUntilAC = try c.decodeIfPresent([String].self, forKey: .snoozedAnomalyUntilAC) ?? d.snoozedAnomalyUntilAC
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> UserPreferences {
