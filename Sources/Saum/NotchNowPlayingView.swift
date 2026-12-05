@@ -443,7 +443,7 @@ struct NotchNowPlayingCardView: View {
             }
             .padding(.top, -2)
         }
-        .padding(.horizontal, earRadius + 14)
+        .padding(.horizontal, earRadius + 12)
         .padding(.bottom, 12)
         .accessibilityIdentifier("notch.now_playing.card")
     }

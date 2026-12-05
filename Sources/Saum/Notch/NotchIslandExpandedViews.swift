@@ -174,7 +174,7 @@ extension NotchIslandSurfaceView {
             // Tier 2: Airy Schedule Card (Hero current/next event + circular end countdown ring + quiet secondary line)
             if appState.prefs.notchShowCalendar {
                 calendarCard
-                    .modifier(NotchTierReveal(delay: SaumChoreography.wingDelay, offsetY: 5))
+                    .modifier(NotchTierReveal(delay: SaumChoreography.contentDelay, offsetY: 5))
             }
 
             // Tier 3: Clean Footer Strip (inline Alerts or Open Saum on left · Accented status pills + Unified Utility Rail on right)
@@ -316,9 +316,9 @@ extension NotchIslandSurfaceView {
                     .buttonStyle(NotchTactileButtonStyle())
                 }
             }
-            .modifier(NotchTierReveal(delay: SaumChoreography.contentDelay, offsetY: 4))
+            .modifier(NotchTierReveal(delay: SaumChoreography.footerDelay, offsetY: 4))
         }
-        .padding(.horizontal, earRadius + 14)
+        .padding(.horizontal, earRadius + 12)
         .padding(.bottom, 12)
     }
 
@@ -752,14 +752,11 @@ extension NotchIslandSurfaceView {
                     .fill(Color.white.opacity(0.08))
                     .frame(height: 0.5)
 
-                // Vertically scrollable full-day event list with airy directional glide transition
+                // Vertically scrollable full-day event list with airy directional blur-glide transition
                 let dir: CGFloat = model.daySlideDirection >= 0 ? 1 : -1
                 let dayTransition: AnyTransition = reduceMotion
                     ? .opacity
-                    : .asymmetric(
-                        insertion: .offset(x: dir * 18).combined(with: .scale(scale: 0.98)).combined(with: .opacity),
-                        removal: .offset(x: -dir * 14).combined(with: .scale(scale: 0.98)).combined(with: .opacity)
-                    )
+                    : .notchDayGlide(direction: dir)
 
                 Group {
                     if agenda.isEmpty {

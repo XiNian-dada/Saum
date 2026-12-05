@@ -528,7 +528,7 @@ struct NotchDropShelfContentView: View {
                 }
             }
         }
-        .padding(.horizontal, earRadius + 14)
+        .padding(.horizontal, earRadius + 12)
         .padding(.bottom, 12)
         .accessibilityIdentifier("notch.drop.shelf")
     }

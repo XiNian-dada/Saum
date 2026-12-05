@@ -29,8 +29,8 @@ struct NotchBlurMorphModifier: ViewModifier {
 extension AnyTransition {
     /// Asymmetric Apple Dynamic Island blur-crystallize transition:
     /// - Insertion waits briefly for the black liquid silhouette to open space, then crystallizes smoothly.
-    /// - Removal evaporates rapidly BEFORE the shrinking notch mask can clip or squish text.
-    static func notchMorph(offsetY: CGFloat = 6, scale: CGFloat = 0.94, blurRadius: CGFloat = 5) -> AnyTransition {
+    /// - Removal evaporates rapidly (105ms) BEFORE the shrinking notch mask can clip or squish text.
+    static func notchMorph(offsetY: CGFloat = 6, scale: CGFloat = 0.94, blurRadius: CGFloat = 5.5) -> AnyTransition {
         .asymmetric(
             insertion: .modifier(
                 active: NotchBlurMorphModifier(blurRadius: blurRadius, scale: scale, offsetY: -offsetY, opacity: 0),
@@ -38,9 +38,27 @@ extension AnyTransition {
             )
             .animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .modifier(
-                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.85, scale: min(0.96, scale + 0.015), offsetY: -offsetY * 0.5, opacity: 0),
+                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.9, scale: min(0.94, scale), offsetY: -offsetY * 0.45, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
             )
+            .animation(SaumMotion.Notch.exit)
+        )
+    }
+
+    /// Horizontal directional blur-glide transition for switching days inside the expanded calendar card.
+    static func notchDayGlide(direction: CGFloat) -> AnyTransition {
+        .asymmetric(
+            insertion: .modifier(
+                active: NotchBlurMorphModifier(blurRadius: 3.0, scale: 0.97, offsetY: 0, opacity: 0),
+                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+            )
+            .combined(with: .offset(x: direction * 16))
+            .animation(SaumMotion.Notch.content.delay(0.02)),
+            removal: .modifier(
+                active: NotchBlurMorphModifier(blurRadius: 3.0, scale: 0.97, offsetY: 0, opacity: 0),
+                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+            )
+            .combined(with: .offset(x: -direction * 12))
             .animation(SaumMotion.Notch.exit)
         )
     }
@@ -116,7 +134,8 @@ struct NotchTactileButtonStyle: ButtonStyle {
     }
 }
 
-/// Lightweight zero-timer staggered tier reveal so expanded Notch Island sections emerge with organic depth.
+/// Lightweight zero-timer staggered tier settle so expanded Notch Island sections cascade with crisp 15ms steps
+/// without compounding an `α²` double-opacity trough on top of the parent `notchMorph` transition.
 struct NotchTierReveal: ViewModifier {
     let delay: Double
     let offsetY: CGFloat
@@ -126,8 +145,8 @@ struct NotchTierReveal: ViewModifier {
     func body(content: Content) -> some View {
         let visible = revealed || reduceMotion
         content
-            .opacity(visible ? 1 : 0)
-            .scaleEffect(visible ? 1 : 0.975, anchor: .top)
+            .opacity(visible ? 1 : 0.70)
+            .scaleEffect(visible ? 1 : 0.982, anchor: .top)
             .offset(y: visible ? 0 : -offsetY)
             .onAppear {
                 guard !reduceMotion else {

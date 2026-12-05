@@ -195,7 +195,7 @@ struct NotchIslandSurfaceView: View {
 
     func topAnchorTransition(offsetY: CGFloat, scale: CGFloat = 0.94) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
-        return .notchMorph(offsetY: offsetY, scale: scale, blurRadius: 5)
+        return .notchMorph(offsetY: offsetY, scale: scale, blurRadius: 5.5)
     }
 
     var body: some View {

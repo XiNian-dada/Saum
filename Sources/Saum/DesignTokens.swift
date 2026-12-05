@@ -149,13 +149,15 @@ enum SaumEdgeLight {
 }
 
 /// Canonical reveal-stagger timings for Notch Island transitions:
-/// outer silhouette starts at t = 0 -> flanking wings unfold at +40ms -> sub-notch body settles at +80ms.
+/// outer silhouette starts at t = 0 -> flanking wings / header unfold at +35ms -> Bento tiers micro-stagger +15ms each.
 enum SaumChoreography {
-    static let wingDelay: Double = 0.04
-    static let trailingWingDelay: Double = 0.055
-    static let contentDelay: Double = 0.08
-    static let contentDelayMs: Int = 80
-    static let completionSheenDelay: Double = 0.14
+    static let wingDelay: Double = 0.035
+    static let trailingWingDelay: Double = 0.05
+    static let tierStepDelay: Double = 0.015
+    static let contentDelay: Double = 0.05
+    static let footerDelay: Double = 0.065
+    static let contentDelayMs: Int = 55
+    static let completionSheenDelay: Double = 0.12
 }
 
 extension SaumMotion {
@@ -166,24 +168,26 @@ extension SaumMotion {
         reduceMotion ? reducedFade : animation
     }
 
-    /// Unified motion ramp for the Notch Island: 5 outer container springs and 4 internal subview tiers.
+    /// Unified asymmetric motion ramp for the Notch Island (dampingRatio = 1 - bounce):
+    /// - Expand breathes lightly (ζ ≈ 0.82, 0.33s); Collapse is strictly critically damped (ζ = 1.0, 0.24s) with zero bezel rebound.
     enum Notch {
         // Container geometry
-        static let hoverPeek: Animation = .spring(duration: 0.34, bounce: 0.14)
-        static let expand: Animation = .spring(duration: 0.46, bounce: 0.24)
-        static let collapse: Animation = .spring(duration: 0.32, bounce: 0.08)
-        static let hud: Animation = .spring(duration: 0.36, bounce: 0.14)
-        static let morph: Animation = .spring(duration: 0.38, bounce: 0.18)
+        static let hoverPeek: Animation = .spring(duration: 0.26, bounce: 0.12)
+        static let expand: Animation = .spring(duration: 0.33, bounce: 0.18)
+        static let collapse: Animation = .spring(duration: 0.24, bounce: 0.0)
+        static let hud: Animation = .spring(duration: 0.28, bounce: 0.12)
+        static let morph: Animation = .spring(duration: 0.29, bounce: 0.13)
 
         // Subview rhythm tiers
-        static let content: Animation = .spring(duration: 0.32, bounce: 0.12)
-        static let micro: Animation = .spring(duration: 0.22, bounce: 0.14)
-        static let exit: Animation = .easeOut(duration: 0.13)
-        static let emphasis: Animation = .spring(duration: 0.28, bounce: 0.22)
+        static let content: Animation = .spring(duration: 0.26, bounce: 0.10)
+        static let micro: Animation = .spring(duration: 0.19, bounce: 0.14)
+        static let press: Animation = .spring(duration: 0.18, bounce: 0.16)
+        static let exit: Animation = .easeOut(duration: 0.105)
+        static let emphasis: Animation = .spring(duration: 0.24, bounce: 0.20)
         /// Slightly softer trailing spring for bottom corner expansion, lending subtle liquid settle without horizontal bounce.
-        static let cornerLag: Animation = .spring(duration: 0.40, bounce: 0.08).delay(0.022)
+        static let cornerLag: Animation = .spring(duration: 0.32, bounce: 0.06).delay(0.018)
 
-        static let reducedFade: Animation = .easeOut(duration: 0.14)
+        static let reducedFade: Animation = .easeOut(duration: 0.13)
 
         static func adaptive(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? reducedFade : animation

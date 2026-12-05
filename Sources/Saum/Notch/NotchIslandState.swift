@@ -293,8 +293,8 @@ final class NotchIslandModel {
 
     var currentEarRadius: CGFloat {
         switch phase {
-        case .expanded, .dropShelf, .nowPlaying: return 13
-        case .airPodsShowcase: return airPodsShowcaseMorphing ? 10 : 13
+        case .expanded, .dropShelf, .nowPlaying: return 11
+        case .airPodsShowcase: return airPodsShowcaseMorphing ? 10 : 11
         case .notificationStack: return 11
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
         case .focusHUD, .volumeHUD: return 8

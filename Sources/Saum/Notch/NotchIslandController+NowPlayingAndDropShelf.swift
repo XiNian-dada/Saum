@@ -112,7 +112,8 @@ extension NotchIslandController {
         countdownTickTask = nil
         delayedNotificationTask?.cancel()
 
-        withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
+        let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .dropShelf)
+        withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
             model.audioNotice = nil
             model.audioCardSessionID = nil
             model.audioInitialPose = nil
@@ -539,7 +540,8 @@ extension NotchIslandController {
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
 
-        withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
+        let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .nowPlaying)
+        withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
             model.audioNotice = nil
             model.audioCardSessionID = nil
             model.usbNotice = nil

@@ -430,6 +430,7 @@ extension NotchIslandController {
 
     func expand() {
         guard isSurfaceActive else { return }
+        let previousPhase = model.phase
         cardShrinkAnchorRect = nil
         hoverEnterTask?.cancel()
         hoverAutoExpandTask?.cancel()
@@ -450,7 +451,8 @@ extension NotchIslandController {
         axBannerByNotificationID.removeAll(keepingCapacity: false)
         notificationIcons.removeAll(keepingCapacity: false)
 
-        withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
+        let isLateralSheetSwap = (previousPhase == .nowPlaying || previousPhase == .dropShelf)
+        withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
             model.audioNotice = nil
             model.audioCardSessionID = nil
             model.audioInitialPose = nil
