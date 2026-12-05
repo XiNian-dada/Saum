@@ -12,9 +12,30 @@ final class ScreenshotCoordinator {
         notchController: NotchIslandController?,
         onPermissionDenied: @escaping @MainActor () -> Void
     ) {
-        guard !isCapturing, activeOverlay == nil else {
+        guard !isCapturing else {
             return
         }
+
+        if let existing = activeOverlay {
+            guard !existing.isSaving else {
+                return
+            }
+            let activeDisplayID = existing.capturedDisplayID
+            let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+            let targetDisplayID = targetScreen.flatMap(Self.displayID(for:))
+            let shouldRecaptureOnOtherDisplay = activeDisplayID != nil
+                && targetDisplayID != nil
+                && activeDisplayID != targetDisplayID
+
+            existing.dismiss()
+            activeOverlay = nil
+            if !shouldRecaptureOnOtherDisplay {
+                return
+            }
+        }
+
         isCapturing = true
 
         Task { @MainActor [weak self] in
@@ -42,6 +63,9 @@ final class ScreenshotCoordinator {
                 overlay.onCopyOnly = { [weak self] _, _ in
                     self?.activeOverlay = nil
                 }
+                overlay.onSaveComplete = { [weak self] in
+                    self?.activeOverlay = nil
+                }
                 overlay.onCancel = { [weak self] in
                     self?.activeOverlay = nil
                 }
@@ -53,5 +77,12 @@ final class ScreenshotCoordinator {
                 // Ignore transient capture cancellation/errors cleanly.
             }
         }
+    }
+
+    private static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        guard let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        return CGDirectDisplayID(screenNumber.uint32Value)
     }
 }

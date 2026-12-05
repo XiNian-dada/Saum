@@ -159,4 +159,72 @@ final class ScreenshotAnnotationTests: XCTestCase {
         let roundTripped = try JSONDecoder().decode(UserPreferences.self, from: JSONEncoder().encode(custom))
         XCTAssertFalse(roundTripped.hotkeyCaptureScreenshot)
     }
+
+    func testMultiMonitorOverlayCoordinateConversions() {
+        let primaryMaxY: CGFloat = 1117
+
+        // External display stacked above built-in display with negative X offset.
+        let externalAbove = CGRect(x: -160, y: 1117, width: 2048, height: 1152)
+        XCTAssertEqual(
+            ScreenshotSelectionGeometry.screenLocalContentRect(for: externalAbove),
+            CGRect(x: 0, y: 0, width: 2048, height: 1152)
+        )
+
+        // Window at top-left of externalAbove in Quartz coordinates (-160, -1152, 800, 600).
+        let quartzTopWindow = CGRect(x: -160, y: -1152, width: 800, height: 600)
+        let appKitTopWindow = ScreenshotSelectionGeometry.quartzToAppKitRect(
+            quartzTopWindow,
+            primaryScreenMaxY: primaryMaxY
+        )
+        XCTAssertEqual(appKitTopWindow, CGRect(x: -160, y: 1669, width: 800, height: 600))
+
+        let flippedViewRect = ScreenshotSelectionGeometry.flippedViewRect(
+            fromGlobalAppKitRect: appKitTopWindow,
+            in: externalAbove
+        )
+        XCTAssertEqual(flippedViewRect, CGRect(x: 0, y: 0, width: 800, height: 600))
+
+        // Round-trip selection from flipped overlay view back to global AppKit coordinates.
+        let roundTrippedGlobal = ScreenshotSelectionGeometry.globalAppKitRect(
+            fromFlippedViewRect: flippedViewRect,
+            in: externalAbove
+        )
+        XCTAssertEqual(roundTrippedGlobal, appKitTopWindow)
+
+        // External display arranged to the left and below primary display.
+        let externalLeft = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        XCTAssertEqual(
+            ScreenshotSelectionGeometry.screenLocalContentRect(for: externalLeft),
+            CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        )
+        let quartzLeftWindow = CGRect(x: -1920, y: 37, width: 500, height: 400)
+        let appKitLeftWindow = ScreenshotSelectionGeometry.quartzToAppKitRect(
+            quartzLeftWindow,
+            primaryScreenMaxY: primaryMaxY
+        )
+        XCTAssertEqual(appKitLeftWindow, CGRect(x: -1920, y: 680, width: 500, height: 400))
+        XCTAssertEqual(
+            ScreenshotSelectionGeometry.flippedViewRect(fromGlobalAppKitRect: appKitLeftWindow, in: externalLeft),
+            CGRect(x: 0, y: 0, width: 500, height: 400)
+        )
+
+        let externalBelow = CGRect(x: 0, y: -1080, width: 1920, height: 1080)
+        let quartzBelowWindow = CGRect(x: 100, y: 1117, width: 500, height: 400)
+        let appKitBelowWindow = ScreenshotSelectionGeometry.quartzToAppKitRect(
+            quartzBelowWindow,
+            primaryScreenMaxY: primaryMaxY
+        )
+        XCTAssertEqual(appKitBelowWindow, CGRect(x: 100, y: -400, width: 500, height: 400))
+        XCTAssertEqual(
+            ScreenshotSelectionGeometry.flippedViewRect(fromGlobalAppKitRect: appKitBelowWindow, in: externalBelow),
+            CGRect(x: 100, y: 0, width: 500, height: 400)
+        )
+        XCTAssertEqual(
+            ScreenshotSelectionGeometry.globalAppKitRect(
+                fromFlippedViewRect: CGRect(x: 100, y: 0, width: 500, height: 400),
+                in: externalBelow
+            ),
+            appKitBelowWindow
+        )
+    }
 }

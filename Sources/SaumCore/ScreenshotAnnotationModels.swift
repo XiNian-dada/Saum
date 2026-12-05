@@ -307,4 +307,46 @@ public enum ScreenshotSelectionGeometry {
             height: max(0, maxY - minY)
         )
     }
+
+    // MARK: - Multi-Monitor Coordinate Conversions
+
+    /// Returns the screen-local `contentRect` required by `NSWindow(contentRect:styleMask:backing:defer:screen:)`.
+    ///
+    /// AppKit offsets `contentRect.origin` by `screen.frame.origin` whenever a non-nil `screen` is passed;
+    /// passing a global `screen.frame` would double-offset secondary displays (e.g. displays stacked above or
+    /// left of the primary display).
+    public static func screenLocalContentRect(for screenFrame: CGRect) -> CGRect {
+        CGRect(origin: .zero, size: screenFrame.size)
+    }
+
+    /// Converts a Quartz global window rectangle (top-left of primary display, +Y down) into AppKit global
+    /// screen coordinates (bottom-left of primary display, +Y up).
+    public static func quartzToAppKitRect(_ quartzRect: CGRect, primaryScreenMaxY: CGFloat) -> CGRect {
+        CGRect(
+            x: quartzRect.origin.x,
+            y: primaryScreenMaxY - quartzRect.maxY,
+            width: quartzRect.width,
+            height: quartzRect.height
+        )
+    }
+
+    /// Converts a global AppKit rectangle into a flipped (top-left origin) overlay view rectangle on `screenFrame`.
+    public static func flippedViewRect(fromGlobalAppKitRect globalRect: CGRect, in screenFrame: CGRect) -> CGRect {
+        CGRect(
+            x: globalRect.minX - screenFrame.minX,
+            y: screenFrame.maxY - globalRect.maxY,
+            width: globalRect.width,
+            height: globalRect.height
+        )
+    }
+
+    /// Converts a flipped (top-left origin) selection rectangle on `screenFrame` back into global AppKit coordinates.
+    public static func globalAppKitRect(fromFlippedViewRect viewRect: CGRect, in screenFrame: CGRect) -> CGRect {
+        CGRect(
+            x: screenFrame.minX + viewRect.minX,
+            y: screenFrame.maxY - viewRect.maxY,
+            width: viewRect.width,
+            height: viewRect.height
+        )
+    }
 }

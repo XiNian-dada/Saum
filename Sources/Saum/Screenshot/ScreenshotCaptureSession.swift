@@ -85,12 +85,9 @@ enum ScreenshotCaptureSession {
                 continue
             }
 
-            let quartzRect = window.frame
-            let appKitRect = CGRect(
-                x: quartzRect.origin.x,
-                y: primaryScreenMaxY - quartzRect.maxY,
-                width: quartzRect.width,
-                height: quartzRect.height
+            let appKitRect = ScreenshotSelectionGeometry.quartzToAppKitRect(
+                window.frame,
+                primaryScreenMaxY: primaryScreenMaxY
             )
 
             guard appKitRect.intersects(screen.frame) else { continue }

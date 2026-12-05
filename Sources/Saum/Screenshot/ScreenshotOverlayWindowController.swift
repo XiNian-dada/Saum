@@ -318,7 +318,18 @@ enum ScreenshotAnnotationRenderer {
 final class ScreenshotOverlayWindowController: NSObject {
     var onConfirmStow: ((_ pngData: Data, _ image: NSImage, _ sourceScreenRect: NSRect) -> Void)?
     var onCopyOnly: ((_ pngData: Data, _ image: NSImage) -> Void)?
+    var onSaveComplete: (() -> Void)?
     var onCancel: (() -> Void)?
+
+    private(set) var isSaving = false
+
+    var capturedDisplayID: CGDirectDisplayID? {
+        guard let screen = capture?.screen,
+              let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        return CGDirectDisplayID(screenNumber.uint32Value)
+    }
 
     private var capture: ScreenshotCaptureSession.CapturedDisplay?
     private var language: AppLanguage = .system
@@ -330,8 +341,10 @@ final class ScreenshotOverlayWindowController: NSObject {
         self.capture = capture
         self.language = language
 
+        let screenFrame = capture.screen.frame
+        let localContentRect = ScreenshotSelectionGeometry.screenLocalContentRect(for: screenFrame)
         let window = ScreenshotOverlayWindow(
-            contentRect: capture.screen.frame,
+            contentRect: localContentRect,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false,
@@ -345,9 +358,10 @@ final class ScreenshotOverlayWindowController: NSObject {
         window.ignoresMouseEvents = false
         window.acceptsMouseMovedEvents = true
         window.isReleasedWhenClosed = false
+        window.setFrame(screenFrame, display: true)
 
         let canvas = ScreenshotCanvasView(
-            frame: NSRect(origin: .zero, size: capture.screen.frame.size),
+            frame: localContentRect,
             capture: capture,
             language: language
         )
@@ -413,6 +427,8 @@ final class ScreenshotOverlayWindowController: NSObject {
         panel.nameFieldStringValue = Self.defaultScreenshotFilename()
 
         // Lower and hide the screenSaver-level overlay so the system Save panel appears unobstructed.
+        isSaving = true
+        defer { isSaving = false }
         window.orderOut(nil)
         NSCursor.arrow.set()
 
@@ -420,7 +436,9 @@ final class ScreenshotOverlayWindowController: NSObject {
         if response == .OK, let url = panel.url {
             do {
                 try exported.pngData.write(to: url, options: .atomic)
+                let callback = onSaveComplete
                 dismiss()
+                callback?()
                 return
             } catch {
                 NSSound.beep()
@@ -530,12 +548,9 @@ final class ScreenshotOverlayWindowController: NSObject {
         let nsImage = NSImage(size: selection.size)
         nsImage.addRepresentation(rep)
 
-        let screenFrame = capture.screen.frame
-        let screenRect = NSRect(
-            x: screenFrame.minX + selection.minX,
-            y: screenFrame.maxY - selection.maxY,
-            width: selection.width,
-            height: selection.height
+        let screenRect = ScreenshotSelectionGeometry.globalAppKitRect(
+            fromFlippedViewRect: selection,
+            in: capture.screen.frame
         )
         return (pngData, nsImage, screenRect)
     }
@@ -565,6 +580,10 @@ private final class ScreenshotOverlayWindow: NSWindow {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let keyHandler, keyHandler(event) {
@@ -1256,11 +1275,9 @@ private final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         let candidate = ScreenshotWindowCandidate.topMostWindow(at: screenPoint, from: capture.windowCandidates)
         let nextRect: CGRect?
         if let frame = candidate?.frame {
-            let viewRect = CGRect(
-                x: frame.minX - capture.screen.frame.minX,
-                y: capture.screen.frame.maxY - frame.maxY,
-                width: frame.width,
-                height: frame.height
+            let viewRect = ScreenshotSelectionGeometry.flippedViewRect(
+                fromGlobalAppKitRect: frame,
+                in: capture.screen.frame
             ).intersection(bounds)
             nextRect = viewRect.isNull ? nil : viewRect
         } else {
