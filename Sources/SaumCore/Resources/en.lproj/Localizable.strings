@@ -1001,6 +1001,7 @@
 "settings.hotkeys.toggle_shelf" = "Toggle Overflow Bar";
 "settings.hotkeys.toggle_timer" = "Start / Pause 25m Focus Timer";
 "settings.hotkeys.toggle_collapsed_lyrics" = "Toggle Collapsed Notch Lyrics";
+"settings.hotkeys.capture_screenshot" = "Screenshot & Stow to Notch";
 
 /* First-Run Onboarding */
 "settings.general.onboarding" = "Welcome Guide";
@@ -1067,3 +1068,21 @@
 "settings.notch.preview.airPodsMaxShowcase" = "AirPods Max";
 "settings.notch.preview.beatsEarbudsCaseOpen" = "Beats Fit Pro";
 "settings.notch.preview.beatsHeadphonesShowcase" = "Beats Studio Pro";
+
+/* Screenshot & Annotation */
+"menu.capture_screenshot" = "Capture Screenshot…";
+"screenshot.hint.select" = "Drag to select area, click to capture window, Esc to cancel";
+"screenshot.tool.select" = "Adjust";
+"screenshot.tool.arrow" = "Arrow";
+"screenshot.tool.ellipse" = "Circle";
+"screenshot.tool.rectangle" = "Rectangle";
+"screenshot.tool.pen" = "Pen";
+"screenshot.tool.mosaic" = "Mosaic";
+"screenshot.tool.text" = "Text";
+"screenshot.action.undo" = "Undo";
+"screenshot.action.redo" = "Redo";
+"screenshot.action.copy" = "Copy";
+"screenshot.action.save" = "Save";
+"screenshot.action.stow" = "Done";
+"screenshot.action.cancel" = "Cancel";
+"screenshot.permission.required" = "Screen Recording permission is required to capture screenshots.";

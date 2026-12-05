@@ -87,6 +87,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var hotkeyToggleShelf: Bool = true
     public var hotkeyToggleFocusTimer: Bool = true
     public var hotkeyToggleCollapsedLyrics: Bool = true
+    public var hotkeyCaptureScreenshot: Bool = true
 
     // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
     public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
@@ -194,6 +195,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.hotkeyToggleShelf = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleShelf) ?? d.hotkeyToggleShelf
         self.hotkeyToggleFocusTimer = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleFocusTimer) ?? d.hotkeyToggleFocusTimer
         self.hotkeyToggleCollapsedLyrics = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleCollapsedLyrics) ?? d.hotkeyToggleCollapsedLyrics
+        self.hotkeyCaptureScreenshot = try c.decodeIfPresent(Bool.self, forKey: .hotkeyCaptureScreenshot) ?? d.hotkeyCaptureScreenshot
 
         self.menuBarShelfMode = try c.decodeIfPresent(MenuBarShelfMode.self, forKey: .menuBarShelfMode) ?? d.menuBarShelfMode
         self.menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? d.menuBarLayoutStyle

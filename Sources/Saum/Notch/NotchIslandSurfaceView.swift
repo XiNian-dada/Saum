@@ -27,6 +27,7 @@ struct NotchIslandSurfaceView: View {
     let onCancelTimer: () -> Void
     let onToggleTimerPresets: () -> Void
     let onOpenDropShelf: () -> Void
+    let onCaptureScreenshot: () -> Void
     let onPasteDropShelf: () -> Void
     let onRevealDropItem: (NotchDropItem) -> Void
     let onRemoveDropItem: (UUID) -> Void

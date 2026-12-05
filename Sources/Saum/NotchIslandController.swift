@@ -25,6 +25,7 @@ final class NotchIslandController {
     var onOpenMainPopover: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onTriggerMenuBarShelf: (() -> Void)?
+    var onCaptureScreenshot: (() -> Void)?
     var onNotificationAccessChanged: ((_ axGranted: Bool?, _ dbGranted: Bool) -> Void)?
     var excludedBarrierWindowIDProvider: (() -> CGWindowID?)?
 

@@ -316,6 +316,13 @@ extension NotchIslandController {
             onOpenDropShelf: { [weak self] in
                 self?.openDropShelf(targeted: false)
             },
+            onCaptureScreenshot: { [weak self] in
+                guard let self else { return }
+                self.collapse()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                    self?.onCaptureScreenshot?()
+                }
+            },
             onPasteDropShelf: { [weak self] in
                 self?.pasteFromClipboardToDropShelf()
             },

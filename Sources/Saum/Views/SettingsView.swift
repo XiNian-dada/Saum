@@ -116,6 +116,7 @@ struct SettingsView: View {
                 hotkeyRow(.toggleOverflowShelf, isOn: $state.prefs.hotkeyToggleShelf)
                 hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
                 hotkeyRow(.toggleCollapsedLyrics, isOn: $state.prefs.hotkeyToggleCollapsedLyrics)
+                hotkeyRow(.captureScreenshot, isOn: $state.prefs.hotkeyCaptureScreenshot)
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.globalHotkeysEnabled)

@@ -288,6 +288,23 @@ extension NotchIslandSurfaceView {
                 }
 
                 if !model.showTimerPresetBar && appState.prefs.notchDropShelfEnabled {
+                    Button(action: onCaptureScreenshot) {
+                        Image(systemName: "camera.viewfinder")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.76))
+                            .frame(width: 22, height: 22)
+                            .background(
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.10))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                }
+                            )
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .help(appState.t("menu.capture_screenshot"))
+                    .accessibilityLabel(appState.t("menu.capture_screenshot"))
+
                     Button(action: onOpenDropShelf) {
                         HStack(spacing: 3.5) {
                             Image(systemName: model.dropShelfItems.isEmpty ? "tray.and.arrow.down" : "tray.full.fill")

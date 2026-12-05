@@ -1,0 +1,57 @@
+import AppKit
+import SaumCore
+
+/// Coordinates V1 interactive screenshot capture, annotation overlay, and fly-in stowing into Notch Drop Shelf.
+@MainActor
+final class ScreenshotCoordinator {
+    private var activeOverlay: ScreenshotOverlayWindowController?
+    private var isCapturing = false
+
+    func startCapture(
+        language: AppLanguage,
+        notchController: NotchIslandController?,
+        onPermissionDenied: @escaping @MainActor () -> Void
+    ) {
+        guard !isCapturing, activeOverlay == nil else {
+            return
+        }
+        isCapturing = true
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isCapturing = false }
+
+            do {
+                let capture = try await ScreenshotCaptureSession.captureActiveDisplay()
+                let overlay = ScreenshotOverlayWindowController()
+                self.activeOverlay = overlay
+
+                overlay.onConfirmStow = { [weak self, weak notchController] pngData, image, sourceRect in
+                    self?.activeOverlay = nil
+                    if let notchController {
+                        let targetRect = notchController.screenshotFlyInTargetRect(forScreen: capture.screen)
+                        ScreenshotFlyInAnimator.animateFlyIn(
+                            image: image,
+                            from: sourceRect,
+                            to: targetRect
+                        ) { [weak notchController] in
+                            notchController?.ingestScreenshotData(pngData, image: image)
+                        }
+                    }
+                }
+                overlay.onCopyOnly = { [weak self] _, _ in
+                    self?.activeOverlay = nil
+                }
+                overlay.onCancel = { [weak self] in
+                    self?.activeOverlay = nil
+                }
+
+                overlay.present(capture: capture, language: language)
+            } catch ScreenshotCaptureError.permissionDenied {
+                onPermissionDenied()
+            } catch {
+                // Ignore transient capture cancellation/errors cleanly.
+            }
+        }
+    }
+}

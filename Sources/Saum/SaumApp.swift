@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var settingsWindowController: SettingsWindowController?
     private var onboardingController: OnboardingWindowController?
     private let hotkeyManager = GlobalHotkeyManager()
+    private let screenshotCoordinator = ScreenshotCoordinator()
     private var yieldRestoreTask: Task<Void, Never>?
     private var popover: NSPopover?
     private static let benchmarkBundleID = "com.leeinx.saum.benchmark"
@@ -166,6 +167,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notch.onTriggerMenuBarShelf = { [weak self] in
             self?.handleSecondaryStatusBarClick()
         }
+        notch.onCaptureScreenshot = { [weak self] in
+            self?.triggerScreenshotCapture()
+        }
         notch.onNotificationAccessChanged = { [weak self] axGranted, dbGranted in
             guard let st = self?.appState else { return }
             if let axGranted, st.hasAccessibilityPermission != axGranted {
@@ -248,6 +252,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.notchIslandController?.toggleDefaultFocusTimer()
             case .toggleCollapsedLyrics:
                 self.notchIslandController?.toggleCollapsedLyrics()
+            case .captureScreenshot:
+                self.triggerScreenshotCapture()
             }
         }
         hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
@@ -498,6 +504,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func makePopoverContentController(state: AppState) -> PopoverContentViewController {
         PopoverContentViewController(state: state)
+    }
+
+    private func triggerScreenshotCapture() {
+        guard !isBenchMode, let state = appState else { return }
+        popover?.performClose(nil)
+        overflowController?.close()
+        screenshotCoordinator.startCapture(
+            language: state.language,
+            notchController: notchIslandController
+        ) { [weak self] in
+            guard let self, let state = self.appState else { return }
+            self.overflowController?.requestScreenRecordingPermission()
+            state.refreshConflictAppsStatus()
+        }
     }
 
     private func handlePrimaryStatusBarClick() {

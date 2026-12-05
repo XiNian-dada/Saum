@@ -776,6 +776,140 @@ extension NotchIslandController {
         return true
     }
 
+    /// Stages a captured screenshot PNG into `$TMPDIR/SaumDropShelfClipboard`, pre-renders its Drop Shelf
+    /// thumbnail immediately, and reveals the Drop Shelf when Notch Island Drop Shelf is enabled.
+    @discardableResult
+    func ingestScreenshotData(_ pngData: Data, image: NSImage, at now: Date = Date()) -> Bool {
+        guard pngData.count >= NotchDropClipboardPlanner.minClipboardImageBytes,
+              pngData.count <= NotchDropClipboardPlanner.maxClipboardImageBytes,
+              image.size.width >= 1,
+              image.size.height >= 1 else {
+            return false
+        }
+
+        let hash = NotchDropClipboardPlanner.contentFingerprint(for: pngData)
+        if let existing = dropShelfQueue.existingItem(matchingContentHash: hash),
+           FileManager.default.fileExists(atPath: existing.url.path) {
+            let promoted = dropShelfQueue.addReturningEvicted([existing])
+            deleteManagedTempFiles(promoted.evicted)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            model.dropShelfStatusMessage = nil
+            syncDropShelfModel()
+            revealDropShelfAfterScreenshotIngestIfEnabled()
+            return true
+        }
+
+        let stagingDir = Self.clipboardStagingDirectory
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        } catch {
+            return false
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "HH-mm-ss"
+        let stamp = formatter.string(from: now)
+        let prefix = AppLanguage.resolveCode(for: appState.language) == "zh-Hans" ? "截图" : "Screenshot"
+        var fileName = "\(prefix)_\(stamp).png"
+        var destURL = stagingDir.appendingPathComponent(fileName, isDirectory: false)
+        if fm.fileExists(atPath: destURL.path) {
+            fileName = "\(prefix)_\(stamp)_\(String(hash.prefix(6))).png"
+            destURL = stagingDir.appendingPathComponent(fileName, isDirectory: false)
+        }
+
+        do {
+            try pngData.write(to: destURL, options: .atomic)
+        } catch {
+            return false
+        }
+
+        let item = NotchDropItem(
+            url: destURL,
+            fileName: fileName,
+            isDirectory: false,
+            fileSizeBytes: Int64(pngData.count),
+            addedAt: now,
+            isManagedTempFile: true,
+            contentHash: hash
+        )
+
+        // Pre-render a crisp square preview thumbnail immediately so Frame 0 never flashes a generic icon.
+        let previewThumb = Self.makeSquareThumbnail(from: image, pixelSide: 136)
+        model.dropShelfIcons[item.id] = previewThumb
+        model.dropShelfThumbnailIDs.insert(item.id)
+
+        let result = dropShelfQueue.addReturningEvicted([item])
+        deleteManagedTempFiles(result.evicted)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        model.dropShelfStatusMessage = nil
+        syncDropShelfModel()
+        revealDropShelfAfterScreenshotIngestIfEnabled()
+        return true
+    }
+
+    private func revealDropShelfAfterScreenshotIngestIfEnabled() {
+        guard appState.prefs.notchDropShelfEnabled && appState.prefs.notchIslandEnabled else { return }
+        if !isSurfaceActive {
+            syncEnabledState()
+        }
+        guard isSurfaceActive else { return }
+        if model.phase != .dropShelf {
+            openDropShelf(targeted: false)
+        } else {
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                model.isDropTargeted = false
+                model.dropShelfStatusMessage = nil
+            }
+            syncPanelMousePassThrough()
+        }
+    }
+
+    /// Computes a compact target rect anchored in the Notch Island's left wing for screenshot fly-in animations.
+    func screenshotFlyInTargetRect(forScreen screen: NSScreen? = nil) -> NSRect {
+        let targetScreen = resolvedNotchedScreen() ?? targetNotchScreen() ?? screen ?? NSScreen.main
+        let size = NSSize(width: 28, height: 22)
+        guard let targetScreen else {
+            return NSRect(origin: .zero, size: size)
+        }
+
+        let centerX: CGFloat
+        let notchWidth: CGFloat
+        let notchHeight: CGFloat
+        if isSurfaceActive && panel?.screen == targetScreen && cachedPanelMidX > 0 {
+            centerX = cachedPanelMidX + model.currentHorizontalOffset
+            notchWidth = model.notchWidth
+            notchHeight = model.notchHeight
+        } else {
+            centerX = NotchSchedulePlanner.notchCenterX(
+                screenFrame: targetScreen.frame,
+                auxiliaryTopLeft: targetScreen.auxiliaryTopLeftArea,
+                auxiliaryTopRight: targetScreen.auxiliaryTopRightArea
+            )
+            let geo = NotchSchedulePlanner.notchGeometry(
+                screenFrame: targetScreen.frame,
+                auxiliaryTopLeft: targetScreen.auxiliaryTopLeftArea,
+                auxiliaryTopRight: targetScreen.auxiliaryTopRightArea
+            )
+            notchWidth = geo.notchWidth
+            let safeTop = targetScreen.safeAreaInsets.top
+            notchHeight = (geo.hasHardwareNotch && safeTop >= 22 && safeTop <= 50) ? safeTop : geo.notchHeight
+        }
+
+        let topY = round(targetScreen.frame.maxY)
+        let targetCenterX = centerX - notchWidth * 0.5 - 18
+        let targetCenterY = topY - notchHeight * 0.5
+        return NSRect(
+            x: round(targetCenterX - size.width * 0.5),
+            y: round(targetCenterY - size.height * 0.5),
+            width: size.width,
+            height: size.height
+        )
+    }
+
     private func showDropShelfTransientStatus(_ message: String) {
         dropShelfStatusTask?.cancel()
         let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

@@ -1001,6 +1001,7 @@
 "settings.hotkeys.toggle_shelf" = "展开 / 收起扩展菜单栏";
 "settings.hotkeys.toggle_timer" = "开始 / 暂停 25 分钟专注";
 "settings.hotkeys.toggle_collapsed_lyrics" = "显示 / 隐藏刘海单行歌词";
+"settings.hotkeys.capture_screenshot" = "框选截图并收进灵动半岛";
 
 /* First-Run Onboarding */
 "settings.general.onboarding" = "首次使用引导";
@@ -1067,3 +1068,21 @@
 "settings.notch.preview.airPodsMaxShowcase" = "AirPods Max";
 "settings.notch.preview.beatsEarbudsCaseOpen" = "Beats Fit Pro";
 "settings.notch.preview.beatsHeadphonesShowcase" = "Beats Studio Pro";
+
+/* Screenshot & Annotation */
+"menu.capture_screenshot" = "框选截图…";
+"screenshot.hint.select" = "拖拽框选区域，单击捕获窗口，Esc 取消";
+"screenshot.tool.select" = "调整";
+"screenshot.tool.arrow" = "箭头";
+"screenshot.tool.ellipse" = "圆圈";
+"screenshot.tool.rectangle" = "矩形";
+"screenshot.tool.pen" = "画笔";
+"screenshot.tool.mosaic" = "马赛克";
+"screenshot.tool.text" = "文字";
+"screenshot.action.undo" = "撤销";
+"screenshot.action.redo" = "重做";
+"screenshot.action.copy" = "仅复制";
+"screenshot.action.save" = "保存";
+"screenshot.action.stow" = "收进半岛";
+"screenshot.action.cancel" = "取消";
+"screenshot.permission.required" = "需要「屏幕录制」权限才能进行框选截图。";

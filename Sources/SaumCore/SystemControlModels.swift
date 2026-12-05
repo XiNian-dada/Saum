@@ -8,6 +8,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
     case toggleOverflowShelf
     case toggleFocusTimer
     case toggleCollapsedLyrics
+    case captureScreenshot
 
     public var id: String { rawValue }
 
@@ -18,16 +19,18 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleOverflowShelf: return 2
         case .toggleFocusTimer: return 3
         case .toggleCollapsedLyrics: return 4
+        case .captureScreenshot: return 5
         }
     }
 
-    /// Virtual ANSI key code (`kVK_ANSI_P = 35`, `kVK_ANSI_B = 11`, `kVK_ANSI_T = 17`, `kVK_ANSI_L = 37`).
+    /// Virtual ANSI key code (`kVK_ANSI_P = 35`, `kVK_ANSI_B = 11`, `kVK_ANSI_T = 17`, `kVK_ANSI_L = 37`, `kVK_ANSI_A = 0`).
     public var virtualKeyCode: UInt32 {
         switch self {
         case .togglePopover: return 35 // P
         case .toggleOverflowShelf: return 11 // B
         case .toggleFocusTimer: return 17 // T
         case .toggleCollapsedLyrics: return 37 // L
+        case .captureScreenshot: return 0 // A
         }
     }
 
@@ -43,6 +46,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleOverflowShelf: return "⌥⌘B"
         case .toggleFocusTimer: return "⌥⌘T"
         case .toggleCollapsedLyrics: return "⌥⌘L"
+        case .captureScreenshot: return "⌥⌘A"
         }
     }
 
@@ -52,6 +56,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleOverflowShelf: return "settings.hotkeys.toggle_shelf"
         case .toggleFocusTimer: return "settings.hotkeys.toggle_timer"
         case .toggleCollapsedLyrics: return "settings.hotkeys.toggle_collapsed_lyrics"
+        case .captureScreenshot: return "settings.hotkeys.capture_screenshot"
         }
     }
 }
