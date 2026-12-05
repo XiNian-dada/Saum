@@ -10,6 +10,19 @@ final class MenuBarOverflowTests: XCTestCase {
         XCTAssertFalse(MenuBarOverflowPlanner.canSafelyCollapseBarrier(barrierMinX: .nan, mainItemMinX: 1014))
     }
 
+    func testBarrierStripGuardRejectsCrossDisplaySplits() {
+        let builtInMain = CGRect(x: 1128, y: 1084, width: 289, height: 33)
+        let builtInBarrier = CGRect(x: 900, y: 1084, width: 22, height: 33)
+        let externalMain = CGRect(x: 1286, y: 2239, width: 289, height: 30)
+
+        XCTAssertTrue(MenuBarOverflowPlanner.areOnSameMenuBarStrip(barrierFrame: builtInBarrier, mainFrame: builtInMain))
+        XCTAssertFalse(MenuBarOverflowPlanner.areOnSameMenuBarStrip(barrierFrame: builtInBarrier, mainFrame: externalMain))
+        XCTAssertFalse(MenuBarOverflowPlanner.areOnSameMenuBarStrip(
+            barrierFrame: CGRect(x: 0, y: CGFloat.nan, width: 22, height: 33),
+            mainFrame: builtInMain
+        ))
+    }
+
     func testYieldVisibilityTracksOnlyOffscreenOverflowItems() {
         let visible = StatusBarWindowSnapshot(
             windowID: 1, ownerPID: 10, ownerName: "Visible",

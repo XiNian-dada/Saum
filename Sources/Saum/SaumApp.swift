@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private static let benchmarkBundleID = "com.leeinx.saum.benchmark"
     private var benchmarkAppsObservation: NSKeyValueObservation?
     private var isBenchMode = false
+    private var terminationSignalSources: [DispatchSourceSignal] = []
+    private var isFinalizingTermination = false
+    private var barrierLayoutSettleTask: Task<Void, Never>?
     private var lastRenderedImage: NSImage?
     private var lastRenderedImageWidth: CGFloat = 0
     private var appearanceObservation: NSKeyValueObservation?
@@ -81,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         isBenchMode = (benchArg != nil)
         if !isBenchMode {
             UserPreferences.migrateLegacyDefaultsIfNeeded()
+            installTerminationSignalHandlers()
         }
 
         let state = AppState()
@@ -478,7 +482,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isBenchMode {
+            return .terminateNow
+        }
+        if isFinalizingTermination {
+            return .terminateLater
+        }
+        if barrierStatusItem == nil && statusItem == nil {
+            return .terminateNow
+        }
+
+        isFinalizingTermination = true
+        cleanMinimalAlignTask?.cancel()
+        cleanMinimalAlignTask = nil
+        yieldRestoreTask?.cancel()
+        yieldRestoreTask = nil
+        barrierLayoutSettleTask?.cancel()
+        barrierLayoutSettleTask = nil
+        overflowController?.tearDown()
+        overflowController = nil
+
+        // Collapse item lengths first, then allow Control Center XPC slot teardown to flush cleanly
+        // so neither `Saum.Barrier` nor `Saum.Primary` leaves behind orphaned `Item-0` ghost windows.
+        barrierStatusItem?.length = 0
+        statusItem?.length = 0
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            self?.removeHideBarrier()
+            self?.removePrimaryStatusItem()
+            try? await Task.sleep(for: .milliseconds(100))
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    private func installTerminationSignalHandlers() {
+        guard terminationSignalSources.isEmpty else { return }
+        for sig in [SIGTERM, SIGINT] {
+            Darwin.signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler {
+                MainActor.assumeIsolated {
+                    NSApp.terminate(nil)
+                }
+            }
+            source.resume()
+            terminationSignalSources.append(source)
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        for source in terminationSignalSources {
+            source.cancel()
+        }
+        terminationSignalSources.removeAll()
+        barrierLayoutSettleTask?.cancel()
+        barrierLayoutSettleTask = nil
         benchmarkAppsObservation?.invalidate()
         benchmarkAppsObservation = nil
         appState?.shutdownBackgroundResources()
@@ -997,6 +1058,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateHideBarrierLayout() {
         guard let state = appState, let barrier = barrierStatusItem, let btn = barrier.button else { return }
         guard let barrierWin = btn.window, let mainWin = statusItem?.button?.window else { return }
+
+        if barrierWin.screen != mainWin.screen
+            || !MenuBarOverflowPlanner.areOnSameMenuBarStrip(
+                barrierFrame: barrierWin.frame,
+                mainFrame: mainWin.frame
+            ) {
+            barrierLayoutSettleTask?.cancel()
+            barrierLayoutSettleTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                self?.barrierLayoutSettleTask = nil
+                self?.updateHideBarrierLayout()
+            }
+            return
+        }
+        barrierLayoutSettleTask?.cancel()
+        barrierLayoutSettleTask = nil
 
         let safeLeft = MenuBarOverflowPlanner.canSafelyCollapseBarrier(
             barrierMinX: barrierWin.frame.minX,

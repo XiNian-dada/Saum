@@ -62,6 +62,12 @@ public enum MenuBarOverflowPlanner {
         barrierMinX.isFinite && mainItemMinX.isFinite && (barrierMinX + 1.0 < mainItemMinX)
     }
 
+    /// Ensures the hide barrier and primary Saum status item currently sit on the same display's menu bar strip
+    /// before comparing horizontal X coordinates across displays during multi-monitor focus transitions.
+    public static func areOnSameMenuBarStrip(barrierFrame: CGRect, mainFrame: CGRect) -> Bool {
+        barrierFrame.minY.isFinite && mainFrame.minY.isFinite && abs(barrierFrame.minY - mainFrame.minY) <= 8.0
+    }
+
     /// Recommends a default right-side safe zone width that stays clear of both the hardware notch and third-party
     /// notch overlays (such as Atoll).
     public static func recommendedRightZoneWidth(
