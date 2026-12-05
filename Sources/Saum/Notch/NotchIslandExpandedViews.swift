@@ -516,6 +516,9 @@ extension NotchIslandSurfaceView {
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 .help("\(statusTip) (\(appState.t("keep_awake.stop")))")
                 .accessibilityLabel("\(statusTip) \(appState.t("keep_awake.stop"))")
+                .contextMenu {
+                    keepAwakeContextMenu(for: awake)
+                }
             } else {
                 HStack(spacing: 5) {
                     Image(systemName: "cup.and.saucer.fill")
@@ -545,6 +548,9 @@ extension NotchIslandSurfaceView {
                 .overlay(Capsule().strokeBorder(warmGold.opacity(0.34), lineWidth: 0.5))
                 .fixedSize()
                 .help(statusTip)
+                .contextMenu {
+                    keepAwakeContextMenu(for: awake)
+                }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
             }
         } else if model.showKeepAwakePresetBar {
@@ -587,6 +593,30 @@ extension NotchIslandSurfaceView {
             .help(appState.t("keep_awake.start_help"))
             .accessibilityLabel(appState.t("keep_awake.start_help"))
         }
+    }
+
+    @ViewBuilder
+    private func keepAwakeContextMenu(for awake: KeepAwakeState) -> some View {
+        switch awake.mode {
+        case .timed, .indefinite:
+            Button {
+                appState.setKeepAwakePreventDisplaySleep(!appState.prefs.keepAwakePreventDisplaySleep)
+            } label: {
+                Label(
+                    appState.t("keep_awake.prevent_display_sleep"),
+                    systemImage: appState.prefs.keepAwakePreventDisplaySleep ? "checkmark.circle.fill" : "sun.max"
+                )
+            }
+            Divider()
+        case .untilProcessExits:
+            EmptyView()
+        }
+        Button(appState.t("keep_awake.preset.30m")) { onStartKeepAwakeTimed(30 * 60) }
+        Button(appState.t("keep_awake.preset.1h")) { onStartKeepAwakeTimed(60 * 60) }
+        Button(appState.t("keep_awake.preset.2h")) { onStartKeepAwakeTimed(2 * 60 * 60) }
+        Button(appState.t("keep_awake.preset.indefinite")) { onStartKeepAwakeIndefinite() }
+        Divider()
+        Button(appState.t("keep_awake.stop"), action: onStopKeepAwake)
     }
 
     private func keepAwakePresetButton(_ title: String, action: @escaping () -> Void) -> some View {

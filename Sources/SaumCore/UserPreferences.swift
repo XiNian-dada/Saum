@@ -106,6 +106,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowCountdownHints: Bool = true
     public static let defaultFocusTimerPresetsMinutes: [Int] = [5, 15, 25]
     public var focusTimerPresetsMinutes: [Int] = UserPreferences.defaultFocusTimerPresetsMinutes
+    public var keepAwakePreventDisplaySleep: Bool = false
     public var notchShowUSBConnections = true
     public var notchShowDisplayConnections = true
     public var notchShowAudioConnections = true
@@ -235,6 +236,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         } else {
             self.focusTimerPresetsMinutes = d.focusTimerPresetsMinutes
         }
+        self.keepAwakePreventDisplaySleep = try c.decodeIfPresent(Bool.self, forKey: .keepAwakePreventDisplaySleep) ?? d.keepAwakePreventDisplaySleep
         self.notchShowUSBConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowUSBConnections) ?? d.notchShowUSBConnections
         self.notchShowDisplayConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowDisplayConnections) ?? d.notchShowDisplayConnections
         self.notchShowAudioConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowAudioConnections) ?? d.notchShowAudioConnections

@@ -1,11 +1,17 @@
 import Foundation
 import IOKit.pwr_mgt
 
+/// Concrete macOS IOKit power assertion types owned by `KeepAwakeAssertionManager`.
+public enum PowerAssertionType: Equatable, Sendable {
+    case preventIdleSystemSleep
+    case preventIdleDisplaySleep
+}
+
 /// System power assertion level used for Keep Awake sessions.
 public enum KeepAwakeAssertionKind: Equatable, Sendable {
-    /// Prevents both display and system idle sleep (timed / indefinite sessions).
+    /// Prevents idle system sleep while allowing the display to sleep, plus optional display lock on `caffeinate -di`.
     case preventDisplayAndSystemSleep
-    /// Prevents idle system sleep while allowing the display to dim/sleep (process-bound workloads).
+    /// Prevents idle system sleep while allowing the display to dim/sleep (default & process-bound workloads).
     case preventSystemSleepOnly
 }
 
@@ -27,16 +33,18 @@ public enum KeepAwakeMode: Equatable, Sendable {
 public struct KeepAwakeState: Equatable, Sendable {
     public let id: UUID
     public let mode: KeepAwakeMode
+    public let preventsDisplaySleep: Bool
 
-    public init(id: UUID = UUID(), mode: KeepAwakeMode) {
+    public init(id: UUID = UUID(), mode: KeepAwakeMode, preventsDisplaySleep: Bool = false) {
         self.id = id
         self.mode = mode
+        self.preventsDisplaySleep = preventsDisplaySleep
     }
 
     public var assertionKind: KeepAwakeAssertionKind {
         switch mode {
         case .timed, .indefinite:
-            return .preventDisplayAndSystemSleep
+            return preventsDisplaySleep ? .preventDisplayAndSystemSleep : .preventSystemSleepOnly
         case .untilProcessExits:
             return .preventSystemSleepOnly
         }
@@ -90,9 +98,11 @@ public struct KeepAwakeState: Equatable, Sendable {
         switch mode {
         case .timed:
             let rem = max(0, remainingSeconds(at: now) ?? 0)
-            return L10n.format("keep_awake.status.timed_fmt", language: language, SaumFormat.duration(rem, language: language))
+            let key = preventsDisplaySleep ? "keep_awake.status.timed_display_fmt" : "keep_awake.status.timed_fmt"
+            return L10n.format(key, language: language, SaumFormat.duration(rem, language: language))
         case .indefinite:
-            return L10n.string("keep_awake.status.indefinite", language: language)
+            let key = preventsDisplaySleep ? "keep_awake.status.indefinite_display" : "keep_awake.status.indefinite"
+            return L10n.string(key, language: language)
         case .untilProcessExits(_, let name, _, _, _, _):
             return L10n.format("keep_awake.status.process_fmt", language: language, name)
         }
@@ -130,7 +140,7 @@ public enum KeepAwakePolicy {
 
 /// Abstraction over macOS `IOPMAssertion` APIs for unit-testable lifecycle verification.
 public protocol PowerAssertionBacking: Sendable {
-    func acquire(kind: KeepAwakeAssertionKind, reason: String) -> UInt32?
+    func acquire(type: PowerAssertionType, reason: String) -> UInt32?
     func release(id: UInt32)
 }
 
@@ -138,11 +148,11 @@ public protocol PowerAssertionBacking: Sendable {
 public struct SystemIOPMAssertionBacking: PowerAssertionBacking {
     public init() {}
 
-    public func acquire(kind: KeepAwakeAssertionKind, reason: String) -> UInt32? {
-        let assertionType: CFString = switch kind {
-        case .preventDisplayAndSystemSleep:
+    public func acquire(type: PowerAssertionType, reason: String) -> UInt32? {
+        let assertionType: CFString = switch type {
+        case .preventIdleDisplaySleep:
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString
-        case .preventSystemSleepOnly:
+        case .preventIdleSystemSleep:
             kIOPMAssertionTypePreventUserIdleSystemSleep as CFString
         }
         var assertionID: IOPMAssertionID = 0
@@ -161,11 +171,11 @@ public struct SystemIOPMAssertionBacking: PowerAssertionBacking {
     }
 }
 
-/// Thread-safe manager owning at most one active `IOPMAssertionID` and switching modes gaplessly.
+/// Thread-safe manager owning active `IOPMAssertionID` entries and switching modes gaplessly.
 public final class KeepAwakeAssertionManager: @unchecked Sendable {
     private let lock = NSLock()
     private let backing: any PowerAssertionBacking
-    private var activeAssertionID: UInt32?
+    private var activeAssertionIDs: [UInt32] = []
     private var activeKind: KeepAwakeAssertionKind?
 
     public init(backing: any PowerAssertionBacking = SystemIOPMAssertionBacking()) {
@@ -176,39 +186,64 @@ public final class KeepAwakeAssertionManager: @unchecked Sendable {
         deactivate()
     }
 
-    public var currentAssertionIDForTesting: UInt32? {
+    public var currentAssertionIDsForTesting: [UInt32] {
         lock.lock()
         defer { lock.unlock() }
-        return activeAssertionID
+        return activeAssertionIDs
+    }
+
+    public var currentAssertionIDForTesting: UInt32? {
+        currentAssertionIDsForTesting.first
+    }
+
+    private static func requiredTypes(for kind: KeepAwakeAssertionKind) -> [PowerAssertionType] {
+        switch kind {
+        case .preventSystemSleepOnly:
+            return [.preventIdleSystemSleep]
+        case .preventDisplayAndSystemSleep:
+            return [.preventIdleSystemSleep, .preventIdleDisplaySleep]
+        }
     }
 
     @discardableResult
     public func activate(kind: KeepAwakeAssertionKind, reason: String) -> Bool {
         lock.lock()
-        defer { lock.unlock() }
-
-        if activeAssertionID != nil && activeKind == kind {
+        if !activeAssertionIDs.isEmpty && activeKind == kind {
+            lock.unlock()
             return true
         }
-        guard let nextID = backing.acquire(kind: kind, reason: reason) else {
-            return false
+        let types = Self.requiredTypes(for: kind)
+        var nextIDs: [UInt32] = []
+        nextIDs.reserveCapacity(types.count)
+        for type in types {
+            guard let id = backing.acquire(type: type, reason: reason) else {
+                lock.unlock()
+                for acquiredID in nextIDs {
+                    backing.release(id: acquiredID)
+                }
+                return false
+            }
+            nextIDs.append(id)
         }
-        if let previousID = activeAssertionID {
+        let previousIDs = activeAssertionIDs
+        activeAssertionIDs = nextIDs
+        activeKind = kind
+        lock.unlock()
+
+        for previousID in previousIDs {
             backing.release(id: previousID)
         }
-        activeAssertionID = nextID
-        activeKind = kind
         return true
     }
 
     public func deactivate() {
         lock.lock()
-        let previousID = activeAssertionID
-        activeAssertionID = nil
+        let previousIDs = activeAssertionIDs
+        activeAssertionIDs = []
         activeKind = nil
         lock.unlock()
 
-        if let previousID {
+        for previousID in previousIDs {
             backing.release(id: previousID)
         }
     }

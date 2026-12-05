@@ -101,17 +101,20 @@ final class ProcessExitAndKeepAwakeTests: XCTestCase {
 private final class MockPowerAssertionBacking: PowerAssertionBacking, @unchecked Sendable {
     private let lock = NSLock()
     var nextID: UInt32 = 100
-    var shouldFail = false
-    var acquired: [(id: UInt32, kind: KeepAwakeAssertionKind, reason: String)] = []
+    var failOnCallIndex: Int?
+    var callCount = 0
+    var acquired: [(id: UInt32, type: PowerAssertionType, reason: String)] = []
     var released: [UInt32] = []
 
-    func acquire(kind: KeepAwakeAssertionKind, reason: String) -> UInt32? {
+    func acquire(type: PowerAssertionType, reason: String) -> UInt32? {
         lock.lock()
         defer { lock.unlock() }
-        if shouldFail { return nil }
+        let idx = callCount
+        callCount += 1
+        if failOnCallIndex == idx { return nil }
         let id = nextID
         nextID += 1
-        acquired.append((id: id, kind: kind, reason: reason))
+        acquired.append((id: id, type: type, reason: reason))
         return id
     }
 
@@ -161,29 +164,30 @@ final class KeepAwakeTests: XCTestCase {
         let backing = MockPowerAssertionBacking()
         let manager = KeepAwakeAssertionManager(backing: backing)
 
-        XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Timed"))
-        XCTAssertEqual(manager.currentAssertionIDForTesting, 100)
-        XCTAssertEqual(backing.acquired.count, 1)
+        // System-only mode acquires a single idle system sleep assertion.
+        XCTAssertTrue(manager.activate(kind: .preventSystemSleepOnly, reason: "Timed"))
+        XCTAssertEqual(manager.currentAssertionIDsForTesting, [100])
+        XCTAssertEqual(backing.acquired.map(\.type), [.preventIdleSystemSleep])
         XCTAssertEqual(backing.released, [])
 
         // Activating the same assertion kind reuses the existing assertion cleanly.
-        XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Timed 2"))
+        XCTAssertTrue(manager.activate(kind: .preventSystemSleepOnly, reason: "Timed 2"))
         XCTAssertEqual(backing.acquired.count, 1)
         XCTAssertEqual(backing.released, [])
 
-        // Switching to process-bound system-only sleep acquires the new ID before releasing the old ID.
-        XCTAssertTrue(manager.activate(kind: .preventSystemSleepOnly, reason: "xcodebuild"))
-        XCTAssertEqual(manager.currentAssertionIDForTesting, 101)
-        XCTAssertEqual(backing.acquired.count, 2)
-        XCTAssertEqual(backing.acquired[1].kind, .preventSystemSleepOnly)
+        // Switching to display+system sleep acquires both system & display assertions (`caffeinate -di`) before releasing the old ID.
+        XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Display"))
+        XCTAssertEqual(manager.currentAssertionIDsForTesting, [101, 102])
+        XCTAssertEqual(backing.acquired.map(\.type), [.preventIdleSystemSleep, .preventIdleSystemSleep, .preventIdleDisplaySleep])
         XCTAssertEqual(backing.released, [100])
 
-        // Idempotent deactivation.
+        // Idempotent deactivation releases both active assertions.
         manager.deactivate()
+        XCTAssertEqual(manager.currentAssertionIDsForTesting, [])
         XCTAssertNil(manager.currentAssertionIDForTesting)
-        XCTAssertEqual(backing.released, [100, 101])
+        XCTAssertEqual(backing.released, [100, 101, 102])
         manager.deactivate()
-        XCTAssertEqual(backing.released, [100, 101])
+        XCTAssertEqual(backing.released, [100, 101, 102])
     }
 
     func testAssertionManagerDeinitReleasesActiveAssertion() {
@@ -193,18 +197,19 @@ final class KeepAwakeTests: XCTestCase {
             XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Scoped"))
             XCTAssertEqual(backing.released, [])
         }
-        XCTAssertEqual(backing.released, [100])
+        XCTAssertEqual(backing.released, [100, 101])
     }
 
-    func testAssertionManagerRetainsPreviousOnFailure() {
+    func testAssertionManagerPartialFailureRollsBackAndRetainsPrevious() {
         let backing = MockPowerAssertionBacking()
         let manager = KeepAwakeAssertionManager(backing: backing)
-        XCTAssertTrue(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Initial"))
+        XCTAssertTrue(manager.activate(kind: .preventSystemSleepOnly, reason: "Initial"))
 
-        backing.shouldFail = true
-        XCTAssertFalse(manager.activate(kind: .preventSystemSleepOnly, reason: "Fallback"))
-        XCTAssertEqual(manager.currentAssertionIDForTesting, 100)
-        XCTAssertEqual(backing.released, [])
+        // Second call inside `preventDisplayAndSystemSleep` fails at call index 2 (after call 1 succeeded with ID 101).
+        backing.failOnCallIndex = 2
+        XCTAssertFalse(manager.activate(kind: .preventDisplayAndSystemSleep, reason: "Upgrade"))
+        XCTAssertEqual(manager.currentAssertionIDsForTesting, [100])
+        XCTAssertEqual(backing.released, [101])
     }
 
     func testLowBatteryPolicyThresholds() {
@@ -231,10 +236,11 @@ final class KeepAwakeTests: XCTestCase {
         ))
     }
 
-    func testKeepAwakeStateRemainingFractionExpirationAndLabels() {
+    func testKeepAwakeStateRemainingFractionExpirationAndLabels() throws {
         let start = Date(timeIntervalSince1970: 1_000)
         let timed = KeepAwakeState(mode: .timed(duration: 3600, startedAt: start, endDate: start.addingTimeInterval(3600)))
-        XCTAssertEqual(timed.assertionKind, .preventDisplayAndSystemSleep)
+        XCTAssertFalse(timed.preventsDisplaySleep)
+        XCTAssertEqual(timed.assertionKind, .preventSystemSleepOnly)
         XCTAssertEqual(timed.remainingSeconds(at: start.addingTimeInterval(900)) ?? -1, 2700, accuracy: 0.001)
         XCTAssertEqual(timed.remainingFraction(at: start.addingTimeInterval(900)) ?? -1, 0.75, accuracy: 0.001)
         XCTAssertFalse(timed.isExpired(at: start.addingTimeInterval(3599)))
@@ -242,11 +248,23 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertEqual(timed.formattedCompactLabel(at: start, language: .en), "1h")
         XCTAssertEqual(timed.formattedCompactLabel(at: start.addingTimeInterval(1800), language: .en), "30m")
 
+        let timedDisplay = KeepAwakeState(
+            mode: .timed(duration: 3600, startedAt: start, endDate: start.addingTimeInterval(3600)),
+            preventsDisplaySleep: true
+        )
+        XCTAssertEqual(timedDisplay.assertionKind, .preventDisplayAndSystemSleep)
+        XCTAssertTrue(timedDisplay.formattedStatusSummary(at: start, language: .en).contains("display awake"))
+
         let indefinite = KeepAwakeState(mode: .indefinite(startedAt: start))
-        XCTAssertEqual(indefinite.assertionKind, .preventDisplayAndSystemSleep)
+        XCTAssertEqual(indefinite.assertionKind, .preventSystemSleepOnly)
         XCTAssertNil(indefinite.remainingSeconds(at: start))
         XCTAssertFalse(indefinite.isExpired(at: start.addingTimeInterval(99_999)))
         XCTAssertEqual(indefinite.formattedCompactLabel(at: start, language: .en), "∞")
+        XCTAssertTrue(indefinite.formattedStatusSummary(at: start, language: .en).contains("display can sleep"))
+
+        let legacyJSON = #"{"menuBarDotOnly":false}"#
+        let decodedLegacy = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))
+        XCTAssertFalse(decodedLegacy.keepAwakePreventDisplaySleep)
 
         let processBound = KeepAwakeState(mode: .untilProcessExits(
             pid: 4242,

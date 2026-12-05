@@ -403,6 +403,29 @@ private struct PopoverKeepAwakeMenu: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            Divider()
+                .padding(.vertical, 2)
+
+            HStack(spacing: 8) {
+                Image(systemName: state.prefs.keepAwakePreventDisplaySleep ? "sun.max.fill" : "moon.zzz")
+                    .font(.caption)
+                    .foregroundStyle(state.prefs.keepAwakePreventDisplaySleep ? Self.warmGold : Color.readableSecondary)
+                    .frame(width: 18)
+                Text(state.t("keep_awake.prevent_display_sleep"))
+                    .font(.caption)
+                    .foregroundStyle(Color.readableSecondary)
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(
+                    get: { state.prefs.keepAwakePreventDisplaySleep },
+                    set: { state.setKeepAwakePreventDisplaySleep($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
         }
         .padding(8)
         .frame(width: 224)

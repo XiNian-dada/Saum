@@ -1049,9 +1049,11 @@ public final class AppState {
             return
         }
 
+        let keepDisplay = prefs.keepAwakePreventDisplaySleep
+        let kind: KeepAwakeAssertionKind = keepDisplay ? .preventDisplayAndSystemSleep : .preventSystemSleepOnly
         if keepAwakeAssertionsEnabled {
             let reason = "Saum Keep Awake (\(Int(round(clamped / 60)))m)"
-            guard keepAwakeAssertionManager.activate(kind: .preventDisplayAndSystemSleep, reason: reason) else {
+            guard keepAwakeAssertionManager.activate(kind: kind, reason: reason) else {
                 setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
                 return
             }
@@ -1060,7 +1062,10 @@ public final class AppState {
         clearKeepAwakeTimersAndWatchers()
         let now = Date()
         let endDate = now.addingTimeInterval(clamped)
-        let state = KeepAwakeState(mode: .timed(duration: clamped, startedAt: now, endDate: endDate))
+        let state = KeepAwakeState(
+            mode: .timed(duration: clamped, startedAt: now, endDate: endDate),
+            preventsDisplaySleep: keepDisplay
+        )
         let sessionID = state.id
         keepAwakeState = state
         onKeepAwakeStateChanged?(state)
@@ -1084,9 +1089,11 @@ public final class AppState {
             return
         }
 
+        let keepDisplay = prefs.keepAwakePreventDisplaySleep
+        let kind: KeepAwakeAssertionKind = keepDisplay ? .preventDisplayAndSystemSleep : .preventSystemSleepOnly
         if keepAwakeAssertionsEnabled {
             guard keepAwakeAssertionManager.activate(
-                kind: .preventDisplayAndSystemSleep,
+                kind: kind,
                 reason: "Saum Keep Awake (Indefinite)"
             ) else {
                 setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
@@ -1095,7 +1102,7 @@ public final class AppState {
         }
 
         clearKeepAwakeTimersAndWatchers()
-        let state = KeepAwakeState(mode: .indefinite(startedAt: Date()))
+        let state = KeepAwakeState(mode: .indefinite(startedAt: Date()), preventsDisplaySleep: keepDisplay)
         keepAwakeState = state
         onKeepAwakeStateChanged?(state)
         setActionFeedback(t("feedback.keep_awake_indefinite"), isError: false)
@@ -1155,6 +1162,34 @@ public final class AppState {
         keepAwakeState = state
         onKeepAwakeStateChanged?(state)
         setActionFeedback(f("feedback.keep_awake_process_fmt", name, pid), isError: false)
+    }
+
+    public func setKeepAwakePreventDisplaySleep(_ preventDisplaySleep: Bool) {
+        let previous = prefs.keepAwakePreventDisplaySleep
+        prefs.keepAwakePreventDisplaySleep = preventDisplaySleep
+        guard let active = keepAwakeState else { return }
+        switch active.mode {
+        case .timed, .indefinite:
+            let kind: KeepAwakeAssertionKind = preventDisplaySleep
+                ? .preventDisplayAndSystemSleep
+                : .preventSystemSleepOnly
+            if keepAwakeAssertionsEnabled {
+                guard keepAwakeAssertionManager.activate(kind: kind, reason: "Saum Keep Awake") else {
+                    prefs.keepAwakePreventDisplaySleep = previous
+                    setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+                    return
+                }
+            }
+            let updated = KeepAwakeState(
+                id: active.id,
+                mode: active.mode,
+                preventsDisplaySleep: preventDisplaySleep
+            )
+            keepAwakeState = updated
+            onKeepAwakeStateChanged?(updated)
+        case .untilProcessExits:
+            break
+        }
     }
 
     public func stopKeepAwake(reason: KeepAwakeReleaseReason = .manual, silent: Bool = false) {
