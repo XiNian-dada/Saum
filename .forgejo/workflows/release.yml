@@ -115,7 +115,7 @@ jobs:
             echo "Skipping certificate-backed test-smc-helper-trust.py on ad-hoc CI runner (swift test SMCHelperProtocolTests passed)."
           fi
 
-      - name: Prepare Developer ID signing and notarization credentials
+      - name: Prepare signing mode and optional Developer ID credentials
         env:
           SAUM_DEVELOPER_ID_P12_BASE64: ${{ secrets.SAUM_DEVELOPER_ID_P12_BASE64 }}
           SAUM_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.SAUM_DEVELOPER_ID_P12_PASSWORD }}
@@ -126,14 +126,35 @@ jobs:
           GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          for required in \
+          if [ -z "${GH_RELEASE_TOKEN:-}" ]; then
+            echo "Error: required Forgejo Actions secret GH_RELEASE_TOKEN is not configured; public release is blocked." >&2
+            exit 1
+          fi
+
+          SIGNING_SECRETS_PRESENT=0
+          MISSING_SIGNING_SECRETS=""
+          for signing_var in \
             SAUM_DEVELOPER_ID_P12_BASE64 SAUM_DEVELOPER_ID_P12_PASSWORD SAUM_DEVELOPER_IDENTITY_SHA1 \
-            SAUM_NOTARY_KEY_ID SAUM_NOTARY_ISSUER_ID SAUM_NOTARY_KEY_BASE64 GH_RELEASE_TOKEN; do
-            if [ -z "${!required:-}" ]; then
-              echo "Error: required Forgejo Actions secret $required is not configured; public release is blocked." >&2
-              exit 1
+            SAUM_NOTARY_KEY_ID SAUM_NOTARY_ISSUER_ID SAUM_NOTARY_KEY_BASE64; do
+            if [ -n "${!signing_var:-}" ]; then
+              SIGNING_SECRETS_PRESENT=$((SIGNING_SECRETS_PRESENT + 1))
+            else
+              MISSING_SIGNING_SECRETS="${MISSING_SIGNING_SECRETS}${MISSING_SIGNING_SECRETS:+, }${signing_var}"
             fi
           done
+
+          if [ "$SIGNING_SECRETS_PRESENT" -eq 0 ]; then
+            echo "RELEASE_SIGNING_MODE=ad-hoc" >> "$GITHUB_ENV"
+            echo "Notice: Developer ID and Apple notarization secrets are not configured; proceeding with ad-hoc signed DMGs."
+            exit 0
+          fi
+
+          if [ "$SIGNING_SECRETS_PRESENT" -lt 6 ]; then
+            echo "Error: partially configured Developer ID / notarization secrets (missing: $MISSING_SIGNING_SECRETS)." >&2
+            exit 1
+          fi
+
+          echo "RELEASE_SIGNING_MODE=developer-id-notarized" >> "$GITHUB_ENV"
           if [[ ! "$SAUM_DEVELOPER_IDENTITY_SHA1" =~ ^[[:xdigit:]]{40}$ ]]; then
             echo "Error: SAUM_DEVELOPER_IDENTITY_SHA1 must be the 40-character identity hash from security find-identity." >&2
             exit 1
@@ -219,8 +240,9 @@ jobs:
           # On success, keep the signing and notarization files for the build step.
           trap - EXIT
 
-      - name: Build, notarize, and verify architecture-specific DMGs
+      - name: Build, verify, and optionally notarize architecture-specific DMGs
         env:
+          RELEASE_SIGNING_MODE: ${{ env.RELEASE_SIGNING_MODE }}
           SAUM_CODESIGN_IDENTITY: ${{ secrets.SAUM_DEVELOPER_IDENTITY_SHA1 }}
           SAUM_CODESIGN_KEYCHAIN: ${{ env.SAUM_CODESIGN_KEYCHAIN }}
           SAUM_NOTARY_KEY_ID: ${{ secrets.SAUM_NOTARY_KEY_ID }}
@@ -257,8 +279,13 @@ jobs:
           trap cleanup_gatekeeper_mount EXIT
 
           for ARCH in x86_64 arm64; do
-            echo "Building and notarizing $ARCH..."
-            ./scripts/build-app.sh --release --arch "$ARCH"
+            if [ "$RELEASE_SIGNING_MODE" = "developer-id-notarized" ]; then
+              echo "Building and notarizing $ARCH..."
+              ./scripts/build-app.sh --release --arch "$ARCH"
+            else
+              echo "Building and verifying $ARCH (ad-hoc signed)..."
+              ./scripts/build-app.sh --arch "$ARCH"
+            fi
             file dist/Saum.app/Contents/MacOS/Saum dist/Saum.app/Contents/MacOS/saum-smc
             VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Saum.app/Contents/Info.plist)"
             DISPLAY_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :SaumReleaseDisplayVersion' dist/Saum.app/Contents/Info.plist 2>/dev/null || echo "v$VERSION")"
@@ -267,33 +294,38 @@ jobs:
               exit 1
             fi
 
-            APP_ZIP="$RUNNER_TEMP/Saum-$ARCH-app.zip"
-            APP_NOTARY_RESULT="$RUNNER_TEMP/Saum-$ARCH-app-notary.json"
-            ditto -c -k --sequesterRsrc --keepParent dist/Saum.app "$APP_ZIP"
-            xcrun notarytool submit "$APP_ZIP" --key "$SAUM_NOTARY_KEY_PATH" \
-              --key-id "$SAUM_NOTARY_KEY_ID" --issuer "$SAUM_NOTARY_ISSUER_ID" \
-              --wait --output-format json > "$APP_NOTARY_RESULT"
-            require_accepted_notarization "$APP_NOTARY_RESULT" "$ARCH app"
-            xcrun stapler staple dist/Saum.app
-            xcrun stapler validate dist/Saum.app
-            syspolicy_check distribution --verbose dist/Saum.app
+            if [ "$RELEASE_SIGNING_MODE" = "developer-id-notarized" ]; then
+              APP_ZIP="$RUNNER_TEMP/Saum-$ARCH-app.zip"
+              APP_NOTARY_RESULT="$RUNNER_TEMP/Saum-$ARCH-app-notary.json"
+              ditto -c -k --sequesterRsrc --keepParent dist/Saum.app "$APP_ZIP"
+              xcrun notarytool submit "$APP_ZIP" --key "$SAUM_NOTARY_KEY_PATH" \
+                --key-id "$SAUM_NOTARY_KEY_ID" --issuer "$SAUM_NOTARY_ISSUER_ID" \
+                --wait --output-format json > "$APP_NOTARY_RESULT"
+              require_accepted_notarization "$APP_NOTARY_RESULT" "$ARCH app"
+              xcrun stapler staple dist/Saum.app
+              xcrun stapler validate dist/Saum.app
+              syspolicy_check distribution --verbose dist/Saum.app
 
-            SAUM_DMG_HEADLESS=1 ./scripts/build-dmg.sh --skip-build --release --arch "$ARCH"
-            DMG_PATH="dist/Saum-$VERSION-macos-$ARCH.dmg"
-            DMG_NOTARY_RESULT="$RUNNER_TEMP/Saum-$ARCH-dmg-notary.json"
-            xcrun notarytool submit "$DMG_PATH" --key "$SAUM_NOTARY_KEY_PATH" \
-              --key-id "$SAUM_NOTARY_KEY_ID" --issuer "$SAUM_NOTARY_ISSUER_ID" \
-              --wait --output-format json > "$DMG_NOTARY_RESULT"
-            require_accepted_notarization "$DMG_NOTARY_RESULT" "$ARCH DMG"
-            xcrun stapler staple "$DMG_PATH"
-            xcrun stapler validate "$DMG_PATH"
-            spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
-            MOUNT_DIR="$(mktemp -d "$RUNNER_TEMP/saum-gatekeeper-$ARCH.XXXXXX")"
-            hdiutil attach "$DMG_PATH" -readonly -noverify -noautoopen -mountpoint "$MOUNT_DIR" >/dev/null
-            syspolicy_check distribution --verbose "$MOUNT_DIR/Saum.app"
-            hdiutil detach "$MOUNT_DIR" -quiet
-            rmdir "$MOUNT_DIR"
-            MOUNT_DIR=""
+              SAUM_DMG_HEADLESS=1 ./scripts/build-dmg.sh --skip-build --release --arch "$ARCH"
+              DMG_PATH="dist/Saum-$VERSION-macos-$ARCH.dmg"
+              DMG_NOTARY_RESULT="$RUNNER_TEMP/Saum-$ARCH-dmg-notary.json"
+              xcrun notarytool submit "$DMG_PATH" --key "$SAUM_NOTARY_KEY_PATH" \
+                --key-id "$SAUM_NOTARY_KEY_ID" --issuer "$SAUM_NOTARY_ISSUER_ID" \
+                --wait --output-format json > "$DMG_NOTARY_RESULT"
+              require_accepted_notarization "$DMG_NOTARY_RESULT" "$ARCH DMG"
+              xcrun stapler staple "$DMG_PATH"
+              xcrun stapler validate "$DMG_PATH"
+              spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
+              MOUNT_DIR="$(mktemp -d "$RUNNER_TEMP/saum-gatekeeper-$ARCH.XXXXXX")"
+              hdiutil attach "$DMG_PATH" -readonly -noverify -noautoopen -mountpoint "$MOUNT_DIR" >/dev/null
+              syspolicy_check distribution --verbose "$MOUNT_DIR/Saum.app"
+              hdiutil detach "$MOUNT_DIR" -quiet
+              rmdir "$MOUNT_DIR"
+              MOUNT_DIR=""
+            else
+              codesign --verify --deep --strict dist/Saum.app
+              SAUM_DMG_HEADLESS=1 ./scripts/build-dmg.sh --skip-build --arch "$ARCH"
+            fi
           done
 
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -317,6 +349,7 @@ jobs:
           GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
           GH_REPO: XiNian-dada/Saum
           SOURCE_COMMIT: ${{ forgejo.sha }}
+          RELEASE_SIGNING_MODE: ${{ env.RELEASE_SIGNING_MODE }}
         run: |
           set -euo pipefail
           if [ -z "${GH_RELEASE_TOKEN:-}" ]; then
@@ -396,15 +429,28 @@ jobs:
           with open(os.path.join(assets_dir, "SHA256SUMS"), "r", encoding="utf-8") as f:
               sha_text = f.read().strip()
 
+          signing_mode = os.environ.get("RELEASE_SIGNING_MODE", "ad-hoc").strip() or "ad-hoc"
+          signing_note = ""
+          if signing_mode != "developer-id-notarized":
+              signing_note = (
+                  "### Signing Note · 签名说明\n"
+                  "- Prebuilt DMGs are **ad-hoc signed** (not Apple-notarized). If macOS Gatekeeper blocks first launch, move `Saum.app` to `/Applications` and run:\n"
+                  "  ```bash\n"
+                  "  xattr -cr /Applications/Saum.app\n"
+                  "  ```\n"
+                  "- Optional privileged SMC hardware controls (battery charge limit / manual fan control) require building locally with a self-signed codesigning certificate.\n\n"
+              )
+
           body = (
               f"## Saum {release_label} — *The Edge, refined.*\n\n"
               f"原生 macOS 灵动半岛、仿 Bartender 扩展顶栏与系统脉搏监控工具（Swift 6 · macOS 14+ / macOS 26 Liquid Glass）。\n\n"
               f"### Downloads · 下载\n"
               f"- **Apple Silicon (M1 / M2 / M3 / M4)**: `Saum-{version}-macos-arm64.dmg`\n"
               f"- **Intel Mac (`x86_64`)**: `Saum-{version}-macos-x86_64.dmg`\n\n"
+              f"{signing_note}"
               f"### SHA-256 Checksums · 校验和\n"
               f"```text\n{sha_text}\n```\n\n"
-              f"> Built & verified automatically on Forgejo Actions (`macos-26-x64`) from commit `{commit[:12]}`.\n"
+              f"> Built & verified automatically on Forgejo Actions (`macos-26-x64`, signing: `{signing_mode}`) from commit `{commit[:12]}`.\n"
           )
 
           asset_files = [
@@ -540,6 +586,10 @@ jobs:
       - name: Clean temporary signing and notarization materials
         if: always()
         run: |
+          if [ "${RELEASE_SIGNING_MODE:-}" != "developer-id-notarized" ] && [ -z "${SAUM_RELEASE_KEYCHAIN:-}" ]; then
+            echo "Ad-hoc release mode: no temporary signing keychain or notary credentials to clean."
+            exit 0
+          fi
           set +e
           CLEANUP_STATUS=0
           RESTORE_STATUS=0
