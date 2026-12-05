@@ -278,13 +278,31 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertFalse(sameUID.allowsConnection(-1))
     }
 
-    func testEntitlementAllowlistAcceptsShippedPrivacyKeysAndRejectsUnsafeKeys() {
+    func testEntitlementAllowlistAcceptsShippedPrivacyKeysAndRejectsUnsafeKeys() throws {
         XCTAssertTrue(SMCHelperIdentity.hasAllowedEntitlements([:]))
         XCTAssertTrue(SMCHelperIdentity.hasAllowedEntitlements([
             "com.apple.security.personal-information.calendars": true,
             "com.apple.security.personal-information.location": true,
-            "com.apple.security.automation.apple-events": true
+            "com.apple.security.automation.apple-events": true,
+            "com.apple.security.device.bluetooth": true
         ]))
+
+        // Guard against drift between Packaging/Saum.entitlements and SMCHelperIdentity.allowedEntitlementKeys.
+        let entitlementsURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Packaging/Saum.entitlements")
+        let plistData = try Data(contentsOf: entitlementsURL)
+        let shipped = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+        XCTAssertTrue(
+            SMCHelperIdentity.hasAllowedEntitlements(shipped),
+            "Every entitlement shipped in Packaging/Saum.entitlements must be synced in SMCHelperIdentity.allowedEntitlementKeys"
+        )
+        XCTAssertEqual(Set(shipped.keys), SMCHelperIdentity.allowedEntitlementKeys)
+
         XCTAssertFalse(SMCHelperIdentity.hasAllowedEntitlements([
             "com.apple.security.get-task-allow": true
         ]))

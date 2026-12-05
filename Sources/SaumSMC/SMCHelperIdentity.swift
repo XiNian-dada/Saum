@@ -12,7 +12,8 @@ public struct SMCHelperIdentity {
     public static let allowedEntitlementKeys: Set<String> = [
         "com.apple.security.personal-information.calendars",
         "com.apple.security.personal-information.location",
-        "com.apple.security.automation.apple-events"
+        "com.apple.security.automation.apple-events",
+        "com.apple.security.device.bluetooth"
     ]
     private let allowedUID: uid_t
     private let requirement: SecRequirement
