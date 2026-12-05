@@ -352,8 +352,8 @@ struct NotchIslandSurfaceView: View {
         default: .secondary
         }
         let statusTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 3)).animation(.spring(duration: 0.26, bounce: 0.06).delay(0.05)),
-            removal: .opacity.animation(.easeOut(duration: 0.08))
+            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(0.05)),
+            removal: .opacity.animation(SaumMotion.Notch.exit)
         )
         let caption = ZStack(alignment: .leading) {
             if isUSBIntroduction {
@@ -368,8 +368,8 @@ struct NotchIslandSurfaceView: View {
         .font(NotchType.caption)
         .foregroundStyle(captionTint)
         let nameTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 3)).animation(.spring(duration: 0.28, bounce: 0.06).delay(0.05)),
-            removal: .opacity.animation(.easeOut(duration: 0.07))
+            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(0.05)),
+            removal: .opacity.animation(SaumMotion.Notch.exit)
         )
         let name = Text(title)
             .font(NotchType.headline)
@@ -393,7 +393,7 @@ struct NotchIslandSurfaceView: View {
                         reduceMotion
                             ? .opacity
                             : .opacity.combined(with: .offset(y: 4))
-                                .animation(.spring(duration: 0.28, bounce: 0.04).delay(0.06))
+                                .animation(SaumMotion.Notch.content.delay(0.06))
                     )
             } else if device.kind == .unsafeRemoval {
                 Text(appState.t("notch.usb.eject_first"))
@@ -579,7 +579,7 @@ struct NotchIslandSurfaceView: View {
                             .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: reduceMotion ? nil : nowPlayingNamespace))
                             .scaleEffect((track.isPlaying || reduceMotion ? 1.0 : 0.94) * badgeHoverScale)
                             .opacity(track.isPlaying ? 1.0 : 0.64)
-                            .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.16), value: track.isPlaying)
+                            .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.emphasis, reduceMotion: reduceMotion), value: track.isPlaying)
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
                             .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
                             .accessibilityLabel("\(track.title) \(track.subtitle)")
@@ -689,7 +689,7 @@ struct NotchIslandSurfaceView: View {
                             .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.spectrum", namespace: reduceMotion ? nil : nowPlayingNamespace))
                             .scaleEffect(badgeHoverScale)
                             .opacity(playing ? 1.0 : 0.48)
-                            .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.24), value: playing)
+                            .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.micro, reduceMotion: reduceMotion), value: playing)
                             .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                         }
@@ -1042,6 +1042,6 @@ private struct NotchCollapsedCountdownHintView: View {
         .frame(maxWidth: .infinity, alignment: .center)
         .frame(height: 24, alignment: .center)
         .clipped()
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hint.remainingSeconds)
+        .animation(reduceMotion ? nil : SaumMotion.Notch.exit, value: hint.remainingSeconds)
     }
 }

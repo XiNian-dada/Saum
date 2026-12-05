@@ -17,8 +17,7 @@ extension NotchIslandController {
             subtitle: "\(percent)%",
             motionKind: connected ? .powerConnected : .powerDisconnected
         )
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.weatherNotice = nil
@@ -53,8 +52,7 @@ extension NotchIslandController {
             subtitle: appState.t(focus.isActive ? "notch.hud.enabled" : "notch.hud.disabled"),
             motionKind: focus.isActive ? .focusOn : .focusOff
         )
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.weatherNotice = nil
@@ -93,8 +91,7 @@ extension NotchIslandController {
         countdownTickTask?.cancel()
         countdownTickTask = nil
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : Self.hudSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.clockTick = now
             model.audioNotice = nil
             model.audioCardSessionID = nil
@@ -190,8 +187,7 @@ extension NotchIslandController {
         let prevHasUrgent = model.hasScheduleBadge
         let nextHasUrgent = (digest.urgentEvent != nil)
         if prevHasUrgent != nextHasUrgent {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
                 model.scheduleDigest = digest
                 model.dayAgendas = agendas
             }
@@ -371,8 +367,7 @@ extension NotchIslandController {
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
         model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.focusHUD = nil
             model.audioNotice = nil
             model.audioCardSessionID = nil
@@ -414,8 +409,7 @@ extension NotchIslandController {
                     self.collapse(userInitiated: false)
                 }
             } else {
-                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+                withAnimation(self.notchAnimation(SaumMotion.Notch.hud)) {
                     self.model.visibleNotifications = self.visibleNotificationRows()
                     self.model.notificationOverflowCount = self.notificationQueue.overflowCount
                 }
@@ -429,16 +423,14 @@ extension NotchIslandController {
         notificationExpiryTask?.cancel()
         notificationExpiryTask = nil
         notificationQueue.pauseForHover(at: Date())
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.24, bounce: 0.06)) {
+        withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
             model.isNotificationStackHovered = true
         }
     }
 
     func resumeNotificationExpirationAfterHover() {
         notificationQueue.resumeAfterHoverExit(at: Date())
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.24, bounce: 0.06)) {
+        withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
             model.isNotificationStackHovered = false
         }
         scheduleNextNotificationExpiration()
@@ -463,8 +455,7 @@ extension NotchIslandController {
             collapse(userInitiated: true)
             return
         }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.visibleNotifications = visibleNotificationRows()
             model.notificationOverflowCount = notificationQueue.overflowCount
         }

@@ -94,8 +94,7 @@ extension NotchIslandController {
         let isCapsOn = flags.contains(.capsLock)
         guard lastObservedCapsLock != isCapsOn else { return }
         lastObservedCapsLock = isCapsOn
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.isCapsLockActive = isCapsOn
         }
         syncPanelMousePassThrough()
@@ -116,8 +115,7 @@ extension NotchIslandController {
             subtitle: appState.t(enabled ? "notch.hud.enabled" : "notch.hud.disabled"),
             motionKind: enabled ? .capsOn : .capsOff
         )
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.previewEvent = nil
             model.isPersistentSchedulePeek = false
             model.weatherNotice = nil
@@ -224,8 +222,7 @@ extension NotchIslandController {
                 if model.phase != .dropShelf {
                     openDropShelf(targeted: true)
                 } else if !model.isDropTargeted {
-                    let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                    withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
                         model.isDropTargeted = true
                     }
                 }
@@ -425,8 +422,7 @@ extension NotchIslandController {
 
     func enterHoverPeek() {
         guard isSurfaceActive else { return }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.hoverPeekSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.hoverPeek)) {
             model.phase = .hoverPeek
         }
         syncPanelMousePassThrough()
@@ -454,8 +450,7 @@ extension NotchIslandController {
         axBannerByNotificationID.removeAll(keepingCapacity: false)
         notificationIcons.removeAll(keepingCapacity: false)
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
             model.audioNotice = nil
             model.audioCardSessionID = nil
             model.audioInitialPose = nil
@@ -529,7 +524,7 @@ extension NotchIslandController {
             || (previousPhase == .audioConnection && model.reduceAudioPreviewMotion)
         notificationIcons.removeAll(keepingCapacity: false)
         if settingsPreview == nil, showNextPendingPeripheral() {
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
                 model.visibleNotifications = []
                 model.notificationOverflowCount = 0
                 model.isNotificationStackHovered = false
@@ -553,7 +548,7 @@ extension NotchIslandController {
                   !dismissedCountdownEventIDs.contains(countdown.id),
                   countdown.startDate > Date() {
             // Morph directly back into the active final-3-minute countdown strip without snapping to collapsed first.
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
                 model.visibleNotifications = []
                 model.notificationOverflowCount = 0
                 model.isNotificationStackHovered = false
@@ -596,7 +591,7 @@ extension NotchIslandController {
                     nowPlayingMonitor.armPauseTuckIfPaused()
                 }
             }
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
+            withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.collapse) {
                 model.visibleNotifications = []
                 model.notificationOverflowCount = 0
                 model.isNotificationStackHovered = false
@@ -647,8 +642,7 @@ extension NotchIslandController {
         if haptic {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.selectedDayOffset = clamped
         }
         syncPanelMousePassThrough()

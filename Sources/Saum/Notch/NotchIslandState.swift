@@ -296,17 +296,18 @@ final class NotchIslandModel {
 
     /// Logical island width in points for the current presentation phase.
     var currentWidth: CGFloat {
+        let maxW = NotchIslandController.canvasWidth
         switch phase {
-        case .expanded:
-            // Wide enough to flank the hardware notch with symmetrical ~118pt ears + 10pt bezel clearance even at 100%.
-            return max(492, notchWidth + 298)
-        case .dropShelf:
-            return max(464, notchWidth + 270)
-        case .nowPlaying:
-            return max(418, notchWidth + 228)
-        case .notificationStack:
-            // Refined Apple notification card width anchored seamlessly to the physical notch.
-            return max(396, notchWidth + 206)
+        case .expanded, .dropShelf:
+            return NotchWidthTier.wide.width(forNotchWidth: notchWidth, maxWidth: maxW)
+        case .nowPlaying, .notificationStack, .volumeHUD:
+            return NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: maxW)
+        case .schedulePeek:
+            return NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
+        case .focusHUD:
+            let compact = NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
+            let needed = notchWidth + 2 * (focusHUD?.preferredWingWidth ?? 0)
+            return min(maxW, max(compact, needed))
         case .usbConnection: return notchWidth + 2 * (usbLayout?.wing ?? 8)
         case .audioConnection:
             // Keep the menu-bar strip aligned with the camera even as the card extends below it.
@@ -320,12 +321,6 @@ final class NotchIslandModel {
             return notchWidth + 2 * ((weatherWingWidth ?? 0) + currentEarRadius)
         case .systemEvent:
             return notchWidth + 2 * ((systemEventWingWidth ?? 0) + currentEarRadius)
-        case .volumeHUD:
-            return min(NotchIslandController.canvasWidth, notchWidth + 2 * 116)
-        case .schedulePeek:
-            return max(336, notchWidth + 144)
-        case .focusHUD:
-            return min(NotchIslandController.canvasWidth, notchWidth + 2 * max(96, focusHUD?.preferredWingWidth ?? 0))
         case .collapsed, .hoverPeek:
             return restingLayout(isHovering: phase == .hoverPeek).shapeWidth
         }

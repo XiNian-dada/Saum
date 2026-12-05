@@ -37,7 +37,6 @@ extension NotchIslandController {
         let nextPlaying = track?.isPlaying == true
         let changedTrack = model.nowPlayingTrack?.trackID != track?.trackID
         let shouldAnimate = (hadTrack != hasTrack) || (wasPlaying != nextPlaying) || (model.phase == .nowPlaying && changedTrack)
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         if (!hadTrack && hasTrack) || (!wasPlaying && nextPlaying) {
             refreshRestingSideClearance()
@@ -66,7 +65,7 @@ extension NotchIslandController {
             self.model.clockTick = Date()
         }
         if shouldAnimate {
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 apply()
             }
         } else {
@@ -113,8 +112,7 @@ extension NotchIslandController {
         countdownTickTask = nil
         delayedNotificationTask?.cancel()
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
             model.audioNotice = nil
             model.audioCardSessionID = nil
             model.audioInitialPose = nil
@@ -239,15 +237,14 @@ extension NotchIslandController {
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if isPreviewSurface {
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.showLyrics.toggle()
             }
         } else {
             let next = !appState.prefs.notchShowLyrics
             appState.prefs.notchShowLyrics = next
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.showLyrics = next
             }
         }
@@ -262,10 +259,9 @@ extension NotchIslandController {
 
     func toggleCollapsedLyrics() {
         guard isSurfaceActive, appState.prefs.notchIslandEnabled, appState.prefs.notchShowNowPlaying else { return }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let next = !appState.prefs.notchShowCollapsedLyrics
         appState.prefs.notchShowCollapsedLyrics = next
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.showCollapsedLyrics = next
             if !next { model.holdCollapsedLyricChin = false }
         }
@@ -316,8 +312,7 @@ extension NotchIslandController {
         }
         if model.nowPlayingLyrics?.id == key {
             if model.holdCollapsedLyricChin && track.duration > 1.0 {
-                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                     model.holdCollapsedLyricChin = false
                 }
                 syncPanelMousePassThrough()
@@ -396,8 +391,7 @@ extension NotchIslandController {
         let shouldReleaseHold = hasTimedLyrics || durationReady
         let shouldAnimateChin = model.isResting && model.showCollapsedLyrics
         if shouldAnimateChin {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.nowPlayingLyricsFailed = failed
                 model.nowPlayingLyrics = displayedEntry
                 if shouldReleaseHold { model.holdCollapsedLyricChin = false }
@@ -469,8 +463,7 @@ extension NotchIslandController {
         )
         guard abs(next - model.restingSideClearance) >= 1.0 else { return }
         if animated && model.isResting {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.restingSideClearance = next
             }
         } else {
@@ -546,8 +539,7 @@ extension NotchIslandController {
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.expandSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
             model.audioNotice = nil
             model.audioCardSessionID = nil
             model.usbNotice = nil
@@ -595,8 +587,7 @@ extension NotchIslandController {
             if model.phase != .dropShelf {
                 openDropShelf(targeted: true)
             } else if !model.isDropTargeted {
-                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
                     model.isDropTargeted = true
                 }
             }
@@ -608,8 +599,7 @@ extension NotchIslandController {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard !Task.isCancelled, let self, self.isSurfaceActive, !self.sensorDropTargeted, !self.panelDropTargeted else { return }
                 self.isPointerInsideIsland = self.isPointInsideIsland(NSEvent.mouseLocation, currentlyInside: false)
-                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+                withAnimation(self.notchAnimation(SaumMotion.Notch.micro)) {
                     self.model.isDropTargeted = false
                 }
                 self.syncPanelMousePassThrough()
@@ -657,8 +647,7 @@ extension NotchIslandController {
         if model.phase != .dropShelf {
             openDropShelf(targeted: false)
         } else {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+            withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
                 model.isDropTargeted = false
                 model.dropShelfStatusMessage = nil
             }
@@ -854,8 +843,7 @@ extension NotchIslandController {
         if model.phase != .dropShelf {
             openDropShelf(targeted: false)
         } else {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.12)) {
+            withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
                 model.isDropTargeted = false
                 model.dropShelfStatusMessage = nil
             }
@@ -907,15 +895,13 @@ extension NotchIslandController {
 
     private func showDropShelfTransientStatus(_ message: String) {
         dropShelfStatusTask?.cancel()
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16)) {
+        withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
             model.dropShelfStatusMessage = message
         }
         dropShelfStatusTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1800))
             guard !Task.isCancelled, let self, self.model.dropShelfStatusMessage == message else { return }
-            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.20)) {
+            withAnimation(self.notchAnimation(SaumMotion.Notch.exit)) {
                 self.model.dropShelfStatusMessage = nil
             }
         }
@@ -1037,8 +1023,7 @@ extension NotchIslandController {
             icons[item.id] = sized
         }
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.dropShelfItems = items
             model.dropShelfIcons = icons
             model.dropShelfThumbnailIDs = thumbIDs
@@ -1065,7 +1050,7 @@ extension NotchIslandController {
                       self.dropShelfQueue.items.contains(where: { $0.id == itemID }) else { return }
                 let img = rep.nsImage
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                withAnimation(reduceMotion ? nil : SaumMotion.Notch.exit) {
                     self.model.dropShelfIcons[itemID] = img
                     self.model.dropShelfThumbnailIDs.insert(itemID)
                 }

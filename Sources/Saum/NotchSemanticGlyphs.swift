@@ -36,12 +36,12 @@ extension AnyTransition {
                 active: NotchBlurMorphModifier(blurRadius: blurRadius, scale: scale, offsetY: -offsetY, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
             )
-            .animation(.spring(duration: 0.34, bounce: 0.14).delay(0.035)),
+            .animation(SaumMotion.Notch.content.delay(0.035)),
             removal: .modifier(
                 active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.85, scale: min(0.96, scale + 0.015), offsetY: -offsetY * 0.5, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
             )
-            .animation(.easeOut(duration: 0.13))
+            .animation(SaumMotion.Notch.exit)
         )
     }
 }
@@ -55,7 +55,7 @@ struct NotchTactileButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? pressScale : 1.0)
             .opacity(configuration.isPressed ? 0.84 : 1.0)
-            .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.26), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: configuration.isPressed)
     }
 }
 
@@ -77,7 +77,7 @@ struct NotchTierReveal: ViewModifier {
                     revealed = true
                     return
                 }
-                withAnimation(.spring(duration: 0.36, bounce: 0.14).delay(delay)) {
+                withAnimation(SaumMotion.Notch.content.delay(delay)) {
                     revealed = true
                 }
             }
@@ -104,7 +104,7 @@ struct NotchWingUnfold: ViewModifier {
                     unfolded = true
                     return
                 }
-                withAnimation(.spring(duration: 0.36, bounce: 0.16).delay(delay)) {
+                withAnimation(SaumMotion.Notch.content.delay(delay)) {
                     unfolded = true
                 }
             }
@@ -126,7 +126,7 @@ struct NotchHoverHandlePill: View {
                     expanded = true
                     return
                 }
-                withAnimation(.spring(duration: 0.34, bounce: 0.22).delay(0.02)) {
+                withAnimation(SaumMotion.Notch.emphasis.delay(0.02)) {
                     expanded = true
                 }
             }
@@ -331,7 +331,7 @@ struct NotchScheduleAccentBar: View {
                     unfurled = true
                     return
                 }
-                withAnimation(.spring(duration: 0.38, bounce: 0.18).delay(0.08)) {
+                withAnimation(SaumMotion.Notch.content.delay(0.08)) {
                     unfurled = true
                 }
             }

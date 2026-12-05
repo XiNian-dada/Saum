@@ -284,7 +284,7 @@ struct NotchNotificationRowView: View {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
                     }
                 }
-                .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08), value: hidePreview)
+                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: hidePreview)
             }
         }
     }

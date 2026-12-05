@@ -353,7 +353,7 @@ struct NotchDropShelfContentView: View {
                         .contentTransition(.symbolEffect(.replace))
                         .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1.0)
                         .offset(y: isDropTargeted && !reduceMotion ? 2.5 : 0)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.24), value: isDropTargeted)
+                        .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: isDropTargeted)
                     let emptyLabel: String = {
                         if isDropTargeted {
                             return L10n.string("notch.drop.release_hint", language: language)
@@ -396,7 +396,7 @@ struct NotchDropShelfContentView: View {
                         )
                 )
                 .scaleEffect(isDropTargeted && !reduceMotion ? 1.015 : 1.0)
-                .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.18), value: isDropTargeted)
+                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
             } else {
                 // Horizontal scrollable file chips + bottom drag-all strip
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -420,7 +420,7 @@ struct NotchDropShelfContentView: View {
                                             .combined(with: .offset(y: -6)),
                                         removal: .opacity
                                             .combined(with: .scale(scale: 0.94))
-                                            .animation(.easeOut(duration: 0.14))
+                                            .animation(SaumMotion.Notch.exit)
                                     )
                             )
                         }
@@ -450,7 +450,7 @@ struct NotchDropShelfContentView: View {
                             lineWidth: isDropTargeted ? 1.15 : 0.5
                         )
                 )
-                .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.14), value: isDropTargeted)
+                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
 
                 HStack(spacing: 6) {
                     Text(verbatim: statusMessage ?? L10n.string("notch.drop.drag_out_hint", language: language))
@@ -522,7 +522,7 @@ struct NotchDropShelfContentView: View {
                         }
                         .fixedSize()
                         .scaleEffect(isDragAllPressed && !reduceMotion ? 0.94 : 1.0)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.24), value: isDragAllPressed)
+                        .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: isDragAllPressed)
                     }
                 }
             }
@@ -565,7 +565,7 @@ private struct DropShelfItemTile: View {
                                         .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
                                 }
                             }
-                            .transition(.opacity.animation(.easeOut(duration: 0.20)))
+                            .transition(.opacity.animation(SaumMotion.Notch.exit))
                     } else {
                         Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
                             .font(.system(size: 22, weight: .medium))
@@ -610,7 +610,7 @@ private struct DropShelfItemTile: View {
                 )
             )
             .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
-            .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.26), value: isPressed)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: isPressed)
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")

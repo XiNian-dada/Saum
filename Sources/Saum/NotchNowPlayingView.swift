@@ -309,8 +309,8 @@ struct NotchNowPlayingCardView: View {
                         insertion: .opacity.combined(with: .offset(x: slideDir * 12)).combined(with: .scale(scale: 0.94)),
                         removal: .opacity.combined(with: .offset(x: -slideDir * 10)).combined(with: .scale(scale: 0.94))
                     ))
-                    .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.14), value: track.trackID)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.12), value: artwork.map(ObjectIdentifier.init))
+                    .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: track.trackID)
+                    .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: artwork.map(ObjectIdentifier.init))
                     .frame(width: 46, height: 46)
                     .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
                     .overlay(
@@ -320,7 +320,7 @@ struct NotchNowPlayingCardView: View {
                     .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: matchedNamespace))
                     .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.94)
                     .opacity(track.isPlaying ? 1.0 : 0.80)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.20), value: track.isPlaying)
+                    .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: track.isPlaying)
                     .frame(width: 48, height: 48)
                 }
                 .buttonStyle(.plain)
@@ -570,34 +570,20 @@ private struct NotchNowPlayingScrubberRow: View {
 
             GeometryReader { geo in
                 let w = max(1, geo.size.width)
-                let trackHeight: CGFloat = isEngaged ? 6.0 : 4.0
-                let fillW = max(liveFraction > 0.004 ? trackHeight : 0, w * CGFloat(liveFraction))
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(isEngaged ? 0.24 : 0.16))
-                        .frame(height: trackHeight)
-
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(isEngaged ? 0.96 : 0.84),
-                                    accentColor.opacity(isEngaged ? 0.95 : 0.85)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: min(w, fillW), height: trackHeight)
-                        .animation(
-                            (reduceMotion || dragScrubFraction != nil) ? nil : .linear(duration: 0.25),
-                            value: liveFraction
-                        )
-                }
-                .clipShape(Capsule(style: .continuous))
-                .frame(height: trackHeight)
-                .frame(maxHeight: .infinity)
-                .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: isEngaged)
+                SaumSeamBar(
+                    progress: CGFloat(liveFraction),
+                    barHeight: isEngaged ? SaumSeam.engagedHeight : SaumSeam.standardHeight,
+                    trackOpacity: isEngaged ? SaumSeam.engagedTrackOpacity : SaumSeam.trackOpacity,
+                    leadingColor: Color.white.opacity(isEngaged ? 0.96 : 0.84),
+                    trailingColor: accentColor.opacity(isEngaged ? 0.95 : 0.85),
+                    gleamIntensity: isEngaged ? 1.0 : 0.72
+                )
+                .frame(height: 16)
+                .animation(
+                    (reduceMotion || dragScrubFraction != nil) ? nil : .linear(duration: 0.25),
+                    value: liveFraction
+                )
+                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isEngaged)
                 .contentShape(Rectangle())
                 .onHover { hovering in
                     guard canSeek else { return }

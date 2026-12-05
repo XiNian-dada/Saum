@@ -19,6 +19,26 @@ public struct NotchUSBLayout: Sendable {
     }
 }
 
+/// Canonical width tiers for non-clearance-bounded Notch Island cards and HUD strips.
+/// Grouping sibling phases onto shared tiers prevents lateral silhouette jitter during handoffs.
+public enum NotchWidthTier: Sendable {
+    /// Compact HUD & imminent-schedule strip (Focus HUD, Caps Lock HUD, Schedule Peek).
+    case compact
+    /// Standard card width (Notification Stack, Now Playing, Volume/Brightness HUD).
+    case regular
+    /// Full workspace width (Expanded Calendar Workspace, Drop Shelf).
+    case wide
+
+    public func width(forNotchWidth notchWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
+        let target: CGFloat = switch self {
+        case .compact: max(368, notchWidth + 192)
+        case .regular: max(418, notchWidth + 228)
+        case .wide: max(492, notchWidth + 298)
+        }
+        return min(maxWidth, target)
+    }
+}
+
 /// Resting peninsula geometry, centered on the physical notch regardless of which badge is visible.
 package struct NotchRestingLayout {
     package let wingWidth: CGFloat

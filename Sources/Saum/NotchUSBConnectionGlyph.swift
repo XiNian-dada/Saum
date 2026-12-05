@@ -683,8 +683,12 @@ struct NotchUSBUsageMeter: View {
         min(max(fraction, 0.02), 1.0)
     }
 
-    private var barTint: Color {
-        clampedFraction >= 0.88 ? Color.orange : Color.white.opacity(0.84)
+    private var leadingTint: Color {
+        clampedFraction >= 0.88 ? Color.orange.opacity(0.92) : Color.white.opacity(0.76)
+    }
+
+    private var trailingTint: Color {
+        clampedFraction >= 0.88 ? Color(red: 1.0, green: 0.72, blue: 0.28) : Color.white.opacity(0.94)
     }
 
     var body: some View {
@@ -694,18 +698,17 @@ struct NotchUSBUsageMeter: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
-            .padding(.bottom, 6)
+            .padding(.bottom, 7)
             .overlay(alignment: .bottom) {
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.16))
-                    Rectangle()
-                        .fill(barTint)
-                        .scaleEffect(x: reduceMotion ? clampedFraction : animatedFraction, y: 1.0, anchor: .leading)
-                        .clipShape(Capsule())
-                }
-                .frame(height: 3)
-                .clipShape(Capsule())
+                SaumSeamBar(
+                    progress: CGFloat(reduceMotion ? clampedFraction : animatedFraction),
+                    barHeight: SaumSeam.compactHeight,
+                    trackOpacity: SaumSeam.trackOpacity,
+                    leadingColor: leadingTint,
+                    trailingColor: trailingTint,
+                    gleamIntensity: 1.0
+                )
+                .frame(height: SaumSeam.compactHeight)
                 .accessibilityHidden(true)
             }
             .onAppear {
@@ -713,7 +716,7 @@ struct NotchUSBUsageMeter: View {
                     animatedFraction = clampedFraction
                 } else {
                     animatedFraction = 0
-                    withAnimation(.spring(duration: 0.48, bounce: 0.08).delay(0.08)) {
+                    withAnimation(SaumMotion.Notch.content.delay(0.08)) {
                         animatedFraction = clampedFraction
                     }
                 }
@@ -722,7 +725,7 @@ struct NotchUSBUsageMeter: View {
                 if reduceMotion {
                     animatedFraction = newValue
                 } else {
-                    withAnimation(.spring(duration: 0.36, bounce: 0.06)) {
+                    withAnimation(SaumMotion.Notch.content) {
                         animatedFraction = newValue
                     }
                 }

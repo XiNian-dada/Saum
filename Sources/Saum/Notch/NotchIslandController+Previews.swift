@@ -268,8 +268,7 @@ extension NotchIslandController {
 
     func syncEmbeddedMusicLyrics() {
         guard isEmbeddedShowcase, isSurfaceActive else { return }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.showLyrics = appState.prefs.notchShowLyrics
             model.showCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
         }
@@ -280,8 +279,7 @@ extension NotchIslandController {
         guard isEmbeddedShowcase else { return }
         cancelPendingTimers()
         clearDeferredEjections()
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.collapse)) {
             model.privacySensorSnapshot = PrivacySensorSnapshot()
             model.focusHUD = nil
             model.previewEvent = nil

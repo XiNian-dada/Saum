@@ -12,12 +12,16 @@ final class NotchIslandController {
     static let canvasHeight: CGFloat = 336
 
     // Apple Dynamic Island physics (WWDC23 Springs: dampingRatio = 1 - bounce):
-    // inviting elastic hover breath, liquid unfurl, crisp non-clipping tuck, and smooth in-place morphs.
-    static let hoverPeekSpring: Animation = .spring(duration: 0.34, bounce: 0.14)
-    static let expandSpring: Animation = .spring(duration: 0.46, bounce: 0.24)
-    static let collapseSpring: Animation = .spring(duration: 0.32, bounce: 0.08)
-    static let hudSpring: Animation = .spring(duration: 0.36, bounce: 0.14)
-    static let morphSpring: Animation = .spring(duration: 0.38, bounce: 0.18)
+    // aliases to `SaumMotion.Notch` so outer container and internal subviews share one motion ramp.
+    static let hoverPeekSpring: Animation = SaumMotion.Notch.hoverPeek
+    static let expandSpring: Animation = SaumMotion.Notch.expand
+    static let collapseSpring: Animation = SaumMotion.Notch.collapse
+    static let hudSpring: Animation = SaumMotion.Notch.hud
+    static let morphSpring: Animation = SaumMotion.Notch.morph
+
+    func notchAnimation(_ animation: Animation) -> Animation {
+        SaumMotion.Notch.adaptive(animation, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
 
     let appState: AppState
     let model = NotchIslandModel()
@@ -277,8 +281,7 @@ final class NotchIslandController {
             let changedEarPresence = (self.model.focusState.isActive != newState.isActive)
             if changedEarPresence {
                 self.refreshRestingSideClearance(animated: false)
-                let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+                withAnimation(self.notchAnimation(SaumMotion.Notch.hud)) {
                     self.model.focusState = newState
                 }
             } else {

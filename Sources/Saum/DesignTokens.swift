@@ -82,11 +82,46 @@ enum NotchType {
     static let numeral = Font.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()
 }
 
+/// Shared geometry and luminance tokens for Saum's signature seam progress tracks on dark Notch surfaces.
+enum SaumSeam {
+    static let trackOpacity: Double = 0.17
+    static let engagedTrackOpacity: Double = 0.24
+    static let trackRimOpacity: Double = 0.05
+    static let headGleamOpacity: Double = 0.42
+    static let headGleamMaxWidth: CGFloat = 14
+    static let compactHeight: CGFloat = 3.5
+    static let standardHeight: CGFloat = 4.0
+    static let engagedHeight: CGFloat = 6.0
+    static let hudHeight: CGFloat = 5.5
+}
+
 extension SaumMotion {
     /// Reduce Motion replacement: a short fade carries the same change without movement.
     static let reducedFade: Animation = .easeOut(duration: 0.16)
 
     static func adaptive(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reducedFade : animation
+    }
+
+    /// Unified motion ramp for the Notch Island: 5 outer container springs and 4 internal subview tiers.
+    enum Notch {
+        // Container geometry
+        static let hoverPeek: Animation = .spring(duration: 0.34, bounce: 0.14)
+        static let expand: Animation = .spring(duration: 0.46, bounce: 0.24)
+        static let collapse: Animation = .spring(duration: 0.32, bounce: 0.08)
+        static let hud: Animation = .spring(duration: 0.36, bounce: 0.14)
+        static let morph: Animation = .spring(duration: 0.38, bounce: 0.18)
+
+        // Subview rhythm tiers
+        static let content: Animation = .spring(duration: 0.32, bounce: 0.12)
+        static let micro: Animation = .spring(duration: 0.22, bounce: 0.14)
+        static let exit: Animation = .easeOut(duration: 0.13)
+        static let emphasis: Animation = .spring(duration: 0.28, bounce: 0.22)
+
+        static let reducedFade: Animation = .easeOut(duration: 0.14)
+
+        static func adaptive(_ animation: Animation, reduceMotion: Bool) -> Animation {
+            reduceMotion ? reducedFade : animation
+        }
     }
 }

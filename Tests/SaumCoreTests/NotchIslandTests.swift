@@ -910,4 +910,30 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertFalse(exitedBoth.effectiveInside)
         XCTAssertNil(exitedBoth.nextAnchorRect)
     }
+
+    func testNotchWidthTiersAreMonotonicAndClampedToCanvas() {
+        XCTAssertEqual(NotchWidthTier.compact.width(forNotchWidth: 180, maxWidth: 544), 372)
+        XCTAssertEqual(NotchWidthTier.regular.width(forNotchWidth: 180, maxWidth: 544), 418)
+        XCTAssertEqual(NotchWidthTier.wide.width(forNotchWidth: 180, maxWidth: 544), 492)
+
+        XCTAssertEqual(NotchWidthTier.compact.width(forNotchWidth: 194, maxWidth: 544), 386)
+        XCTAssertEqual(NotchWidthTier.regular.width(forNotchWidth: 194, maxWidth: 544), 422)
+        XCTAssertEqual(NotchWidthTier.wide.width(forNotchWidth: 194, maxWidth: 544), 492)
+
+        XCTAssertEqual(NotchWidthTier.compact.width(forNotchWidth: 0, maxWidth: 544), 368)
+        XCTAssertEqual(NotchWidthTier.regular.width(forNotchWidth: 0, maxWidth: 544), 418)
+        XCTAssertEqual(NotchWidthTier.wide.width(forNotchWidth: 0, maxWidth: 544), 492)
+
+        XCTAssertEqual(NotchWidthTier.compact.width(forNotchWidth: 185, maxWidth: 360), 360)
+        XCTAssertEqual(NotchWidthTier.regular.width(forNotchWidth: 185, maxWidth: 360), 360)
+        XCTAssertEqual(NotchWidthTier.wide.width(forNotchWidth: 185, maxWidth: 360), 360)
+
+        for notchWidth in [CGFloat(0), 160, 185, 200, 220] {
+            let compact = NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: 544)
+            let regular = NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: 544)
+            let wide = NotchWidthTier.wide.width(forNotchWidth: notchWidth, maxWidth: 544)
+            XCTAssertLessThan(compact, regular)
+            XCTAssertLessThan(regular, wide)
+        }
+    }
 }

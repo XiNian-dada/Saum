@@ -95,7 +95,7 @@ extension NotchIslandController {
             wingWidth = nil
         }
 
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : Self.hudSpring) {
+        withAnimation(SaumMotion.Notch.adaptive(SaumMotion.Notch.hud, reduceMotion: reduceMotion)) {
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
@@ -123,7 +123,7 @@ extension NotchIslandController {
                 guard !Task.isCancelled, let self,
                       self.model.phase == .weatherGreeting,
                       self.model.weatherNotice?.id == noticeID else { return }
-                withAnimation(.spring(duration: 0.34, bounce: 0.16)) {
+                withAnimation(SaumMotion.Notch.content) {
                     self.model.weatherDetailsRevealed = true
                 }
             }
@@ -160,8 +160,7 @@ extension NotchIslandController {
         model.showLyrics = appState.prefs.notchShowLyrics
         let nextCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
         if model.showCollapsedLyrics != nextCollapsedLyrics {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.showCollapsedLyrics = nextCollapsedLyrics
                 if !nextCollapsedLyrics { model.holdCollapsedLyricChin = false }
             }
@@ -174,8 +173,7 @@ extension NotchIslandController {
 
         let nextCountdownHints = appState.prefs.notchShowCountdownHints
         if model.showCountdownHints != nextCountdownHints {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.showCountdownHints = nextCountdownHints
                 if !nextCountdownHints {
                     countdownHintDismissTask?.cancel()
@@ -327,8 +325,7 @@ extension NotchIslandController {
             model.volumeState = next
             model.volumeBoundaryImpulse = nextImpulse
         } else {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.12) : (alreadyVisible ? Self.morphSpring : Self.hudSpring)) {
+            withAnimation(notchAnimation(alreadyVisible ? SaumMotion.Notch.morph : SaumMotion.Notch.hud)) {
                 model.previewEvent = nil
                 model.isPersistentSchedulePeek = false
                 model.weatherNotice = nil
@@ -358,8 +355,7 @@ extension NotchIslandController {
             || (prev.screenRecordingActive != snapshot.screenRecordingActive)
         if changedRestingDot {
             refreshRestingSideClearance(animated: false)
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.hudSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
                 model.privacySensorSnapshot = snapshot
             }
         } else {
@@ -428,7 +424,7 @@ extension NotchIslandController {
                 NotchSystemEventCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
             }
 
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : (isInPlaceModeMorph ? Self.morphSpring : Self.hudSpring)) {
+        withAnimation(SaumMotion.Notch.adaptive(isInPlaceModeMorph ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)) {
             model.visibleNotifications = []
             model.notificationOverflowCount = 0
             model.isNotificationStackHovered = false
@@ -461,7 +457,7 @@ extension NotchIslandController {
                 guard !Task.isCancelled, let self,
                       self.model.phase == .systemEvent,
                       self.model.systemEvent?.stableID == stableID else { return }
-                withAnimation(.spring(duration: 0.34, bounce: 0.16)) {
+                withAnimation(SaumMotion.Notch.content) {
                     self.model.systemEventDetailsRevealed = true
                 }
             }
@@ -503,8 +499,7 @@ extension NotchIslandController {
     func startTimer(duration: TimeInterval) {
         guard isSurfaceActive else { return }
         let now = Date()
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.clockTick = now
             model.activeTimer = NotchTimerState(totalDuration: duration, startedAt: now)
             model.showTimerPresetBar = false
@@ -521,8 +516,7 @@ extension NotchIslandController {
     func toggleTimerPause() {
         guard let current = model.activeTimer else { return }
         let now = Date()
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.clockTick = now
             model.activeTimer = current.isPaused ? current.resumed(at: now) : current.paused(at: now)
         }
@@ -533,8 +527,7 @@ extension NotchIslandController {
     func cancelTimer() {
         timerTickTask?.cancel()
         timerTickTask = nil
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.activeTimer = nil
             model.showTimerPresetBar = false
         }
@@ -543,8 +536,7 @@ extension NotchIslandController {
     }
 
     func toggleTimerPresetBar() {
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.12) : Self.morphSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.showTimerPresetBar.toggle()
         }
     }
@@ -612,9 +604,8 @@ extension NotchIslandController {
                     countdownHintDismissTask = nil
                     if model.activeCountdownHint != hint {
                         let wasNil = model.activeCountdownHint == nil
-                        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                         if wasNil {
-                            withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                                 model.activeCountdownHint = hint
                             }
                             syncPanelMousePassThrough()
@@ -627,8 +618,7 @@ extension NotchIslandController {
                     if triggeredCountdownHintKeys.count > 96 {
                         triggeredCountdownHintKeys.removeFirst()
                     }
-                    let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    withAnimation(rm ? .easeOut(duration: 0.14) : Self.morphSpring) {
+                    withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                         model.activeCountdownHint = hint
                     }
                     syncPanelMousePassThrough()
@@ -680,8 +670,7 @@ extension NotchIslandController {
         countdownHintDismissTask = nil
         guard model.activeCountdownHint != nil else { return }
         if animated {
-            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(rm ? .easeOut(duration: 0.14) : Self.collapseSpring) {
+            withAnimation(notchAnimation(SaumMotion.Notch.collapse)) {
                 model.activeCountdownHint = nil
             }
         } else {
@@ -790,7 +779,7 @@ extension NotchIslandController {
             }
         }
         let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.14)) {
+        withAnimation(reduceMotion ? nil : SaumMotion.Notch.content) {
             if isNewPlacementStep {
                 model.audioPlacementSteps.append(notice.placement)
             }
@@ -860,8 +849,8 @@ extension NotchIslandController {
         let immediateReveal = reduceMotion || startDetailsRevealed
         let sessionID = notice.id
         let transitionAnim: Animation = (reduceMotion || seamlessFromShowcase)
-            ? .easeOut(duration: 0.16)
-            : .spring(duration: 0.38, bounce: 0.22)
+            ? SaumMotion.Notch.reducedFade
+            : SaumMotion.Notch.morph
         withAnimation(transitionAnim) {
             model.usbNotice = nil
             model.weatherNotice = nil
@@ -893,7 +882,7 @@ extension NotchIslandController {
             if !immediateReveal {
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(130)), clock: .continuous)
                 guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioCardSessionID == sessionID else { return }
-                withAnimation(.spring(duration: 0.36, bounce: 0.20)) {
+                withAnimation(SaumMotion.Notch.content) {
                     model.audioDetailsRevealed = true
                 }
             }
@@ -925,8 +914,7 @@ extension NotchIslandController {
         let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
             NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
         }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : Self.expandSpring) {
+        withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
             model.usbNotice = nil
             model.audioNotice = nil
             model.audioCardSessionID = nil
@@ -1172,8 +1160,7 @@ extension NotchIslandController {
         usbShownAt = .now
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let updating = model.phase == .usbConnection && model.usbNotice?.id == notice.id
-        let animation: Animation = reduceMotion ? .easeOut(duration: 0.14)
-            : (updating ? Self.morphSpring : Self.hudSpring)
+        let animation = SaumMotion.Notch.adaptive(updating ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)
         // One metadata query per presentation; keep the same geometry for all stages of the attachment.
         let layout = updating ? model.usbLayout : peripheralMenuBarGeometry().map {
             NotchUSBLayout(cutout: $0.cutout, menuBar: $0.bar, statusFrames: $0.statusFrames)

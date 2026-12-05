@@ -525,7 +525,7 @@ extension NotchIslandSurfaceView {
                                     : .asymmetric(
                                         insertion: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? 8 : -8)),
                                         removal: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? -8 : 8))
-                                            .animation(.easeOut(duration: 0.12))
+                                            .animation(SaumMotion.Notch.exit)
                                     )
                             )
 

@@ -121,7 +121,7 @@ struct ScheduleCountdownRing: View {
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
-                .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.06), value: clamped)
+                .animation(reduceMotion ? nil : SaumMotion.metric, value: clamped)
         }
         .frame(width: size, height: size)
     }
@@ -180,6 +180,81 @@ struct NotchPeninsulaShape: Shape {
         )
         p.closeSubpath()
         return p
+    }
+}
+
+// MARK: - Unified Seam Progress Track
+
+/// Single-pass Animatable seam progress bar shared by USB storage meters, Now Playing scrubbing,
+/// and dark Notch status indicators, matching `LiquidHUDProgressBar`'s track luminance and tip gleam.
+struct SaumSeamBar: View, Animatable {
+    var progress: CGFloat
+    var barHeight: CGFloat = SaumSeam.standardHeight
+    var trackOpacity: Double = SaumSeam.trackOpacity
+    let leadingColor: Color
+    let trailingColor: Color
+    var gleamIntensity: CGFloat = 1.0
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(progress, AnimatablePair(barHeight, CGFloat(trackOpacity)))
+        }
+        set {
+            progress = newValue.first
+            barHeight = newValue.second.first
+            trackOpacity = Double(newValue.second.second)
+        }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        let gleam = min(max(gleamIntensity, 0), 1)
+
+        Canvas { ctx, size in
+            guard size.width > 1, size.height > 1 else { return }
+            let barH = min(size.height, max(1, barHeight))
+            let barY = (size.height - barH) * 0.5
+            let trackRect = CGRect(x: 0, y: barY, width: size.width, height: barH)
+            let corner = barH * 0.5
+            let trackPath = Path(roundedRect: trackRect, cornerRadius: corner, style: .continuous)
+
+            ctx.fill(trackPath, with: .color(Color.white.opacity(trackOpacity)))
+            ctx.stroke(trackPath, with: .color(Color.white.opacity(SaumSeam.trackRimOpacity)), lineWidth: 0.5)
+
+            let activeWidth = p > 0.004 ? max(min(barH, size.width), size.width * p) : 0
+            guard activeWidth > 0.5 else { return }
+
+            let fillRect = CGRect(x: 0, y: barY, width: activeWidth, height: barH)
+            let fillPath = Path(roundedRect: fillRect, cornerRadius: corner, style: .continuous)
+
+            ctx.drawLayer { layerCtx in
+                layerCtx.clip(to: trackPath)
+                layerCtx.fill(
+                    fillPath,
+                    with: .linearGradient(
+                        Gradient(colors: [leadingColor, trailingColor]),
+                        startPoint: CGPoint(x: 0, y: barY),
+                        endPoint: CGPoint(x: activeWidth, y: barY)
+                    )
+                )
+
+                let gleamVis = min(1, max(0, (p - 0.04) / 0.08)) * gleam
+                if gleamVis > 0.01 {
+                    let gleamW = min(SaumSeam.headGleamMaxWidth, activeWidth * 0.45)
+                    let gleamRect = CGRect(x: activeWidth - gleamW, y: barY, width: gleamW, height: barH)
+                    let gleamPeak = SaumSeam.headGleamOpacity * Double(gleamVis)
+                    layerCtx.clip(to: fillPath)
+                    layerCtx.fill(
+                        Path(gleamRect),
+                        with: .linearGradient(
+                            Gradient(colors: [.clear, Color.white.opacity(gleamPeak)]),
+                            startPoint: CGPoint(x: gleamRect.minX, y: barY),
+                            endPoint: CGPoint(x: gleamRect.maxX, y: barY)
+                        )
+                    )
+                }
+            }
+        }
     }
 }
 

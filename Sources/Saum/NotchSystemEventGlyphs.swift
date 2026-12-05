@@ -212,13 +212,14 @@ private struct LiquidHUDProgressBar: View, Animatable {
 
         Canvas { ctx, size in
             guard size.width > 1, size.height > 1 else { return }
-            let barH = min(size.height, 5.5 + boost)
+            let barH = min(size.height, SaumSeam.hudHeight + boost)
             let barY = (size.height - barH) * 0.5
             let trackRect = CGRect(x: 0, y: barY, width: size.width, height: barH)
             let corner = barH * 0.5
             let trackPath = Path(roundedRect: trackRect, cornerRadius: corner, style: .continuous)
 
-            ctx.fill(trackPath, with: .color(Color.white.opacity(0.18)))
+            ctx.fill(trackPath, with: .color(Color.white.opacity(SaumSeam.trackOpacity)))
+            ctx.stroke(trackPath, with: .color(Color.white.opacity(SaumSeam.trackRimOpacity)), lineWidth: 0.5)
 
             let fillWidth = size.width * p
             let activeWidth = p > 0.005 ? max(min(4.5, size.width), fillWidth) : 0
@@ -252,9 +253,9 @@ private struct LiquidHUDProgressBar: View, Animatable {
 
                 let sheenVis = min(1, max(0, (p - 0.04) / 0.08)) * (1 - mute)
                 if sheenVis > 0.01 {
-                    let sheenW = min(14, activeWidth * 0.45)
+                    let sheenW = min(SaumSeam.headGleamMaxWidth, activeWidth * 0.45)
                     let sheenRect = CGRect(x: activeWidth - sheenW, y: barY, width: sheenW, height: barH)
-                    let sheenPeak = (0.44 + 0.14 * Double(warm)) * Double(sheenVis)
+                    let sheenPeak = (SaumSeam.headGleamOpacity + 0.14 * Double(warm)) * Double(sheenVis)
                     layerCtx.clip(to: fillPath)
                     layerCtx.fill(
                         Path(sheenRect),
