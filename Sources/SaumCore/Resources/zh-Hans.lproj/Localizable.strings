@@ -619,6 +619,9 @@
 "settings.notch.calendar" = "日程与提醒同步";
 "settings.notch.countdown_hints" = "倒计时节点轻提示";
 "settings.notch.countdown_hints.help" = "在整点、半小时、一刻钟、最后 1 分钟及最后 15 秒于刘海下方轻提示剩余时间";
+"settings.notch.timer_presets" = "专注计时预设";
+"settings.notch.timer_presets.help_fmt" = "自定义 3 个快捷时长；第 3 项（%d 分钟）也是快捷键默认时长";
+"settings.notch.timer_presets.reset" = "恢复默认预设 (5 / 15 / 25)";
 "notch.countdown_hint.hours_left_fmt" = "剩余 %d 小时";
 "notch.countdown_hint.hours_minutes_left_fmt" = "剩余 %d 小时 %d 分";
 "notch.countdown_hint.minutes_left_fmt" = "剩余 %d 分钟";
@@ -954,13 +957,20 @@
 "notch.network.online_title" = "网络连接已恢复";
 "notch.network.online_badge" = "已恢复";
 "notch.timer.title" = "倒计时";
+"notch.timer.break_title" = "休息倒计时";
 "notch.timer.complete_title" = "倒计时结束";
+"notch.timer.break_complete_title" = "休息结束";
 "notch.timer.complete_badge" = "时间到";
 "notch.timer.restart" = "再来一次";
+"notch.timer.break_fmt" = "休息 %d分";
+"notch.timer.focus_fmt" = "专注 %d分";
 "notch.timer.done" = "好";
 "notch.timer.pause" = "暂停";
 "notch.timer.resume" = "继续";
 "notch.timer.cancel" = "取消";
+"notch.timer.add_5m" = "延长 5 分钟";
+"notch.timer.adjust_plus_fmt" = "+%d 分钟";
+"notch.timer.adjust_minus_fmt" = "-%d 分钟";
 "notch.timer.preset_fmt" = "%d分";
 "notch.timer.start_help" = "开启专注倒计时";
 "notch.drop.title" = "暂存托盘";
@@ -999,7 +1009,7 @@
 "settings.hotkeys.subtitle" = "走原生系统接口，无需辅助功能权限，空闲零占用。";
 "settings.hotkeys.toggle_popover" = "呼出 / 收起主面板";
 "settings.hotkeys.toggle_shelf" = "展开 / 收起扩展菜单栏";
-"settings.hotkeys.toggle_timer" = "开始 / 暂停 25 分钟专注";
+"settings.hotkeys.toggle_timer" = "开始 / 暂停专注计时";
 "settings.hotkeys.toggle_collapsed_lyrics" = "显示 / 隐藏刘海单行歌词";
 "settings.hotkeys.capture_screenshot" = "框选截图并收进灵动半岛";
 

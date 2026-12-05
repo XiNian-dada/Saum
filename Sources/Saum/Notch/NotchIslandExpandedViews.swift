@@ -365,10 +365,11 @@ extension NotchIslandSurfaceView {
     var footerTimerControl: some View {
         let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
         if let timer = model.activeTimer {
+            let tint = timer.isBreak ? SaumPalette.normal : amber
             HStack(spacing: 5) {
-                Image(systemName: "timer")
+                Image(systemName: timer.isBreak ? "cup.and.saucer.fill" : "timer")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(amber)
+                    .foregroundStyle(tint)
                 Text(verbatim: timer.formattedClock(at: model.clockTick))
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .monospacedDigit()
@@ -376,6 +377,21 @@ extension NotchIslandSurfaceView {
                     .appleNumericRoll(value: Double(Int(ceil(timer.remainingSeconds(at: model.clockTick)))))
                     .lineLimit(1)
                     .fixedSize()
+                Button {
+                    onExtendTimer(5 * 60)
+                } label: {
+                    Text(verbatim: "+5")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.84))
+                        .padding(.horizontal, 5)
+                        .frame(height: 16)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                .help(appState.t("notch.timer.add_5m"))
+                .accessibilityLabel(appState.t("notch.timer.add_5m"))
+
                 Button(action: onToggleTimerPause) {
                     Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 10, weight: .bold))
@@ -401,15 +417,33 @@ extension NotchIslandSurfaceView {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(amber.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(amber.opacity(0.32), lineWidth: 0.5))
+            .background(tint.opacity(0.16), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.5))
             .fixedSize()
+            .contextMenu {
+                Button(appState.f("notch.timer.adjust_plus_fmt", 1)) {
+                    onExtendTimer(60)
+                }
+                Button(appState.f("notch.timer.adjust_plus_fmt", 5)) {
+                    onExtendTimer(5 * 60)
+                }
+                Button(appState.f("notch.timer.adjust_plus_fmt", 10)) {
+                    onExtendTimer(10 * 60)
+                }
+                Divider()
+                Button(appState.f("notch.timer.adjust_minus_fmt", 1)) {
+                    onExtendTimer(-60)
+                }
+                .disabled(timer.remainingSeconds(at: model.clockTick) <= 60)
+            }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
         } else if model.showTimerPresetBar {
+            let presets = UserPreferences.sanitizedFocusTimerPresets(appState.prefs.focusTimerPresetsMinutes)
             HStack(spacing: 4) {
-                ForEach([5, 15, 25], id: \.self) { mins in
+                ForEach(0..<presets.count, id: \.self) { index in
+                    let mins = presets[index]
                     Button(appState.f("notch.timer.preset_fmt", mins)) {
-                        onStartTimer(TimeInterval(mins * 60))
+                        onStartTimer(TimeInterval(mins * 60), false)
                     }
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .monospacedDigit()

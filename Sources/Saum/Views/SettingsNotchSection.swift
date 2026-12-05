@@ -54,6 +54,7 @@ extension SettingsView {
                     subtitle: state.t("settings.notch.countdown_hints.help"),
                     isOn: $state.prefs.notchShowCountdownHints
                 )
+                focusTimerPresetsRow
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchIslandEnabled)
@@ -502,6 +503,50 @@ extension SettingsView {
             isSearchingWeatherCity = false
             weatherCityResults = results
             weatherSearchNoResults = results.isEmpty
+        }
+    }
+
+    private var focusTimerPresetsRow: some View {
+        let presets = UserPreferences.sanitizedFocusTimerPresets(state.prefs.focusTimerPresetsMinutes)
+        let baseOptions = [1, 3, 5, 10, 15, 20, 25, 30, 40, 45, 50, 60, 90, 120]
+        return LabeledContent {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { index in
+                    let current = presets[index]
+                    let options = Array(Set(baseOptions + [current])).sorted()
+                    Picker("", selection: Binding(
+                        get: { presets[index] },
+                        set: { newValue in
+                            var updated = UserPreferences.sanitizedFocusTimerPresets(state.prefs.focusTimerPresetsMinutes)
+                            updated[index] = newValue
+                            state.prefs.focusTimerPresetsMinutes = UserPreferences.sanitizedFocusTimerPresets(updated)
+                        }
+                    )) {
+                        ForEach(options, id: \.self) { mins in
+                            Text(state.f("notch.timer.preset_fmt", mins)).tag(mins)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+
+                if presets != UserPreferences.defaultFocusTimerPresetsMinutes {
+                    Button {
+                        state.prefs.focusTimerPresetsMinutes = UserPreferences.defaultFocusTimerPresetsMinutes
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .help(state.t("settings.notch.timer_presets.reset"))
+                    .accessibilityLabel(state.t("settings.notch.timer_presets.reset"))
+                }
+            }
+        } label: {
+            Text(state.t("settings.notch.timer_presets"))
+            Text(state.f("settings.notch.timer_presets.help_fmt", state.prefs.primaryFocusTimerMinutes))
         }
     }
 

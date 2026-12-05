@@ -24,7 +24,8 @@ struct NotchIslandSurfaceView: View {
     let onOpenNotification: (NotchNotificationItem) -> Void
     let onDismissNotification: (String) -> Void
     let onDismissAllNotifications: () -> Void
-    let onStartTimer: (TimeInterval) -> Void
+    let onStartTimer: (TimeInterval, Bool) -> Void
+    let onExtendTimer: (TimeInterval) -> Void
     let onToggleTimerPause: () -> Void
     let onCancelTimer: () -> Void
     let onToggleTimerPresets: () -> Void
@@ -126,8 +127,8 @@ struct NotchIslandSurfaceView: View {
                 case .connected: return SaumPalette.info
                 case .disconnected: return nil
                 }
-            case .timerComplete:
-                return SaumPalette.warning
+            case .timerComplete(_, _, let isBreak):
+                return isBreak ? SaumPalette.normal : SaumPalette.warning
             case .listeningMode(let notice):
                 switch notice.mode {
                 case .noiseCancellation: return SaumPalette.info
@@ -347,7 +348,8 @@ struct NotchIslandSurfaceView: View {
                             wingWidth: model.systemEventWingWidth,
                             detailsRevealed: model.systemEventDetailsRevealed,
                             reduceMotion: reduceMotion,
-                            onRestartTimer: { duration in onStartTimer(duration) },
+                            defaultFocusMinutes: appState.prefs.primaryFocusTimerMinutes,
+                            onStartTimer: { duration, isBreak in onStartTimer(duration, isBreak) },
                             onDismiss: onCollapse
                         )
                         .frame(height: height, alignment: .top)
@@ -718,18 +720,19 @@ struct NotchIslandSurfaceView: View {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
                             let now = model.clockTick
-                            let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
+                            let baseTint = timer.isBreak ? SaumPalette.normal : Color(red: 1.0, green: 0.64, blue: 0.16)
+                            let timerTitle = appState.t(timer.isBreak ? "notch.timer.break_title" : "notch.timer.title")
                             ScheduleCountdownRing(
                                 remainingFraction: timer.remainingFraction(at: now),
-                                color: timer.isPaused ? amber.opacity(0.45) : amber,
+                                color: timer.isPaused ? baseTint.opacity(0.45) : baseTint,
                                 size: ringSize,
                                 lineWidth: 3.2
                             )
                             .frame(width: ringSize, height: ringSize)
                             .scaleEffect(badgeHoverScale)
                             .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
-                            .help("\(appState.t("notch.timer.title")) · \(timer.formattedClock(at: now))")
-                            .accessibilityLabel("\(appState.t("notch.timer.title")) \(timer.formattedClock(at: now))")
+                            .help("\(timerTitle) · \(timer.formattedClock(at: now))")
+                            .accessibilityLabel("\(timerTitle) \(timer.formattedClock(at: now))")
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
                             let concentricRadius = max(5.0, min(7.5, bottomRadius - artConcentricInset))

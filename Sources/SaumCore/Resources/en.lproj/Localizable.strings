@@ -619,6 +619,9 @@
 "settings.notch.calendar" = "Calendar & Reminders";
 "settings.notch.countdown_hints" = "Countdown Milestone Hints";
 "settings.notch.countdown_hints.help" = "Subtly show remaining time below the notch on hour, half-hour, quarter-hour, final minute, and final 15 seconds";
+"settings.notch.timer_presets" = "Focus Timer Presets";
+"settings.notch.timer_presets.help_fmt" = "Customize 3 quick presets; the 3rd (%dm) is also the hotkey default";
+"settings.notch.timer_presets.reset" = "Reset to default presets (5 / 15 / 25)";
 "notch.countdown_hint.hours_left_fmt" = "%dh left";
 "notch.countdown_hint.hours_minutes_left_fmt" = "%dh %dm left";
 "notch.countdown_hint.minutes_left_fmt" = "%d min left";
@@ -954,13 +957,20 @@
 "notch.network.online_title" = "Back online";
 "notch.network.online_badge" = "Online";
 "notch.timer.title" = "Timer";
+"notch.timer.break_title" = "Break";
 "notch.timer.complete_title" = "Timer complete";
+"notch.timer.break_complete_title" = "Break complete";
 "notch.timer.complete_badge" = "Done";
 "notch.timer.restart" = "Repeat";
+"notch.timer.break_fmt" = "%dm Break";
+"notch.timer.focus_fmt" = "%dm Focus";
 "notch.timer.done" = "OK";
 "notch.timer.pause" = "Pause";
 "notch.timer.resume" = "Resume";
 "notch.timer.cancel" = "Cancel";
+"notch.timer.add_5m" = "Add 5 minutes";
+"notch.timer.adjust_plus_fmt" = "+%d min";
+"notch.timer.adjust_minus_fmt" = "-%d min";
 "notch.timer.preset_fmt" = "%dm";
 "notch.timer.start_help" = "Start Focus Timer";
 "notch.drop.title" = "Drop Shelf";
@@ -999,7 +1009,7 @@
 "settings.hotkeys.subtitle" = "System-wide shortcuts that work immediately without Accessibility permissions.";
 "settings.hotkeys.toggle_popover" = "Toggle Saum Panel";
 "settings.hotkeys.toggle_shelf" = "Toggle Overflow Bar";
-"settings.hotkeys.toggle_timer" = "Start / Pause 25m Focus Timer";
+"settings.hotkeys.toggle_timer" = "Start / Pause Focus Timer";
 "settings.hotkeys.toggle_collapsed_lyrics" = "Toggle Collapsed Notch Lyrics";
 "settings.hotkeys.capture_screenshot" = "Screenshot & Stow to Notch";
 

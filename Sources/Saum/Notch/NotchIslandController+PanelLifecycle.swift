@@ -300,8 +300,11 @@ extension NotchIslandController {
             onDismissAllNotifications: { [weak self] in
                 self?.dismissAllNotifications(userInitiated: true)
             },
-            onStartTimer: { [weak self] duration in
-                self?.startTimer(duration: duration)
+            onStartTimer: { [weak self] duration, isBreak in
+                self?.startTimer(duration: duration, isBreak: isBreak)
+            },
+            onExtendTimer: { [weak self] delta in
+                self?.extendTimer(by: delta)
             },
             onToggleTimerPause: { [weak self] in
                 self?.toggleTimerPause()

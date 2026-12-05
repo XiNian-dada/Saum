@@ -163,6 +163,48 @@ final class NotchSystemEventTests: XCTestCase {
         XCTAssertEqual(timer.compactRingComponents(at: final45s, language: .en).unit, "s")
     }
 
+    func testNotchTimerStateExtendBreakAndPresetSanitization() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let running = NotchTimerState(totalDuration: 15 * 60, startedAt: start, isBreak: true)
+        let checkAt = start.addingTimeInterval(5 * 60) // 10:00 left
+
+        // Extending a running timer preserves id & isBreak and adds delta to remaining and totalDuration.
+        let extended = running.extended(by: 5 * 60, at: checkAt)
+        XCTAssertEqual(extended.id, running.id)
+        XCTAssertTrue(extended.isBreak)
+        XCTAssertEqual(extended.remainingSeconds(at: checkAt), 15 * 60, accuracy: 0.1)
+        XCTAssertEqual(extended.totalDuration, 20 * 60, accuracy: 0.1)
+        XCTAssertEqual(extended.remainingFraction(at: checkAt), 0.75, accuracy: 0.01)
+
+        // Extending a paused timer keeps it paused with updated pausedRemaining.
+        let paused = running.paused(at: checkAt)
+        let extendedPaused = paused.extended(by: 5 * 60, at: checkAt.addingTimeInterval(30))
+        XCTAssertTrue(extendedPaused.isPaused)
+        XCTAssertEqual(extendedPaused.id, paused.id)
+        XCTAssertTrue(extendedPaused.isBreak)
+        XCTAssertEqual(extendedPaused.remainingSeconds(at: checkAt.addingTimeInterval(120)), 15 * 60, accuracy: 0.1)
+
+        // Extending caps at maxTotalDuration.
+        let capped = running.extended(by: 10 * 3600, at: checkAt, maxTotalDuration: 3600)
+        XCTAssertEqual(capped.remainingSeconds(at: checkAt), 3600, accuracy: 0.1)
+        XCTAssertEqual(capped.totalDuration, 3600, accuracy: 0.1)
+
+        // Decrement clamps at 60s and becomes a no-op once at <= 60s.
+        let shortRunning = NotchTimerState(totalDuration: 90, startedAt: start)
+        let clamped = shortRunning.extended(by: -60, at: start)
+        XCTAssertEqual(clamped.remainingSeconds(at: start), 60, accuracy: 0.1)
+        XCTAssertEqual(clamped.extended(by: -60, at: start), clamped)
+
+        // UserPreferences focus timer preset sanitization & legacy decoding.
+        XCTAssertEqual(UserPreferences.sanitizedFocusTimerPresets([]), [5, 15, 25])
+        XCTAssertEqual(UserPreferences.sanitizedFocusTimerPresets([0, 300]), [1, 180, 25])
+        XCTAssertEqual(UserPreferences.sanitizedFocusTimerPresets([10, 20, 45, 90]), [10, 20, 45])
+
+        let legacy = try JSONDecoder().decode(UserPreferences.self, from: Data("{}".utf8))
+        XCTAssertEqual(legacy.focusTimerPresetsMinutes, [5, 15, 25])
+        XCTAssertEqual(legacy.primaryFocusTimerMinutes, 25)
+    }
+
     func testBrightnessStateFilterIgnoresALSDriftAndDetectsUserSteps() {
         let lowBright = NotchVolumeState(kind: .displayBrightness, level: 0.25, isMuted: true)
         XCTAssertFalse(lowBright.isMuted)

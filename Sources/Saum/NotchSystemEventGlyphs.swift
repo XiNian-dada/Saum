@@ -8,7 +8,7 @@ enum NotchSystemEventPayload: Equatable {
     case bluetooth(BluetoothPeripheralNotice)
     case network(NetworkTransitionNotice)
     case privacy(PrivacySensorNotice)
-    case timerComplete(id: UUID, duration: TimeInterval)
+    case timerComplete(id: UUID, duration: TimeInterval, isBreak: Bool = false)
     case listeningMode(AirPodsListeningModeNotice)
 
     var stableID: String {
@@ -17,7 +17,7 @@ enum NotchSystemEventPayload: Equatable {
         case .bluetooth(let n): return "bt-\(n.id)-\(n.event)"
         case .network(let n): return "net-\(n.id.uuidString)"
         case .privacy(let n): return "privacy-\(n.kind.rawValue)-\(n.isActive)-\(n.id.uuidString)"
-        case .timerComplete(let id, _): return "timer-\(id.uuidString)"
+        case .timerComplete(let id, _, _): return "timer-\(id.uuidString)"
         case .listeningMode(let n): return "airpods-mode-\(n.deviceKey)"
         }
     }
@@ -453,11 +453,17 @@ struct NotchSystemEventCard: View {
     let wingWidth: CGFloat?
     let detailsRevealed: Bool
     let reduceMotion: Bool
-    let onRestartTimer: ((TimeInterval) -> Void)?
+    var defaultFocusMinutes: Int = 25
+    let onStartTimer: ((TimeInterval, Bool) -> Void)?
     let onDismiss: (() -> Void)?
 
     static let wideDetailsHeight: CGFloat = 38
     static let crowdedDetailsHeight: CGFloat = 54
+
+    private var wideBottomHorizontalPadding: CGFloat {
+        if case .timerComplete = payload { return 20 }
+        return 24
+    }
 
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         let available = NotchRestingLayout.sideClearance(cutout: cutout, menuBar: bar, statusFrames: statusFrames) - 10
@@ -481,7 +487,7 @@ struct NotchSystemEventCard: View {
                     .frame(height: notchHeight)
 
                     bottomRow(compact: false)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, wideBottomHorizontalPadding)
                         .padding(.bottom, 8)
                         .frame(height: Self.wideDetailsHeight, alignment: .center)
                         .modifier(SystemEventDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
@@ -531,10 +537,10 @@ struct NotchSystemEventCard: View {
             NotchNetworkGlyph(kind: notice.kind, compact: compact, reduceMotion: reduceMotion)
         case .privacy(let notice):
             NotchPrivacySensorGlyph(notice: notice, compact: compact, reduceMotion: reduceMotion)
-        case .timerComplete(let id, _):
+        case .timerComplete(let id, _, let isBreak):
             NotchBellGlyph(
-                symbolName: "timer",
-                color: SaumPalette.warning,
+                symbolName: isBreak ? "cup.and.saucer.fill" : "timer",
+                color: isBreak ? SaumPalette.normal : SaumPalette.warning,
                 triggerID: id.uuidString,
                 shouldSwing: true
             )
@@ -614,10 +620,10 @@ struct NotchSystemEventCard: View {
             }
             .fixedSize()
 
-        case .timerComplete:
+        case .timerComplete(_, _, let isBreak):
             Text(verbatim: L10n.string("notch.timer.complete_badge", language: language))
                 .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
-                .foregroundStyle(SaumPalette.warning)
+                .foregroundStyle(isBreak ? SaumPalette.normal : SaumPalette.warning)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
 
@@ -653,21 +659,53 @@ struct NotchSystemEventCard: View {
     @ViewBuilder
     private func bottomRow(compact: Bool) -> some View {
         switch payload {
-        case .timerComplete(_, let duration):
-            HStack(spacing: 8) {
-                Text(verbatim: L10n.string("notch.timer.complete_title", language: language))
+        case .timerComplete(_, let duration, let isBreak):
+            let accentTint = isBreak ? SaumPalette.normal : SaumPalette.warning
+            HStack(spacing: 6) {
+                Text(verbatim: L10n.string(isBreak ? "notch.timer.break_complete_title" : "notch.timer.complete_title", language: language))
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
                 if !compact {
                     Spacer(minLength: 4)
+                    if isBreak {
+                        Button(L10n.format("notch.timer.focus_fmt", language: language, defaultFocusMinutes)) {
+                            onStartTimer?(TimeInterval(defaultFocusMinutes * 60), false)
+                        }
+                        .font(NotchType.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(SaumPalette.warning.opacity(0.22), in: Capsule())
+                        .overlay(Capsule().strokeBorder(SaumPalette.warning.opacity(0.36), lineWidth: 0.5))
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    } else {
+                        Button(L10n.format("notch.timer.break_fmt", language: language, 5)) {
+                            onStartTimer?(5 * 60, true)
+                        }
+                        .font(NotchType.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(SaumPalette.normal.opacity(0.22), in: Capsule())
+                        .overlay(Capsule().strokeBorder(SaumPalette.normal.opacity(0.36), lineWidth: 0.5))
+                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    }
+
                     Button(L10n.string("notch.timer.restart", language: language)) {
-                        onRestartTimer?(duration)
+                        onStartTimer?(duration, isBreak)
                     }
                     .font(NotchType.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.90))
-                    .padding(.horizontal, 8)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(Color.white.opacity(0.14), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
@@ -678,9 +716,11 @@ struct NotchSystemEventCard: View {
                     }
                     .font(NotchType.caption.weight(.semibold))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 9)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(SaumPalette.warning, in: Capsule())
+                    .background(accentTint, in: Capsule())
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
             }
@@ -735,8 +775,8 @@ struct NotchSystemEventCard: View {
                 return "\(base) · \(dev)"
             }
             return base
-        case .timerComplete:
-            return L10n.string("notch.timer.complete_title", language: language)
+        case .timerComplete(_, _, let isBreak):
+            return L10n.string(isBreak ? "notch.timer.break_complete_title" : "notch.timer.complete_title", language: language)
         case .listeningMode(let notice):
             let trimmed = notice.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? L10n.string("notch.audio.airpods", language: language) : trimmed

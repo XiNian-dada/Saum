@@ -827,18 +827,21 @@ public struct NotchTimerState: Equatable, Sendable {
     public let startedAt: Date
     public let endDate: Date
     public let pausedRemaining: TimeInterval?
+    public let isBreak: Bool
 
     public init(
         id: UUID = UUID(),
         totalDuration: TimeInterval,
         startedAt: Date = Date(),
-        pausedRemaining: TimeInterval? = nil
+        pausedRemaining: TimeInterval? = nil,
+        isBreak: Bool = false
     ) {
         self.id = id
         self.totalDuration = max(1, totalDuration)
         self.startedAt = startedAt
         self.endDate = startedAt.addingTimeInterval(max(1, totalDuration))
         self.pausedRemaining = pausedRemaining.map { min(max($0, 0), max(1, totalDuration)) }
+        self.isBreak = isBreak
     }
 
     public var isPaused: Bool { pausedRemaining != nil }
@@ -862,7 +865,8 @@ public struct NotchTimerState: Equatable, Sendable {
             id: id,
             totalDuration: totalDuration,
             startedAt: startedAt,
-            pausedRemaining: remainingSeconds(at: now)
+            pausedRemaining: remainingSeconds(at: now),
+            isBreak: isBreak
         )
     }
 
@@ -873,7 +877,46 @@ public struct NotchTimerState: Equatable, Sendable {
             id: id,
             totalDuration: totalDuration,
             startedAt: now.addingTimeInterval(-(totalDuration - effectiveRem)),
-            pausedRemaining: nil
+            pausedRemaining: nil,
+            isBreak: isBreak
+        )
+    }
+
+    /// Adjusts remaining time in place while preserving `id` and `isBreak`.
+    /// Negative deltas clamp at 60s and no-op when remaining time is already <= 60s.
+    public func extended(
+        by delta: TimeInterval,
+        at now: Date,
+        maxTotalDuration: TimeInterval = 4 * 3600
+    ) -> NotchTimerState {
+        let currentRem = remainingSeconds(at: now)
+        let nextRem: TimeInterval
+        if delta >= 0 {
+            nextRem = min(maxTotalDuration, currentRem + delta)
+        } else {
+            guard currentRem > 60 else { return self }
+            nextRem = max(60, currentRem + delta)
+        }
+        let appliedDelta = nextRem - currentRem
+        guard abs(appliedDelta) >= 0.001 else { return self }
+
+        let nextTotal = min(maxTotalDuration, max(nextRem, totalDuration + appliedDelta))
+        if isPaused {
+            return NotchTimerState(
+                id: id,
+                totalDuration: nextTotal,
+                startedAt: startedAt,
+                pausedRemaining: nextRem,
+                isBreak: isBreak
+            )
+        }
+        let nextStartedAt = now.addingTimeInterval(-(nextTotal - nextRem))
+        return NotchTimerState(
+            id: id,
+            totalDuration: nextTotal,
+            startedAt: nextStartedAt,
+            pausedRemaining: nil,
+            isBreak: isBreak
         )
     }
 

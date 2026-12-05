@@ -104,6 +104,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowCalendar: Bool = true
     /// Subtly extends the collapsed notch chin on countdown milestones (quarter/half/whole hours, 1m, final 15s).
     public var notchShowCountdownHints: Bool = true
+    public static let defaultFocusTimerPresetsMinutes: [Int] = [5, 15, 25]
+    public var focusTimerPresetsMinutes: [Int] = UserPreferences.defaultFocusTimerPresetsMinutes
     public var notchShowUSBConnections = true
     public var notchShowDisplayConnections = true
     public var notchShowAudioConnections = true
@@ -172,6 +174,23 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var mutedAnomalyKeys: [String] = []
     public var snoozedAnomalyUntil: [String: Date] = [:]
 
+    public var primaryFocusTimerMinutes: Int {
+        Self.sanitizedFocusTimerPresets(focusTimerPresetsMinutes).last ?? 25
+    }
+
+    /// Clamps custom focus timer presets to `1...180` minutes and guarantees 3 valid slots.
+    public static func sanitizedFocusTimerPresets(_ raw: [Int]) -> [Int] {
+        var result: [Int] = []
+        result.reserveCapacity(3)
+        for value in raw.prefix(3) {
+            result.append(min(max(value, 1), 180))
+        }
+        while result.count < 3 {
+            result.append(defaultFocusTimerPresetsMinutes[result.count])
+        }
+        return result
+    }
+
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -209,6 +228,11 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         self.notchShowFocusPrompts = try c.decodeIfPresent(Bool.self, forKey: .notchShowFocusPrompts) ?? d.notchShowFocusPrompts
         self.notchShowCalendar = try c.decodeIfPresent(Bool.self, forKey: .notchShowCalendar) ?? d.notchShowCalendar
         self.notchShowCountdownHints = try c.decodeIfPresent(Bool.self, forKey: .notchShowCountdownHints) ?? d.notchShowCountdownHints
+        if let rawPresets = try c.decodeIfPresent([Int].self, forKey: .focusTimerPresetsMinutes) {
+            self.focusTimerPresetsMinutes = Self.sanitizedFocusTimerPresets(rawPresets)
+        } else {
+            self.focusTimerPresetsMinutes = d.focusTimerPresetsMinutes
+        }
         self.notchShowUSBConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowUSBConnections) ?? d.notchShowUSBConnections
         self.notchShowDisplayConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowDisplayConnections) ?? d.notchShowDisplayConnections
         self.notchShowAudioConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowAudioConnections) ?? d.notchShowAudioConnections

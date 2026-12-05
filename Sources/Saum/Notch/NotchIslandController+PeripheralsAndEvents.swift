@@ -492,16 +492,16 @@ extension NotchIslandController {
         if model.activeTimer != nil {
             toggleTimerPause()
         } else {
-            startTimer(duration: 25 * 60)
+            startTimer(duration: TimeInterval(appState.prefs.primaryFocusTimerMinutes * 60), isBreak: false)
         }
     }
 
-    func startTimer(duration: TimeInterval) {
+    func startTimer(duration: TimeInterval, isBreak: Bool = false) {
         guard isSurfaceActive else { return }
         let now = Date()
         withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.clockTick = now
-            model.activeTimer = NotchTimerState(totalDuration: duration, startedAt: now)
+            model.activeTimer = NotchTimerState(totalDuration: duration, startedAt: now, isBreak: isBreak)
             model.showTimerPresetBar = false
             if model.phase == .systemEvent {
                 model.systemEvent = nil
@@ -509,6 +509,20 @@ extension NotchIslandController {
             }
         }
         syncPanelMousePassThrough()
+        scheduleNextTimerTick()
+        syncCountdownHintAndScheduleTick()
+    }
+
+    func extendTimer(by delta: TimeInterval) {
+        guard isSurfaceActive, let current = model.activeTimer else { return }
+        let now = Date()
+        let updated = current.extended(by: delta, at: now)
+        guard updated != current else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
+            model.clockTick = now
+            model.activeTimer = updated
+        }
         scheduleNextTimerTick()
         syncCountdownHintAndScheduleTick()
     }
@@ -687,6 +701,7 @@ extension NotchIslandController {
         guard isSurfaceActive, let timer = model.activeTimer, !timer.isPaused else { return }
         let timerID = timer.id
         let totalDuration = timer.totalDuration
+        let isBreak = timer.isBreak
         let now = Date()
         let remaining = timer.remainingSeconds(at: now)
         if remaining <= 0.2 {
@@ -696,7 +711,7 @@ extension NotchIslandController {
             if !isPreviewSurface {
                 NSSound(named: NSSound.Name("Glass"))?.play()
             }
-            receiveSystemEvent(.timerComplete(id: UUID(), duration: totalDuration), forceImmediate: true)
+            receiveSystemEvent(.timerComplete(id: UUID(), duration: totalDuration, isBreak: isBreak), forceImmediate: true)
             return
         }
 

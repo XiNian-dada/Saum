@@ -169,7 +169,8 @@ extension NotchIslandController {
                 onOpenNotification: { _ in },
                 onDismissNotification: { _ in },
                 onDismissAllNotifications: {},
-                onStartTimer: { _ in },
+                onStartTimer: { _, _ in },
+                onExtendTimer: { _ in },
                 onToggleTimerPause: {},
                 onCancelTimer: {},
                 onToggleTimerPresets: {},
@@ -580,7 +581,7 @@ extension NotchIslandController {
             )
         case .timerComplete:
             receiveSystemEvent(
-                .timerComplete(id: UUID(), duration: 25 * 60),
+                .timerComplete(id: UUID(), duration: 25 * 60, isBreak: false),
                 forceImmediate: true
             )
         case .dropShelf:
