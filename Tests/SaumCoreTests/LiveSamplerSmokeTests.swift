@@ -23,6 +23,8 @@ final class LiveSamplerSmokeTests: XCTestCase {
             fans = try client.readFans()
         } catch SMCError.serviceNotFound, SMCError.openFailed {
             throw XCTSkip("AppleSMC hardware service unavailable on virtualized/headless host")
+        } catch SMCError.smcFailure(let key, _, let result) where key == "FNum" && (result == 0x82 || result == 0x84) {
+            throw XCTSkip("Host SMC does not expose readable fan count key FNum (result=\(result), virtualized/fanless host)")
         }
         guard !fans.isEmpty else {
             throw XCTSkip("Host reports zero fans (fanless Mac or virtual machine)")

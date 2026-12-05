@@ -28,10 +28,29 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE"
-          printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
-            curl -q --fail --silent --show-error --proto '=https' --connect-timeout 30 --max-time 900 --retry 2 --retry-delay 5 \
-              --config - --output "$RUNNER_TEMP/source.tar.gz" \
-              "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz"
+          ARCHIVE_PROXY=""
+          for candidate in "${HTTPS_PROXY:-}" "${https_proxy:-}" "http://172.30.234.1:17892" "http://10.0.2.2:7890"; do
+            [ -n "$candidate" ] || continue
+            if curl -q --silent --proto '=https' --proxy "$candidate" --noproxy "" \
+              --connect-timeout 3 --max-time 6 -o /dev/null "$SOURCE_SERVER/api/v1/version" 2>/dev/null; then
+              ARCHIVE_PROXY="$candidate"
+              echo "Using reachable local proxy for Forgejo archive download: $ARCHIVE_PROXY"
+              break
+            fi
+          done
+          if [ -n "$ARCHIVE_PROXY" ]; then
+            printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
+              curl -q --fail --silent --show-error --proto '=https' --proxy "$ARCHIVE_PROXY" --noproxy "" \
+                --connect-timeout 30 --max-time 900 --retry 2 --retry-delay 5 \
+                --config - --output "$RUNNER_TEMP/source.tar.gz" \
+                "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz"
+          else
+            printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
+              curl -q --fail --silent --show-error --proto '=https' \
+                --connect-timeout 30 --max-time 900 --retry 2 --retry-delay 5 \
+                --config - --output "$RUNNER_TEMP/source.tar.gz" \
+                "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz"
+          fi
           tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
 
       - name: Print runner toolchain
