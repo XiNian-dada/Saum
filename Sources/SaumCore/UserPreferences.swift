@@ -66,8 +66,12 @@ public enum NotchNotificationMode: String, Codable, CaseIterable, Identifiable, 
 public struct UserPreferences: Codable, Sendable, Equatable {
     private static let storageKey = "Saum.preferences"
 
-    // Onboarding
+    // Onboarding & Software Updates
     public var hasCompletedOnboarding: Bool = false
+    public var updateChannel: UpdateChannel = .stable
+    public var autoCheckUpdates: Bool = false
+    public var skippedUpdateTag: String? = nil
+    public var lastUpdateCheckTimestamp: TimeInterval = 0
 
     // Menu Bar customization
     public var menuBarIcons = MenuBarIconPreferences()
@@ -201,6 +205,10 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         let d = UserPreferences()
 
         self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? d.hasCompletedOnboarding
+        self.updateChannel = try c.decodeIfPresent(UpdateChannel.self, forKey: .updateChannel) ?? d.updateChannel
+        self.autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? d.autoCheckUpdates
+        self.skippedUpdateTag = try c.decodeIfPresent(String.self, forKey: .skippedUpdateTag) ?? d.skippedUpdateTag
+        self.lastUpdateCheckTimestamp = try c.decodeIfPresent(TimeInterval.self, forKey: .lastUpdateCheckTimestamp) ?? d.lastUpdateCheckTimestamp
         self.menuBarIcons = (try? c.decode(MenuBarIconPreferences.self, forKey: .menuBarIcons)) ?? d.menuBarIcons
         self.menuBarDotOnly = try c.decodeIfPresent(Bool.self, forKey: .menuBarDotOnly) ?? d.menuBarDotOnly
         self.showMenuBarCPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarCPU) ?? d.showMenuBarCPU
