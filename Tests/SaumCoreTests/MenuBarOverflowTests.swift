@@ -658,4 +658,38 @@ final class MenuBarOverflowTests: XCTestCase {
             hasResolvedExternalOwner: false, canResolveOwners: true
         ))
     }
+
+    func testShelfDismissalAfterNativeInterfaceRules() {
+        // Opening a normal app window always dismisses the shelf cleanly.
+        XCTAssertTrue(MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
+            interfaceClosed: false,
+            openedNormalAppWindow: true,
+            mouseDownCountChanged: false,
+            pointerInsideShelf: true
+        ))
+
+        // Transient popover/menu closed after a user click outside the shelf -> dismiss.
+        XCTAssertTrue(MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
+            interfaceClosed: true,
+            openedNormalAppWindow: false,
+            mouseDownCountChanged: true,
+            pointerInsideShelf: false
+        ))
+
+        // Closed without any click action -> keep open.
+        XCTAssertFalse(MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
+            interfaceClosed: true,
+            openedNormalAppWindow: false,
+            mouseDownCountChanged: false,
+            pointerInsideShelf: false
+        ))
+
+        // Click occurred on the shelf itself (e.g. switching to another shelf item) -> keep open.
+        XCTAssertFalse(MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
+            interfaceClosed: true,
+            openedNormalAppWindow: false,
+            mouseDownCountChanged: true,
+            pointerInsideShelf: true
+        ))
+    }
 }

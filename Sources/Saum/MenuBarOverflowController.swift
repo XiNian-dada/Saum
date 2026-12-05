@@ -99,6 +99,7 @@ final class MenuBarOverflowController {
     private var idleTask: Task<Void, Never>?
     private var yieldVisibilityTask: Task<Void, Never>?
     private var nativeInterfaceIsOpen: (() -> Bool)?
+    private var nativeInterfaceWatchTask: Task<Void, Never>?
     private var forwardingTask: Task<Void, Never>? {
         didSet { resetIdleCountdown() }
     }
@@ -281,10 +282,77 @@ final class MenuBarOverflowController {
     }
 
     private func rememberNativeWindow(_ id: CGWindowID, pid: pid_t) {
-        nativeInterfaceIsOpen = {
+        if Self.normalAppWindowIDs(for: pid).contains(id) {
+            nativeInterfaceWatchTask?.cancel()
+            nativeInterfaceWatchTask = nil
+            nativeInterfaceIsOpen = nil
+            if !isSettingsPreview, forwardingReveal == nil {
+                close()
+            }
+            return
+        }
+        let isOpen: () -> Bool = {
             guard let window = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first else { return false }
             return window[kCGWindowOwnerPID as String] as? Int32 == pid && window[kCGWindowIsOnscreen as String] as? Bool == true
         }
+        nativeInterfaceIsOpen = isOpen
+        startNativeInterfaceCompletionWatch(ownerPID: pid, isOpen: isOpen)
+    }
+
+    private func startNativeInterfaceCompletionWatch(ownerPID: pid_t, isOpen: @escaping () -> Bool) {
+        guard isShown && !isSettingsPreview else { return }
+        nativeInterfaceWatchTask?.cancel()
+        let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+        let baselineNormalWindows = Self.normalAppWindowIDs(for: ownerPID)
+        nativeInterfaceWatchTask = Task { @MainActor [weak self] in
+            defer {
+                if !Task.isCancelled { self?.nativeInterfaceWatchTask = nil }
+            }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+            while ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, let self, self.isShown else { return }
+                let openedNormal = !Self.normalAppWindowIDs(for: ownerPID).subtracting(baselineNormalWindows).isEmpty
+                let closed = !isOpen()
+                if openedNormal || closed {
+                    if closed { self.nativeInterfaceIsOpen = nil }
+                    let clicked = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != initialMouseDownCount
+                    let pointerInside = self.panel?.frame.contains(self.pointerLocation()) ?? false
+                    if MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
+                        interfaceClosed: closed,
+                        openedNormalAppWindow: openedNormal,
+                        mouseDownCountChanged: clicked,
+                        pointerInsideShelf: pointerInside
+                    ) {
+                        self.close()
+                    } else {
+                        self.resetIdleCountdown()
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    nonisolated private static func normalAppWindowIDs(for pid: pid_t) -> Set<UInt32> {
+        guard pid > 0,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else {
+            return []
+        }
+        var ids: Set<UInt32> = []
+        for window in windows {
+            guard let ownerPID = window[kCGWindowOwnerPID as String] as? Int32, ownerPID == pid,
+                  let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
+                  let wid = window[kCGWindowNumber as String] as? UInt32,
+                  let dict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict),
+                  bounds.width >= 120, bounds.height >= 80 else {
+                continue
+            }
+            ids.insert(wid)
+        }
+        return ids
     }
 
     func close(animated: Bool = true) {
@@ -292,6 +360,8 @@ final class MenuBarOverflowController {
         let id = UUID()
         dismissalID = id
         cancelForwarding()
+        nativeInterfaceWatchTask?.cancel()
+        nativeInterfaceWatchTask = nil
         inlineMenu?.cancelTracking()
         idleTask?.cancel()
         idleTask = nil
@@ -322,6 +392,8 @@ final class MenuBarOverflowController {
         guard panel == nil else { return }
         yieldVisibilityTask?.cancel()
         yieldVisibilityTask = nil
+        nativeInterfaceWatchTask?.cancel()
+        nativeInterfaceWatchTask = nil
         requiresVisibleIcon.removeAll()
         capturedItems.removeAll(keepingCapacity: false)
         lastRawSnapshots.removeAll(keepingCapacity: false)
@@ -1142,6 +1214,8 @@ final class MenuBarOverflowController {
 
     private func activateItem(_ item: CapturedOverflowItem, isRightClick: Bool, destination: PanelAnchor?) {
         guard isShown, inlineMenu == nil, forwardingTask == nil else { return }
+        nativeInterfaceWatchTask?.cancel()
+        nativeInterfaceWatchTask = nil
         nativeInterfaceIsOpen = nil
         resetIdleCountdown()
         cancelForwarding()
@@ -1265,6 +1339,9 @@ final class MenuBarOverflowController {
                 : status == .success
             if !activated {
                 showMenuFeedback("overflow.feedback.menu_action_failed", for: item)
+            } else {
+                close()
+                return true
             }
         }
         if panelNeedsContentUpdate {
@@ -1396,6 +1473,9 @@ final class MenuBarOverflowController {
                     if let opened {
                         self.rememberNativeWindow(opened.id, pid: opened.pid)
                         self.restoreForwardingReveal()
+                        if Self.normalAppWindowIDs(for: opened.pid).contains(opened.id), !self.isSettingsPreview {
+                            self.close()
+                        }
                         return
                     }
                     if !isRightClick && status == .success {
@@ -1468,13 +1548,17 @@ final class MenuBarOverflowController {
 
             if hasNativeMenu {
                 // Keep the revealed icon visible while the native menu is open, then restore once it closes.
+                self.nativeInterfaceWatchTask?.cancel()
+                self.nativeInterfaceWatchTask = nil
                 let menuOwnerPIDs = primaryPIDs
+                let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+                let baselineNormalWindows = Set(menuOwnerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
                 Task { @MainActor [weak self] in
                     let deadline = ContinuousClock.now.advanced(by: .seconds(20))
                     while ContinuousClock.now < deadline {
                         try? await Task.sleep(for: .milliseconds(160))
                         guard let self, self.forwardingReveal != nil else { return }
-                        let hasLiveMenu = Self.scanRawStatusWindows().contains { win in
+                        let hasLiveMenu = (self.nativeInterfaceIsOpen?() == true) || Self.scanRawStatusWindows().contains { win in
                             menuOwnerPIDs.contains(win.ownerPID)
                                 && win.layer >= 25
                                 && win.bounds.height > 28
@@ -1482,6 +1566,22 @@ final class MenuBarOverflowController {
                         }
                         if !hasLiveMenu {
                             self.restoreForwardingReveal()
+                            self.nativeInterfaceIsOpen = nil
+                            let openedNormal = !Set(menuOwnerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
+                                .subtracting(baselineNormalWindows).isEmpty
+                            let clicked = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != initialMouseDownCount
+                            let pointerInside = self.panel?.frame.contains(self.pointerLocation()) ?? false
+                            if !self.isSettingsPreview,
+                               MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
+                                   interfaceClosed: true,
+                                   openedNormalAppWindow: openedNormal,
+                                   mouseDownCountChanged: clicked,
+                                   pointerInsideShelf: pointerInside
+                               ) {
+                                self.close()
+                            } else {
+                                self.resetIdleCountdown()
+                            }
                             return
                         }
                     }
@@ -1707,7 +1807,9 @@ final class MenuBarOverflowController {
                     let fresh = panels.filter { candidate in !previous.contains(where: { CFEqual($0, candidate) }) }
                     if fresh.count == 1, let window = fresh.first, let frame = Self.axRect(of: window), frame.height > 40 {
                         self.forwardingTask = nil
-                        self.nativeInterfaceIsOpen = { Self.statusPanels(of: pid).contains { CFEqual($0, window) } }
+                        let isOpen: () -> Bool = { Self.statusPanels(of: pid).contains { CFEqual($0, window) } }
+                        self.nativeInterfaceIsOpen = isOpen
+                        self.startNativeInterfaceCompletionWatch(ownerPID: pid, isOpen: isOpen)
                         let content = Self.visiblePanelContent(of: window, frame: frame)
                         if Self.place(window, at: destination, content: content, centered: true) { return }
                         if self.cocoaToQuartz(self.panel?.screen?.frame ?? .zero).intersects(frame) { return }
@@ -1770,6 +1872,11 @@ final class MenuBarOverflowController {
                         trackedID = id
                         self.rememberNativeWindow(id, pid: pid)
                     }
+                    if Self.normalAppWindowIDs(for: pid).contains(id), !self.isSettingsPreview {
+                        self.endReveal()
+                        self.close()
+                        return
+                    }
                     // The native opening animation owns the frame until it settles. Make at most one move.
                     guard let destination else { self.endReveal(); return }
                     if previousFrame != frame {
@@ -1806,6 +1913,8 @@ final class MenuBarOverflowController {
     private func cancelForwarding() {
         forwardingTask?.cancel()
         forwardingTask = nil
+        nativeInterfaceWatchTask?.cancel()
+        nativeInterfaceWatchTask = nil
         restoreForwardingReveal()
     }
 
@@ -1989,7 +2098,7 @@ final class MenuBarOverflowController {
             },
             onOpenSettings: { [weak self] in
                 guard let self else { return }
-                if self.isSettingsPreview { self.close() }
+                self.close()
                 self.onOpenOverflowSettings?()
             },
             onRequestScreenRecording: { [weak self] in

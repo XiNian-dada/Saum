@@ -68,6 +68,18 @@ public enum MenuBarOverflowPlanner {
         barrierFrame.minY.isFinite && mainFrame.minY.isFinite && abs(barrierFrame.minY - mainFrame.minY) <= 8.0
     }
 
+    /// Determines whether the floating overflow shelf should close automatically after interacting with
+    /// a third-party menu or popover opened from the shelf.
+    public static func shouldDismissShelfAfterNativeInterface(
+        interfaceClosed: Bool,
+        openedNormalAppWindow: Bool,
+        mouseDownCountChanged: Bool,
+        pointerInsideShelf: Bool
+    ) -> Bool {
+        if openedNormalAppWindow { return true }
+        return interfaceClosed && mouseDownCountChanged && !pointerInsideShelf
+    }
+
     /// Recommends a default right-side safe zone width that stays clear of both the hardware notch and third-party
     /// notch overlays (such as Atoll).
     public static func recommendedRightZoneWidth(
