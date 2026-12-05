@@ -1062,12 +1062,19 @@
 "settings.notch.preview.audio3D" = "3D Models";
 "settings.notch.preview.airPodsCaseOpen" = "AirPods Pro 2";
 "settings.notch.preview.airPodsPro3CaseOpen" = "AirPods Pro 3";
+"settings.notch.preview.airPodsPro1CaseOpen" = "AirPods Pro";
 "settings.notch.preview.airPodsGen4CaseOpen" = "AirPods 4";
 "settings.notch.preview.airPodsGen3CaseOpen" = "AirPods 3";
 "settings.notch.preview.airPodsGen1_2CaseOpen" = "AirPods 1/2";
 "settings.notch.preview.airPodsMaxShowcase" = "AirPods Max";
-"settings.notch.preview.beatsEarbudsCaseOpen" = "Beats Fit Pro";
+"settings.notch.preview.powerbeatsPro2CaseOpen" = "Powerbeats Pro 2";
+"settings.notch.preview.beatsEarbudsCaseOpen" = "Powerbeats Fit";
+"settings.notch.preview.beatsSoloBudsCaseOpen" = "Beats Solo Buds";
+"settings.notch.preview.beatsStudioBudsPlusCaseOpen" = "Beats Studio Buds +";
 "settings.notch.preview.beatsHeadphonesShowcase" = "Beats Studio Pro";
+"settings.notch.preview.beatsSolo4Showcase" = "Beats Solo 4";
+"settings.notch.preview.beatsFlexShowcase" = "Beats Flex";
+"settings.notch.preview.beatsPillShowcase" = "Beats Pill";
 
 /* Screenshot & Annotation */
 "menu.capture_screenshot" = "Capture Screenshot…";
@@ -1086,3 +1093,4 @@
 "screenshot.action.stow" = "Done";
 "screenshot.action.cancel" = "Cancel";
 "screenshot.permission.required" = "Screen Recording permission is required to capture screenshots.";
+"notch.drop.screenshot_stowed" = "Screenshot copied & stowed";

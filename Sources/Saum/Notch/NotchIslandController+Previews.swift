@@ -88,8 +88,10 @@ extension NotchIslandController {
         case .timerComplete: .milliseconds(4200)
         case .dropShelf, .nowPlaying: .seconds(4)
         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
-             .headphonesConnect, .airPodsConnect, .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
-             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .beatsEarbudsCaseOpen, .beatsHeadphonesShowcase,
+             .headphonesConnect, .airPodsConnect, .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsPro1CaseOpen,
+             .airPodsGen4CaseOpen, .airPodsGen3CaseOpen, .airPodsGen1_2CaseOpen, .airPodsMaxShowcase,
+             .powerbeatsPro2CaseOpen, .beatsEarbudsCaseOpen, .beatsSoloBudsCaseOpen, .beatsStudioBudsPlusCaseOpen,
+             .beatsHeadphonesShowcase, .beatsSolo4Showcase, .beatsFlexShowcase, .beatsPillShowcase,
              .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: nil
         }
         guard let duration else {
@@ -172,6 +174,7 @@ extension NotchIslandController {
                 onCancelTimer: {},
                 onToggleTimerPresets: {},
                 onOpenDropShelf: {},
+                onCaptureScreenshot: {},
                 onPasteDropShelf: {},
                 onRevealDropItem: { _ in },
                 onRemoveDropItem: { _ in },
@@ -389,6 +392,8 @@ extension NotchIslandController {
             previewAirPods3DShowcase(model: .airPodsPro2, displayName: "AirPods Pro 2")
         case .airPodsPro3CaseOpen:
             previewAirPods3DShowcase(model: .airPodsPro3, displayName: "AirPods Pro 3")
+        case .airPodsPro1CaseOpen:
+            previewAirPods3DShowcase(model: .airPodsPro1, displayName: "AirPods Pro", leftPercent: 91, rightPercent: 89, casePercent: 77)
         case .airPodsGen4CaseOpen:
             previewAirPods3DShowcase(model: .airPodsGen4, displayName: "AirPods 4", leftPercent: 95, rightPercent: 93, casePercent: 80)
         case .airPodsGen3CaseOpen:
@@ -397,10 +402,22 @@ extension NotchIslandController {
             previewAirPods3DShowcase(model: .airPodsGen1_2, displayName: "AirPods", leftPercent: 84, rightPercent: 86, casePercent: 68)
         case .airPodsMaxShowcase:
             previewAirPods3DShowcase(model: .airPodsMax, displayName: "AirPods Max", leftPercent: 88, rightPercent: nil, casePercent: nil)
+        case .powerbeatsPro2CaseOpen:
+            previewAirPods3DShowcase(model: .powerbeatsPro2, displayName: "Powerbeats Pro 2", leftPercent: 92, rightPercent: 94, casePercent: 81)
         case .beatsEarbudsCaseOpen:
-            previewAirPods3DShowcase(model: .beatsEarbuds, displayName: "Beats Fit Pro", leftPercent: 90, rightPercent: 92, casePercent: 74)
+            previewAirPods3DShowcase(model: .powerbeatsFit, displayName: "Powerbeats Fit", leftPercent: 90, rightPercent: 92, casePercent: 74)
+        case .beatsSoloBudsCaseOpen:
+            previewAirPods3DShowcase(model: .beatsSoloBuds, displayName: "Beats Solo Buds", leftPercent: 87, rightPercent: 85, casePercent: 68)
+        case .beatsStudioBudsPlusCaseOpen:
+            previewAirPods3DShowcase(model: .beatsStudioBudsPlus, displayName: "Beats Studio Buds +", leftPercent: 93, rightPercent: 91, casePercent: 79)
         case .beatsHeadphonesShowcase:
-            previewAirPods3DShowcase(model: .beatsHeadphones, displayName: "Beats Studio Pro", leftPercent: 86, rightPercent: nil, casePercent: nil)
+            previewAirPods3DShowcase(model: .beatsStudioPro, displayName: "Beats Studio Pro", leftPercent: 86, rightPercent: nil, casePercent: nil)
+        case .beatsSolo4Showcase:
+            previewAirPods3DShowcase(model: .beatsSolo4, displayName: "Beats Solo 4", leftPercent: 84, rightPercent: nil, casePercent: nil)
+        case .beatsFlexShowcase:
+            previewAirPods3DShowcase(model: .beatsFlex, displayName: "Beats Flex", leftPercent: 78, rightPercent: nil, casePercent: nil)
+        case .beatsPillShowcase:
+            previewAirPods3DShowcase(model: .beatsPill, displayName: "Beats Pill", leftPercent: 95, rightPercent: nil, casePercent: nil)
         case .airPodsGen4Connect:
             let battery = NotchAudioNotice.Battery(leftPercent: 94, rightPercent: 92, casePercent: 78)
             receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .airPodsGen4,
@@ -413,8 +430,8 @@ extension NotchIslandController {
                                     battery: battery))
         case .beatsConnect:
             let battery = NotchAudioNotice.Battery(leftPercent: 89, rightPercent: 91, casePercent: 64)
-            receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .beatsEarbuds,
-                                    productID: AirPodsModel.beatsEarbuds.defaultProductID, displayName: "Beats Fit Pro",
+            receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .powerbeatsFit,
+                                    productID: AirPodsModel.powerbeatsFit.defaultProductID, displayName: "Powerbeats Fit",
                                     battery: battery, placement: .init(left: true, right: true)))
         case .airPodsListeningMode:
             let name = appState.t("notch.audio.preview_name")
@@ -615,7 +632,7 @@ extension NotchIslandController {
         rightPercent: Int? = 94,
         casePercent: Int? = 76
     ) {
-        let isOverEar = model.isOverEar
+        let isOverEar = !model.hasChargingCase
         let openPacket = AirPodsProximityPacket(
             productID: model.defaultProductID,
             model: model,

@@ -150,7 +150,7 @@ struct NotchAudioConnectionCard: View {
         if notice.kind == .headphones {
             WiredHeadphoneGlyph(progress: (reduceMotion || wiredLinked) ? 1 : 0)
                 .accessibilityHidden(true)
-        } else if resolvedModel.isOverEar {
+        } else if !resolvedModel.hasChargingCase {
             OverEarHeadphoneGlyph(
                 model: resolvedModel,
                 progress: (reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1 : 0
@@ -233,7 +233,7 @@ struct NotchAudioConnectionCard: View {
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
                 .scaleEffect((reduceMotion || batteryRingAppeared) ? 1.0 : 0.94)
-        } else if resolvedModel.isOverEar {
+        } else if !resolvedModel.hasChargingCase {
             Image(systemName: deviceSymbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white.opacity(0.92))

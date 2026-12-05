@@ -9,21 +9,32 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
     case airPodsPro2
     case airPodsPro3
     case airPodsMax
+    case powerbeatsPro2
+    case powerbeatsFit
+    case beatsSoloBuds
+    case beatsStudioBudsPlus
+    case beatsStudioPro
+    case beatsSolo4
+    case beatsFlex
+    case beatsPill
     case beatsEarbuds
     case beatsHeadphones
 
     public var hasChargingCase: Bool {
         switch self {
-        case .airPodsMax, .beatsHeadphones: false
+        case .airPodsMax, .beatsHeadphones, .beatsStudioPro, .beatsSolo4, .beatsFlex, .beatsPill: false
         default: true
         }
     }
 
     public var isOverEar: Bool {
-        self == .airPodsMax || self == .beatsHeadphones
+        switch self {
+        case .airPodsMax, .beatsHeadphones, .beatsStudioPro, .beatsSolo4: true
+        default: false
+        }
     }
 
-    /// Official macOS SF Symbol representing the matching charging case (or headset for over-ear models).
+    /// Official macOS SF Symbol representing the matching charging case (or unit itself for non-case devices).
     public var caseSymbolName: String {
         switch self {
         case .airPodsGen1_2: return "airpods.chargingcase.wireless"
@@ -35,12 +46,20 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
             return "airpods.gen3.chargingcase.wireless"
         case .airPodsPro1, .airPodsPro2, .airPodsPro3: return "airpodspro.chargingcase.wireless"
         case .airPodsMax: return "airpodsmax"
-        case .beatsEarbuds: return "beats.studiobuds.chargingcase"
-        case .beatsHeadphones: return "beats.headphones"
+        case .powerbeatsPro2: return "beats.powerbeatspro.chargingcase"
+        case .powerbeatsFit: return "beats.fitpro.chargingcase"
+        case .beatsSoloBuds, .beatsStudioBudsPlus, .beatsEarbuds: return "beats.studiobuds.chargingcase"
+        case .beatsStudioPro, .beatsSolo4, .beatsHeadphones: return "beats.headphones"
+        case .beatsFlex: return "beats.earphones"
+        case .beatsPill:
+            if #available(macOS 15.0, *) {
+                return "beats.pill"
+            }
+            return "hifispeaker.fill"
         }
     }
 
-    /// Official macOS SF Symbol representing the headset itself.
+    /// Official macOS SF Symbol representing the headset or speaker itself.
     public var deviceSymbolName: String {
         switch self {
         case .airPodsGen1_2: return "airpods"
@@ -52,8 +71,15 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
             return "airpods.gen3"
         case .airPodsPro1, .airPodsPro2, .airPodsPro3: return "airpodspro"
         case .airPodsMax: return "airpodsmax"
-        case .beatsEarbuds: return "beats.earphones"
-        case .beatsHeadphones: return "beats.headphones"
+        case .powerbeatsPro2: return "beats.powerbeatspro"
+        case .powerbeatsFit: return "beats.fitpro"
+        case .beatsSoloBuds, .beatsStudioBudsPlus, .beatsFlex, .beatsEarbuds: return "beats.earphones"
+        case .beatsStudioPro, .beatsSolo4, .beatsHeadphones: return "beats.headphones"
+        case .beatsPill:
+            if #available(macOS 15.0, *) {
+                return "beats.pill"
+            }
+            return "hifispeaker.fill"
         }
     }
 
@@ -67,8 +93,16 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
         case .airPodsPro2: 0x2024
         case .airPodsPro3: 0x2027
         case .airPodsMax: 0x202D
-        case .beatsEarbuds: 0x2016
-        case .beatsHeadphones: 0x2017
+        case .powerbeatsPro2: 0x201D
+        case .powerbeatsFit: 0x2012
+        case .beatsSoloBuds: 0x2026
+        case .beatsStudioBudsPlus: 0x2016
+        case .beatsStudioPro: 0x2017
+        case .beatsSolo4: 0x2025
+        case .beatsFlex: 0x2010
+        case .beatsPill: 0x202C
+        case .beatsEarbuds: 0x200B
+        case .beatsHeadphones: 0x2009
         }
     }
 
@@ -82,9 +116,17 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
         case 0x2014, 0x2024: self = .airPodsPro2
         case 0x2027: self = .airPodsPro3
         case 0x200A, 0x201F, 0x202D: self = .airPodsMax
-        case 0x2003, 0x2005, 0x200B, 0x200D, 0x2010, 0x2011, 0x2012, 0x2016, 0x201D, 0x2026, 0x202F:
+        case 0x201D: self = .powerbeatsPro2
+        case 0x2012, 0x202F: self = .powerbeatsFit
+        case 0x2026: self = .beatsSoloBuds
+        case 0x2011, 0x2016: self = .beatsStudioBudsPlus
+        case 0x2017: self = .beatsStudioPro
+        case 0x2025: self = .beatsSolo4
+        case 0x2010: self = .beatsFlex
+        case 0x202C: self = .beatsPill
+        case 0x2003, 0x2005, 0x200B, 0x200D:
             self = .beatsEarbuds
-        case 0x2006, 0x2009, 0x200C, 0x2017, 0x2025:
+        case 0x2006, 0x2009, 0x200C:
             self = .beatsHeadphones
         default:
             return nil
@@ -114,11 +156,18 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
                 || compact.contains("airpodsgen1") || compact.contains("airpodsgen2") {
                 return .airPodsGen1_2
             }
-            if compact.contains("beatssolo") || compact.contains("beatsstudio3") || compact.contains("beatsstudiopro") {
+            if compact.contains("beatsstudiopro") { return .beatsStudioPro }
+            if compact.contains("beatssolo4") { return .beatsSolo4 }
+            if compact.contains("beatssolobuds") { return .beatsSoloBuds }
+            if compact.contains("beatsstudiobuds") { return .beatsStudioBudsPlus }
+            if compact.contains("powerbeatspro2") { return .powerbeatsPro2 }
+            if compact.contains("powerbeatsfit") || compact.contains("beatsfitpro") { return .powerbeatsFit }
+            if compact.contains("beatsflex") { return .beatsFlex }
+            if compact.contains("beatspill") { return .beatsPill }
+            if compact.contains("beatssolo") || compact.contains("beatsstudio3") {
                 return .beatsHeadphones
             }
-            if compact.contains("beatsfitpro") || compact.contains("beatsstudiobuds") || compact.contains("powerbeats")
-                || compact.contains("beatsflex") {
+            if compact.contains("powerbeats") {
                 return .beatsEarbuds
             }
         }

@@ -89,7 +89,28 @@ struct AirPodsCaseSpec: Sendable {
                 budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: true,
                 budCanvasSize: CGSize(width: 11.4, height: 13.6)
             )
-        case .beatsEarbuds:
+        case .beatsSoloBuds:
+            AirPodsCaseSpec(
+                width: 20.6, bodyHeight: 9.4, lidHeight: 5.8, cornerRadius: 5.2, caseDepth: 9.6,
+                lidOpenScaleY: 1.40, budOriginSpreadX: 4.5, budSpreadX: 11.0, budLiftY: -9.8,
+                budSeatedTilt: 0.34, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 11.0, height: 12.2)
+            )
+        case .beatsStudioBudsPlus:
+            AirPodsCaseSpec(
+                width: 21.2, bodyHeight: 10.4, lidHeight: 6.4, cornerRadius: 6.2, caseDepth: 10.0,
+                lidOpenScaleY: 1.42, budOriginSpreadX: 4.6, budSpreadX: 11.2, budLiftY: -10.0,
+                budSeatedTilt: 0.34, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 11.2, height: 12.6)
+            )
+        case .powerbeatsPro2:
+            AirPodsCaseSpec(
+                width: 22.8, bodyHeight: 10.8, lidHeight: 6.8, cornerRadius: 5.4, caseDepth: 11.0,
+                lidOpenScaleY: 1.42, budOriginSpreadX: 5.0, budSpreadX: 11.4, budLiftY: -10.2,
+                budSeatedTilt: 0.32, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
+                budCanvasSize: CGSize(width: 11.6, height: 12.8)
+            )
+        case .powerbeatsFit, .beatsEarbuds:
             AirPodsCaseSpec(
                 width: 22.0, bodyHeight: 10.2, lidHeight: 6.4, cornerRadius: 6.4, caseDepth: 10.4,
                 lidOpenScaleY: 1.42, budOriginSpreadX: 4.8, budSpreadX: 11.2, budLiftY: -10.0,
@@ -268,6 +289,7 @@ struct AirPodsCaseGlyph: View {
                 .shadow(color: pose.lidOpen ? Self.activeLED.opacity(0.85) : .clear, radius: 1.8)
                 .position(x: centerX, y: bodyCenterY + 0.3)
         }
+        .compositingGroup()
         .offset(y: closedLiftY)
         .frame(width: 54, height: 28)
     }
@@ -392,7 +414,7 @@ private struct AirPodsVectorEarbud: View {
                 drawPro(in: &ctx, size: canvasSize, generation: 1)
             case .airPodsPro3:
                 drawPro(in: &ctx, size: canvasSize, generation: 3)
-            case .beatsEarbuds:
+            case .beatsEarbuds, .powerbeatsPro2, .powerbeatsFit, .beatsSoloBuds, .beatsStudioBudsPlus:
                 drawBeatsFitPro(in: &ctx, size: canvasSize)
             default:
                 drawPro(in: &ctx, size: canvasSize, generation: 2)

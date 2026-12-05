@@ -37,6 +37,9 @@ let package = Package(
         .executableTarget(
             name: "Saum",
             dependencies: ["SaumCore"],
+            resources: [
+                .copy("Resources/AirPodsModels")
+            ],
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ApplicationServices"),

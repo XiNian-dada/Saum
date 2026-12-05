@@ -55,7 +55,7 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
     public var anyInEar: Bool { leftInEar || rightInEar }
 
     package var audioBattery: NotchAudioNotice.Battery {
-        if model.isOverEar {
+        if !model.hasChargingCase {
             return NotchAudioNotice.Battery(mainPercent: leftPercent ?? rightPercent ?? casePercent)
         }
         return NotchAudioNotice.Battery(

@@ -52,10 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Control Center associates status items with the launching app. A benchmark
         // sharing the daily bundle identity can hide the live menu item as well.
         let isBenchmarkBundle = Bundle.main.bundleIdentifier == benchmarkBundleID
-        let wantsBench = benchArgument != nil
-        guard isBenchmarkBundle == wantsBench else {
-            FileHandle.standardError.write(Data("Use scripts/build-app.sh --benchmark and open dist/SaumBench.app --args --ui-bench.\n".utf8))
+        let wantsUIBench = benchArgument != nil
+        let wantsGPUFrameBench = CommandLine.arguments.contains("--gpu-bench")
+        guard isBenchmarkBundle == (wantsUIBench || wantsGPUFrameBench), !(wantsUIBench && wantsGPUFrameBench) else {
+            FileHandle.standardError.write(Data("Use scripts/build-app.sh --benchmark with either --ui-bench or --gpu-bench.\n".utf8))
             exit(64)
+        }
+        if wantsGPUFrameBench {
+            AirPodsGPUFrameBenchmark.run(arguments: CommandLine.arguments)
         }
         let app = NSApplication.shared
         app.delegate = sharedDelegate

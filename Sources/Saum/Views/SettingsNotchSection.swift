@@ -249,35 +249,16 @@ extension SettingsView {
         }
 
         Section {
-            DisclosureGroup(isExpanded: $isNotchPreviewExpanded) {
-                VStack(alignment: .leading, spacing: 9) {
-                    Text(state.t(state.hasHardwareNotchScreen ? "settings.notch.preview_hint" : "settings.notch.no_hardware_notch"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    previewRow("settings.notch.preview.island", [.hover, .expand, .collapse])
-                    previewRow("settings.notch.preview.music", [.nowPlaying])
-                    previewRow("settings.notch.preview.timer", [.timerComplete, .dropShelf])
-                    previewRow("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert])
-                    previewRow("settings.notch.preview.agenda", [.schedule, .countdown])
-                    previewRow("settings.notch.preview.focus", [.focusWork, .focusDND, .focusOff])
-                    previewRow("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect, .airPodsListeningMode])
-                    previewRow("settings.notch.preview.audio3D", [.airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen, .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .beatsEarbudsCaseOpen, .beatsHeadphonesShowcase])
-                    previewRow("settings.notch.preview.bluetooth", [.bluetoothKeyboard, .bluetoothMouse])
-                    previewRow("settings.notch.usb", [.usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval])
-                    previewRow("settings.notch.displays", [.displayConnect, .displayDisconnect])
-                    previewRow("settings.notch.preview.volume", [.volumeUp, .volumeMute, .brightnessDisplay])
-                    previewRow("settings.notch.preview.power", [.powerConnected, .powerDisconnected])
-                    previewRow("settings.notch.preview.battery", [.batteryLimitReached, .batteryLow])
-                    previewRow("settings.notch.preview.privacy", [.privacyCamera, .privacyMic, .privacyScreenRecording])
-                    previewRow("settings.notch.preview.network", [.networkHotspot, .networkOffline])
-                    previewRow("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold])
-                    previewRow("notch.capslock.title", [.capsOn, .capsOff])
-                }
-                .padding(.top, 6)
+            Button {
+                isNotchPreviewExpanded.toggle()
             } label: {
                 HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isNotchPreviewExpanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isNotchPreviewExpanded)
+                        .frame(width: 12)
                     Label(state.t("settings.notch.preview_menu"), systemImage: "play.circle")
                     Spacer(minLength: 8)
                     Text(state.f("settings.notch.preview.count_fmt", NotchPreviewEffect.allCases.count))
@@ -288,49 +269,65 @@ extension SettingsView {
                         .padding(.vertical, 2)
                         .background(Color.primary.opacity(0.06), in: Capsule())
                 }
+                .contentShape(Rectangle())
             }
-        }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: isNotchPreviewExpanded)
-    }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
 
-    private func previewRow(_ title: String, _ effects: [NotchPreviewEffect]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(state.t(title))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 78, alignment: .leading)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) { previewButtons(effects) }
-                    .fixedSize()
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 5)], alignment: .leading, spacing: 5) {
-                    previewButtons(effects)
+            if isNotchPreviewExpanded {
+                Text(state.t(state.hasHardwareNotchScreen ? "settings.notch.preview_hint" : "settings.notch.no_hardware_notch"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ForEach(Self.notchPreviewCategories) { category in
+                    SettingsNotchPreviewRowView(
+                        categoryTitle: state.t(category.titleKey),
+                        items: category.effects.map { effect in
+                            SettingsNotchPreviewItem(
+                                effect: effect,
+                                title: state.t(effect.titleKey),
+                                helpText: effect == .usbUnsafeRemoval
+                                    ? state.t("settings.notch.preview.usbUnsafeRemoval.help")
+                                    : nil
+                            )
+                        },
+                        isDisabled: !state.hasHardwareNotchScreen,
+                        onTrigger: { effect in
+                            state.onPreviewNotchEffect?(effect)
+                        }
+                    )
+                    .equatable()
                 }
             }
-            Spacer(minLength: 0)
         }
     }
 
-    private func previewButtons(_ effects: [NotchPreviewEffect]) -> some View {
-        ForEach(effects, id: \.self) { effect in
-            let button = Button { state.onPreviewNotchEffect?(effect) } label: {
-                Text(state.t(effect.titleKey))
-                    .lineLimit(nil)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(!state.hasHardwareNotchScreen)
-            .accessibilityIdentifier("notchPreview.\(effect.rawValue)")
-
-            if effect == .usbUnsafeRemoval {
-                let description = state.t("settings.notch.preview.usbUnsafeRemoval.help")
-                button.help(description).accessibilityLabel(description)
-            } else {
-                button
-            }
-        }
-    }
+    private static let notchPreviewCategories: [NotchPreviewCategory] = [
+        NotchPreviewCategory("settings.notch.preview.island", [.hover, .expand, .collapse]),
+        NotchPreviewCategory("settings.notch.preview.music", [.nowPlaying]),
+        NotchPreviewCategory("settings.notch.preview.timer", [.timerComplete, .dropShelf]),
+        NotchPreviewCategory("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert]),
+        NotchPreviewCategory("settings.notch.preview.agenda", [.schedule, .countdown]),
+        NotchPreviewCategory("settings.notch.preview.focus", [.focusWork, .focusDND, .focusOff]),
+        NotchPreviewCategory("settings.notch.preview.audio", [.headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect, .airPodsListeningMode]),
+        NotchPreviewCategory("settings.notch.preview.audio3D", [
+            .airPodsPro3CaseOpen, .airPodsCaseOpen, .airPodsPro1CaseOpen,
+            .airPodsGen4CaseOpen, .airPodsGen3CaseOpen, .airPodsGen1_2CaseOpen, .airPodsMaxShowcase,
+            .powerbeatsPro2CaseOpen, .beatsEarbudsCaseOpen, .beatsSoloBudsCaseOpen, .beatsStudioBudsPlusCaseOpen,
+            .beatsHeadphonesShowcase, .beatsSolo4Showcase, .beatsFlexShowcase, .beatsPillShowcase
+        ]),
+        NotchPreviewCategory("settings.notch.preview.bluetooth", [.bluetoothKeyboard, .bluetoothMouse]),
+        NotchPreviewCategory("settings.notch.usb", [.usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval]),
+        NotchPreviewCategory("settings.notch.displays", [.displayConnect, .displayDisconnect]),
+        NotchPreviewCategory("settings.notch.preview.volume", [.volumeUp, .volumeMute, .brightnessDisplay]),
+        NotchPreviewCategory("settings.notch.preview.power", [.powerConnected, .powerDisconnected]),
+        NotchPreviewCategory("settings.notch.preview.battery", [.batteryLimitReached, .batteryLow]),
+        NotchPreviewCategory("settings.notch.preview.privacy", [.privacyCamera, .privacyMic, .privacyScreenRecording]),
+        NotchPreviewCategory("settings.notch.preview.network", [.networkHotspot, .networkOffline]),
+        NotchPreviewCategory("settings.notch.preview.weather", [.weatherSunny, .weatherRainCold]),
+        NotchPreviewCategory("notch.capslock.title", [.capsOn, .capsOff])
+    ]
 
     @ViewBuilder
     private var weatherGreetingSettingsBlock: some View {
@@ -515,5 +512,154 @@ extension SettingsView {
         case .accessibilityBanner: return state.t("settings.notch.notif_desc.ax")
         case .notificationDatabase: return state.t("settings.notch.notif_desc.db")
         }
+    }
+}
+
+private struct NotchPreviewCategory: Identifiable {
+    let titleKey: String
+    let effects: [NotchPreviewEffect]
+
+    var id: String { titleKey }
+
+    init(_ titleKey: String, _ effects: [NotchPreviewEffect]) {
+        self.titleKey = titleKey
+        self.effects = effects
+    }
+}
+
+private struct SettingsNotchPreviewItem: Identifiable, Equatable {
+    let effect: NotchPreviewEffect
+    let title: String
+    let helpText: String?
+
+    var id: NotchPreviewEffect { effect }
+}
+
+private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
+    let categoryTitle: String
+    let items: [SettingsNotchPreviewItem]
+    let isDisabled: Bool
+    let onTrigger: (NotchPreviewEffect) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.categoryTitle == rhs.categoryTitle
+            && lhs.items == rhs.items
+            && lhs.isDisabled == rhs.isDisabled
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(categoryTitle)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 78, alignment: .leading)
+                .padding(.top, 3)
+
+            SettingsPreviewFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                ForEach(items) { item in
+                    previewChip(for: item)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func previewChip(for item: SettingsNotchPreviewItem) -> some View {
+        let button = Button {
+            onTrigger(item.effect)
+        } label: {
+            Text(item.title)
+                .lineLimit(1)
+        }
+        .buttonStyle(SettingsPreviewChipButtonStyle(isDisabled: isDisabled))
+        .disabled(isDisabled)
+        .accessibilityIdentifier("notchPreview.\(item.effect.rawValue)")
+
+        if let helpText = item.helpText {
+            button.help(helpText).accessibilityLabel(helpText)
+        } else {
+            button
+        }
+    }
+}
+
+private struct SettingsPreviewFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 5
+    var verticalSpacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(proposal: proposal, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let arrangement = arrange(
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height),
+            subviews: subviews
+        )
+        for (subview, position) in zip(subviews, arrangement.positions) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + position.x, y: bounds.minY + position.y),
+                proposal: .unspecified
+            )
+        }
+    }
+
+    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (size: CGSize, positions: [CGPoint]) {
+        let maxWidth = proposal.width ?? .infinity
+        var positions: [CGPoint] = []
+        positions.reserveCapacity(subviews.count)
+
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            positions.append(CGPoint(x: currentX, y: currentY))
+            lineHeight = max(lineHeight, size.height)
+            usedWidth = max(usedWidth, currentX + size.width)
+            currentX += size.width + horizontalSpacing
+        }
+
+        let totalHeight = subviews.isEmpty ? 0 : currentY + lineHeight
+        let totalWidth = maxWidth.isFinite ? maxWidth : usedWidth
+        return (CGSize(width: totalWidth, height: totalHeight), positions)
+    }
+}
+
+private struct SettingsPreviewChipButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    let isDisabled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
+        let fillColor: Color = {
+            if configuration.isPressed {
+                return Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.11)
+            }
+            return Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
+        }()
+        let strokeColor = Color.primary.opacity(isHighContrast ? 0.36 : 0.12)
+
+        configuration.label
+            .font(.caption)
+            .foregroundStyle(isDisabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(fillColor, in: shape)
+            .overlay(
+                shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.0 : 0.5)
+            )
+            .opacity(isDisabled ? 0.65 : (configuration.isPressed ? 0.85 : 1.0))
+            .contentShape(shape)
     }
 }

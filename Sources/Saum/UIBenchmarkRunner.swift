@@ -603,8 +603,10 @@ final class UIBenchmarkRunner {
                         case .schedule, .countdown: .schedulePeek
                         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
                         case .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: .audioConnection
-                        case .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
-                             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .beatsEarbudsCaseOpen, .beatsHeadphonesShowcase: .airPodsShowcase
+                        case .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsPro1CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
+                             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .powerbeatsPro2CaseOpen, .beatsEarbudsCaseOpen,
+                             .beatsSoloBudsCaseOpen, .beatsStudioBudsPlusCaseOpen, .beatsHeadphonesShowcase,
+                             .beatsSolo4Showcase, .beatsFlexShowcase, .beatsPillShowcase: .airPodsShowcase
                         case .weatherSunny, .weatherRainCold: .weatherGreeting
                         case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
                         case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline,
@@ -778,7 +780,12 @@ final class UIBenchmarkRunner {
                         }
                         if effect == .airPodsCaseOpen, let preview = hooks.settingsPreviewController() {
                             if let dir = captureDirectory {
-                                for m in [AirPodsModel.airPodsPro2, .airPodsPro3, .airPodsGen4, .airPodsGen3, .airPodsGen1_2, .airPodsMax, .beatsEarbuds, .beatsHeadphones] {
+                                let showcaseModels: [AirPodsModel] = [
+                                    .airPodsPro3, .airPodsPro2, .airPodsPro1, .airPodsGen4, .airPodsGen3, .airPodsGen1_2, .airPodsMax,
+                                    .powerbeatsPro2, .powerbeatsFit, .beatsSoloBuds, .beatsStudioBudsPlus, .beatsStudioPro,
+                                    .beatsSolo4, .beatsFlex, .beatsPill
+                                ]
+                                for m in showcaseModels {
                                     AirPodsSceneKitBuilder.renderMultiAngleVerificationSheet(
                                         for: m,
                                         to: dir.appendingPathComponent("02_audio_3D_\(m.rawValue)_angles.png")
@@ -825,7 +832,12 @@ final class UIBenchmarkRunner {
                                     captureViewSnapshot(view, filename: "02_audio_\(effect.rawValue)_handoff.png")
                                 }
                             }
-                        } else if [.airPodsPro3CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen, .airPodsGen1_2CaseOpen, .beatsHeadphonesShowcase].contains(effect), let preview = hooks.settingsPreviewController() {
+                        } else if [
+                            .airPodsPro3CaseOpen, .airPodsPro1CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
+                            .airPodsGen1_2CaseOpen, .powerbeatsPro2CaseOpen, .beatsSoloBudsCaseOpen,
+                            .beatsStudioBudsPlusCaseOpen, .beatsHeadphonesShowcase, .beatsSolo4Showcase,
+                            .beatsFlexShowcase, .beatsPillShowcase
+                        ].contains(effect), let preview = hooks.settingsPreviewController() {
                             try? await Task.sleep(for: .milliseconds(480))
                             if let window = preview.panelContentViewForBench?.window {
                                 await captureWindowSnapshot(window, filename: "02_audio_\(effect.rawValue).png")

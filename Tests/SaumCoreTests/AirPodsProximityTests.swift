@@ -413,8 +413,8 @@ final class AirPodsProximityTests: XCTestCase {
         XCTAssertNil(maxPacket.audioBattery.casePercent)
 
         let beatsPacket = AirPodsProximityPacket(
-            productID: AirPodsModel.beatsHeadphones.defaultProductID,
-            model: .beatsHeadphones,
+            productID: AirPodsModel.beatsStudioPro.defaultProductID,
+            model: .beatsStudioPro,
             leftPercent: 86,
             rightPercent: nil,
             casePercent: nil,
@@ -431,9 +431,29 @@ final class AirPodsProximityTests: XCTestCase {
         )
         XCTAssertEqual(beatsPacket.audioBattery.mainPercent, 86)
 
+        let pillPacket = AirPodsProximityPacket(
+            productID: AirPodsModel.beatsPill.defaultProductID,
+            model: .beatsPill,
+            leftPercent: 95,
+            rightPercent: nil,
+            casePercent: nil,
+            leftCharging: false,
+            rightCharging: false,
+            caseCharging: false,
+            leftInEar: false,
+            rightInEar: false,
+            leftInCase: false,
+            rightInCase: false,
+            isLidOpen: false,
+            lidOpenCounter: 0,
+            rssi: -50
+        )
+        XCTAssertEqual(pillPacket.audioBattery.mainPercent, 95)
+        XCTAssertNil(pillPacket.audioBattery.leftPercent)
+
         let budsPacket = AirPodsProximityPacket(
-            productID: AirPodsModel.beatsEarbuds.defaultProductID,
-            model: .beatsEarbuds,
+            productID: AirPodsModel.powerbeatsFit.defaultProductID,
+            model: .powerbeatsFit,
             leftPercent: 90,
             rightPercent: 92,
             casePercent: 74,

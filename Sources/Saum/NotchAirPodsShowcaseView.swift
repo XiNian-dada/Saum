@@ -80,6 +80,14 @@ enum AirPodsShowcaseAssetResolver {
         case .airPodsGen3: ["airpods-3", "airpods_3", "airpods"]
         case .airPodsGen1_2: ["airpods-2", "airpods-1", "airpods_1_2", "airpods"]
         case .airPodsMax: ["airpods-max", "airpods_max"]
+        case .powerbeatsPro2: ["powerbeats-pro-2", "powerbeats_pro_2", "beats"]
+        case .powerbeatsFit: ["powerbeats-fit", "powerbeats_fit", "beats-fit-pro", "beats"]
+        case .beatsSoloBuds: ["beats-solo-buds", "beats_solo_buds", "beats"]
+        case .beatsStudioBudsPlus: ["beats-studio-buds-plus", "beats_studio_buds_plus", "beats"]
+        case .beatsStudioPro: ["beats-studio-pro", "beats_studio_pro", "beats-headphones", "beats"]
+        case .beatsSolo4: ["beats-solo-4", "beats_solo_4", "beats-headphones", "beats"]
+        case .beatsFlex: ["beats-flex", "beats_flex", "beats"]
+        case .beatsPill: ["beats-pill", "beats_pill", "beats"]
         case .beatsEarbuds: ["beats-fit-pro", "beats-earbuds", "beats"]
         case .beatsHeadphones: ["beats-headphones", "beats"]
         }
@@ -179,7 +187,7 @@ struct NotchAirPodsShowcaseCard: View {
                         .fill(Color(red: 0.28, green: 0.88, blue: 0.48))
                         .frame(width: 5.5, height: 5.5)
                         .shadow(color: Color(red: 0.28, green: 0.88, blue: 0.48).opacity(0.65), radius: 3)
-                    Text(L10n.string(packet.model.isOverEar ? "notch.airpods.over_ear_badge" : "notch.airpods.case_open_badge", language: language))
+                    Text(L10n.string(!packet.model.hasChargingCase ? "notch.airpods.over_ear_badge" : "notch.airpods.case_open_badge", language: language))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.76))
                         .lineLimit(1)
@@ -230,7 +238,7 @@ struct NotchAirPodsShowcaseCard: View {
                     .truncationMode(.middle)
 
                 HStack(spacing: 14) {
-                    if packet.model.isOverEar {
+                    if !packet.model.hasChargingCase {
                         if let mainPct = packet.leftPercent ?? packet.rightPercent ?? packet.casePercent {
                             batteryBadge(
                                 label: L10n.string("notch.airpods.headset_short", language: language),
@@ -368,7 +376,7 @@ struct NotchAirPodsShowcaseCard: View {
                     .scaleEffect(isLive3D ? 1.0 : (1.0 - 0.08 * blend))
                     .opacity(op.video)
                 Group {
-                    if packet.model.isOverEar {
+                    if !packet.model.hasChargingCase {
                         OverEarHeadphoneGlyph(model: packet.model, progress: 1.0)
                     } else {
                         AirPodsCaseGlyph(model: packet.model, pose: heroPose)
@@ -805,9 +813,9 @@ private struct AirPodsLive3DStageView: NSViewRepresentable {
         view.layer?.isOpaque = false
         view.layer?.backgroundColor = NSColor.clear.cgColor
         view.allowsCameraControl = false
-        view.antialiasingMode = .multisampling4X
+        view.antialiasingMode = .multisampling2X
         view.autoenablesDefaultLighting = false
-        view.preferredFramesPerSecond = 60
+        view.preferredFramesPerSecond = 30
 
         let coord = context.coordinator
         coord.sceneView = view

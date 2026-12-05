@@ -38,7 +38,7 @@ struct OverEarHeadphoneGlyph: View, Animatable {
                     .frame(width: 30, height: 26)
             }
 
-            OverEarHeadphoneCanvas(isAirPodsMax: isMax)
+            OverEarHeadphoneCanvas(model: model)
                 .frame(width: 28, height: 26)
                 .overlay {
                     if sweepPulse > 0.03 {
@@ -54,7 +54,7 @@ struct OverEarHeadphoneGlyph: View, Animatable {
                             .rotationEffect(.degrees(20))
                             .offset(x: -16 + 32 * unit)
                             .mask {
-                                OverEarHeadphoneCanvas(isAirPodsMax: isMax)
+                                OverEarHeadphoneCanvas(model: model)
                                     .frame(width: 28, height: 26)
                             }
                     }
@@ -69,13 +69,18 @@ struct OverEarHeadphoneGlyph: View, Animatable {
 }
 
 private struct OverEarHeadphoneCanvas: View {
-    let isAirPodsMax: Bool
+    let model: AirPodsModel
 
     var body: some View {
         Canvas { ctx, size in
-            if isAirPodsMax {
+            switch model {
+            case .airPodsMax:
                 drawAirPodsMax(in: ctx, size: size)
-            } else {
+            case .beatsFlex:
+                drawBeatsFlex(in: ctx, size: size)
+            case .beatsPill:
+                drawBeatsPill(in: ctx, size: size)
+            default:
                 drawBeatsOverEar(in: ctx, size: size)
             }
         }
@@ -227,5 +232,75 @@ private struct OverEarHeadphoneCanvas: View {
                 with: .color(Color(red: 0.91, green: 0.18, blue: 0.24))
             )
         }
+    }
+
+    private func drawBeatsFlex(in ctx: GraphicsContext, size: CGSize) {
+        let w = size.width
+        let h = size.height
+
+        // U-shaped flexible neckband resting upward around collar contour.
+        var collar = Path()
+        collar.move(to: CGPoint(x: w * 0.22, y: h * 0.26))
+        collar.addCurve(
+            to: CGPoint(x: w * 0.78, y: h * 0.26),
+            control1: CGPoint(x: w * 0.10, y: h * 0.92),
+            control2: CGPoint(x: w * 0.90, y: h * 0.92)
+        )
+        ctx.stroke(
+            collar,
+            with: .linearGradient(
+                Gradient(colors: [Color(white: 0.34), Color(white: 0.20)]),
+                startPoint: CGPoint(x: 0, y: h * 0.2),
+                endPoint: CGPoint(x: 0, y: h * 0.85)
+            ),
+            style: StrokeStyle(lineWidth: 2.1, lineCap: .round)
+        )
+        ctx.stroke(
+            collar,
+            with: .color(.white.opacity(0.24)),
+            style: StrokeStyle(lineWidth: 0.5, lineCap: .round)
+        )
+
+        // Left & right magnetic earbud heads at top tips.
+        for sign in [-1.0, 1.0] {
+            let ex = w * 0.5 + CGFloat(sign) * w * 0.28
+            let budRect = CGRect(x: ex - 2.3, y: h * 0.14, width: 4.6, height: 4.6)
+            ctx.fill(Path(ellipseIn: budRect), with: .color(Color(white: 0.32)))
+            ctx.stroke(Path(ellipseIn: budRect), with: .color(.white.opacity(0.40)), lineWidth: 0.45)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: ex - 0.75, y: h * 0.14 + 1.55, width: 1.5, height: 1.5)),
+                with: .color(Color(red: 0.91, green: 0.18, blue: 0.24))
+            )
+        }
+    }
+
+    private func drawBeatsPill(in ctx: GraphicsContext, size: CGSize) {
+        let w = size.width
+        let h = size.height
+
+        // Horizontal capsule speaker silhouette.
+        let pillRect = CGRect(x: w * 0.08, y: h * 0.30, width: w * 0.84, height: h * 0.40)
+        let pillPath = Path(roundedRect: pillRect, cornerRadius: h * 0.20)
+        ctx.fill(
+            pillPath,
+            with: .linearGradient(
+                Gradient(colors: [Color(white: 0.44), Color(white: 0.20)]),
+                startPoint: CGPoint(x: 0, y: pillRect.minY),
+                endPoint: CGPoint(x: 0, y: pillRect.maxY)
+            )
+        )
+        ctx.stroke(pillPath, with: .color(.white.opacity(0.42)), lineWidth: 0.55)
+
+        // Inner front acoustic grille zone + signature crimson Beats center dot.
+        let grilleRect = pillRect.insetBy(dx: 2.0, dy: 1.8)
+        ctx.fill(
+            Path(roundedRect: grilleRect, cornerRadius: grilleRect.height * 0.5),
+            with: .color(Color(white: 0.15).opacity(0.82))
+        )
+        let dotSize: CGFloat = 2.4
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: w * 0.5 - dotSize * 0.5, y: h * 0.5 - dotSize * 0.5, width: dotSize, height: dotSize)),
+            with: .color(Color(red: 0.91, green: 0.18, blue: 0.24))
+        )
     }
 }

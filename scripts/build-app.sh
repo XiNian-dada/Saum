@@ -110,12 +110,20 @@ if [ -n "$TARGET_ARCH" ] && [ "$BUILT_ARCHS" != "$TARGET_ARCH" ]; then
     exit 1
 fi
 
-# Embed SwiftPM resource bundle for Bundle.module and standard .lproj folders for macOS.
+# Embed SwiftPM resource bundles for Bundle.module and standard .lproj folders for macOS.
 RESOURCE_BUNDLE="$BIN_DIR/Saum_SaumCore.bundle"
 if [ -d "$RESOURCE_BUNDLE" ]; then
     cp -R "$RESOURCE_BUNDLE" "$RESOURCES_DIR/Saum_SaumCore.bundle"
 else
     echo "Error: missing SwiftPM resource bundle at $RESOURCE_BUNDLE" >&2
+    exit 1
+fi
+
+SAUM_RESOURCE_BUNDLE="$BIN_DIR/Saum_Saum.bundle"
+if [ -d "$SAUM_RESOURCE_BUNDLE" ]; then
+    cp -R "$SAUM_RESOURCE_BUNDLE" "$RESOURCES_DIR/Saum_Saum.bundle"
+else
+    echo "Error: missing SwiftPM resource bundle at $SAUM_RESOURCE_BUNDLE" >&2
     exit 1
 fi
 
