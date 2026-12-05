@@ -430,6 +430,8 @@ final class MenuBarOverflowController {
             // during the temporary yield forces a full Control Center reflow; SaumApp restores its
             // configured barrier length when the yield state returns to false.
             barrierStatusItem.length = 0
+            barrierStatusItem.button?.image = nil
+            barrierStatusItem.button?.toolTip = nil
             for _ in 0..<12 {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled, self.state.isYieldingMenuBarSpace else { return }

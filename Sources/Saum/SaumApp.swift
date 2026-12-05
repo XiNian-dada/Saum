@@ -1095,12 +1095,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if safeLeft {
             if unfolded {
-                barrier.length = 20
-                let config = NSImage.SymbolConfiguration(pointSize: 11.0, weight: .semibold).applying(.preferringMonochrome())
-                btn.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(config)
-                btn.image?.isTemplate = true
-                btn.toolTip = state.t("overflow.barrier.tooltip_expanded")
+                barrier.length = 0
+                btn.image = nil
+                btn.toolTip = nil
             } else {
                 barrier.length = 10000
                 btn.image = nil
