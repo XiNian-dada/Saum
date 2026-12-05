@@ -593,7 +593,7 @@ private final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     var annotations: [ScreenshotAnnotation] { history.items }
 
-    private var currentTool: ScreenshotToolKind = .arrow
+    private var currentTool: ScreenshotToolKind = .select
     private var currentColor: ScreenshotColorPreset = .red
     private var currentStrokeWidth: ScreenshotStrokeWidth = .medium
 
@@ -1303,6 +1303,10 @@ private final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         }
         guard let selection = selectionRect else {
             NSCursor.crosshair.set()
+            return
+        }
+        if activeResizeHandle == .body {
+            NSCursor.closedHand.set()
             return
         }
         guard let handle = ScreenshotSelectionGeometry.hitTestHandle(at: pt, rect: selection, handleRadius: 8) else {
