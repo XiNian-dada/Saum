@@ -155,9 +155,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.7.1</string>
+    <string>1.0.0</string>
     <key>CFBundleVersion</key>
-    <string>22</string>
+    <string>23</string>
+    <key>SaumReleaseCodename</key>
+    <string>Primrose</string>
+    <key>SaumReleaseDisplayVersion</key>
+    <string>Primrose 1.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

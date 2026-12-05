@@ -227,6 +227,7 @@ jobs:
           }
 
           VERSION=""
+          DISPLAY_VERSION=""
           MOUNT_DIR=""
           cleanup_gatekeeper_mount() {
             if [ -n "$MOUNT_DIR" ]; then
@@ -241,6 +242,7 @@ jobs:
             ./scripts/build-app.sh --release --arch "$ARCH"
             file dist/Saum.app/Contents/MacOS/Saum dist/Saum.app/Contents/MacOS/saum-smc
             VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Saum.app/Contents/Info.plist)"
+            DISPLAY_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :SaumReleaseDisplayVersion' dist/Saum.app/Contents/Info.plist 2>/dev/null || echo "v$VERSION")"
             if [ "v$VERSION" != "$RELEASE_TAG" ]; then
               echo "Error: Info.plist version (v$VERSION) differs from release tag ($RELEASE_TAG)." >&2
               exit 1
@@ -276,6 +278,7 @@ jobs:
           done
 
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_DISPLAY_VERSION=$DISPLAY_VERSION" >> "$GITHUB_ENV"
           cp "dist/Saum-$VERSION-macos-arm64.dmg" release-assets/
           cp "dist/Saum-$VERSION-macos-x86_64.dmg" release-assets/
           (
@@ -317,6 +320,9 @@ jobs:
           repo = os.environ["GH_REPO"]
           tag = os.environ["RELEASE_TAG"]
           version = os.environ["APP_VERSION"]
+          display_version = os.environ.get("RELEASE_DISPLAY_VERSION", "").strip() or tag
+          release_label = f"{display_version} ({tag})" if display_version != tag else tag
+          release_title = f"Saum {release_label} — The Edge, refined."
           commit = os.environ["SOURCE_COMMIT"]
           assets_dir = os.path.abspath("release-assets")
           api_base = f"https://api.github.com/repos/{repo}"
@@ -372,7 +378,7 @@ jobs:
               sha_text = f.read().strip()
 
           body = (
-              f"## Saum {tag} — *The Edge, refined.*\n\n"
+              f"## Saum {release_label} — *The Edge, refined.*\n\n"
               f"原生 macOS 灵动半岛、仿 Bartender 扩展顶栏与系统脉搏监控工具（Swift 6 · macOS 14+ / macOS 26 Liquid Glass）。\n\n"
               f"### Downloads · 下载\n"
               f"- **Apple Silicon (M1 / M2 / M3 / M4)**: `Saum-{version}-macos-arm64.dmg`\n"
@@ -425,7 +431,7 @@ jobs:
                   json_payload={
                       "tag_name": tag,
                       "target_commitish": commit,
-                      "name": f"Saum {tag} — The Edge, refined.",
+                      "name": release_title,
                       "body": body,
                       "draft": True,
                       "prerelease": "-" in tag,
@@ -442,7 +448,7 @@ jobs:
                   "PATCH",
                   f"{api_base}/releases/{rel_id}",
                   json_payload={
-                      "name": f"Saum {tag} — The Edge, refined.",
+                      "name": release_title,
                       "body": body,
                       "draft": True,
                       "prerelease": "-" in tag,
@@ -497,7 +503,7 @@ jobs:
               "PATCH",
               f"{api_base}/releases/{rel_id}",
               json_payload={
-                  "name": f"Saum {tag} — The Edge, refined.",
+                  "name": release_title,
                   "body": body,
                   "draft": False,
                   "prerelease": "-" in tag,
