@@ -936,4 +936,17 @@ final class NotchIslandTests: XCTestCase {
             XCTAssertLessThan(regular, wide)
         }
     }
+
+    func testNotchElevationShadowProgressionIsStrictlyMonotonic() {
+        let levels: [NotchElevation] = [.flush, .resting, .peek, .card, .sheet]
+        XCTAssertEqual(NotchElevation.flush.shadowOpacity, 0)
+        XCTAssertEqual(NotchElevation.flush.shadowRadius, 0)
+        XCTAssertEqual(NotchElevation.flush.shadowY, 0)
+        XCTAssertEqual(NotchElevation.flush.rimOpacity, 0)
+
+        for i in 0..<(levels.count - 1) {
+            XCTAssertLessThan(levels[i].shadowRadius, levels[i + 1].shadowRadius)
+            XCTAssertLessThan(levels[i].shadowY, levels[i + 1].shadowY)
+        }
+    }
 }

@@ -258,3 +258,48 @@ struct SaumSeamBar: View, Animatable {
     }
 }
 
+// MARK: - Unified Diagonal Specular Sheen
+
+/// Strictly container-clipped single-shot diagonal specular sheen aligned with Saum's signature edge angle.
+struct SaumSpecularSheen: View, Animatable {
+    var progress: CGFloat
+    var peakOpacity: Double = SaumEdgeLight.cardSheenOpacity
+    var bandWidthFraction: CGFloat = 0.36
+    var minBandWidth: CGFloat = 12
+    var maxBandWidth: CGFloat = 140
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let p = min(max(progress, 0), 1)
+        if p <= 0.001 || p >= 0.999 {
+            Color.clear
+                .allowsHitTesting(false)
+        } else {
+            let alpha = sin(Double(p) * .pi) * peakOpacity
+            GeometryReader { geo in
+                let w = geo.size.width
+                let bandW = min(maxBandWidth, max(minBandWidth, w * bandWidthFraction))
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        Color.white.opacity(alpha * 0.45),
+                        Color.white.opacity(alpha),
+                        Color.white.opacity(alpha * 0.45),
+                        .clear
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: bandW)
+                .rotationEffect(.degrees(SaumEdgeLight.sheenAngleDegrees))
+                .offset(x: -bandW + (w + bandW * 2) * p)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+

@@ -36,7 +36,7 @@ extension AnyTransition {
                 active: NotchBlurMorphModifier(blurRadius: blurRadius, scale: scale, offsetY: -offsetY, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
             )
-            .animation(SaumMotion.Notch.content.delay(0.035)),
+            .animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .modifier(
                 active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.85, scale: min(0.96, scale + 0.015), offsetY: -offsetY * 0.5, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
@@ -331,7 +331,7 @@ struct NotchScheduleAccentBar: View {
                     unfurled = true
                     return
                 }
-                withAnimation(SaumMotion.Notch.content.delay(0.08)) {
+                withAnimation(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay)) {
                     unfurled = true
                 }
             }

@@ -590,8 +590,14 @@ private struct DropShelfItemTile: View {
                         .fill(Color.white.opacity(0.075))
                     HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.085)
                     if !reduceMotion {
-                        DropTileArrivalSheen(progress: sheenProgress)
-                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                        SaumSpecularSheen(
+                            progress: sheenProgress,
+                            peakOpacity: SaumEdgeLight.tileSheenOpacity,
+                            bandWidthFraction: 0.28,
+                            minBandWidth: 20,
+                            maxBandWidth: 28
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                     }
                 }
             )
@@ -629,43 +635,9 @@ private struct DropShelfItemTile: View {
         .padding(.trailing, 3)
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.40).delay(0.05)) {
+            withAnimation(.easeInOut(duration: SaumEdgeLight.compactSweepDuration).delay(SaumChoreography.wingDelay)) {
                 sheenProgress = 1.0
             }
         }
-    }
-}
-
-/// Strictly clipped single-shot specular sweep across a newly absorbed drop shelf tile.
-private struct DropTileArrivalSheen: View, Animatable {
-    var progress: CGFloat
-
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        let p = min(max(progress, 0), 1)
-        let alpha = sin(Double(p) * .pi) * 0.11
-        GeometryReader { geo in
-            let w = geo.size.width
-            let bandW: CGFloat = 24
-            LinearGradient(
-                colors: [
-                    .clear,
-                    Color.white.opacity(alpha * 0.45),
-                    Color.white.opacity(alpha),
-                    Color.white.opacity(alpha * 0.45),
-                    .clear
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: bandW)
-            .rotationEffect(.degrees(16))
-            .offset(x: -bandW + (w + bandW * 2) * p)
-        }
-        .allowsHitTesting(false)
     }
 }

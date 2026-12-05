@@ -805,7 +805,13 @@ private struct NotchBatteryMilestoneGlyph: View {
                         .fill(fillColor)
                         .overlay {
                             if isPositiveMilestone && !reduceMotion {
-                                ClippedSpecularSheen(progress: sheenProgress)
+                                SaumSpecularSheen(
+                                    progress: sheenProgress,
+                                    peakOpacity: SaumEdgeLight.glyphSheenOpacity,
+                                    bandWidthFraction: 0.45,
+                                    minBandWidth: 8,
+                                    maxBandWidth: 16
+                                )
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 1.9, style: .continuous))
@@ -857,34 +863,6 @@ private struct NotchBatteryMilestoneGlyph: View {
                 }
             }
         }
-    }
-}
-
-/// Strictly container-clipped single-shot glass specular sheen band (zero timers).
-private struct ClippedSpecularSheen: View, Animatable {
-    var progress: CGFloat
-
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        let p = min(max(progress, 0), 1)
-        let alpha = sin(Double(p) * .pi) * 0.34
-        GeometryReader { geo in
-            let w = geo.size.width
-            let bandW = max(8, w * 0.45)
-            LinearGradient(
-                colors: [.clear, Color.white.opacity(alpha), .clear],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: bandW)
-            .rotationEffect(.degrees(16))
-            .offset(x: -bandW + (w + bandW * 2) * p)
-        }
-        .allowsHitTesting(false)
     }
 }
 

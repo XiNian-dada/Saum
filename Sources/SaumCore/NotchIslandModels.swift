@@ -39,6 +39,57 @@ public enum NotchWidthTier: Sendable {
     }
 }
 
+/// Monotonic shadow and bottom-edge rim elevation tiers for the Notch Island silhouette.
+public enum NotchElevation: Sendable, Equatable {
+    /// Flush against the hardware notch with no chin content (0 shadow, 0 rim).
+    case flush
+    /// Collapsed notch with a subtle chin strip (lyrics / countdown hint).
+    case resting
+    /// Transient HUDs, hover peek, and single-row peripheral cards.
+    case peek
+    /// Sub-notch interactive cards (Schedule Peek, Notification Stack).
+    case card
+    /// Full workspace sheets (Expanded Calendar, Drop Shelf, Now Playing, AirPods Showcase).
+    case sheet
+
+    public var shadowOpacity: Double {
+        switch self {
+        case .flush: 0.0
+        case .resting: 0.24
+        case .peek, .card, .sheet: 0.46
+        }
+    }
+
+    public var shadowRadius: CGFloat {
+        switch self {
+        case .flush: 0
+        case .resting: 7
+        case .peek: 10
+        case .card: 15
+        case .sheet: 18
+        }
+    }
+
+    public var shadowY: CGFloat {
+        switch self {
+        case .flush: 0
+        case .resting: 2
+        case .peek: 4
+        case .card: 5
+        case .sheet: 6
+        }
+    }
+
+    public var rimOpacity: Double {
+        switch self {
+        case .flush: 0.0
+        case .resting: 0.04
+        case .peek, .card: 0.07
+        case .sheet: 0.06
+        }
+    }
+}
+
 /// Resting peninsula geometry, centered on the physical notch regardless of which badge is visible.
 package struct NotchRestingLayout {
     package let wingWidth: CGFloat

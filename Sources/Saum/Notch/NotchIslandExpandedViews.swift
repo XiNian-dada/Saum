@@ -174,7 +174,7 @@ extension NotchIslandSurfaceView {
             // Tier 2: Airy Schedule Card (Hero current/next event + circular end countdown ring + quiet secondary line)
             if appState.prefs.notchShowCalendar {
                 calendarCard
-                    .modifier(NotchTierReveal(delay: 0.035, offsetY: 5))
+                    .modifier(NotchTierReveal(delay: SaumChoreography.wingDelay, offsetY: 5))
             }
 
             // Tier 3: Clean Single Footer Strip (Quiet CPU/RAM readout matching menu bar icons + inline Alerts + Focus Timer + Menu Bar Shelf trigger)
@@ -355,7 +355,7 @@ extension NotchIslandSurfaceView {
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
             }
-            .modifier(NotchTierReveal(delay: 0.065, offsetY: 4))
+            .modifier(NotchTierReveal(delay: SaumChoreography.contentDelay, offsetY: 4))
         }
         .padding(.horizontal, earRadius + 14)
         .padding(.bottom, 12)

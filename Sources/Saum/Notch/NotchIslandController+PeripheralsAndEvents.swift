@@ -119,7 +119,7 @@ extension NotchIslandController {
         let noticeID = notice.id
         hudDismissTask = Task { [weak self] in
             if !reduceMotion {
-                try? await Task.sleep(until: start.advanced(by: .milliseconds(90)), clock: .continuous)
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(SaumChoreography.contentDelayMs)), clock: .continuous)
                 guard !Task.isCancelled, let self,
                       self.model.phase == .weatherGreeting,
                       self.model.weatherNotice?.id == noticeID else { return }
@@ -453,7 +453,7 @@ extension NotchIslandController {
         }
         hudDismissTask = Task { [weak self] in
             if !reduceMotion && !isInPlaceModeMorph {
-                try? await Task.sleep(until: start.advanced(by: .milliseconds(90)), clock: .continuous)
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(SaumChoreography.contentDelayMs)), clock: .continuous)
                 guard !Task.isCancelled, let self,
                       self.model.phase == .systemEvent,
                       self.model.systemEvent?.stableID == stableID else { return }

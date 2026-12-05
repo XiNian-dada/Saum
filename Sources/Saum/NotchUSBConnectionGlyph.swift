@@ -537,7 +537,7 @@ private struct ExternalDisplayCanvas: View, Animatable {
                                     )
                                 )
                                 .frame(width: 6.5, height: 18)
-                                .rotationEffect(.degrees(22))
+                                .rotationEffect(.degrees(SaumEdgeLight.sheenAngleDegrees))
                                 .offset(x: -13 + 26 * unit)
                         }
                     }
@@ -716,7 +716,7 @@ struct NotchUSBUsageMeter: View {
                     animatedFraction = clampedFraction
                 } else {
                     animatedFraction = 0
-                    withAnimation(SaumMotion.Notch.content.delay(0.08)) {
+                    withAnimation(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay)) {
                         animatedFraction = clampedFraction
                     }
                 }

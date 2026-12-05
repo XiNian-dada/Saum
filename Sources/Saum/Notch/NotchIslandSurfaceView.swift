@@ -9,6 +9,7 @@ struct NotchIslandSurfaceView: View {
     @Environment(\.displayScale) var displayScale
     @Namespace var dayPillNamespace
     @Namespace var nowPlayingNamespace
+    @State private var completionSheenProgress: CGFloat = 0
     let previewMusic: Bool
     let appState: AppState
     let model: NotchIslandModel
@@ -72,12 +73,108 @@ struct NotchIslandSurfaceView: View {
         }
     }
 
-    var strokeOpacity: Double {
+    var elevation: NotchElevation {
         switch model.phase {
-        case .collapsed: return model.hasCollapsedChinContent ? 0.04 : 0.0
-        case .hoverPeek: return 0.07
-        case .focusHUD, .volumeHUD, .schedulePeek, .notificationStack, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 0.07
-        case .expanded, .dropShelf, .nowPlaying, .airPodsShowcase: return 0.06
+        case .collapsed:
+            model.hasCollapsedChinContent ? .resting : .flush
+        case .hoverPeek, .focusHUD, .volumeHUD, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
+            .peek
+        case .schedulePeek, .notificationStack:
+            .card
+        case .expanded, .dropShelf, .nowPlaying, .airPodsShowcase:
+            .sheet
+        }
+    }
+
+    private var semanticAmbientTint: Color? {
+        switch model.phase {
+        case .nowPlaying:
+            return Color(nsColor: model.nowPlayingAccentColor)
+        case .usbConnection:
+            guard let device = model.usbNotice else { return nil }
+            switch device.kind {
+            case .volumeReady: return SaumPalette.normal
+            case .unsafeRemoval: return SaumPalette.warning
+            case .displayConnected: return SaumPalette.info
+            case .accessory where device.category.isAppleMobileDevice: return SaumPalette.info
+            default: return nil
+            }
+        case .systemEvent:
+            guard let event = model.systemEvent else { return nil }
+            switch event {
+            case .battery(let notice):
+                switch notice.kind {
+                case .chargeLimitReached, .fullyCharged: return SaumPalette.normal
+                case .low20: return SaumPalette.warning
+                case .critical10: return SaumPalette.critical
+                }
+            case .privacy(let notice):
+                switch notice.kind {
+                case .camera: return SaumPalette.cameraInUse
+                case .microphone: return SaumPalette.microphoneInUse
+                case .screenRecording: return SaumPalette.screenRecordingInUse
+                }
+            case .network(let notice):
+                switch notice.kind {
+                case .connectedHotspot, .restoredOnline: return SaumPalette.normal
+                case .wentOffline: return SaumPalette.warning
+                }
+            case .bluetooth(let notice):
+                switch notice.event {
+                case .lowBattery: return SaumPalette.warning
+                case .connected: return SaumPalette.info
+                case .disconnected: return nil
+                }
+            case .timerComplete:
+                return SaumPalette.warning
+            case .listeningMode(let notice):
+                switch notice.mode {
+                case .noiseCancellation: return SaumPalette.info
+                case .transparency: return Color(red: 0.34, green: 0.80, blue: 0.98)
+                case .adaptive: return Color(red: 0.56, green: 0.62, blue: 1.0)
+                case .off: return nil
+                }
+            }
+        case .weatherGreeting:
+            guard let notice = model.weatherNotice else { return nil }
+            switch notice.tone {
+            case .pleasant, .hot: return Color(red: 1.0, green: 0.78, blue: 0.28)
+            case .rain, .cold: return Color(red: 0.42, green: 0.76, blue: 1.0)
+            case .swing, .calm: return nil
+            }
+        case .schedulePeek:
+            return model.previewEvent.map { Color(red: $0.colorRed, green: $0.colorGreen, blue: $0.colorBlue) }
+        case .notificationStack:
+            guard !model.notificationPrivacyMode,
+                  let severity = model.visibleNotifications.first?.item.severity else { return nil }
+            switch severity {
+            case .critical: return SaumPalette.critical
+            case .warning: return SaumPalette.warning
+            case .healthy: return nil
+            }
+        case .collapsed, .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .airPodsShowcase, .audioConnection:
+            return nil
+        }
+    }
+
+    private var completionEventID: String? {
+        switch model.phase {
+        case .usbConnection:
+            guard let device = model.usbNotice, device.kind == .volumeReady else { return nil }
+            return "usb-ready-\(device.id)"
+        case .systemEvent:
+            guard case .battery(let notice) = model.systemEvent else { return nil }
+            switch notice.kind {
+            case .chargeLimitReached, .fullyCharged:
+                return "battery-done-\(notice.id.uuidString)"
+            case .low20, .critical10:
+                return nil
+            }
+        case .audioConnection:
+            guard let sessionID = model.audioCardSessionID, !model.audioSeamlessFromShowcase else { return nil }
+            return "audio-ready-\(sessionID)"
+        default:
+            return nil
         }
     }
 
@@ -90,22 +187,64 @@ struct NotchIslandSurfaceView: View {
         let shape = NotchPeninsulaShape(topEarRadius: earRadius, bottomCornerRadius: bottomRadius)
         let width = model.currentWidth
         let height = model.currentHeight
+        let ambientTint = semanticAmbientTint
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 shape
                     .fill(Color.black)
+                    .overlay {
+                        if let ambientTint {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .clear, location: SaumEdgeLight.semanticWashStartY),
+                                    .init(color: ambientTint.opacity(SaumEdgeLight.semanticWashOpacity), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .allowsHitTesting(false)
+                        }
+                    }
                     .overlay(
                         shape
                             .stroke(
                                 LinearGradient(
-                                    colors: [.clear, .white.opacity(strokeOpacity)],
+                                    colors: [.clear, .white.opacity(elevation.rimOpacity)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
                                 lineWidth: 0.5
                             )
                     )
+                    .overlay {
+                        if let ambientTint {
+                            shape
+                                .stroke(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear, location: 0.0),
+                                            .init(color: .clear, location: 0.65),
+                                            .init(color: ambientTint.opacity(SaumEdgeLight.semanticRimOpacity), location: 1.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.5
+                                )
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay {
+                        if !reduceMotion && completionEventID != nil {
+                            SaumSpecularSheen(
+                                progress: completionSheenProgress,
+                                peakOpacity: SaumEdgeLight.cardSheenOpacity,
+                                bandWidthFraction: 0.32
+                            )
+                        }
+                    }
 
                 switch model.phase {
                 case .collapsed, .hoverPeek:
@@ -279,11 +418,18 @@ struct NotchIslandSurfaceView: View {
             .frame(width: width, height: height)
             .clipShape(shape)
             .shadow(
-                color: .black.opacity(model.phase == .collapsed ? (model.hasCollapsedChinContent ? 0.24 : 0.0) : (model.phase == .hoverPeek ? 0.48 : 0.46)),
-                radius: model.phase == .collapsed ? (model.hasCollapsedChinContent ? 7 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying ? 18 : (model.phase == .notificationStack ? 16 : (model.phase == .schedulePeek ? 13 : 10))),
+                color: .black.opacity(elevation.shadowOpacity),
+                radius: elevation.shadowRadius,
                 x: 0,
-                y: model.phase == .collapsed ? (model.hasCollapsedChinContent ? 2 : 0) : (model.phase == .expanded || model.phase == .dropShelf || model.phase == .nowPlaying || model.phase == .notificationStack ? 6 : 4)
+                y: elevation.shadowY
             )
+            .onChange(of: completionEventID) { _, newValue in
+                completionSheenProgress = 0
+                guard newValue != nil, !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: SaumEdgeLight.cardSweepDuration).delay(SaumChoreography.completionSheenDelay)) {
+                    completionSheenProgress = 1.0
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture {
                 switch model.phase {
@@ -352,7 +498,7 @@ struct NotchIslandSurfaceView: View {
         default: .secondary
         }
         let statusTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(0.05)),
+            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .opacity.animation(SaumMotion.Notch.exit)
         )
         let caption = ZStack(alignment: .leading) {
@@ -368,7 +514,7 @@ struct NotchIslandSurfaceView: View {
         .font(NotchType.caption)
         .foregroundStyle(captionTint)
         let nameTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(0.05)),
+            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .opacity.animation(SaumMotion.Notch.exit)
         )
         let name = Text(title)
@@ -393,7 +539,7 @@ struct NotchIslandSurfaceView: View {
                         reduceMotion
                             ? .opacity
                             : .opacity.combined(with: .offset(y: 4))
-                                .animation(SaumMotion.Notch.content.delay(0.06))
+                                .animation(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay))
                     )
             } else if device.kind == .unsafeRemoval {
                 Text(appState.t("notch.usb.eject_first"))
@@ -775,7 +921,7 @@ struct NotchIslandSurfaceView: View {
             .padding(.trailing, NotchFocusHUD.cutoutInset)
             .frame(width: wing, alignment: .leading)
             .clipped()
-            .modifier(NotchWingUnfold(edge: .leading, delay: 0.04))
+            .modifier(NotchWingUnfold(edge: .leading, delay: SaumChoreography.wingDelay))
 
             Color.clear.frame(width: cutout)
 
@@ -788,7 +934,7 @@ struct NotchIslandSurfaceView: View {
                 .padding(.leading, NotchFocusHUD.cutoutInset)
                 .padding(.trailing, outerInset)
                 .frame(width: wing, alignment: .trailing)
-                .modifier(NotchWingUnfold(edge: .trailing, delay: 0.055))
+                .modifier(NotchWingUnfold(edge: .trailing, delay: SaumChoreography.trailingWingDelay))
         }
         .frame(height: model.currentHeight)
     }

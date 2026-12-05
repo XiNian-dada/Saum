@@ -95,6 +95,29 @@ enum SaumSeam {
     static let hudHeight: CGFloat = 5.5
 }
 
+/// Signature edge-light, completion-sheen, and bottom ambient-wash tokens inspired by the diagonal foil crease in AppIcon.
+enum SaumEdgeLight {
+    static let sheenAngleDegrees: Double = 18
+    static let cardSweepDuration: Double = 0.56
+    static let compactSweepDuration: Double = 0.44
+    static let cardSheenOpacity: Double = 0.09
+    static let tileSheenOpacity: Double = 0.11
+    static let glyphSheenOpacity: Double = 0.34
+    static let semanticWashOpacity: Double = 0.085
+    static let semanticWashStartY: CGFloat = 0.62
+    static let semanticRimOpacity: Double = 0.14
+}
+
+/// Canonical reveal-stagger timings for Notch Island transitions:
+/// outer silhouette starts at t = 0 -> flanking wings unfold at +40ms -> sub-notch body settles at +80ms.
+enum SaumChoreography {
+    static let wingDelay: Double = 0.04
+    static let trailingWingDelay: Double = 0.055
+    static let contentDelay: Double = 0.08
+    static let contentDelayMs: Int = 80
+    static let completionSheenDelay: Double = 0.14
+}
+
 extension SaumMotion {
     /// Reduce Motion replacement: a short fade carries the same change without movement.
     static let reducedFade: Animation = .easeOut(duration: 0.16)
