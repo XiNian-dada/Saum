@@ -122,7 +122,7 @@ struct NotchAudioConnectionCard: View {
 
     private var nameLabel: some View {
         Text(verbatim: title)
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.system(size: 12.5, weight: NotchType.titleWeight(for: language)))
             .foregroundStyle(.white)
             .lineLimit(1)
             .truncationMode(.tail)

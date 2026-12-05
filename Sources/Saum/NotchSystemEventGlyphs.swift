@@ -90,7 +90,7 @@ struct NotchVolumeHUDStrip: View {
                 .frame(width: 21, height: 21, alignment: .center)
 
                 Text(verbatim: titleText)
-                    .font(NotchType.callout.weight(.semibold))
+                    .font(NotchType.calloutTitle(for: language))
                     .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
                     .lineLimit(1)
                     .minimumScaleFactor(0.90)
@@ -656,7 +656,7 @@ struct NotchSystemEventCard: View {
         case .timerComplete(_, let duration):
             HStack(spacing: 8) {
                 Text(verbatim: L10n.string("notch.timer.complete_title", language: language))
-                    .font(compact ? NotchType.caption.weight(.semibold) : NotchType.callout.weight(.semibold))
+                    .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
 
@@ -686,7 +686,7 @@ struct NotchSystemEventCard: View {
             }
         default:
             Text(verbatim: accessibilityTitle)
-                .font(compact ? NotchType.caption.weight(.semibold) : NotchType.callout.weight(.semibold))
+                .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                 .foregroundStyle(.white.opacity(0.94))
                 .lineLimit(1)
                 .truncationMode(.middle)

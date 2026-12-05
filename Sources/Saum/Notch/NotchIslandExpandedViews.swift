@@ -513,7 +513,7 @@ extension NotchIslandSurfaceView {
                         .accessibilityLabel(appState.t("notch.calendar.prev_day"))
 
                         Text(dayHeaderTitle(for: agenda))
-                            .font(NotchType.callout.weight(.semibold))
+                            .font(NotchType.calloutTitle(for: appState.language))
                             .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.90))
                             .lineLimit(1)
@@ -722,7 +722,7 @@ extension NotchIslandSurfaceView {
 
                     VStack(alignment: .leading, spacing: 2.5) {
                         Text(event.title)
-                            .font(isHero ? NotchType.headline : NotchType.callout.weight(.medium))
+                            .font(isHero ? NotchType.headline(for: appState.language) : NotchType.callout.weight(.medium))
                             .foregroundStyle(.white.opacity(isDimmed ? 0.50 : 0.94))
                             .lineLimit(1)
                             .truncationMode(.tail)

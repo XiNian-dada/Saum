@@ -80,6 +80,20 @@ enum NotchType {
     static let micro = Font.system(size: 10, weight: .semibold)
     /// Large numerals: timers, temperatures, hero percentages.
     static let numeral = Font.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()
+
+    /// Optical title weight on pure-black Notch surfaces: PingFang SC `.medium` matches
+    /// SF Pro `.semibold` stroke density under light-on-dark halation.
+    static func titleWeight(for language: AppLanguage) -> Font.Weight {
+        AppLanguage.resolveCode(for: language) == "zh-Hans" ? .medium : .semibold
+    }
+
+    static func headline(for language: AppLanguage) -> Font {
+        .system(size: 13, weight: titleWeight(for: language))
+    }
+
+    static func calloutTitle(for language: AppLanguage) -> Font {
+        .system(size: 12, weight: titleWeight(for: language))
+    }
 }
 
 /// Shared geometry and luminance tokens for Saum's signature seam progress tracks on dark Notch surfaces.
@@ -140,6 +154,8 @@ extension SaumMotion {
         static let micro: Animation = .spring(duration: 0.22, bounce: 0.14)
         static let exit: Animation = .easeOut(duration: 0.13)
         static let emphasis: Animation = .spring(duration: 0.28, bounce: 0.22)
+        /// Slightly softer trailing spring for bottom corner expansion, lending subtle liquid settle without horizontal bounce.
+        static let cornerLag: Animation = .spring(duration: 0.40, bounce: 0.08).delay(0.022)
 
         static let reducedFade: Animation = .easeOut(duration: 0.14)
 

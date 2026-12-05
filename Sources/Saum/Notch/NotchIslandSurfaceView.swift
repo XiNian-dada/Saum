@@ -10,6 +10,7 @@ struct NotchIslandSurfaceView: View {
     @Namespace var dayPillNamespace
     @Namespace var nowPlayingNamespace
     @State private var completionSheenProgress: CGFloat = 0
+    @State private var liquidBottomRadius: CGFloat?
     let previewMusic: Bool
     let appState: AppState
     let model: NotchIslandModel
@@ -184,7 +185,8 @@ struct NotchIslandSurfaceView: View {
     }
 
     var body: some View {
-        let shape = NotchPeninsulaShape(topEarRadius: earRadius, bottomCornerRadius: bottomRadius)
+        let effectiveBottomRadius = reduceMotion ? bottomRadius : (liquidBottomRadius ?? bottomRadius)
+        let shape = NotchPeninsulaShape(topEarRadius: earRadius, bottomCornerRadius: effectiveBottomRadius)
         let width = model.currentWidth
         let height = model.currentHeight
         let ambientTint = semanticAmbientTint
@@ -430,6 +432,22 @@ struct NotchIslandSurfaceView: View {
                     completionSheenProgress = 1.0
                 }
             }
+            .onAppear {
+                liquidBottomRadius = bottomRadius
+            }
+            .onChange(of: bottomRadius) { oldValue, newValue in
+                if reduceMotion {
+                    liquidBottomRadius = newValue
+                } else if newValue > oldValue {
+                    withAnimation(SaumMotion.Notch.cornerLag) {
+                        liquidBottomRadius = newValue
+                    }
+                } else {
+                    withAnimation(SaumMotion.Notch.collapse) {
+                        liquidBottomRadius = newValue
+                    }
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture {
                 switch model.phase {
@@ -518,7 +536,7 @@ struct NotchIslandSurfaceView: View {
             removal: .opacity.animation(SaumMotion.Notch.exit)
         )
         let name = Text(title)
-            .font(NotchType.headline)
+            .font(NotchType.headline(for: appState.language))
             .lineLimit(1)
             .truncationMode(.middle)
             .id(title)
@@ -911,7 +929,7 @@ struct NotchIslandSurfaceView: View {
             HStack(spacing: NotchFocusHUD.spacing) {
                 NotchHUDGlyph(symbolName: hud.symbolName, tint: hud.tint, kind: hud.motionKind)
                 Text(hud.title)
-                    .font(NotchType.callout.weight(.semibold))
+                    .font(NotchType.calloutTitle(for: appState.language))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
@@ -1037,7 +1055,7 @@ struct NotchIslandSurfaceView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
-                        .font(NotchType.callout.weight(.semibold))
+                        .font(NotchType.calloutTitle(for: appState.language))
                         .foregroundStyle(.white.opacity(0.96))
                         .lineLimit(1)
                         .truncationMode(.tail)

@@ -261,7 +261,7 @@ struct NotchDropShelfContentView: View {
                         .foregroundStyle(isDropTargeted ? Color.accentColor : .white.opacity(0.86))
                         .contentTransition(.symbolEffect(.replace))
                     Text(verbatim: L10n.string("notch.drop.title", language: language))
-                        .font(NotchType.callout.weight(.semibold))
+                        .font(NotchType.calloutTitle(for: language))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                     if !items.isEmpty {
