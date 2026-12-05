@@ -285,19 +285,19 @@ struct NotchDropShelfContentView: View {
                     Spacer(minLength: 0)
                     Button(action: onPasteFromClipboard) {
                         Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.78))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(NotchInk.secondary)
                             .frame(width: 22, height: 22)
                             .background(
                                 ZStack {
-                                    Circle().fill(Color.white.opacity(0.10))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    Circle().fill(NotchSurface.controlFill)
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.drop.paste_help", language: language))
                     .accessibilityLabel(L10n.string("notch.drop.paste", language: language))
 
@@ -305,39 +305,39 @@ struct NotchDropShelfContentView: View {
                         Button(action: onClearAll) {
                             Text(verbatim: L10n.string("notch.drop.clear", language: language))
                                 .font(NotchType.caption)
-                                .foregroundStyle(.white.opacity(0.78))
+                                .foregroundStyle(NotchInk.secondary)
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
                                 .background(
                                     ZStack {
-                                        Capsule().fill(Color.white.opacity(0.10))
-                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                        Capsule().fill(NotchSurface.controlFill)
+                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                     }
                                 )
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                                .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                                 .clipShape(Capsule())
                         }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                        .buttonStyle(NotchTactileButtonStyle())
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
                     }
 
                     Button(action: onCollapse) {
                         Image(systemName: "chevron.up")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.70))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(NotchInk.secondary)
                             .frame(width: 22, height: 22)
                             .background(
                                 ZStack {
-                                    Circle().fill(Color.white.opacity(0.10))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    Circle().fill(NotchSurface.controlFill)
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.action.collapse", language: language))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -432,7 +432,7 @@ struct NotchDropShelfContentView: View {
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.white.opacity(0.045))
+                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : NotchSurface.wellFill)
                         if isDropTargeted {
                             LinearGradient(
                                 colors: [Color.accentColor.opacity(0.14), .clear],
@@ -443,13 +443,14 @@ struct NotchDropShelfContentView: View {
                         }
                     }
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(
-                            isDropTargeted ? Color.accentColor.opacity(0.72) : Color.white.opacity(0.10),
-                            lineWidth: isDropTargeted ? 1.15 : 0.5
-                        )
-                )
+                .overlay {
+                    if isDropTargeted {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.72), lineWidth: 1.15)
+                    } else {
+                        NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
 
                 HStack(spacing: 6) {
@@ -503,11 +504,11 @@ struct NotchDropShelfContentView: View {
                             .padding(.vertical, 4)
                             .background(
                                 ZStack {
-                                    Capsule().fill(Color.white.opacity(0.13))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    Capsule().fill(Color.white.opacity(0.12))
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                            .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                             .clipShape(Capsule())
                             .overlay(
                                 NotchNativeFileDragOverlay(
@@ -587,8 +588,8 @@ private struct DropShelfItemTile: View {
             .background(
                 ZStack {
                     RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .fill(Color.white.opacity(0.075))
-                    HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.085)
+                        .fill(NotchSurface.tileFill)
+                    HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.10)
                     if !reduceMotion {
                         SaumSpecularSheen(
                             progress: sheenProgress,
@@ -602,8 +603,7 @@ private struct DropShelfItemTile: View {
                 }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
             )
             .overlay(
                 NotchNativeFileDragOverlay(

@@ -96,6 +96,32 @@ enum NotchType {
     }
 }
 
+/// Four-tier white ink luminance ramp for pure-black Notch Island surfaces.
+enum NotchInk {
+    /// Primary titles, active dates, hero numerals.
+    static let primary = Color.white.opacity(0.95)
+    /// Regular rows, action labels, idle utility icons.
+    static let secondary = Color.white.opacity(0.80)
+    /// Weekday headers, secondary captions, timestamps.
+    static let tertiary = Color.white.opacity(0.46)
+    /// Disabled controls, muted placeholders.
+    static let quaternary = Color.white.opacity(0.22)
+}
+
+/// Restrained dark-surface fill and top-lit specular highlight tokens for Bento cards & controls inside the pure-black shell.
+enum NotchSurface {
+    /// Cool-neutral lifted card fill (`#141516` equivalent on `#000000`).
+    static let cardFill = Color.white.opacity(0.068)
+    static let wellFill = Color.white.opacity(0.05)
+    static let tileFill = Color.white.opacity(0.075)
+    static let controlFill = Color.white.opacity(0.085)
+    /// Top-lit inner catchlight (`inset 0 0.5px 0 rgba(255,255,255,0.14)`).
+    static let cardTopRimOpacity: Double = 0.14
+    static let cardBottomRimOpacity: Double = 0.03
+    static let controlTopRimOpacity: Double = 0.15
+    static let controlBottomRimOpacity: Double = 0.035
+}
+
 /// Shared geometry and luminance tokens for Saum's signature seam progress tracks on dark Notch surfaces.
 enum SaumSeam {
     static let trackOpacity: Double = 0.17

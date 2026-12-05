@@ -83,9 +83,10 @@ public enum NotchElevation: Sendable, Equatable {
     public var rimOpacity: Double {
         switch self {
         case .flush: 0.0
-        case .resting: 0.04
-        case .peek, .card: 0.07
-        case .sheet: 0.06
+        case .resting: 0.06
+        case .peek: 0.10
+        case .card: 0.12
+        case .sheet: 0.14
         }
     }
 }

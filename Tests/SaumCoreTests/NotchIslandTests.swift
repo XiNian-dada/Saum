@@ -947,6 +947,8 @@ final class NotchIslandTests: XCTestCase {
         for i in 0..<(levels.count - 1) {
             XCTAssertLessThan(levels[i].shadowRadius, levels[i + 1].shadowRadius)
             XCTAssertLessThan(levels[i].shadowY, levels[i + 1].shadowY)
+            XCTAssertLessThan(levels[i].rimOpacity, levels[i + 1].rimOpacity)
         }
+        XCTAssertEqual(NotchElevation.sheet.rimOpacity, 0.14, accuracy: 0.0001)
     }
 }

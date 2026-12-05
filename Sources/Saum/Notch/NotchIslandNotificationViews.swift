@@ -46,19 +46,22 @@ extension NotchIslandSurfaceView {
                     Spacer(minLength: 0)
                     Button(action: onDismissAllNotifications) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.78))
+                            .font(.system(size: 10, weight: .semibold))
+                            .scaleEffect(0.86)
+                            .foregroundStyle(NotchInk.secondary)
                             .frame(width: 18, height: 18)
                             .background(
                                 ZStack {
-                                    Circle().fill(Color.white.opacity(0.12))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    Circle().fill(NotchSurface.controlFill)
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
+                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
+                            .clipShape(Circle())
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
                     .help(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
                     .accessibilityLabel(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
                 }
@@ -98,8 +101,8 @@ extension NotchIslandSurfaceView {
 
                 if model.notificationOverflowCount > 0 {
                     Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.50))
+                        .font(NotchType.micro.weight(.medium))
+                        .foregroundStyle(NotchInk.tertiary)
                         .monospacedDigit()
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 4)
@@ -251,8 +254,8 @@ struct NotchNotificationRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(privateTitle ?? item.displayHeadline)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.96))
+                        .font(NotchType.headline)
+                        .foregroundStyle(NotchInk.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
@@ -260,8 +263,8 @@ struct NotchNotificationRowView: View {
 
                     if privateTitle == nil {
                         Text(item.secondaryAppTag ?? justNowLabel)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.46))
+                            .font(NotchType.micro.weight(.medium))
+                            .foregroundStyle(NotchInk.tertiary)
                             .lineLimit(1)
                             .fixedSize()
                     }
@@ -270,14 +273,14 @@ struct NotchNotificationRowView: View {
                 Group {
                     if hidePreview {
                         Text(hiddenPreviewLabel)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .font(NotchType.caption)
+                            .foregroundStyle(NotchInk.tertiary)
                             .lineLimit(1)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
                     } else if !item.displayBody.isEmpty {
                         Text(item.displayBody)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.76))
+                            .font(NotchType.callout)
+                            .foregroundStyle(NotchInk.secondary)
                             .lineLimit(2)
                             .truncationMode(.tail)
                             .fixedSize(horizontal: false, vertical: true)

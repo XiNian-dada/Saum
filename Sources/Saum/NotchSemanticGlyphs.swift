@@ -46,6 +46,63 @@ extension AnyTransition {
     }
 }
 
+/// Directional top-lit inner hairline (`inset 0 0.5px 0` specular highlight) that gives dark Bento cards
+/// and anodized controls subtle physical relief without raising their base luminance.
+struct NotchTopLitBorder<S: InsettableShape>: View {
+    let shape: S
+    var topOpacity: Double = NotchSurface.cardTopRimOpacity
+    var bottomOpacity: Double = NotchSurface.cardBottomRimOpacity
+    var lineWidth: CGFloat = 0.5
+
+    var body: some View {
+        shape
+            .strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(topOpacity), location: 0.0),
+                        .init(color: .white.opacity(topOpacity * 0.34), location: 0.30),
+                        .init(color: .white.opacity(bottomOpacity), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: lineWidth
+            )
+            .allowsHitTesting(false)
+    }
+}
+
+/// Isolated monochrome utility-rail button whose glyph brightens cleanly (`0.78 -> 1.0`) on hover
+/// while the background pill remains GPU-driven via `HoverHighlightBackdrop`.
+struct NotchRailIconButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let symbolName: String
+    let help: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.78))
+                .frame(width: 24, height: 22)
+                .background(
+                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
+                )
+                .clipShape(Capsule())
+                .contentShape(Capsule())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
 /// Tactile press-compression button style for interactive controls inside the Notch Island.
 struct NotchTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

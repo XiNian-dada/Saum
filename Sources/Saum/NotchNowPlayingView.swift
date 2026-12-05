@@ -218,64 +218,61 @@ struct NotchNowPlayingCardView: View {
                     // Quick Apple Music Lyrics Toggle
                     Button(action: onToggleLyrics) {
                         Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(showLyrics ? accentColor : .white.opacity(0.72))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(showLyrics ? accentColor : NotchInk.secondary)
                             .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                             .frame(width: 22, height: 22)
                             .background(
                                 ZStack {
-                                    Circle().fill(showLyrics ? accentColor.opacity(0.22) : Color.white.opacity(0.10))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    Circle().fill(showLyrics ? accentColor.opacity(0.22) : NotchSurface.controlFill)
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
                             .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white.opacity(showLyrics ? 0.18 : 0.10), lineWidth: 0.5)
+                                NotchTopLitBorder(
+                                    shape: Circle(),
+                                    topOpacity: showLyrics ? 0.20 : NotchSurface.controlTopRimOpacity,
+                                    bottomOpacity: NotchSurface.controlBottomRimOpacity
+                                )
                             )
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.music.toggle_lyrics", language: language))
                     .accessibilityLabel(L10n.string("notch.music.toggle_lyrics", language: language))
 
                     Button(action: onOpenAgenda) {
                         Image(systemName: "calendar")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.72))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(NotchInk.secondary)
                             .frame(width: 22, height: 22)
                             .background(
                                 ZStack {
-                                    Circle().fill(Color.white.opacity(0.10))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    Circle().fill(NotchSurface.controlFill)
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                            )
+                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.music.open_agenda", language: language))
 
                     Button(action: onCollapse) {
                         Image(systemName: "chevron.up")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.70))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(NotchInk.secondary)
                             .frame(width: 22, height: 22)
                             .background(
                                 ZStack {
-                                    Circle().fill(Color.white.opacity(0.10))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                    Circle().fill(NotchSurface.controlFill)
+                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                            )
+                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                             .clipShape(Circle())
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.action.collapse", language: language))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

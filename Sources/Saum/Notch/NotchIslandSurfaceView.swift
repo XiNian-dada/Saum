@@ -227,12 +227,18 @@ struct NotchIslandSurfaceView: View {
                         shape
                             .stroke(
                                 LinearGradient(
-                                    colors: [.clear, .white.opacity(elevation.rimOpacity)],
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .clear, location: 0.18),
+                                        .init(color: .white.opacity(elevation.rimOpacity * 0.42), location: 0.58),
+                                        .init(color: .white.opacity(elevation.rimOpacity), location: 1.0)
+                                    ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                                lineWidth: 0.5
+                                lineWidth: 1.0
                             )
+                            .allowsHitTesting(false)
                     )
                     .overlay {
                         if let ambientTint {
@@ -241,13 +247,13 @@ struct NotchIslandSurfaceView: View {
                                     LinearGradient(
                                         stops: [
                                             .init(color: .clear, location: 0.0),
-                                            .init(color: .clear, location: 0.65),
+                                            .init(color: .clear, location: 0.62),
                                             .init(color: ambientTint.opacity(SaumEdgeLight.semanticRimOpacity), location: 1.0)
                                         ],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     ),
-                                    lineWidth: 0.5
+                                    lineWidth: 1.0
                                 )
                                 .allowsHitTesting(false)
                         }
@@ -1088,20 +1094,20 @@ struct NotchIslandSurfaceView: View {
                             onDismissSchedulePeek()
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .scaleEffect(0.85)
-                                .foregroundStyle(.white.opacity(0.68))
+                                .font(.system(size: 10, weight: .semibold))
+                                .scaleEffect(0.88)
+                                .foregroundStyle(NotchInk.secondary)
                                 .frame(width: 20, height: 20)
                                 .background(
                                     ZStack {
-                                        Circle().fill(Color.white.opacity(0.11))
-                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                                        Circle().fill(NotchSurface.controlFill)
+                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                     }
                                 )
-                                .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                                .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                                 .clipShape(Circle())
                         }
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                        .buttonStyle(NotchTactileButtonStyle())
                         .help(appState.t("notch.action.collapse"))
                         .accessibilityLabel(appState.t("notch.action.collapse"))
                     }
