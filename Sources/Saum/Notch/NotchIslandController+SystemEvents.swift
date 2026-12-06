@@ -4,13 +4,7 @@ import SaumCore
 
 extension NotchIslandController {
     func syncWeatherMonitor() {
-        weatherMonitor.updateConfiguration(
-            mode: appState.prefs.weatherLocationMode,
-            manualCity: appState.prefs.weatherManualCity,
-            cadence: appState.prefs.weatherGreetingCadence,
-            changeAlertsEnabled: appState.prefs.notchWeatherChangeAlerts,
-            language: appState.language
-        )
+        updateWeatherMonitorConfiguration()
         if appState.prefs.notchShowWeatherGreeting {
             if !appState.suppressPreferencesPersistence {
                 weatherMonitor.start()

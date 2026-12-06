@@ -95,39 +95,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         self.appState = state
 
-        let initialCleanMinimal = (state.prefs.menuBarShelfMode != .off) && (state.prefs.menuBarLayoutStyle == .cleanMinimal)
-        lastAppliedCleanMinimalActive = initialCleanMinimal
-        if initialCleanMinimal && !isBenchMode {
-            let seededPrimary = seedCleanMinimalPreferredPositions(saveExistingPrimary: false)
-            isAligningCleanMinimal = true
-            cleanMinimalAlignTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(220))
-                guard !Task.isCancelled, let self else { return }
-                if let st = self.appState,
-                   st.prefs.menuBarShelfMode != .off,
-                   st.prefs.menuBarLayoutStyle == .cleanMinimal {
-                    self.refreshBarrierPreferredPositionNearPrimary(seededPrimary: seededPrimary)
-                    self.syncHideBarrier(enabled: true)
-                    try? await Task.sleep(for: .milliseconds(160))
-                    guard !Task.isCancelled else { return }
-                    self.updateHideBarrierLayout()
-                    try? await Task.sleep(for: .milliseconds(60))
-                    guard !Task.isCancelled else { return }
-                }
-                self.isAligningCleanMinimal = false
-                self.refreshStatusBarImageNow()
-                self.notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 220)
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !Task.isCancelled else { return }
-                self.verifyCleanMinimalSystemIconsVisible(allowAutoRetry: true)
-            }
-        }
+        scheduleInitialCleanMinimalAlignmentIfNeeded(state: state)
 
         let item = buildPrimaryStatusItem()
         self.statusItem = item
 
+        setupOverflowController(state: state, statusItem: item)
+        let notch = setupNotchIslandController(state: state)
+        bindAppStateCallbacks(state: state, notch: notch)
+
+        state.refreshConflictAppsStatus()
+        notch.refreshPermissions()
+        notch.syncEnabledState()
+
+        observeAppearance(for: item)
+        setupGlobalHotkeys(state: state)
+        startStatusBarObservation()
+
+        if let benchArg {
+            launchBenchmark(benchArg: benchArg, state: state, notch: notch)
+        } else {
+            if OnboardingStepPlanner.shouldPresentOnLaunch(
+                hasCompletedOnboarding: state.prefs.hasCompletedOnboarding,
+                isBenchMode: isBenchMode
+            ) {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(380))
+                    guard let self, let st = self.appState, !st.prefs.hasCompletedOnboarding else { return }
+                    self.presentOnboarding(initialStep: .welcome, activateApp: true)
+                }
+            }
+            state.scheduleAutomaticUpdateCheckIfNeeded()
+        }
+    }
+
+    private func scheduleInitialCleanMinimalAlignmentIfNeeded(state: AppState) {
+        let initialCleanMinimal = (state.prefs.menuBarShelfMode != .off) && (state.prefs.menuBarLayoutStyle == .cleanMinimal)
+        lastAppliedCleanMinimalActive = initialCleanMinimal
+        guard initialCleanMinimal && !isBenchMode else { return }
+        let seededPrimary = seedCleanMinimalPreferredPositions(saveExistingPrimary: false)
+        isAligningCleanMinimal = true
+        cleanMinimalAlignTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled, let self else { return }
+            if let st = self.appState,
+               st.prefs.menuBarShelfMode != .off,
+               st.prefs.menuBarLayoutStyle == .cleanMinimal {
+                self.refreshBarrierPreferredPositionNearPrimary(seededPrimary: seededPrimary)
+                self.syncHideBarrier(enabled: true)
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled else { return }
+                self.updateHideBarrierLayout()
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled else { return }
+            }
+            self.isAligningCleanMinimal = false
+            self.refreshStatusBarImageNow()
+            self.notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 220)
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            self.verifyCleanMinimalSystemIconsVisible(allowAutoRetry: true)
+        }
+    }
+
+    private func setupOverflowController(state: AppState, statusItem: NSStatusItem) {
         let overflow = MenuBarOverflowController(state: state)
-        overflow.attach(statusItem: item, barrierStatusItem: nil)
+        overflow.attach(statusItem: statusItem, barrierStatusItem: nil)
         overflow.onRequestYieldSpace = { [weak self] active, scheduleAutoRestore in
             self?.setYieldMenuBarSpace(active, scheduleAutoRestore: active && scheduleAutoRestore)
         }
@@ -140,45 +173,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             st.showSettings = true
         }
         self.overflowController = overflow
-
-        state.onToggleYieldSpace = { [weak self] in
-            self?.toggleYieldMenuBarSpace()
-        }
-        state.onOverflowIdleDelayChanged = { [weak overflow] in overflow?.resetIdleCountdown() }
-        state.onPreviewOverflowBar = { [weak self] in
-            self?.overflowController?.show(asSettingsPreview: true)
-        }
-        state.onRefreshOverflowPermissions = { [weak self] in
-            self?.overflowController?.refreshPermissionAndScreenInfo()
-        }
-        state.onRequestScreenRecordingPermission = { [weak self] in
-            self?.overflowController?.requestScreenRecordingPermission()
-        }
-        state.onRequestAccessibilityPermission = { [weak self] in
-            self?.overflowController?.requestAccessibilityPermission()
-        }
-        state.onAutoFitRightZone = { [weak self] in
-            self?.overflowController?.autoFitRightZoneWidth()
-        }
-        state.onRealignCleanMenuBar = { [weak self] in
-            self?.applyCleanMinimalLayout(reopenPopoverIfWasOpen: true)
-        }
         overflow.refreshPermissionAndScreenInfo()
+    }
 
+    private func setupNotchIslandController(state: AppState) -> NotchIslandController {
         let notch = NotchIslandController(appState: state)
-        notch.onOpenMainPopover = { [weak self] in
-            self?.openPopoverProgrammatically(activateApp: true)
-        }
-        notch.onOpenSettings = { [weak self] in
-            guard let st = self?.appState else { return }
-            st.showSettings = true
-        }
-        notch.onTriggerMenuBarShelf = { [weak self] in
-            self?.handleSecondaryStatusBarClick()
-        }
-        notch.onCaptureScreenshot = { [weak self] in
-            self?.triggerScreenshotCapture()
-        }
+        notch.onOpenMainPopover = { [weak self] in self?.openPopoverProgrammatically(activateApp: true) }
+        notch.onOpenSettings = { [weak self] in self?.appState?.showSettings = true }
+        notch.onTriggerMenuBarShelf = { [weak self] in self?.handleSecondaryStatusBarClick() }
+        notch.onCaptureScreenshot = { [weak self] in self?.triggerScreenshotCapture() }
         notch.onNotificationAccessChanged = { [weak self] axGranted, dbGranted in
             guard let st = self?.appState else { return }
             if let axGranted, st.hasAccessibilityPermission != axGranted {
@@ -203,6 +206,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
             }
         }
+        return notch
+    }
+
+    private func bindAppStateCallbacks(state: AppState, notch: NotchIslandController) {
+        state.onToggleYieldSpace = { [weak self] in self?.toggleYieldMenuBarSpace() }
+        state.onOverflowIdleDelayChanged = { [weak self] in self?.overflowController?.resetIdleCountdown() }
+        state.onPreviewOverflowBar = { [weak self] in self?.overflowController?.show(asSettingsPreview: true) }
+        state.onRefreshOverflowPermissions = { [weak self] in self?.overflowController?.refreshPermissionAndScreenInfo() }
+        state.onRequestScreenRecordingPermission = { [weak self] in self?.overflowController?.requestScreenRecordingPermission() }
+        state.onRequestAccessibilityPermission = { [weak self] in self?.overflowController?.requestAccessibilityPermission() }
+        state.onAutoFitRightZone = { [weak self] in self?.overflowController?.autoFitRightZoneWidth() }
+        state.onRealignCleanMenuBar = { [weak self] in self?.applyCleanMinimalLayout(reopenPopoverIfWasOpen: true) }
 
         state.onSettingsVisibilityChanged = { [weak self] visible in
             guard let self else { return }
@@ -218,30 +233,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.settingsWindowController?.syncSelectedSection(section)
             self?.settingsWindowController?.refreshLocalizedTitles()
         }
-        state.onPreviewNotchEffect = { [weak notch] effect in
-            notch?.playSettingsPreview(effect)
-        }
-        state.onNotchAlertNotification = { [weak self] anomaly in
-            self?.notchIslandController?.presentSaumAlert(anomaly)
-        }
-        state.onProcessExitCompleted = { [weak self] notice in
-            self?.notchIslandController?.presentProcessExitNotice(notice)
-        }
-        state.onKeepAwakeStateChanged = { [weak self] keepAwake in
-            self?.notchIslandController?.syncKeepAwakeState(keepAwake)
-        }
-        state.onKeepAwakeReleased = { [weak self] notice in
-            self?.notchIslandController?.presentKeepAwakeReleaseNotice(notice)
-        }
-        state.onRequestCalendarAccess = { [weak self] in
-            self?.notchIslandController?.requestCalendarAccess()
-        }
-        state.onRequestWeatherLocationAccess = { [weak self] in
-            self?.notchIslandController?.requestWeatherLocationAccess()
-        }
-        state.onRefreshWeatherGreetingNow = { [weak self] in
-            self?.notchIslandController?.refreshWeatherGreetingNow()
-        }
+        state.onPreviewNotchEffect = { [weak notch] effect in notch?.playSettingsPreview(effect) }
+        state.onNotchAlertNotification = { [weak self] anomaly in self?.notchIslandController?.presentSaumAlert(anomaly) }
+        state.onProcessExitCompleted = { [weak self] notice in self?.notchIslandController?.presentProcessExitNotice(notice) }
+        state.onKeepAwakeStateChanged = { [weak self] keepAwake in self?.notchIslandController?.syncKeepAwakeState(keepAwake) }
+        state.onKeepAwakeReleased = { [weak self] notice in self?.notchIslandController?.presentKeepAwakeReleaseNotice(notice) }
+        state.onRequestCalendarAccess = { [weak self] in self?.notchIslandController?.requestCalendarAccess() }
+        state.onRequestWeatherLocationAccess = { [weak self] in self?.notchIslandController?.requestWeatherLocationAccess() }
+        state.onRefreshWeatherGreetingNow = { [weak self] in self?.notchIslandController?.refreshWeatherGreetingNow() }
         state.onSearchWeatherCities = { [weak self] query in
             await self?.notchIslandController?.searchWeatherCities(query: query) ?? []
         }
@@ -250,182 +249,124 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.overflowController?.refreshPermissionAndScreenInfo()
             self?.notchIslandController?.refreshPermissions(includeLocationStatus: true)
         }
-        state.onShowOnboarding = { [weak self] in
-            self?.presentOnboarding(initialStep: .welcome, activateApp: true)
-        }
-        state.refreshConflictAppsStatus()
-        notch.refreshPermissions()
-        notch.syncEnabledState()
+        state.onShowOnboarding = { [weak self] in self?.presentOnboarding(initialStep: .welcome, activateApp: true) }
+    }
 
-        observeAppearance(for: item)
-
+    private func setupGlobalHotkeys(state: AppState) {
         hotkeyManager.onAction = { [weak self] action in
             guard let self else { return }
             switch action {
-            case .togglePopover:
-                self.togglePopover(nil)
-            case .toggleOverflowShelf:
-                self.handleSecondaryStatusBarClick(takingKeyboardFocus: true)
-            case .toggleFocusTimer:
-                self.notchIslandController?.toggleDefaultFocusTimer()
-            case .toggleCollapsedLyrics:
-                self.notchIslandController?.toggleCollapsedLyrics()
-            case .captureScreenshot:
-                self.triggerScreenshotCapture()
+            case .togglePopover: self.togglePopover(nil)
+            case .toggleOverflowShelf: self.handleSecondaryStatusBarClick(takingKeyboardFocus: true)
+            case .toggleFocusTimer: self.notchIslandController?.toggleDefaultFocusTimer()
+            case .toggleCollapsedLyrics: self.notchIslandController?.toggleCollapsedLyrics()
+            case .captureScreenshot: self.triggerScreenshotCapture()
             }
         }
         hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
+    }
 
-        startStatusBarObservation()
-
-        if let benchArg {
-            let filter: String? = benchArg.hasPrefix("--ui-bench=")
-                ? String(benchArg.dropFirst("--ui-bench=".count))
-                : nil
-            let captureDir: URL? = CommandLine.arguments
-                .first(where: { $0.hasPrefix("--ui-bench-capture=") })
-                .map { URL(fileURLWithPath: String($0.dropFirst("--ui-bench-capture=".count))) }
-            Task { @MainActor [weak self] in
-                guard let self, let state = self.appState else { return }
-                let featureHooks = UIBenchmarkRunner.FeatureHooks(
-                    statusBarButton: { [weak self] in self?.statusItem?.button },
-                    setYieldSpace: { [weak self] active in
-                        self?.setYieldMenuBarSpace(active, scheduleAutoRestore: false)
-                    },
-                    toggleOverflowBar: { [weak self] in
-                        self?.handleSecondaryStatusBarClick()
-                    },
-                    overflowPanelViewProvider: { [weak self] in
-                        self?.overflowController?.panelContentViewForBench
-                    },
-                    shelfScanFinished: { [weak self] in self?.overflowController?.shelfScanFinishedForBench == true },
-                    setShelfBenchPointer: { [weak self] point in
-                        guard let shelf = self?.overflowController else { return }
-                        shelf.pointerLocation = { point ?? NSEvent.mouseLocation }
-                        shelf.resetIdleCountdown()
-                    },
-                    verifyUnavailableOverflowTarget: { [weak self] in
-                        await self?.overflowController?.verifyUnavailableTargetForBench() ?? false
-                    },
-                    syncNotchState: { [weak self] in
-                        self?.notchIslandController?.syncEnabledState()
-                    },
-                    isNotchPanelAlive: { [weak self] in
-                        self?.notchIslandController?.isPanelAlive ?? false
-                    },
-                    isNotchIgnoringMouseEvents: { [weak self] in
-                        self?.notchIslandController?.isPanelIgnoringMouseEvents ?? true
-                    },
-                    notchPanelViewProvider: { [weak self] in
-                        self?.notchIslandController?.panelContentViewForBench
-                    },
-                    notchController: { [weak notch] in notch },
-                    settingsPreviewPhase: { [weak notch] in notch?.settingsPreviewPhase },
-                    settingsPreviewController: { [weak notch] in notch?.settingsPreview },
-                    endSettingsPreview: { [weak notch] in notch?.endSettingsPreview() },
-                    expandNotch: { [weak self] in
-                        self?.notchIslandController?.previewExpand()
-                    },
-                    collapseNotch: { [weak self] in
-                        self?.notchIslandController?.previewCollapse()
-                    },
-                    previewNotchHoverPeek: { [weak self] in
-                        self?.notchIslandController?.previewHoverPeek()
-                    },
-                    previewNotchFocusHUD: { [weak self] in
-                        self?.notchIslandController?.previewFocusHUD()
-                    },
-                    previewNotchSchedulePeek: { [weak self] in
-                        self?.notchIslandController?.previewSchedulePeek()
-                    },
-                    injectNotchSample: { [weak self] focusActive, events in
-                        self?.notchIslandController?.injectBenchSampleData(focusActive: focusActive, sampleEvents: events)
-                    },
-                    previewNotchNotificationStack: { [weak self] count in
-                        self?.notchIslandController?.injectBenchNotificationStack(count: count)
-                    },
-                    notchMenuBarClearanceProvider: { [weak self] in
-                        guard let self,
-                              let (notchScreen, minX, maxX) = self.notchIslandController?.collapsedHorizontalBoundsOnScreen,
-                              let win = self.statusItem?.button?.window,
-                              win.isVisible,
-                              win.screen == notchScreen else {
-                            return nil
-                        }
-                        return (
-                            islandMinX: minX,
-                            islandMaxX: maxX,
-                            statusMinX: win.frame.minX,
-                            statusMaxX: win.frame.maxX
-                        )
-                    },
-                    openOnboarding: { [weak self] step in
-                        self?.presentOnboarding(initialStep: step, activateApp: false)
-                    },
-                    selectOnboardingStep: { [weak self] step in
-                        self?.onboardingController?.model.currentStep = step
-                    },
-                    closeOnboarding: { [weak self] in
-                        self?.onboardingController?.dismiss(markCompleted: false, completedNormally: false)
-                    },
-                    onboardingWindowProvider: { [weak self] in
-                        self?.onboardingController?.windowForBench
-                    },
-                    isOnboardingAlive: { [weak self] in
-                        self?.onboardingController?.isWindowAlive ?? false
-                    },
-                    settingsWindowProvider: { [weak self] in
-                        self?.settingsWindowController?.windowForBench
-                    },
-                    isSettingsWindowAlive: { [weak self] in
-                        self?.settingsWindowController?.isWindowAlive ?? false
+    private func launchBenchmark(benchArg: String, state: AppState, notch: NotchIslandController) {
+        let filter: String? = benchArg.hasPrefix("--ui-bench=")
+            ? String(benchArg.dropFirst("--ui-bench=".count))
+            : nil
+        let captureDir: URL? = CommandLine.arguments
+            .first(where: { $0.hasPrefix("--ui-bench-capture=") })
+            .map { URL(fileURLWithPath: String($0.dropFirst("--ui-bench-capture=".count))) }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let featureHooks = makeBenchmarkFeatureHooks(notch: notch)
+            let runner = UIBenchmarkRunner(
+                appState: state,
+                popoverProvider: { [weak self] in self?.popover },
+                openAction: { [weak self] in self?.openPopoverProgrammatically() },
+                closeAction: { [weak self] in
+                    guard let pop = self?.popover else { return }
+                    pop.animates = false
+                    pop.close()
+                    pop.animates = true
+                },
+                reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() },
+                beforeExit: { [weak self] in
+                    guard let self else { return }
+                    self.overflowController?.tearDown()
+                    self.overflowController = nil
+                    if let barrier = self.barrierStatusItem {
+                        barrier.length = 0
+                        NSStatusBar.system.removeStatusItem(barrier)
+                        self.barrierStatusItem = nil
                     }
-                )
-                let runner = UIBenchmarkRunner(
-                    appState: state,
-                    popoverProvider: { [weak self] in self?.popover },
-                    openAction: { [weak self] in self?.openPopoverProgrammatically() },
-                    closeAction: { [weak self] in
-                        guard let pop = self?.popover else { return }
-                        pop.animates = false
-                        pop.close()
-                        pop.animates = true
-                    },
-                    reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() },
-                    beforeExit: { [weak self] in
-                        guard let self else { return }
-                        self.overflowController?.tearDown()
-                        self.overflowController = nil
-                        if let barrier = self.barrierStatusItem {
-                            barrier.length = 0
-                            NSStatusBar.system.removeStatusItem(barrier)
-                            self.barrierStatusItem = nil
-                        }
-                        if let main = self.statusItem {
-                            NSStatusBar.system.removeStatusItem(main)
-                            self.statusItem = nil
-                        }
-                        // Allow macOS 26 Control Center a brief beat to purge throwaway SaumBench proxy windows before POSIX exit.
-                        try? await Task.sleep(for: .milliseconds(80))
-                    },
-                    featureHooks: featureHooks,
-                    captureDirectory: captureDir
-                )
-                await runner.run(filter: filter)
-            }
-        } else {
-            if OnboardingStepPlanner.shouldPresentOnLaunch(
-                hasCompletedOnboarding: state.prefs.hasCompletedOnboarding,
-                isBenchMode: isBenchMode
-            ) {
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(380))
-                    guard let self, let st = self.appState, !st.prefs.hasCompletedOnboarding else { return }
-                    self.presentOnboarding(initialStep: .welcome, activateApp: true)
-                }
-            }
-            state.scheduleAutomaticUpdateCheckIfNeeded()
+                    if let main = self.statusItem {
+                        NSStatusBar.system.removeStatusItem(main)
+                        self.statusItem = nil
+                    }
+                    // Allow macOS 26 Control Center a brief beat to purge throwaway SaumBench proxy windows before POSIX exit.
+                    try? await Task.sleep(for: .milliseconds(80))
+                },
+                featureHooks: featureHooks,
+                captureDirectory: captureDir
+            )
+            await runner.run(filter: filter)
         }
+    }
+
+    private func makeBenchmarkFeatureHooks(notch: NotchIslandController) -> UIBenchmarkRunner.FeatureHooks {
+        UIBenchmarkRunner.FeatureHooks(
+            statusBarButton: { [weak self] in self?.statusItem?.button },
+            setYieldSpace: { [weak self] active in self?.setYieldMenuBarSpace(active, scheduleAutoRestore: false) },
+            toggleOverflowBar: { [weak self] in self?.handleSecondaryStatusBarClick() },
+            overflowPanelViewProvider: { [weak self] in self?.overflowController?.panelContentViewForBench },
+            shelfScanFinished: { [weak self] in self?.overflowController?.shelfScanFinishedForBench == true },
+            setShelfBenchPointer: { [weak self] point in
+                guard let shelf = self?.overflowController else { return }
+                shelf.pointerLocation = { point ?? NSEvent.mouseLocation }
+                shelf.resetIdleCountdown()
+            },
+            verifyUnavailableOverflowTarget: { [weak self] in
+                await self?.overflowController?.verifyUnavailableTargetForBench() ?? false
+            },
+            syncNotchState: { [weak self] in self?.notchIslandController?.syncEnabledState() },
+            isNotchPanelAlive: { [weak self] in self?.notchIslandController?.isPanelAlive ?? false },
+            isNotchIgnoringMouseEvents: { [weak self] in self?.notchIslandController?.isPanelIgnoringMouseEvents ?? true },
+            notchPanelViewProvider: { [weak self] in self?.notchIslandController?.panelContentViewForBench },
+            notchController: { [weak notch] in notch },
+            settingsPreviewPhase: { [weak notch] in notch?.settingsPreviewPhase },
+            settingsPreviewController: { [weak notch] in notch?.settingsPreview },
+            endSettingsPreview: { [weak notch] in notch?.endSettingsPreview() },
+            expandNotch: { [weak self] in self?.notchIslandController?.previewExpand() },
+            collapseNotch: { [weak self] in self?.notchIslandController?.previewCollapse() },
+            previewNotchHoverPeek: { [weak self] in self?.notchIslandController?.previewHoverPeek() },
+            previewNotchFocusHUD: { [weak self] in self?.notchIslandController?.previewFocusHUD() },
+            previewNotchSchedulePeek: { [weak self] in self?.notchIslandController?.previewSchedulePeek() },
+            injectNotchSample: { [weak self] focusActive, events in
+                self?.notchIslandController?.injectBenchSampleData(focusActive: focusActive, sampleEvents: events)
+            },
+            previewNotchNotificationStack: { [weak self] count in
+                self?.notchIslandController?.injectBenchNotificationStack(count: count)
+            },
+            notchMenuBarClearanceProvider: { [weak self] in
+                guard let self,
+                      let (notchScreen, minX, maxX) = self.notchIslandController?.collapsedHorizontalBoundsOnScreen,
+                      let win = self.statusItem?.button?.window,
+                      win.isVisible,
+                      win.screen == notchScreen else {
+                    return nil
+                }
+                return (
+                    islandMinX: minX,
+                    islandMaxX: maxX,
+                    statusMinX: win.frame.minX,
+                    statusMaxX: win.frame.maxX
+                )
+            },
+            openOnboarding: { [weak self] step in self?.presentOnboarding(initialStep: step, activateApp: false) },
+            selectOnboardingStep: { [weak self] step in self?.onboardingController?.model.currentStep = step },
+            closeOnboarding: { [weak self] in self?.onboardingController?.dismiss(markCompleted: false, completedNormally: false) },
+            onboardingWindowProvider: { [weak self] in self?.onboardingController?.windowForBench },
+            isOnboardingAlive: { [weak self] in self?.onboardingController?.isWindowAlive ?? false },
+            settingsWindowProvider: { [weak self] in self?.settingsWindowController?.windowForBench },
+            isSettingsWindowAlive: { [weak self] in self?.settingsWindowController?.isWindowAlive ?? false }
+        )
     }
 
     func presentSettingsWindow(activateApp: Bool = true) {

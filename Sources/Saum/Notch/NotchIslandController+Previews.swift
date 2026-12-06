@@ -131,60 +131,16 @@ extension NotchIslandController {
                 previewMusic: true,
                 appState: appState,
                 model: model,
-                onTapNotch: {},
-                onOpenMainPopover: {},
-                onOpenSettings: {},
-                onTriggerMenuBarShelf: {},
-                onRequestCalendarAccess: {},
-                onDismissSchedulePeek: {},
-                onSelectDayOffset: { [weak self] offset in
-                    self?.model.selectedDayOffset = offset
-                },
-                onOpenNotification: { _ in },
-                onDismissNotification: { _ in },
-                onDismissAllNotifications: {},
-                onStartTimer: { _, _ in },
-                onExtendTimer: { _ in },
-                onToggleTimerPause: {},
-                onCancelTimer: {},
-                onToggleTimerPresets: {},
-                onStartKeepAwakeTimed: { _ in },
-                onStartKeepAwakeIndefinite: {},
-                onStopKeepAwake: {},
-                onToggleKeepAwakePresets: {},
-                onOpenDropShelf: {},
-                onCaptureScreenshot: {},
-                onPasteDropShelf: {},
-                onRevealDropItem: { _ in },
-                onRemoveDropItem: { _ in },
-                onClearDropShelf: {},
-                onAirDropShelf: {},
-                onOpenNowPlaying: {},
-                onToggleNowPlayingPlayPause: { [weak self] in
-                    self?.toggleNowPlayingPlayPause()
-                },
-                onPreviousNowPlayingTrack: {},
-                onNextNowPlayingTrack: {},
-                onSeekNowPlaying: { [weak self] fraction in
-                    self?.seekNowPlaying(to: fraction)
-                },
-                onToggleNowPlayingLyrics: { [weak self] in
-                    self?.toggleNowPlayingLyrics()
-                },
-                onOpenNowPlayingApp: {},
-                onOpenAgendaFromMusic: {},
-                onConnectAirPodsShowcase: { [weak self] in
-                    self?.connectAirPodsFromShowcase()
-                },
+                onSelectDayOffset: { [weak self] offset in self?.model.selectedDayOffset = offset },
+                onToggleNowPlayingPlayPause: { [weak self] in self?.toggleNowPlayingPlayPause() },
+                onSeekNowPlaying: { [weak self] fraction in self?.seekNowPlaying(to: fraction) },
+                onToggleNowPlayingLyrics: { [weak self] in self?.toggleNowPlayingLyrics() },
+                onConnectAirPodsShowcase: { [weak self] in self?.connectAirPodsFromShowcase() },
                 onDismissAirPodsShowcase: { [weak self] in
                     self?.airPodsProximityMonitor.dismissManually()
                     self?.collapse(userInitiated: true)
                 },
-                onAirPodsShowcaseFrontAligned: { [weak self] in
-                    self?.handleAirPodsShowcaseFrontAligned()
-                },
-                onActivateProcessApp: { _ in },
-                onCollapse: {}
+                onAirPodsShowcaseFrontAligned: { [weak self] in self?.handleAirPodsShowcaseFrontAligned() }
             )
         )
     }
@@ -255,7 +211,46 @@ extension NotchIslandController {
 
     var settingsPreviewPhase: NotchIslandPhase? { settingsPreview?.model.phase }
 
+    private struct ShowcasePreviewSpec {
+        let model: AirPodsModel
+        let name: String
+        let left: Int?
+        let right: Int?
+        let casePercent: Int?
+    }
+
+    private static let showcasePreviewSpecs: [NotchPreviewEffect: ShowcasePreviewSpec] = [
+        .airPodsCaseOpen: .init(model: .airPodsPro2, name: "AirPods Pro 2", left: 92, right: 94, casePercent: 76),
+        .airPodsPro3CaseOpen: .init(model: .airPodsPro3, name: "AirPods Pro 3", left: 92, right: 94, casePercent: 76),
+        .airPodsPro1CaseOpen: .init(model: .airPodsPro1, name: "AirPods Pro", left: 91, right: 89, casePercent: 77),
+        .airPodsGen4CaseOpen: .init(model: .airPodsGen4, name: "AirPods 4", left: 95, right: 93, casePercent: 80),
+        .airPodsGen3CaseOpen: .init(model: .airPodsGen3, name: "AirPods (3)", left: 88, right: 90, casePercent: 72),
+        .airPodsGen1_2CaseOpen: .init(model: .airPodsGen1_2, name: "AirPods", left: 84, right: 86, casePercent: 68),
+        .airPodsMaxShowcase: .init(model: .airPodsMax, name: "AirPods Max", left: 88, right: nil, casePercent: nil),
+        .powerbeatsPro2CaseOpen: .init(model: .powerbeatsPro2, name: "Powerbeats Pro 2", left: 92, right: 94, casePercent: 81),
+        .beatsEarbudsCaseOpen: .init(model: .powerbeatsFit, name: "Powerbeats Fit", left: 90, right: 92, casePercent: 74),
+        .beatsSoloBudsCaseOpen: .init(model: .beatsSoloBuds, name: "Beats Solo Buds", left: 87, right: 85, casePercent: 68),
+        .beatsStudioBudsPlusCaseOpen: .init(model: .beatsStudioBudsPlus, name: "Beats Studio Buds +", left: 93, right: 91, casePercent: 79),
+        .beatsHeadphonesShowcase: .init(model: .beatsStudioPro, name: "Beats Studio Pro", left: 86, right: nil, casePercent: nil),
+        .beatsSolo4Showcase: .init(model: .beatsSolo4, name: "Beats Solo 4", left: 84, right: nil, casePercent: nil),
+        .beatsFlexShowcase: .init(model: .beatsFlex, name: "Beats Flex", left: 78, right: nil, casePercent: nil),
+        .beatsPillShowcase: .init(model: .beatsPill, name: "Beats Pill", left: 95, right: nil, casePercent: nil)
+    ]
+
     func performSampleEffect(_ effect: NotchPreviewEffect) {
+        if let spec = Self.showcasePreviewSpecs[effect] {
+            previewAirPods3DShowcase(
+                model: spec.model,
+                displayName: spec.name,
+                leftPercent: spec.left,
+                rightPercent: spec.right,
+                casePercent: spec.casePercent
+            )
+            return
+        }
+        if performPeripheralSampleEffect(effect) || performSystemAndMediaSampleEffect(effect) {
+            return
+        }
         switch effect {
         case .hover: enterHoverPeek()
         case .expand: expand()
@@ -277,6 +272,12 @@ extension NotchIslandController {
         case .powerConnected, .powerDisconnected:
             presentPowerChangeHUD(connected: effect == .powerConnected, percent: appState.battery?.chargePercent ?? 80)
         case .capsOn, .capsOff: presentCapsLockHUD(enabled: effect == .capsOn)
+        default: break
+        }
+    }
+
+    private func performPeripheralSampleEffect(_ effect: NotchPreviewEffect) -> Bool {
+        switch effect {
         case .displayConnect, .displayDisconnect:
             let name = Self.externalDisplays().sorted { $0.key < $1.key }.first?.value ?? appState.t("notch.display.unnamed")
             receiveUSBEvent(USBConnectionNotice(id: 2, name: name, kind: effect == .displayConnect ? .displayConnected : .displayDisconnected))
@@ -286,18 +287,14 @@ extension NotchIslandController {
             receiveUSBEvent(USBConnectionNotice(id: 1, name: appState.t("notch.usb.sample_drive"), kind: .disconnected, isStorageDevice: true))
         case .usbIPhone:
             let samples: [(String, USBConnectionNotice.AppleMobileDeviceVariant)] = [
-                ("iPhone 16 Pro", .iPhoneDynamicIsland),
-                ("iPhone 13", .iPhoneNotch),
-                ("iPhone SE", .iPhoneSE),
-                ("iPhone 8", .iPhoneClassic)
+                ("iPhone 16 Pro", .iPhoneDynamicIsland), ("iPhone 13", .iPhoneNotch),
+                ("iPhone SE", .iPhoneSE), ("iPhone 8", .iPhoneClassic)
             ]
             let sample = samples[previewIPhoneVariantIndex % samples.count]
             receiveUSBEvent(USBConnectionNotice(id: .random(in: 1...UInt64.max), name: sample.0, kind: .accessory, category: .iPhone, mobileVariant: sample.1))
         case .usbIPad:
             let samples: [(String, USBConnectionNotice.AppleMobileDeviceVariant)] = [
-                ("iPad Pro", .iPadPro),
-                ("iPad mini", .iPadMini),
-                ("iPad", .iPadHomeButton)
+                ("iPad Pro", .iPadPro), ("iPad mini", .iPadMini), ("iPad", .iPadHomeButton)
             ]
             let sample = samples[previewIPadVariantIndex % samples.count]
             receiveUSBEvent(USBConnectionNotice(id: .random(in: 1...UInt64.max), name: sample.0, kind: .accessory, category: .iPad, mobileVariant: sample.1))
@@ -311,257 +308,141 @@ extension NotchIslandController {
         case .headphonesConnect:
             receiveAudioEvent(NotchAudioNotice(id: UUID().uuidString, kind: .headphones))
         case .airPodsConnect:
-            let id = UUID().uuidString
-            let name = appState.t("notch.audio.preview_name")
-            let battery = NotchAudioNotice.Battery(leftPercent: 82, rightPercent: 85, casePercent: 41)
-            let left = NotchAudioNotice.Placement(left: true, right: false)
-            receiveAudioEvent(.init(id: id, kind: .airPods, model: .airPodsPro2, productID: AirPodsModel.airPodsPro2.defaultProductID, displayName: name, battery: battery, placement: left))
-            let start = ContinuousClock.now
-            settingsPreviewTask?.cancel()
-            settingsPreviewTask = Task { [weak self] in
-                var previous = left
-                for (delay, placement) in [(820, NotchAudioNotice.Placement(left: true, right: true)),
-                                           (1620, .init(left: false, right: true)), (2340, .init(left: false, right: false))] {
-                    try? await Task.sleep(until: start.advanced(by: .milliseconds(delay)), clock: .continuous)
-                    guard !Task.isCancelled, let self, model.audioNotice?.id == id, isSurfaceActive else { return }
-                    updateAudioEvent(.init(id: id, kind: .airPods, model: .airPodsPro2, productID: AirPodsModel.airPodsPro2.defaultProductID, displayName: name, battery: battery,
-                                           placement: placement, previousPlacement: previous))
-                    previous = placement
-                }
-            }
-        case .airPodsCaseOpen:
-            previewAirPods3DShowcase(model: .airPodsPro2, displayName: "AirPods Pro 2")
-        case .airPodsPro3CaseOpen:
-            previewAirPods3DShowcase(model: .airPodsPro3, displayName: "AirPods Pro 3")
-        case .airPodsPro1CaseOpen:
-            previewAirPods3DShowcase(model: .airPodsPro1, displayName: "AirPods Pro", leftPercent: 91, rightPercent: 89, casePercent: 77)
-        case .airPodsGen4CaseOpen:
-            previewAirPods3DShowcase(model: .airPodsGen4, displayName: "AirPods 4", leftPercent: 95, rightPercent: 93, casePercent: 80)
-        case .airPodsGen3CaseOpen:
-            previewAirPods3DShowcase(model: .airPodsGen3, displayName: "AirPods (3)", leftPercent: 88, rightPercent: 90, casePercent: 72)
-        case .airPodsGen1_2CaseOpen:
-            previewAirPods3DShowcase(model: .airPodsGen1_2, displayName: "AirPods", leftPercent: 84, rightPercent: 86, casePercent: 68)
-        case .airPodsMaxShowcase:
-            previewAirPods3DShowcase(model: .airPodsMax, displayName: "AirPods Max", leftPercent: 88, rightPercent: nil, casePercent: nil)
-        case .powerbeatsPro2CaseOpen:
-            previewAirPods3DShowcase(model: .powerbeatsPro2, displayName: "Powerbeats Pro 2", leftPercent: 92, rightPercent: 94, casePercent: 81)
-        case .beatsEarbudsCaseOpen:
-            previewAirPods3DShowcase(model: .powerbeatsFit, displayName: "Powerbeats Fit", leftPercent: 90, rightPercent: 92, casePercent: 74)
-        case .beatsSoloBudsCaseOpen:
-            previewAirPods3DShowcase(model: .beatsSoloBuds, displayName: "Beats Solo Buds", leftPercent: 87, rightPercent: 85, casePercent: 68)
-        case .beatsStudioBudsPlusCaseOpen:
-            previewAirPods3DShowcase(model: .beatsStudioBudsPlus, displayName: "Beats Studio Buds +", leftPercent: 93, rightPercent: 91, casePercent: 79)
-        case .beatsHeadphonesShowcase:
-            previewAirPods3DShowcase(model: .beatsStudioPro, displayName: "Beats Studio Pro", leftPercent: 86, rightPercent: nil, casePercent: nil)
-        case .beatsSolo4Showcase:
-            previewAirPods3DShowcase(model: .beatsSolo4, displayName: "Beats Solo 4", leftPercent: 84, rightPercent: nil, casePercent: nil)
-        case .beatsFlexShowcase:
-            previewAirPods3DShowcase(model: .beatsFlex, displayName: "Beats Flex", leftPercent: 78, rightPercent: nil, casePercent: nil)
-        case .beatsPillShowcase:
-            previewAirPods3DShowcase(model: .beatsPill, displayName: "Beats Pill", leftPercent: 95, rightPercent: nil, casePercent: nil)
+            previewAirPodsSequentialConnect()
         case .airPodsGen4Connect:
-            let battery = NotchAudioNotice.Battery(leftPercent: 94, rightPercent: 92, casePercent: 78)
             receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .airPodsGen4,
                                     productID: AirPodsModel.airPodsGen4.defaultProductID, displayName: "AirPods 4",
-                                    battery: battery, placement: .init(left: true, right: true)))
+                                    battery: .init(leftPercent: 94, rightPercent: 92, casePercent: 78), placement: .init(left: true, right: true)))
         case .airPodsMaxConnect:
-            let battery = NotchAudioNotice.Battery(mainPercent: 88)
             receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .airPodsMax,
                                     productID: AirPodsModel.airPodsMax.defaultProductID, displayName: "AirPods Max",
-                                    battery: battery))
+                                    battery: .init(mainPercent: 88)))
         case .beatsConnect:
-            let battery = NotchAudioNotice.Battery(leftPercent: 89, rightPercent: 91, casePercent: 64)
             receiveAudioEvent(.init(id: UUID().uuidString, kind: .airPods, model: .powerbeatsFit,
                                     productID: AirPodsModel.powerbeatsFit.defaultProductID, displayName: "Powerbeats Fit",
-                                    battery: battery, placement: .init(left: true, right: true)))
+                                    battery: .init(leftPercent: 89, rightPercent: 91, casePercent: 64), placement: .init(left: true, right: true)))
         case .airPodsListeningMode:
-            let name = appState.t("notch.audio.preview_name")
-            let key = "preview-airpods-mode"
-            receiveSystemEvent(
-                .listeningMode(AirPodsListeningModeNotice(deviceKey: key, deviceName: name, mode: .noiseCancellation, previousMode: .off)),
+            previewAirPodsListeningModeCycle()
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func previewAirPodsSequentialConnect() {
+        let id = UUID().uuidString
+        let name = appState.t("notch.audio.preview_name")
+        let battery = NotchAudioNotice.Battery(leftPercent: 82, rightPercent: 85, casePercent: 41)
+        let left = NotchAudioNotice.Placement(left: true, right: false)
+        receiveAudioEvent(.init(id: id, kind: .airPods, model: .airPodsPro2, productID: AirPodsModel.airPodsPro2.defaultProductID, displayName: name, battery: battery, placement: left))
+        let start = ContinuousClock.now
+        settingsPreviewTask?.cancel()
+        settingsPreviewTask = Task { [weak self] in
+            var previous = left
+            for (delay, placement) in [(820, NotchAudioNotice.Placement(left: true, right: true)),
+                                       (1620, .init(left: false, right: true)), (2340, .init(left: false, right: false))] {
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(delay)), clock: .continuous)
+                guard !Task.isCancelled, let self, model.audioNotice?.id == id, isSurfaceActive else { return }
+                updateAudioEvent(.init(id: id, kind: .airPods, model: .airPodsPro2, productID: AirPodsModel.airPodsPro2.defaultProductID, displayName: name, battery: battery,
+                                       placement: placement, previousPlacement: previous))
+                previous = placement
+            }
+        }
+    }
+
+    private func previewAirPodsListeningModeCycle() {
+        let name = appState.t("notch.audio.preview_name")
+        let key = "preview-airpods-mode"
+        receiveSystemEvent(
+            .listeningMode(AirPodsListeningModeNotice(deviceKey: key, deviceName: name, mode: .noiseCancellation, previousMode: .off)),
+            forceImmediate: true
+        )
+        volumePreviewTask?.cancel()
+        volumePreviewTask = Task { @MainActor [weak self] in
+            for (delayMs, nextMode, prevMode) in [(950, AirPodsListeningMode.transparency, AirPodsListeningMode.noiseCancellation),
+                                                  (950, AirPodsListeningMode.adaptive, AirPodsListeningMode.transparency)] {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard !Task.isCancelled, let self, self.isSurfaceActive,
+                      case .listeningMode(let cur) = self.model.systemEvent, cur.deviceKey == key else { return }
+                self.receiveSystemEvent(
+                    .listeningMode(AirPodsListeningModeNotice(deviceKey: key, deviceName: name, mode: nextMode, previousMode: prevMode)),
+                    forceImmediate: true
+                )
+            }
+        }
+    }
+
+    private func previewTwoStepHUD(initial: NotchVolumeState, delayMs: Int, next: NotchVolumeState) {
+        presentVolumeHUD(initial)
+        volumePreviewTask?.cancel()
+        volumePreviewTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
+            self.presentVolumeHUD(next)
+        }
+    }
+
+    private func performSystemAndMediaSampleEffect(_ effect: NotchPreviewEffect) -> Bool {
+        switch effect {
+        case .weatherSunny, .weatherRainCold:
+            let sunny = (effect == .weatherSunny)
+            let city = appState.prefs.weatherManualCity?.name ?? appState.t("notch.weather.sample_city")
+            let snapshot = WeatherSnapshot(
+                cityName: city,
+                temperatureC: sunny ? 20 : 6,
+                apparentTemperatureC: sunny ? 20 : 3,
+                dailyHighC: sunny ? 22 : 9,
+                dailyLowC: sunny ? 15 : 4,
+                precipitationProbability: sunny ? 10 : 85,
+                condition: sunny ? .clear : .rain,
+                dailyCondition: sunny ? .clear : .rain,
+                isDay: sunny
+            )
+            let date = Calendar.current.date(bySettingHour: sunny ? 8 : 19, minute: 30, second: 0, of: Date()) ?? Date()
+            receiveWeatherGreeting(
+                WeatherGreetingComposer.compose(snapshot: snapshot, slot: sunny ? .morning : .evening, at: date, language: appState.language),
                 forceImmediate: true
             )
-            volumePreviewTask?.cancel()
-            volumePreviewTask = Task { @MainActor [weak self] in
-                for (delayMs, nextMode, prevMode) in [(950, AirPodsListeningMode.transparency, AirPodsListeningMode.noiseCancellation),
-                                                      (950, AirPodsListeningMode.adaptive, AirPodsListeningMode.transparency)] {
-                    try? await Task.sleep(for: .milliseconds(delayMs))
-                    guard !Task.isCancelled, let self, self.isSurfaceActive,
-                          case .listeningMode(let cur) = self.model.systemEvent, cur.deviceKey == key else { return }
-                    self.receiveSystemEvent(
-                        .listeningMode(AirPodsListeningModeNotice(deviceKey: key, deviceName: name, mode: nextMode, previousMode: prevMode)),
-                        forceImmediate: true
-                    )
-                }
-            }
-        case .weatherSunny:
-            let city = appState.prefs.weatherManualCity?.name ?? appState.t("notch.weather.sample_city")
-            let snapshot = WeatherSnapshot(
-                cityName: city,
-                temperatureC: 20,
-                apparentTemperatureC: 20,
-                dailyHighC: 22,
-                dailyLowC: 15,
-                precipitationProbability: 10,
-                condition: .clear,
-                dailyCondition: .clear,
-                isDay: true
-            )
-            let morningDate = Calendar.current.date(bySettingHour: 8, minute: 30, second: 0, of: Date()) ?? Date()
-            let notice = WeatherGreetingComposer.compose(
-                snapshot: snapshot,
-                slot: .morning,
-                at: morningDate,
-                language: appState.language
-            )
-            receiveWeatherGreeting(notice, forceImmediate: true)
-        case .weatherRainCold:
-            let city = appState.prefs.weatherManualCity?.name ?? appState.t("notch.weather.sample_city")
-            let snapshot = WeatherSnapshot(
-                cityName: city,
-                temperatureC: 6,
-                apparentTemperatureC: 3,
-                dailyHighC: 9,
-                dailyLowC: 4,
-                precipitationProbability: 85,
-                condition: .rain,
-                dailyCondition: .rain,
-                isDay: false
-            )
-            let eveningDate = Calendar.current.date(bySettingHour: 19, minute: 30, second: 0, of: Date()) ?? Date()
-            let notice = WeatherGreetingComposer.compose(
-                snapshot: snapshot,
-                slot: .evening,
-                at: eveningDate,
-                language: appState.language
-            )
-            receiveWeatherGreeting(notice, forceImmediate: true)
         case .batteryLimitReached:
             let limit = appState.prefs.chargeLimitPercent
-            receiveSystemEvent(
-                .battery(BatteryMilestoneNotice(kind: .chargeLimitReached(limitPercent: limit), chargePercent: limit)),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.battery(.init(kind: .chargeLimitReached(limitPercent: limit), chargePercent: limit)), forceImmediate: true)
         case .batteryLow:
-            receiveSystemEvent(
-                .battery(BatteryMilestoneNotice(kind: .low20, chargePercent: 20)),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.battery(.init(kind: .low20, chargePercent: 20)), forceImmediate: true)
         case .keepAwakeLowBattery:
-            receiveSystemEvent(
-                .keepAwakeReleased(KeepAwakeReleaseNotice(reason: .lowBattery(percent: 19))),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.keepAwakeReleased(.init(reason: .lowBattery(percent: 19))), forceImmediate: true)
         case .bluetoothKeyboard:
-            receiveSystemEvent(
-                .bluetooth(BluetoothPeripheralNotice(
-                    id: "preview-bt-keyboard",
-                    name: appState.t("notch.bt.sample_keyboard"),
-                    kind: .keyboard,
-                    event: .connected,
-                    batteryPercent: 84
-                )),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.bluetooth(.init(id: "preview-bt-keyboard", name: appState.t("notch.bt.sample_keyboard"), kind: .keyboard, event: .connected, batteryPercent: 84)), forceImmediate: true)
         case .bluetoothMouse:
-            receiveSystemEvent(
-                .bluetooth(BluetoothPeripheralNotice(
-                    id: "preview-bt-mouse",
-                    name: appState.t("notch.bt.sample_mouse"),
-                    kind: .mouse,
-                    event: .lowBattery,
-                    batteryPercent: 12
-                )),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.bluetooth(.init(id: "preview-bt-mouse", name: appState.t("notch.bt.sample_mouse"), kind: .mouse, event: .lowBattery, batteryPercent: 12)), forceImmediate: true)
         case .volumeUp:
-            presentVolumeHUD(NotchVolumeState(level: 0.46, isMuted: false))
-            volumePreviewTask?.cancel()
-            volumePreviewTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(260))
-                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
-                self.presentVolumeHUD(NotchVolumeState(level: 0.74, isMuted: false))
-            }
+            previewTwoStepHUD(initial: .init(level: 0.46, isMuted: false), delayMs: 260, next: .init(level: 0.74, isMuted: false))
         case .volumeMute:
-            presentVolumeHUD(NotchVolumeState(level: 0.48, isMuted: false))
-            volumePreviewTask?.cancel()
-            volumePreviewTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(220))
-                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
-                self.presentVolumeHUD(NotchVolumeState(level: 0.48, isMuted: true))
-            }
+            previewTwoStepHUD(initial: .init(level: 0.48, isMuted: false), delayMs: 220, next: .init(level: 0.48, isMuted: true))
         case .brightnessDisplay:
-            presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.42, isMuted: false))
-            volumePreviewTask?.cancel()
-            volumePreviewTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(260))
-                guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.phase == .volumeHUD else { return }
-                self.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: 0.78, isMuted: false))
-            }
+            previewTwoStepHUD(initial: .init(kind: .displayBrightness, level: 0.42, isMuted: false), delayMs: 260, next: .init(kind: .displayBrightness, level: 0.78, isMuted: false))
         case .privacyCamera:
             model.privacySensorSnapshot = PrivacySensorSnapshot(cameraActive: true, cameraDeviceName: "FaceTime HD")
-            receiveSystemEvent(
-                .privacy(PrivacySensorNotice(kind: .camera, isActive: true, deviceName: "FaceTime HD")),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.privacy(.init(kind: .camera, isActive: true, deviceName: "FaceTime HD")), forceImmediate: true)
         case .privacyMic:
             model.privacySensorSnapshot = PrivacySensorSnapshot(microphoneActive: true, microphoneDeviceName: "MacBook Pro")
-            receiveSystemEvent(
-                .privacy(PrivacySensorNotice(kind: .microphone, isActive: true, deviceName: "MacBook Pro")),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.privacy(.init(kind: .microphone, isActive: true, deviceName: "MacBook Pro")), forceImmediate: true)
         case .privacyScreenRecording:
             model.privacySensorSnapshot = PrivacySensorSnapshot(screenRecordingActive: true)
-            receiveSystemEvent(
-                .privacy(PrivacySensorNotice(kind: .screenRecording, isActive: true)),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.privacy(.init(kind: .screenRecording, isActive: true)), forceImmediate: true)
         case .networkHotspot:
-            receiveSystemEvent(
-                .network(NetworkTransitionNotice(kind: .connectedHotspot)),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.network(.init(kind: .connectedHotspot)), forceImmediate: true)
         case .networkOffline:
-            receiveSystemEvent(
-                .network(NetworkTransitionNotice(kind: .wentOffline)),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.network(.init(kind: .wentOffline)), forceImmediate: true)
         case .timerComplete:
-            receiveSystemEvent(
-                .timerComplete(id: UUID(), duration: 25 * 60, isBreak: false),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.timerComplete(id: UUID(), duration: 25 * 60, isBreak: false), forceImmediate: true)
         case .processExited:
-            receiveSystemEvent(
-                .processExited(ProcessExitNotice(
-                    id: UUID(),
-                    pid: 0,
-                    name: "xcodebuild",
-                    elapsedSeconds: 272,
-                    appToActivatePID: nil,
-                    appDisplayName: "Xcode"
-                )),
-                forceImmediate: true
-            )
+            receiveSystemEvent(.processExited(.init(id: UUID(), pid: 0, name: "xcodebuild", elapsedSeconds: 272, appToActivatePID: nil, appDisplayName: "Xcode")), forceImmediate: true)
         case .dropShelf:
-            let sample1 = NotchDropItem(
-                url: URL(fileURLWithPath: "/tmp/Saum-Report.pdf"),
-                fileName: "Saum-Report.pdf",
-                isDirectory: false,
-                fileSizeBytes: 420_000
-            )
-            let sample2 = NotchDropItem(
-                url: URL(fileURLWithPath: "/tmp/Design-Mockup.png"),
-                fileName: "Design-Mockup.png",
-                isDirectory: false,
-                fileSizeBytes: 1_280_000
-            )
+            let sample1 = NotchDropItem(url: URL(fileURLWithPath: "/tmp/Saum-Report.pdf"), fileName: "Saum-Report.pdf", isDirectory: false, fileSizeBytes: 420_000)
+            let sample2 = NotchDropItem(url: URL(fileURLWithPath: "/tmp/Design-Mockup.png"), fileName: "Design-Mockup.png", isDirectory: false, fileSizeBytes: 1_280_000)
             dropShelfQueue = NotchDropShelfQueue(items: [sample1, sample2])
             model.dropShelfItems = [sample1, sample2]
-            model.dropShelfIcons = [
-                sample1.id: NSWorkspace.shared.icon(for: .pdf),
-                sample2.id: NSWorkspace.shared.icon(for: .png)
-            ]
+            model.dropShelfIcons = [sample1.id: NSWorkspace.shared.icon(for: .pdf), sample2.id: NSWorkspace.shared.icon(for: .png)]
             openDropShelf(targeted: false)
         case .nowPlaying:
             let cover = NotchNowPlayingArtworkFactory.previewCover(variant: 0)
@@ -569,7 +450,10 @@ extension NotchIslandController {
             model.nowPlayingArtwork = cover.image
             model.nowPlayingAccentColor = cover.accent
             openNowPlaying()
+        default:
+            return false
         }
+        return true
     }
 
     private func previewAirPods3DShowcase(

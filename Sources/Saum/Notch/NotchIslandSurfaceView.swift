@@ -14,45 +14,45 @@ struct NotchIslandSurfaceView: View {
     let previewMusic: Bool
     let appState: AppState
     let model: NotchIslandModel
-    let onTapNotch: () -> Void
-    let onOpenMainPopover: () -> Void
-    let onOpenSettings: () -> Void
-    let onTriggerMenuBarShelf: () -> Void
-    let onRequestCalendarAccess: () -> Void
-    let onDismissSchedulePeek: () -> Void
-    let onSelectDayOffset: (Int) -> Void
-    let onOpenNotification: (NotchNotificationItem) -> Void
-    let onDismissNotification: (String) -> Void
-    let onDismissAllNotifications: () -> Void
-    let onStartTimer: (TimeInterval, Bool) -> Void
-    let onExtendTimer: (TimeInterval) -> Void
-    let onToggleTimerPause: () -> Void
-    let onCancelTimer: () -> Void
-    let onToggleTimerPresets: () -> Void
-    let onStartKeepAwakeTimed: (TimeInterval) -> Void
-    let onStartKeepAwakeIndefinite: () -> Void
-    let onStopKeepAwake: () -> Void
-    let onToggleKeepAwakePresets: () -> Void
-    let onOpenDropShelf: () -> Void
-    let onCaptureScreenshot: () -> Void
-    let onPasteDropShelf: () -> Void
-    let onRevealDropItem: (NotchDropItem) -> Void
-    let onRemoveDropItem: (UUID) -> Void
-    let onClearDropShelf: () -> Void
-    let onAirDropShelf: () -> Void
-    let onOpenNowPlaying: () -> Void
-    let onToggleNowPlayingPlayPause: () -> Void
-    let onPreviousNowPlayingTrack: () -> Void
-    let onNextNowPlayingTrack: () -> Void
-    let onSeekNowPlaying: (Double) -> Void
-    let onToggleNowPlayingLyrics: () -> Void
-    let onOpenNowPlayingApp: () -> Void
-    let onOpenAgendaFromMusic: () -> Void
-    let onConnectAirPodsShowcase: () -> Void
-    let onDismissAirPodsShowcase: () -> Void
-    let onAirPodsShowcaseFrontAligned: () -> Void
-    let onActivateProcessApp: (Int32) -> Void
-    let onCollapse: () -> Void
+    var onTapNotch: () -> Void = {}
+    var onOpenMainPopover: () -> Void = {}
+    var onOpenSettings: () -> Void = {}
+    var onTriggerMenuBarShelf: () -> Void = {}
+    var onRequestCalendarAccess: () -> Void = {}
+    var onDismissSchedulePeek: () -> Void = {}
+    var onSelectDayOffset: (Int) -> Void = { _ in }
+    var onOpenNotification: (NotchNotificationItem) -> Void = { _ in }
+    var onDismissNotification: (String) -> Void = { _ in }
+    var onDismissAllNotifications: () -> Void = {}
+    var onStartTimer: (TimeInterval, Bool) -> Void = { _, _ in }
+    var onExtendTimer: (TimeInterval) -> Void = { _ in }
+    var onToggleTimerPause: () -> Void = {}
+    var onCancelTimer: () -> Void = {}
+    var onToggleTimerPresets: () -> Void = {}
+    var onStartKeepAwakeTimed: (TimeInterval) -> Void = { _ in }
+    var onStartKeepAwakeIndefinite: () -> Void = {}
+    var onStopKeepAwake: () -> Void = {}
+    var onToggleKeepAwakePresets: () -> Void = {}
+    var onOpenDropShelf: () -> Void = {}
+    var onCaptureScreenshot: () -> Void = {}
+    var onPasteDropShelf: () -> Void = {}
+    var onRevealDropItem: (NotchDropItem) -> Void = { _ in }
+    var onRemoveDropItem: (UUID) -> Void = { _ in }
+    var onClearDropShelf: () -> Void = {}
+    var onAirDropShelf: () -> Void = {}
+    var onOpenNowPlaying: () -> Void = {}
+    var onToggleNowPlayingPlayPause: () -> Void = {}
+    var onPreviousNowPlayingTrack: () -> Void = {}
+    var onNextNowPlayingTrack: () -> Void = {}
+    var onSeekNowPlaying: (Double) -> Void = { _ in }
+    var onToggleNowPlayingLyrics: () -> Void = {}
+    var onOpenNowPlayingApp: () -> Void = {}
+    var onOpenAgendaFromMusic: () -> Void = {}
+    var onConnectAirPodsShowcase: () -> Void = {}
+    var onDismissAirPodsShowcase: () -> Void = {}
+    var onAirPodsShowcaseFrontAligned: () -> Void = {}
+    var onActivateProcessApp: (Int32) -> Void = { _ in }
+    var onCollapse: () -> Void = {}
 
     var earRadius: CGFloat {
         model.currentEarRadius

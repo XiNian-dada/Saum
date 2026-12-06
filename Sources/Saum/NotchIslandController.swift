@@ -456,8 +456,7 @@ final class NotchIslandController {
         weatherMonitor.requestLocationAccess()
     }
 
-    func refreshWeatherGreetingNow() {
-        guard isSurfaceActive, !appState.suppressPreferencesPersistence else { return }
+    func updateWeatherMonitorConfiguration() {
         weatherMonitor.updateConfiguration(
             mode: appState.prefs.weatherLocationMode,
             manualCity: appState.prefs.weatherManualCity,
@@ -465,6 +464,11 @@ final class NotchIslandController {
             changeAlertsEnabled: appState.prefs.notchWeatherChangeAlerts,
             language: appState.language
         )
+    }
+
+    func refreshWeatherGreetingNow() {
+        guard isSurfaceActive, !appState.suppressPreferencesPersistence else { return }
+        updateWeatherMonitorConfiguration()
         weatherMonitor.refreshNow()
     }
 

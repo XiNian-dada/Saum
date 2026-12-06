@@ -205,13 +205,36 @@ extension NotchIslandController {
             backing: .buffered,
             defer: false
         )
+        configureGesturePanel(p)
+
+        let hosting = NSHostingView(rootView: makeLiveSurfaceView())
+        hosting.frame = rect
+        hosting.autoresizingMask = [.width, .height]
+
+        let dropContainer = NotchDropHostingContainerView(frame: rect)
+        dropContainer.autoresizingMask = [.width, .height]
+        dropContainer.isDropEnabled = { [weak self] in
+            guard let self else { return false }
+            return self.isSurfaceActive
+                && !self.isPreviewSurface
+                && self.appState.prefs.notchDropShelfEnabled
+                && !NotchDropShelfOutgoingDragState.isDraggingOut
+        }
+        dropContainer.onDragHoverChanged = { [weak self] targeted in
+            self?.handleDropShelfHoverChanged(targeted, fromSensor: false)
+        }
+        dropContainer.onFilesDropped = { [weak self] urls in
+            self?.handleDroppedFiles(urls)
+        }
+        dropContainer.addSubview(hosting)
+        p.contentView = dropContainer
+        self.panel = p
+    }
+
+    private func configureGesturePanel(_ p: NotchGesturePanel) {
         if isPreviewSurface { p.setAccessibilityIdentifier("SaumNotchPreview") }
-        p.onVerticalSwipeDelta = { [weak self] deltaY in
-            self?.handleScrollGesture(deltaY: deltaY)
-        }
-        p.onHorizontalDayStep = { [weak self] step in
-            self?.stepDay(by: step, haptic: true)
-        }
+        p.onVerticalSwipeDelta = { [weak self] deltaY in self?.handleScrollGesture(deltaY: deltaY) }
+        p.onHorizontalDayStep = { [weak self] step in self?.stepDay(by: step, haptic: true) }
         p.isExpandedProvider = { [weak self] in
             self?.model.phase == .expanded || self?.model.phase == .dropShelf
         }
@@ -235,9 +258,7 @@ extension NotchIslandController {
         p.onRubberBandChange = { [weak self] stretch, isDiscreteWheel in
             self?.handleRubberBandChange(stretch, isDiscreteWheel: isDiscreteWheel)
         }
-        p.onDirectNotchClick = { [weak self] in
-            self?.handleDirectNotchTap()
-        }
+        p.onDirectNotchClick = { [weak self] in self?.handleDirectNotchTap() }
         p.onRightClickDismiss = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
             if self.model.phase == .notificationStack {
@@ -258,14 +279,14 @@ extension NotchIslandController {
         p.isMovable = false
         // Start completely click/pressure transparent until the pointer actually enters the notch silhouette.
         p.ignoresMouseEvents = true
+    }
 
-        let rootSwiftUI = NotchIslandSurfaceView(
+    private func makeLiveSurfaceView() -> NotchIslandSurfaceView {
+        NotchIslandSurfaceView(
             previewMusic: isPreviewSurface || appState.suppressPreferencesPersistence,
             appState: appState,
             model: model,
-            onTapNotch: { [weak self] in
-                self?.handleDirectNotchTap()
-            },
+            onTapNotch: { [weak self] in self?.handleDirectNotchTap() },
             onOpenMainPopover: { [weak self] in
                 self?.collapse()
                 self?.onOpenMainPopover?()
@@ -278,54 +299,22 @@ extension NotchIslandController {
                 self?.collapse()
                 self?.onTriggerMenuBarShelf?()
             },
-            onRequestCalendarAccess: { [weak self] in
-                self?.requestCalendarAccess()
-            },
-            onDismissSchedulePeek: { [weak self] in
-                self?.dismissSchedulePeek(suppressPersistent: true)
-            },
-            onSelectDayOffset: { [weak self] offset in
-                self?.selectDayOffset(offset, haptic: false)
-            },
-            onOpenNotification: { [weak self] item in
-                self?.openNotificationItem(item)
-            },
-            onDismissNotification: { [weak self] id in
-                self?.dismissNotificationItem(id: id)
-            },
-            onDismissAllNotifications: { [weak self] in
-                self?.dismissAllNotifications(userInitiated: true)
-            },
-            onStartTimer: { [weak self] duration, isBreak in
-                self?.startTimer(duration: duration, isBreak: isBreak)
-            },
-            onExtendTimer: { [weak self] delta in
-                self?.extendTimer(by: delta)
-            },
-            onToggleTimerPause: { [weak self] in
-                self?.toggleTimerPause()
-            },
-            onCancelTimer: { [weak self] in
-                self?.cancelTimer()
-            },
-            onToggleTimerPresets: { [weak self] in
-                self?.toggleTimerPresetBar()
-            },
-            onStartKeepAwakeTimed: { [weak self] duration in
-                self?.appState.startKeepAwake(duration: duration)
-            },
-            onStartKeepAwakeIndefinite: { [weak self] in
-                self?.appState.startKeepAwakeIndefinitely()
-            },
-            onStopKeepAwake: { [weak self] in
-                self?.appState.stopKeepAwake(reason: .manual)
-            },
-            onToggleKeepAwakePresets: { [weak self] in
-                self?.toggleKeepAwakePresetBar()
-            },
-            onOpenDropShelf: { [weak self] in
-                self?.openDropShelf(targeted: false)
-            },
+            onRequestCalendarAccess: { [weak self] in self?.requestCalendarAccess() },
+            onDismissSchedulePeek: { [weak self] in self?.dismissSchedulePeek(suppressPersistent: true) },
+            onSelectDayOffset: { [weak self] offset in self?.selectDayOffset(offset, haptic: false) },
+            onOpenNotification: { [weak self] item in self?.openNotificationItem(item) },
+            onDismissNotification: { [weak self] id in self?.dismissNotificationItem(id: id) },
+            onDismissAllNotifications: { [weak self] in self?.dismissAllNotifications(userInitiated: true) },
+            onStartTimer: { [weak self] duration, isBreak in self?.startTimer(duration: duration, isBreak: isBreak) },
+            onExtendTimer: { [weak self] delta in self?.extendTimer(by: delta) },
+            onToggleTimerPause: { [weak self] in self?.toggleTimerPause() },
+            onCancelTimer: { [weak self] in self?.cancelTimer() },
+            onToggleTimerPresets: { [weak self] in self?.toggleTimerPresetBar() },
+            onStartKeepAwakeTimed: { [weak self] duration in self?.appState.startKeepAwake(duration: duration) },
+            onStartKeepAwakeIndefinite: { [weak self] in self?.appState.startKeepAwakeIndefinitely() },
+            onStopKeepAwake: { [weak self] in self?.appState.stopKeepAwake(reason: .manual) },
+            onToggleKeepAwakePresets: { [weak self] in self?.toggleKeepAwakePresetBar() },
+            onOpenDropShelf: { [weak self] in self?.openDropShelf(targeted: false) },
             onCaptureScreenshot: { [weak self] in
                 guard let self else { return }
                 self.collapse()
@@ -333,85 +322,28 @@ extension NotchIslandController {
                     self?.onCaptureScreenshot?()
                 }
             },
-            onPasteDropShelf: { [weak self] in
-                self?.pasteFromClipboardToDropShelf()
-            },
-            onRevealDropItem: { [weak self] item in
-                self?.revealDropShelfItem(item)
-            },
-            onRemoveDropItem: { [weak self] id in
-                self?.removeDropShelfItem(id: id)
-            },
-            onClearDropShelf: { [weak self] in
-                self?.clearDropShelf()
-            },
-            onAirDropShelf: { [weak self] in
-                self?.airDropShelfItems()
-            },
-            onOpenNowPlaying: { [weak self] in
-                self?.openNowPlaying()
-            },
-            onToggleNowPlayingPlayPause: { [weak self] in
-                self?.toggleNowPlayingPlayPause()
-            },
-            onPreviousNowPlayingTrack: { [weak self] in
-                self?.previousNowPlayingTrack()
-            },
-            onNextNowPlayingTrack: { [weak self] in
-                self?.nextNowPlayingTrack()
-            },
-            onSeekNowPlaying: { [weak self] fraction in
-                self?.seekNowPlaying(to: fraction)
-            },
-            onToggleNowPlayingLyrics: { [weak self] in
-                self?.toggleNowPlayingLyrics()
-            },
-            onOpenNowPlayingApp: { [weak self] in
-                self?.openNowPlayingApp()
-            },
-            onOpenAgendaFromMusic: { [weak self] in
-                self?.expand()
-            },
-            onConnectAirPodsShowcase: { [weak self] in
-                self?.connectAirPodsFromShowcase()
-            },
+            onPasteDropShelf: { [weak self] in self?.pasteFromClipboardToDropShelf() },
+            onRevealDropItem: { [weak self] item in self?.revealDropShelfItem(item) },
+            onRemoveDropItem: { [weak self] id in self?.removeDropShelfItem(id: id) },
+            onClearDropShelf: { [weak self] in self?.clearDropShelf() },
+            onAirDropShelf: { [weak self] in self?.airDropShelfItems() },
+            onOpenNowPlaying: { [weak self] in self?.openNowPlaying() },
+            onToggleNowPlayingPlayPause: { [weak self] in self?.toggleNowPlayingPlayPause() },
+            onPreviousNowPlayingTrack: { [weak self] in self?.previousNowPlayingTrack() },
+            onNextNowPlayingTrack: { [weak self] in self?.nextNowPlayingTrack() },
+            onSeekNowPlaying: { [weak self] fraction in self?.seekNowPlaying(to: fraction) },
+            onToggleNowPlayingLyrics: { [weak self] in self?.toggleNowPlayingLyrics() },
+            onOpenNowPlayingApp: { [weak self] in self?.openNowPlayingApp() },
+            onOpenAgendaFromMusic: { [weak self] in self?.expand() },
+            onConnectAirPodsShowcase: { [weak self] in self?.connectAirPodsFromShowcase() },
             onDismissAirPodsShowcase: { [weak self] in
                 self?.airPodsProximityMonitor.dismissManually()
                 self?.collapse(userInitiated: true)
             },
-            onAirPodsShowcaseFrontAligned: { [weak self] in
-                self?.handleAirPodsShowcaseFrontAligned()
-            },
-            onActivateProcessApp: { [weak self] pid in
-                self?.activateProcessApp(pid: pid)
-            },
-            onCollapse: { [weak self] in
-                self?.collapse(userInitiated: true)
-            }
+            onAirPodsShowcaseFrontAligned: { [weak self] in self?.handleAirPodsShowcaseFrontAligned() },
+            onActivateProcessApp: { [weak self] pid in self?.activateProcessApp(pid: pid) },
+            onCollapse: { [weak self] in self?.collapse(userInitiated: true) }
         )
-
-        let hosting = NSHostingView(rootView: rootSwiftUI)
-        hosting.frame = rect
-        hosting.autoresizingMask = [.width, .height]
-
-        let dropContainer = NotchDropHostingContainerView(frame: rect)
-        dropContainer.autoresizingMask = [.width, .height]
-        dropContainer.isDropEnabled = { [weak self] in
-            guard let self else { return false }
-            return self.isSurfaceActive
-                && !self.isPreviewSurface
-                && self.appState.prefs.notchDropShelfEnabled
-                && !NotchDropShelfOutgoingDragState.isDraggingOut
-        }
-        dropContainer.onDragHoverChanged = { [weak self] targeted in
-            self?.handleDropShelfHoverChanged(targeted, fromSensor: false)
-        }
-        dropContainer.onFilesDropped = { [weak self] urls in
-            self?.handleDroppedFiles(urls)
-        }
-        dropContainer.addSubview(hosting)
-        p.contentView = dropContainer
-        self.panel = p
     }
 
     func updateScreenGeometry(for screen: NSScreen) {
