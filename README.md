@@ -12,7 +12,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
 ![Version](https://img.shields.io/badge/version-Primrose_1.0_(1.0.0)-0f766e?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-277_passing-15803d?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-319_passing-15803d?style=flat-square)
 
 [灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
 
