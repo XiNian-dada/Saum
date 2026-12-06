@@ -2,6 +2,41 @@ import Carbon.HIToolbox
 import Foundation
 import SaumCore
 
+private enum CarbonHotKeyBridge {
+    static func installPressedHandler(callback: EventHandlerUPP, owner: AnyObject) -> EventHandlerRef? {
+        var eventSpec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let userData = Unmanaged.passUnretained(owner).toOpaque()
+        var handler: EventHandlerRef?
+        let status = InstallEventHandler(
+            GetApplicationEventTarget(),
+            callback,
+            1,
+            &eventSpec,
+            userData,
+            &handler
+        )
+        return status == noErr ? handler : nil
+    }
+
+    static func extractHotKeyID(from eventRef: EventRef?) -> EventHotKeyID? {
+        guard let eventRef else { return nil }
+        var hkID = EventHotKeyID()
+        let err = GetEventParameter(
+            eventRef,
+            EventParamName(kEventParamDirectObject),
+            EventParamType(typeEventHotKeyID),
+            nil,
+            MemoryLayout<EventHotKeyID>.size,
+            nil,
+            &hkID
+        )
+        return err == noErr ? hkID : nil
+    }
+}
+
 /// Zero-permission global keyboard shortcut manager backed by Carbon `RegisterEventHotKey`.
 /// Never requires Accessibility or Input Monitoring permissions and incurs zero background polling.
 @MainActor
@@ -34,7 +69,9 @@ final class GlobalHotkeyManager {
             return
         }
 
-        installHandlerIfNeeded()
+        if eventHandlerRef == nil {
+            eventHandlerRef = CarbonHotKeyBridge.installPressedHandler(callback: Self.carbonCallback, owner: self)
+        }
 
         for removed in registeredActions.subtracting(desired) {
             if let ref = hotKeyRefs.removeValue(forKey: removed) {
@@ -71,43 +108,11 @@ final class GlobalHotkeyManager {
         }
     }
 
-    private func installHandlerIfNeeded() {
-        guard eventHandlerRef == nil else { return }
-        var eventSpec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-        let userData = Unmanaged.passUnretained(self).toOpaque()
-        var handler: EventHandlerRef?
-        let status = InstallEventHandler(
-            GetApplicationEventTarget(),
-            Self.carbonCallback,
-            1,
-            &eventSpec,
-            userData,
-            &handler
-        )
-        if status == noErr {
-            eventHandlerRef = handler
-        }
-    }
-
     private static let carbonCallback: EventHandlerUPP = { _, eventRef, userData in
-        guard let eventRef, let userData else { return OSStatus(eventNotHandledErr) }
-        var hkID = EventHotKeyID()
-        let err = GetEventParameter(
-            eventRef,
-            EventParamName(kEventParamDirectObject),
-            EventParamType(typeEventHotKeyID),
-            nil,
-            MemoryLayout<EventHotKeyID>.size,
-            nil,
-            &hkID
-        )
-        guard err == noErr, hkID.signature == GlobalHotkeyManager.signature else {
-            return OSStatus(eventNotHandledErr)
-        }
-        guard let action = GlobalHotkeyAction.allCases.first(where: { $0.hotkeyID == hkID.id }) else {
+        guard let userData,
+              let hkID = CarbonHotKeyBridge.extractHotKeyID(from: eventRef),
+              hkID.signature == GlobalHotkeyManager.signature,
+              let action = GlobalHotkeyAction.allCases.first(where: { $0.hotkeyID == hkID.id }) else {
             return OSStatus(eventNotHandledErr)
         }
         let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
@@ -135,21 +140,9 @@ final class ScopedDropShelfPasteHotkey {
     func register() {
         guard hotKeyRef == nil else { return }
         if eventHandlerRef == nil {
-            var eventSpec = EventTypeSpec(
-                eventClass: OSType(kEventClassKeyboard),
-                eventKind: UInt32(kEventHotKeyPressed)
-            )
-            let userData = Unmanaged.passUnretained(self).toOpaque()
-            var handler: EventHandlerRef?
-            let status = InstallEventHandler(
-                GetApplicationEventTarget(),
-                Self.carbonCallback,
-                1,
-                &eventSpec,
-                userData,
-                &handler
-            )
-            guard status == noErr, let handler else { return }
+            guard let handler = CarbonHotKeyBridge.installPressedHandler(callback: Self.carbonCallback, owner: self) else {
+                return
+            }
             eventHandlerRef = handler
         }
 
@@ -180,18 +173,8 @@ final class ScopedDropShelfPasteHotkey {
     }
 
     private static let carbonCallback: EventHandlerUPP = { _, eventRef, userData in
-        guard let eventRef, let userData else { return OSStatus(eventNotHandledErr) }
-        var hkID = EventHotKeyID()
-        let err = GetEventParameter(
-            eventRef,
-            EventParamName(kEventParamDirectObject),
-            EventParamType(typeEventHotKeyID),
-            nil,
-            MemoryLayout<EventHotKeyID>.size,
-            nil,
-            &hkID
-        )
-        guard err == noErr,
+        guard let userData,
+              let hkID = CarbonHotKeyBridge.extractHotKeyID(from: eventRef),
               hkID.signature == ScopedDropShelfPasteHotkey.signature,
               hkID.id == ScopedDropShelfPasteHotkey.hotKeyID else {
             return OSStatus(eventNotHandledErr)

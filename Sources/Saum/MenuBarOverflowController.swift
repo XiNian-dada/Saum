@@ -1029,42 +1029,19 @@ final class MenuBarOverflowController {
     }
 
     nonisolated private static func axRect(of element: AXUIElement) -> CGRect? {
-        var posRef: CFTypeRef?
-        var sizeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
-              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
-              let posRef, let sizeRef,
-              CFGetTypeID(posRef) == AXValueGetTypeID(),
-              CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
-            return nil
-        }
-        var pt = CGPoint.zero
-        var sz = CGSize.zero
-        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
-              AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) else {
-            return nil
-        }
-        return CGRect(origin: pt, size: sz)
+        AXElementHelpers.frame(of: element)
     }
 
     nonisolated private static func axString(_ element: AXUIElement, _ attr: String) -> String? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attr as CFString, &ref) == .success else { return nil }
-        return ref as? String
+        AXElementHelpers.string(element, attr)
     }
 
     nonisolated private static func axElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        AXElementHelpers.element(element, attribute)
     }
 
     private static func axBool(_ element: AXUIElement, _ attr: String, default fallback: Bool) -> Bool {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attr as CFString, &ref) == .success else { return fallback }
-        if let num = ref as? NSNumber { return num.boolValue }
-        return fallback
+        AXElementHelpers.bool(element, attr, default: fallback)
     }
 
     nonisolated private static func axChildren(_ element: AXUIElement) -> [AXUIElement] {

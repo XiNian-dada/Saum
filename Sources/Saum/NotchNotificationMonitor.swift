@@ -528,30 +528,11 @@ final class NotchNotificationMonitor {
     }
 
     private static func axStringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value as? String
+        AXElementHelpers.string(element, attribute)
     }
 
     private static func axWindowFrame(_ window: AXUIElement) -> CGRect? {
-        var posRef: CFTypeRef?
-        var sizeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
-              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
-              let posRef, let sizeRef,
-              CFGetTypeID(posRef) == AXValueGetTypeID(),
-              CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
-            return nil
-        }
-        var pt = CGPoint.zero
-        var sz = CGSize.zero
-        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
-              AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) else {
-            return nil
-        }
-        return CGRect(origin: pt, size: sz)
+        AXElementHelpers.frame(of: window)
     }
 
     /// Captures a single tiny icon crop from the left side of a live `NotificationCenter` banner

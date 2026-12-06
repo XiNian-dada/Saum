@@ -723,6 +723,20 @@ public struct SMCClient: Sendable {
         )
     }
 
+    private func callSMC(_ input: inout SMCKeyData_t, on conn: io_connect_t) -> (kernReturn: kern_return_t, output: SMCKeyData_t) {
+        var output = SMCKeyData_t()
+        var outputSize = MemoryLayout<SMCKeyData_t>.stride
+        let kr = IOConnectCallStructMethod(
+            conn,
+            Self.selectorCallMethod,
+            &input,
+            MemoryLayout<SMCKeyData_t>.stride,
+            &output,
+            &outputSize
+        )
+        return (kr, output)
+    }
+
     private func getKeyInfo(_ key: String, on conn: io_connect_t) throws -> (dataType: String, dataSize: UInt32) {
         let code = Self.fourCC(key)
         if let cached = Self.keyInfoCache.withLock({ $0[code] }) {
@@ -735,19 +749,10 @@ public struct SMCClient: Sendable {
         }
 
         var input = SMCKeyData_t()
-        var output = SMCKeyData_t()
         input.key = code
         input.data8 = Self.cmdGetKeyInfo
 
-        var outputSize = MemoryLayout<SMCKeyData_t>.stride
-        let kr = IOConnectCallStructMethod(
-            conn,
-            Self.selectorCallMethod,
-            &input,
-            MemoryLayout<SMCKeyData_t>.stride,
-            &output,
-            &outputSize
-        )
+        let (kr, output) = callSMC(&input, on: conn)
         guard kr == kIOReturnSuccess && output.result == 0 else {
             let smcResult = output.result
             // Cache static "key not found" (SMC result 0x84) so absent Intel/Silicon keys never hit the kernel again.
@@ -764,20 +769,11 @@ public struct SMCClient: Sendable {
     private func readKey(_ key: String, on conn: io_connect_t) throws -> (dataType: String, bytes: [UInt8]) {
         let info = try getKeyInfo(key, on: conn)
         var input = SMCKeyData_t()
-        var output = SMCKeyData_t()
         input.key = Self.fourCC(key)
         input.keyInfo.dataSize = info.dataSize
         input.data8 = Self.cmdReadKey
 
-        var outputSize = MemoryLayout<SMCKeyData_t>.stride
-        let kr = IOConnectCallStructMethod(
-            conn,
-            Self.selectorCallMethod,
-            &input,
-            MemoryLayout<SMCKeyData_t>.stride,
-            &output,
-            &outputSize
-        )
+        let (kr, output) = callSMC(&input, on: conn)
         guard kr == kIOReturnSuccess && output.result == 0 else {
             throw SMCError.smcFailure(key: key, kernReturn: kr, result: output.result)
         }
@@ -789,63 +785,40 @@ public struct SMCClient: Sendable {
     }
 
     private func readNumericKey(_ key: String, on conn: io_connect_t) throws -> (value: Float, dataType: String) {
-        let info = try getKeyInfo(key, on: conn)
-        var input = SMCKeyData_t()
-        var output = SMCKeyData_t()
-        input.key = Self.fourCC(key)
-        input.keyInfo.dataSize = info.dataSize
-        input.data8 = Self.cmdReadKey
-
-        var outputSize = MemoryLayout<SMCKeyData_t>.stride
-        let kr = IOConnectCallStructMethod(
-            conn,
-            Self.selectorCallMethod,
-            &input,
-            MemoryLayout<SMCKeyData_t>.stride,
-            &output,
-            &outputSize
-        )
-        guard kr == kIOReturnSuccess && output.result == 0 else {
-            throw SMCError.smcFailure(key: key, kernReturn: kr, result: output.result)
-        }
-
-        let count = Int(min(info.dataSize, 32))
-        let decoded: Float? = withUnsafeBytes(of: output.bytes) { raw in
-            switch info.dataType {
-            case "flt ":
-                guard count >= 4 else { return nil }
+        let (dataType, raw) = try readKey(key, on: conn)
+        let count = raw.count
+        let decoded: Float?
+        switch dataType {
+        case "flt ":
+            if count >= 4 {
                 let bits = UInt32(raw[0])
                     | (UInt32(raw[1]) << 8)
                     | (UInt32(raw[2]) << 16)
                     | (UInt32(raw[3]) << 24)
                 let v = Float(bitPattern: bits)
-                return v.isFinite ? v : nil
-            case "fpe2":
-                guard count >= 2 else { return nil }
-                let rawVal = (UInt16(raw[0]) << 8) | UInt16(raw[1])
-                return Float(rawVal) / 4.0
-            case "sp78":
-                guard count >= 2 else { return nil }
-                let rawVal = Int16(bitPattern: (UInt16(raw[0]) << 8) | UInt16(raw[1]))
-                return Float(rawVal) / 256.0
-            case "ui8 ":
-                guard count >= 1 else { return nil }
-                return Float(raw[0])
-            default:
-                return nil
+                decoded = v.isFinite ? v : nil
+            } else {
+                decoded = nil
             }
+        case "fpe2":
+            decoded = count >= 2 ? Float((UInt16(raw[0]) << 8) | UInt16(raw[1])) / 4.0 : nil
+        case "sp78":
+            decoded = count >= 2 ? Float(Int16(bitPattern: (UInt16(raw[0]) << 8) | UInt16(raw[1]))) / 256.0 : nil
+        case "ui8 ":
+            decoded = count >= 1 ? Float(raw[0]) : nil
+        default:
+            decoded = nil
         }
 
         guard let value = decoded else {
-            throw SMCError.unsupportedType("\(info.dataType) for \(key)")
+            throw SMCError.unsupportedType("\(dataType) for \(key)")
         }
-        return (value, info.dataType)
+        return (value, dataType)
     }
 
     private func writeKey(_ key: String, bytes: [UInt8], on conn: io_connect_t) throws {
         let info = try getKeyInfo(key, on: conn)
         var input = SMCKeyData_t()
-        var output = SMCKeyData_t()
         input.key = Self.fourCC(key)
         input.keyInfo.dataSize = info.dataSize
         input.data8 = Self.cmdWriteKey
@@ -857,15 +830,7 @@ public struct SMCClient: Sendable {
             }
         }
 
-        var outputSize = MemoryLayout<SMCKeyData_t>.stride
-        let kr = IOConnectCallStructMethod(
-            conn,
-            Self.selectorCallMethod,
-            &input,
-            MemoryLayout<SMCKeyData_t>.stride,
-            &output,
-            &outputSize
-        )
+        let (kr, output) = callSMC(&input, on: conn)
         guard kr == kIOReturnSuccess && output.result == 0 else {
             throw SMCError.smcFailure(key: key, kernReturn: kr, result: output.result)
         }

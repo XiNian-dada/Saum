@@ -452,12 +452,12 @@ public final class AppState {
     public var filteredProcessTreeRoots: [ProcessNode] {
         let query = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return processTreeRoots }
-        return processTreeRoots.compactMap { filterNode($0, query: query) }
+        return processTreeRoots.compactMap { ProcessDisplayDeriver.filterNode($0, query: query) }
     }
 
     public var sortedFlatProcesses: [ProcessEntry] {
         let query = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = query.isEmpty ? topProcesses : topProcesses.filter { matchesQuery($0, query: query) }
+        let base = query.isEmpty ? topProcesses : topProcesses.filter { ProcessDisplayDeriver.matchesQuery($0, query: query) }
         return base.sorted { lhs, rhs in
             if processSortMode == .cpu {
                 if lhs.cpuPercent != rhs.cpuPercent { return lhs.cpuPercent > rhs.cpuPercent }
@@ -3091,26 +3091,6 @@ public final class AppState {
         if !visibleTabs.contains(selectedTab) {
             selectedTab = .overview
         }
-    }
-
-    private func filterNode(_ node: ProcessNode, query: String) -> ProcessNode? {
-        let filteredChildren = node.children.compactMap { filterNode($0, query: query) }
-        if matchesQuery(node.entry, query: query) || !filteredChildren.isEmpty {
-            return ProcessNode(
-                entry: node.entry,
-                children: filteredChildren,
-                totalCPUPercent: node.totalCPUPercent,
-                totalEnergyImpact: node.totalEnergyImpact,
-                totalRSSBytes: node.totalRSSBytes,
-                totalProcessCount: node.totalProcessCount,
-                ancestorNames: node.ancestorNames
-            )
-        }
-        return nil
-    }
-
-    private func matchesQuery(_ entry: ProcessEntry, query: String) -> Bool {
-        ProcessDisplayDeriver.matchesQuery(entry, query: query)
     }
 
     private func setActionFeedback(_ message: String, isError: Bool) {
