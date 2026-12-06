@@ -350,6 +350,7 @@ struct NotchNowPlayingCardView: View {
             if track.duration > 1.0 {
                 NotchNowPlayingScrubberRow(
                     track: track,
+                    language: language,
                     canSeek: canSeek,
                     liveFraction: liveFraction,
                     displayedElapsed: displayedElapsed,
@@ -523,6 +524,7 @@ private struct NotchTransportButton: View {
 /// Isolated scrubber row so local hover transitions do not invalidate the whole Now Playing card.
 private struct NotchNowPlayingScrubberRow: View {
     let track: NowPlayingTrack
+    let language: AppLanguage
     let canSeek: Bool
     let liveFraction: Double
     let displayedElapsed: TimeInterval
@@ -579,6 +581,31 @@ private struct NotchNowPlayingScrubberRow: View {
             }
             .frame(height: 16)
             .allowsHitTesting(canSeek)
+            .accessibilityElement()
+            .accessibilityLabel(Text(verbatim: L10n.string("notch.music.progress", language: language)))
+            .accessibilityValue(Text(verbatim: (canSeek && track.duration > 0) ? "\(NowPlayingTrack.formatClock(displayedElapsed)) / \(NowPlayingTrack.formatClock(track.duration))" : ""))
+            .accessibilityHint(Text(verbatim: (canSeek && track.duration > 0) ? L10n.string("notch.music.progress_hint", language: language) : ""))
+            .accessibilityAdjustableAction { direction in
+                guard canSeek, track.duration > 0 else { return }
+                let current = dragScrubFraction.map { $0 * track.duration } ?? displayedElapsed
+                switch direction {
+                case .increment: onSeek(min(max((current + 5) / track.duration, 0), 1))
+                case .decrement: onSeek(min(max((current - 5) / track.duration, 0), 1))
+                @unknown default: break
+                }
+            }
+            .focusable(canSeek && track.duration > 0)
+            .onKeyPress(.leftArrow) {
+                guard canSeek, track.duration > 0 else { return .ignored }
+                onSeek(min(max((displayedElapsed - 5) / track.duration, 0), 1))
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                guard canSeek, track.duration > 0 else { return .ignored }
+                onSeek(min(max((displayedElapsed + 5) / track.duration, 0), 1))
+                return .handled
+            }
+            .disabled(!(canSeek && track.duration > 0))
 
             Text(verbatim: "-\(NowPlayingTrack.formatClock(displayedRemaining))")
                 .font(NotchType.caption)

@@ -71,7 +71,7 @@ struct NotchSystemEventCard: View {
             }
         }
         .foregroundStyle(.white)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notch.system.event")
         .accessibilityLabel(Text(verbatim: accessibilityTitle))
     }
@@ -294,6 +294,8 @@ struct NotchSystemEventCard: View {
                 }
             }
             .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+            .accessibilityLabel(Text(verbatim: title))
+            .accessibilityHint(Text(verbatim: L10n.string("notch.event.action_hint", language: language)))
     }
 
     @ViewBuilder

@@ -1198,3 +1198,8 @@
 "settings.updates.open_releases" = "打开发布页";
 "menu.check_for_updates" = "检查更新…";
 "header.settings.update_help_fmt" = "设置 · 发现新版本 %@";
+
+/* Notch accessibility */
+"notch.music.progress" = "播放进度";
+"notch.music.progress_hint" = "以五秒为步进调整播放位置";
+"notch.event.action_hint" = "执行该提醒操作";

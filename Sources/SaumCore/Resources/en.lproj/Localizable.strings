@@ -1198,3 +1198,8 @@
 "settings.updates.open_releases" = "Open Releases";
 "menu.check_for_updates" = "Check for Updates…";
 "header.settings.update_help_fmt" = "Settings · Update available (%@)";
+
+/* Notch accessibility */
+"notch.music.progress" = "Playback progress";
+"notch.music.progress_hint" = "Adjust playback position in five-second steps";
+"notch.event.action_hint" = "Activates this notification action";
