@@ -565,18 +565,7 @@ extension NotchIslandController {
             openDropShelf(targeted: false)
         case .nowPlaying:
             let cover = NotchNowPlayingArtworkFactory.previewCover(variant: 0)
-            let sampleTrack = NowPlayingTrack(
-                source: .appleMusic,
-                trackID: "preview:midnight-city",
-                title: "Midnight City",
-                artist: "M83",
-                album: "Hurry Up, We're Dreaming",
-                duration: 243,
-                elapsedAtSnapshot: 78,
-                snapshotDate: Date(),
-                isPlaying: true
-            )
-            model.nowPlayingTrack = sampleTrack
+            model.nowPlayingTrack = Self.makePreviewNowPlayingTrack(variant: 0)
             model.nowPlayingArtwork = cover.image
             model.nowPlayingAccentColor = cover.accent
             openNowPlaying()

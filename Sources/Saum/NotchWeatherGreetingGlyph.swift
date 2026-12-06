@@ -48,7 +48,7 @@ struct NotchWeatherGreetingCard: View {
                         .padding(.horizontal, 24)
                         .padding(.bottom, 6)
                         .frame(height: Self.wideDetailsHeight, alignment: .center)
-                        .modifier(WeatherDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
+                        .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
                 VStack(spacing: 3) {
@@ -65,7 +65,7 @@ struct NotchWeatherGreetingCard: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 9)
                 .frame(width: notchWidth)
-                .modifier(WeatherDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
+                .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 .padding(.top, notchHeight + 2)
             }
         }
@@ -246,19 +246,5 @@ private struct NotchWeatherConditionGlyph: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-private struct WeatherDetailsReveal: ViewModifier {
-    let revealed: Bool
-    let reduceMotion: Bool
-
-    func body(content: Content) -> some View {
-        let visible = revealed || reduceMotion
-        content
-            .blur(radius: visible ? 0 : 3)
-            .scaleEffect(visible ? 1 : 0.95, anchor: .top)
-            .offset(y: visible ? 0 : -3)
-            .opacity(visible ? 1 : 0)
     }
 }

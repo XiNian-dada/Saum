@@ -400,3 +400,18 @@ struct NotchCircleIconButton: View {
     }
 }
 
+/// Shared choreographed detail-tier reveal used by system event and weather greeting cards.
+struct NotchDetailsReveal: ViewModifier {
+    let revealed: Bool
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let visible = revealed || reduceMotion
+        content
+            .blur(radius: visible ? 0 : 3)
+            .scaleEffect(visible ? 1 : 0.95, anchor: .top)
+            .offset(y: visible ? 0 : -3)
+            .opacity(visible ? 1 : 0)
+    }
+}
+

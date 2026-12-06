@@ -21,42 +21,42 @@ final class NotchNotificationMonitor {
     var onAXSubscriptionChanged: ((Bool) -> Void)?
 
     private(set) var mode: NotchNotificationMode = .off
-    private var hasAccessibilityAccess: Bool?
-    private var hasNotificationDBAccess = false
+    var hasAccessibilityAccess: Bool?
+    var hasNotificationDBAccess = false
 
     // MARK: Scheme A (AXObserver) state
-    private var axObserver: AXObserver?
-    private var axAppElement: AXUIElement?
-    private var watchedNCPID: pid_t = 0
-    private var workspaceLaunchObserver: NSObjectProtocol?
-    private var axDebounceTask: Task<Void, Never>?
-    private var axPendingRescan = false
-    private var axPendingElement: AXUIElement?
-    private var seenBannerUUIDs: [String: Date] = [:]
-    private var axGeneration = 0
+    var axObserver: AXObserver?
+    var axAppElement: AXUIElement?
+    var watchedNCPID: pid_t = 0
+    var workspaceLaunchObserver: NSObjectProtocol?
+    var axDebounceTask: Task<Void, Never>?
+    var axPendingRescan = false
+    var axPendingElement: AXUIElement?
+    var seenBannerUUIDs: [String: Date] = [:]
+    var axGeneration = 0
 
     // MARK: Scheme B (usernoted WAL DispatchSource) state
-    private let dbReader = DBReader()
-    private var dbDirSource: DispatchSourceFileSystemObject?
-    private var dbFileSource: DispatchSourceFileSystemObject?
-    private var dbWalSource: DispatchSourceFileSystemObject?
-    private var dbInitTask: Task<Void, Never>?
-    private var dbReadTask: Task<Void, Never>?
-    private var dbPendingRescan = false
-    private var dbHighWaterRecID: Int64?
-    private var resolvedDBPath: String?
-    private var dbGeneration: UInt64 { dbReader.generation.withLock { $0 } }
+    let dbReader = DBReader()
+    var dbDirSource: DispatchSourceFileSystemObject?
+    var dbFileSource: DispatchSourceFileSystemObject?
+    var dbWalSource: DispatchSourceFileSystemObject?
+    var dbInitTask: Task<Void, Never>?
+    var dbReadTask: Task<Void, Never>?
+    var dbPendingRescan = false
+    var dbHighWaterRecID: Int64?
+    var resolvedDBPath: String?
+    var dbGeneration: UInt64 { dbReader.generation.withLock { $0 } }
 
     // Bounded icon cache (max 24 small 32x32pt icons; cleared on stop/idle).
-    private var iconCache: [String: NSImage] = [:]
-    private var iconCacheOrder: [String] = []
-    private var iconLookup = LocalAppIconLookup()
-    private var notificationIconLoader: NotificationIconLoader?
-    private var pendingNotificationIcons: [String: NotificationIconRequest] = [:]
-    private static let maxCachedIcons = 24
-    private static let maxPendingNotificationIconIDs = 12
+    var iconCache: [String: NSImage] = [:]
+    var iconCacheOrder: [String] = []
+    var iconLookup = LocalAppIconLookup()
+    var notificationIconLoader: NotificationIconLoader?
+    var pendingNotificationIcons: [String: NotificationIconRequest] = [:]
+    static let maxCachedIcons = 24
+    static let maxPendingNotificationIconIDs = 12
 
-    private struct NotificationIconRequest {
+    struct NotificationIconRequest {
         let task: Task<Void, Never>
         var notificationIDs: [String]
     }
@@ -104,7 +104,7 @@ final class NotchNotificationMonitor {
         iconLookup = LocalAppIconLookup()
     }
 
-    private func updateAccessStatus(ax: Bool?, db: Bool) {
+    func updateAccessStatus(ax: Bool?, db: Bool) {
         guard hasAccessibilityAccess != ax || hasNotificationDBAccess != db else { return }
         hasAccessibilityAccess = ax
         hasNotificationDBAccess = db
@@ -138,7 +138,7 @@ final class NotchNotificationMonitor {
 
     // MARK: - Scheme A: Accessibility AXObserver on NotificationCenter
 
-    private func startAXBackend() {
+    func startAXBackend() {
         stopAXBackend()
         let generation = axGeneration
 
@@ -164,7 +164,7 @@ final class NotchNotificationMonitor {
         }
     }
 
-    private func attachAXObserver(toPID pid: pid_t) {
+    func attachAXObserver(toPID pid: pid_t) {
         onAXSubscriptionChanged?(false)
         if let oldObserver = axObserver {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(oldObserver), .commonModes)
@@ -204,7 +204,7 @@ final class NotchNotificationMonitor {
         onAXSubscriptionChanged?(true)
     }
 
-    private func stopAXBackend() {
+    func stopAXBackend() {
         axGeneration &+= 1
         onAXSubscriptionChanged?(false)
         axDebounceTask?.cancel()
@@ -229,7 +229,7 @@ final class NotchNotificationMonitor {
         watchedNCPID = 0
     }
 
-    private func handleAXEvent(element: AXUIElement, notification: String) {
+    func handleAXEvent(element: AXUIElement, notification: String) {
         guard mode == .accessibilityBanner else { return }
         let isImmediateCreate = (notification == (kAXWindowCreatedNotification as String))
             || (notification == (kAXCreatedNotification as String))
@@ -251,7 +251,7 @@ final class NotchNotificationMonitor {
         scheduleAXScan(element: element, delayMs: isImmediateCreate ? 25 : 40)
     }
 
-    private func scheduleAXScan(element: AXUIElement, delayMs: Int) {
+    func scheduleAXScan(element: AXUIElement, delayMs: Int) {
         axDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard !Task.isCancelled, let self, self.mode == .accessibilityBanner else { return }
@@ -267,7 +267,7 @@ final class NotchNotificationMonitor {
         }
     }
 
-    private func inspectAXBannerCandidate(_ element: AXUIElement) {
+    func inspectAXBannerCandidate(_ element: AXUIElement) {
         guard AXIsProcessTrusted() else { return }
 
         // Resolve candidate NotificationCenter windows:
@@ -323,7 +323,7 @@ final class NotchNotificationMonitor {
         }
     }
 
-    private func emitParsedBanner(from bannerEl: AXUIElement) {
+    func emitParsedBanner(from bannerEl: AXUIElement) {
         let now = Date()
         if !seenBannerUUIDs.isEmpty {
             seenBannerUUIDs = seenBannerUUIDs.filter { now.timeIntervalSince($0.value) < 120 }
@@ -370,7 +370,7 @@ final class NotchNotificationMonitor {
 
     /// Recursively locates macOS 15/26 `AXNotificationCenterBanner` / `AXNotificationCenterAlert` nodes
     /// inside NotificationCenter's full-screen `AXSystemDialog` overlay window.
-    private static func findBannerElements(in root: AXUIElement) -> [AXUIElement] {
+    static func findBannerElements(in root: AXUIElement) -> [AXUIElement] {
         var found: [AXUIElement] = []
         var visited = 0
         let maxNodes = 80
@@ -406,7 +406,7 @@ final class NotchNotificationMonitor {
     }
 
     /// Detects desktop widget windows hosted by `NotificationCenter` (`widget-local:*`) so they are never treated as alerts.
-    private static func isDesktopWidgetWindow(_ window: AXUIElement) -> Bool {
+    static func isDesktopWidgetWindow(_ window: AXUIElement) -> Bool {
         var visited = 0
         func check(_ node: AXUIElement, depth: Int) -> Bool {
             guard depth <= 3, visited < 16 else { return false }
@@ -427,7 +427,7 @@ final class NotchNotificationMonitor {
     }
 
     /// Detects when the user manually pulled open the Notification Center sidebar (`widgets-overlay-view` has non-zero size).
-    private static func isNotificationSidebarOpen(in window: AXUIElement) -> Bool {
+    static func isNotificationSidebarOpen(in window: AXUIElement) -> Bool {
         var visited = 0
         func check(_ node: AXUIElement, depth: Int) -> Bool {
             guard depth <= 5, visited < 32 else { return false }
@@ -449,7 +449,7 @@ final class NotchNotificationMonitor {
         return check(window, depth: 0)
     }
 
-    private static func extractAXBanner(from root: AXUIElement) -> NotificationCenterAXParser.ExtractedBanner {
+    static func extractAXBanner(from root: AXUIElement) -> NotificationCenterAXParser.ExtractedBanner {
         var texts: [String] = []
         var descriptions: [String] = []
         var appHint: String?
@@ -527,17 +527,17 @@ final class NotchNotificationMonitor {
         )
     }
 
-    private static func axStringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
+    static func axStringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
         AXElementHelpers.string(element, attribute)
     }
 
-    private static func axWindowFrame(_ window: AXUIElement) -> CGRect? {
+    static func axWindowFrame(_ window: AXUIElement) -> CGRect? {
         AXElementHelpers.frame(of: window)
     }
 
     /// Captures a single tiny icon crop from the left side of a live `NotificationCenter` banner
     /// (supports both macOS 14 standalone banner windows and macOS 15/26 full-screen overlay windows).
-    nonisolated private static func captureBannerIcon(ncPID: pid_t, expectedFrame: CGRect) async -> NSImage? {
+    nonisolated static func captureBannerIcon(ncPID: pid_t, expectedFrame: CGRect) async -> NSImage? {
         guard ncPID > 0, expectedFrame.width >= 100, expectedFrame.height >= 30 else { return nil }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -584,480 +584,4 @@ final class NotchNotificationMonitor {
         }
     }
 
-    // MARK: - Scheme B: usernoted SQLite WAL DispatchSource (Zero Polling, Read-Only)
-
-    private func startDBBackend(path dbPath: String) {
-        let reader = dbReader
-        let generation = dbGeneration
-        dbInitTask = Task { [weak self] in
-            let baseline = await reader.read(generation: generation) { Self.readMaxRecordID(dbPath: dbPath) }
-            guard !Task.isCancelled, let self, self.mode == .notificationDatabase else { return }
-            self.dbInitTask = nil
-            self.dbHighWaterRecID = baseline
-            self.installDBFileWatchers(dbPath: dbPath)
-            self.scheduleDBIncrementalRead()
-        }
-    }
-
-    private func installDBFileWatchers(dbPath: String) {
-        let dirPath = (dbPath as NSString).deletingLastPathComponent
-        let walPath = dbPath + "-wal"
-        let generation = dbGeneration
-
-        // Deliver tiny kernel vnode notifications on `.main` (matches `@MainActor` cleanly; all
-        // actual SQLite reads are dispatched off-main via `DBReader`).
-        let dirFD = Darwin.open(dirPath, O_EVTONLY)
-        if dirFD >= 0 {
-            let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: dirFD,
-                eventMask: [.write, .extend, .rename, .attrib],
-                queue: .main
-            )
-            src.setEventHandler { [weak self] in
-                guard let self, self.dbGeneration == generation else { return }
-                if self.dbWalSource == nil {
-                    self.attachWALWatcher(walPath: walPath)
-                }
-                self.scheduleDBIncrementalRead()
-            }
-            src.setCancelHandler {
-                Darwin.close(dirFD)
-            }
-            src.resume()
-            dbDirSource = src
-        }
-
-        let dbFD = Darwin.open(dbPath, O_EVTONLY)
-        if dbFD >= 0 {
-            let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: dbFD,
-                eventMask: [.write, .extend, .attrib],
-                queue: .main
-            )
-            src.setEventHandler { [weak self] in
-                guard let self, self.dbGeneration == generation else { return }
-                self.scheduleDBIncrementalRead()
-            }
-            src.setCancelHandler {
-                Darwin.close(dbFD)
-            }
-            src.resume()
-            dbFileSource = src
-        }
-
-        attachWALWatcher(walPath: walPath)
-    }
-
-    private func attachWALWatcher(walPath: String) {
-        dbWalSource?.cancel()
-        dbWalSource = nil
-        let generation = dbGeneration
-        let walFD = Darwin.open(walPath, O_EVTONLY)
-        if walFD >= 0 {
-            let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: walFD,
-                eventMask: [.write, .extend, .attrib, .delete, .rename],
-                queue: .main
-            )
-            src.setEventHandler { [weak self, weak src] in
-                guard let self, self.dbGeneration == generation else { return }
-                if let flags = src?.data, flags.contains(.delete) || flags.contains(.rename) {
-                    self.dbWalSource?.cancel()
-                    self.dbWalSource = nil
-                    self.attachWALWatcher(walPath: walPath)
-                }
-                self.scheduleDBIncrementalRead()
-            }
-            src.setCancelHandler {
-                Darwin.close(walFD)
-            }
-            src.resume()
-            dbWalSource = src
-        }
-    }
-
-    private func stopDBBackend() {
-        dbReader.generation.withLock { $0 &+= 1 }
-        for request in pendingNotificationIcons.values { request.task.cancel() }
-        pendingNotificationIcons.removeAll(keepingCapacity: false)
-        notificationIconLoader = nil
-        dbInitTask?.cancel()
-        dbInitTask = nil
-        dbReadTask?.cancel()
-        dbReadTask = nil
-        dbPendingRescan = false
-        dbHighWaterRecID = nil
-        dbDirSource?.cancel()
-        dbDirSource = nil
-        dbFileSource?.cancel()
-        dbFileSource = nil
-        dbWalSource?.cancel()
-        dbWalSource = nil
-    }
-
-    private func scheduleDBIncrementalRead() {
-        guard mode == .notificationDatabase, let dbPath = resolvedDBPath else { return }
-        if dbReadTask != nil {
-            dbPendingRescan = true
-            return
-        }
-        let generation = dbGeneration
-        dbReadTask = Task { [weak self] in
-            guard let self, !Task.isCancelled else { return }
-            defer { if !Task.isCancelled { self.dbReadTask = nil } }
-            if self.dbHighWaterRecID == nil {
-                let baseline = await self.dbReader.read(generation: generation) { Self.readMaxRecordID(dbPath: dbPath) }
-                guard !Task.isCancelled, let baseline else { return }
-                self.dbHighWaterRecID = baseline
-            }
-            // A vnode event can precede SQLite's commit marker. Read immediately, then
-            // recheck once after the burst. There is no timer while the database is idle.
-            var needsCommitCheck = true
-            while let sinceID = self.dbHighWaterRecID {
-                if self.dbPendingRescan { needsCommitCheck = true }
-                self.dbPendingRescan = false
-                let rows = await self.dbReader.read(generation: generation) {
-                    Self.readNewRecords(dbPath: dbPath, afterRecID: sinceID)
-                }
-                guard !Task.isCancelled, let rows else { return }
-                for row in rows {
-                    self.dbHighWaterRecID = row.recID
-                    if let data = row.data { self.deliverRecord(row, data: data) }
-                }
-                if rows.count == Self.dbPageSize { continue }
-                if !self.dbPendingRescan && !needsCommitCheck { break }
-                needsCommitCheck = false
-                try? await Task.sleep(for: .milliseconds(30))
-                guard !Task.isCancelled else { return }
-            }
-        }
-    }
-
-    private func deliverRecord(_ row: RawDBRecord, data: Data) {
-        let localURL: URL? = row.appIdentifier.flatMap { bid in
-            bid.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
-        }
-        let localInstalled: Bool? = row.appIdentifier.flatMap { bid in
-            bid.isEmpty ? nil : (localURL != nil)
-        }
-        if var item = UserNotedRecordParser.parseRecordPayload(
-            recordID: row.recID,
-            appIdentifier: row.appIdentifier,
-            data: data,
-            deliveredTimestamp: row.deliveredDate,
-            isInstalledLocally: localInstalled
-        ) {
-            if let localURL {
-                let localizedAppName = FileManager.default.displayName(atPath: localURL.path)
-                    .replacingOccurrences(of: ".app", with: "")
-                if !localizedAppName.isEmpty && localizedAppName != item.appName {
-                    item = NotchNotificationItem(
-                        id: item.id,
-                        source: item.source,
-                        bundleIdentifier: item.bundleIdentifier,
-                        appName: localizedAppName,
-                        title: item.title,
-                        subtitle: item.subtitle,
-                        body: item.body,
-                        isMirroredFromPhone: item.isMirroredFromPhone,
-                        severity: item.severity,
-                        receivedAt: item.receivedAt,
-                        expiresAt: item.expiresAt,
-                        fingerprint: item.fingerprint
-                    )
-                }
-            }
-            let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
-            let cached = iconCache[key]
-            // Text can be shown with the built-in placeholder; cold app discovery and icon loading
-            // must not hold up notification delivery or run on the database/UI executor.
-            onNotificationReceived?(item, cached, nil)
-            if cached == nil { loadNotificationIcon(for: item, key: key, knownURL: localURL) }
-        }
-    }
-
-    private func loadNotificationIcon(
-        for item: NotchNotificationItem,
-        key: String,
-        knownURL: URL?,
-        fallbackAppName: String? = nil
-    ) {
-        guard mode != .off, onIconUpdated != nil, !key.isEmpty else { return }
-        if var request = pendingNotificationIcons[key] {
-            // Prioritize the newest rows without retaining an unbounded list during a burst.
-            if request.notificationIDs.count == Self.maxPendingNotificationIconIDs {
-                request.notificationIDs.removeFirst()
-            }
-            request.notificationIDs.append(item.id)
-            pendingNotificationIcons[key] = request
-            return
-        }
-        guard pendingNotificationIcons.count < Self.maxCachedIcons else { return }
-        let loader = notificationIconLoader ?? NotificationIconLoader()
-        notificationIconLoader = loader
-        let generation = dbGeneration
-        let bundleIdentifier = item.bundleIdentifier
-        let appName = item.appName
-        let task = Task { [weak self] in
-            let icon = await loader.load(
-                bundleIdentifier: bundleIdentifier,
-                appName: appName,
-                knownURL: knownURL,
-                fallbackAppName: fallbackAppName
-            )
-            guard let self, !Task.isCancelled, dbGeneration == generation else { return }
-            guard let request = pendingNotificationIcons.removeValue(forKey: key), let icon else { return }
-            cacheIcon(icon, forKey: key)
-            for id in request.notificationIDs { onIconUpdated?(id, icon) }
-        }
-        pendingNotificationIcons[key] = NotificationIconRequest(task: task, notificationIDs: [item.id])
-    }
-
-    private actor NotificationIconLoader {
-        private let queue = DispatchSerialQueue(label: "com.leeinx.saum.notch.notification-icons", qos: .utility)
-        nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
-        private var lookup = LocalAppIconLookup()
-
-        func load(bundleIdentifier: String?, appName: String, knownURL: URL?, fallbackAppName: String?) -> NSImage? {
-            guard !Task.isCancelled else { return nil }
-            if let image = lookup.load(bundleIdentifier: bundleIdentifier, appName: appName, knownURL: knownURL) {
-                return image
-            }
-            guard !Task.isCancelled, let fallbackAppName, fallbackAppName != appName else { return nil }
-            return lookup.load(bundleIdentifier: nil, appName: fallbackAppName)
-        }
-    }
-
-    nonisolated private static let dbPageSize = 8
-
-    private struct RawDBRecord: Sendable {
-        let recID: Int64
-        let appIdentifier: String?
-        let data: Data?
-        let deliveredDate: Double?
-    }
-
-    private final class DBReader: Sendable {
-        let generation = OSAllocatedUnfairLock(initialState: UInt64(0))
-        private let queue = DispatchQueue(label: "com.leeinx.saum.notch.usernoted", qos: .userInitiated)
-
-        func read<Result: Sendable>(generation: UInt64, _ read: @escaping @Sendable () -> Result?) async -> Result? {
-            await withCheckedContinuation { continuation in
-                queue.async { [self] in
-                    // A stopped source may have already queued a read behind another SQLite operation.
-                    guard self.generation.withLock({ $0 == generation }) else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    continuation.resume(returning: read())
-                }
-            }
-        }
-    }
-
-    nonisolated private static func readMaxRecordID(dbPath: String) -> Int64? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-              let db else {
-            if let db { sqlite3_close(db) }
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 150)
-
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT COALESCE(MAX(rec_id), 0) FROM record", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else {
-            return nil
-        }
-        defer { sqlite3_finalize(stmt) }
-        if sqlite3_step(stmt) == SQLITE_ROW {
-            return sqlite3_column_int64(stmt, 0)
-        }
-        return nil
-    }
-
-    nonisolated private static func readNewRecords(dbPath: String, afterRecID: Int64) -> [RawDBRecord] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-              let db else {
-            if let db { sqlite3_close(db) }
-            return []
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 150)
-
-        let primarySQL = """
-        SELECT r.rec_id, a.identifier, r.data, r.delivered_date
-        FROM record r
-        LEFT JOIN app a ON r.app_id = a.app_id
-        WHERE r.rec_id > ?
-        ORDER BY r.rec_id ASC
-        LIMIT \(dbPageSize)
-        """
-        let fallbackSQL = """
-        SELECT r.rec_id, a.identifier, r.data, NULL
-        FROM record r
-        LEFT JOIN app a ON r.app_id = a.app_id
-        WHERE r.rec_id > ?
-        ORDER BY r.rec_id ASC
-        LIMIT \(dbPageSize)
-        """
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, primarySQL, -1, &stmt, nil) != SQLITE_OK {
-            stmt = nil
-            guard sqlite3_prepare_v2(db, fallbackSQL, -1, &stmt, nil) == SQLITE_OK else {
-                return []
-            }
-        }
-        guard let stmt else { return [] }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int64(stmt, 1, afterRecID)
-
-        var results: [RawDBRecord] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            let recID = sqlite3_column_int64(stmt, 0)
-            let identifier: String? = sqlite3_column_text(stmt, 1).map { String(cString: $0) }
-            let blobLen = Int(sqlite3_column_bytes(stmt, 2))
-            let data = (1...512 * 1024).contains(blobLen) ? sqlite3_column_blob(stmt, 2).map { Data(bytes: $0, count: blobLen) } : nil
-            let delivered: Double? = (sqlite3_column_type(stmt, 3) == SQLITE_NULL) ? nil : sqlite3_column_double(stmt, 3)
-            results.append(RawDBRecord(recID: recID, appIdentifier: identifier, data: data, deliveredDate: delivered))
-        }
-        return results
-    }
-
-    nonisolated static func locateUserNotedDatabasePath() -> String? {
-        let fm = FileManager.default
-        let modern = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Group Containers/group.com.apple.usernoted/db2/db")
-            .path
-        if fm.fileExists(atPath: modern) {
-            return modern
-        }
-
-        // Fallback for macOS 14 (`DARWIN_USER_DIR/com.apple.notificationcenter/db2/db`)
-        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
-        let len = confstr(_CS_DARWIN_USER_DIR, &buf, buf.count)
-        if len > 0 {
-            let bytes = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-            let userDir = String(decoding: bytes, as: UTF8.self)
-            let legacy = (userDir as NSString).appendingPathComponent("com.apple.notificationcenter/db2/db")
-            if fm.fileExists(atPath: legacy) {
-                return legacy
-            }
-        }
-        return nil
-    }
-
-    nonisolated private static func canOpenReadOnly(_ path: String) -> Bool {
-        let fd = Darwin.open(path, O_RDONLY)
-        guard fd >= 0 else { return false }
-        Darwin.close(fd)
-        return true
-    }
-
-    // MARK: - Bounded Local App Icon Resolution
-
-    func resolveLocalAppIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
-        resolveIcon(bundleIdentifier: bundleIdentifier, appName: appName)
-    }
-
-    private static func iconCacheKey(bundleIdentifier: String?, appName: String) -> String {
-        let identifier = bundleIdentifier ?? ""
-        return (identifier.isEmpty ? appName : identifier).lowercased()
-    }
-
-    private func resolveIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
-        let key = Self.iconCacheKey(bundleIdentifier: bundleIdentifier, appName: appName)
-        if let cached = iconCache[key] { return cached }
-        guard let icon = iconLookup.load(bundleIdentifier: bundleIdentifier, appName: appName) else { return nil }
-        cacheIcon(icon, forKey: key)
-        return icon
-    }
-
-    private func cacheIcon(_ image: NSImage, forKey key: String) {
-        guard !key.isEmpty else { return }
-        if iconCache[key] == nil {
-            iconCacheOrder.append(key)
-            if iconCacheOrder.count > Self.maxCachedIcons {
-                let evicted = iconCacheOrder.removeFirst()
-                iconCache.removeValue(forKey: evicted)
-            }
-        }
-        iconCache[key] = image
-    }
-}
-
-/// Owns app discovery and icon loading on a dedicated utility executor, never the UI or database executor.
-private struct LocalAppIconLookup {
-    private var localizedAppURLIndex: [String: URL]?
-
-    mutating func load(bundleIdentifier: String?, appName: String, knownURL: URL? = nil) -> NSImage? {
-        var resolvedURL = knownURL
-        if resolvedURL == nil, let bid = bundleIdentifier, !bid.isEmpty {
-            resolvedURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
-        }
-        if resolvedURL == nil && !appName.isEmpty {
-            let target = appName.lowercased()
-            if let running = NSWorkspace.shared.runningApplications.first(where: { app in
-                if app.localizedName?.lowercased() == target { return true }
-                if let fileName = app.bundleURL?.deletingPathExtension().lastPathComponent.lowercased(),
-                   fileName == target {
-                    return true
-                }
-                return false
-            }), let url = running.bundleURL {
-                resolvedURL = url
-            } else {
-                for dir in ["/Applications", "/System/Applications", "/System/Applications/Utilities"] {
-                    let candidate = URL(fileURLWithPath: "\(dir)/\(appName).app")
-                    if FileManager.default.fileExists(atPath: candidate.path) {
-                        resolvedURL = candidate
-                        break
-                    }
-                }
-                if resolvedURL == nil {
-                    resolvedURL = lookupLocalizedAppURL(named: target)
-                }
-            }
-        }
-
-        guard let url = resolvedURL else { return nil }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        icon.size = NSSize(width: 32, height: 32)
-        return icon
-    }
-
-    /// Lazily indexes localized display names of installed `.app` bundles (e.g. `"脚本编辑器"` -> `Script Editor.app`,
-    /// `"信息"` -> `Messages.app`) so non-running localized macOS apps can still resolve their native icons.
-    private mutating func lookupLocalizedAppURL(named lowercasedName: String) -> URL? {
-        if localizedAppURLIndex == nil {
-            var index: [String: URL] = [:]
-            let fm = FileManager.default
-            let dirs = [
-                "/Applications",
-                "/System/Applications",
-                "/System/Applications/Utilities",
-                fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
-            ]
-            for dir in dirs {
-                guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-                for entry in entries where entry.hasSuffix(".app") {
-                    let url = URL(fileURLWithPath: dir).appendingPathComponent(entry)
-                    let display = fm.displayName(atPath: url.path)
-                        .replacingOccurrences(of: ".app", with: "")
-                        .lowercased()
-                    if !display.isEmpty && index[display] == nil {
-                        index[display] = url
-                    }
-                    let stem = url.deletingPathExtension().lastPathComponent.lowercased()
-                    if !stem.isEmpty && index[stem] == nil {
-                        index[stem] = url
-                    }
-                }
-            }
-            localizedAppURLIndex = index
-        }
-        return localizedAppURLIndex?[lowercasedName]
-    }
 }

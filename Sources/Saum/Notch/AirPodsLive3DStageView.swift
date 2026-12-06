@@ -1,0 +1,469 @@
+import AppKit
+import AVFoundation
+import SceneKit
+import SwiftUI
+import SaumCore
+
+struct AirPodsLive3DStageView: NSViewRepresentable {
+    let model: AirPodsModel
+    let targetPose: AirPodsCasePose
+    let reduceMotion: Bool
+    let alignToFront: Bool
+    let progressStore: AirPodsMorphProgressStore
+    let onAlignedToFront: () -> Void
+
+    @MainActor
+    final class Coordinator {
+        var currentModel: AirPodsModel?
+        var rig: AirPods3DSceneRig?
+        weak var sceneView: SCNView?
+        weak var progressStore: AirPodsMorphProgressStore?
+        var onAlignedToFront: (() -> Void)?
+
+        var poseTimer: Timer?
+        var alignTimer: Timer?
+
+        var displayedLidOpen: CGFloat = 0
+        var displayedLeftLift: CGFloat = 0
+        var displayedRightLift: CGFloat = 0
+
+        var startLidOpen: CGFloat = 0
+        var startLeftLift: CGFloat = 0
+        var startRightLift: CGFloat = 0
+
+        var goalLidOpen: CGFloat = 0
+        var goalLeftLift: CGFloat = 0
+        var goalRightLift: CGFloat = 0
+
+        var poseStartInstant: ContinuousClock.Instant?
+        var poseDuration: Double = 0.52
+
+        var isAligningToFront = false
+        var hasAlignedToFront = false
+        var turnComplete = false
+        var poseComplete = false
+        var isOpening = false
+        var hasStartedLift = false
+        var hasMidFlightPoseRetarget = false
+        var retargetStartInstant: ContinuousClock.Instant?
+        var retargetDuration: Double = 0.36
+
+        func stopTimers() {
+            poseTimer?.invalidate()
+            poseTimer = nil
+            alignTimer?.invalidate()
+            alignTimer = nil
+        }
+
+        func snapPose(lidOpen: CGFloat, leftLift: CGFloat, rightLift: CGFloat) {
+            displayedLidOpen = lidOpen
+            displayedLeftLift = leftLift
+            displayedRightLift = rightLift
+            startLidOpen = lidOpen
+            startLeftLift = leftLift
+            startRightLift = rightLift
+            goalLidOpen = lidOpen
+            goalLeftLift = leftLift
+            goalRightLift = rightLift
+            SCNTransaction.begin()
+            SCNTransaction.animationDuration = 0
+            rig?.applyPose(lidOpen: lidOpen, leftLift: leftLift, rightLift: rightLift)
+            SCNTransaction.commit()
+        }
+
+        func animateOpenPose(to goal: AirPodsCasePose, duration: Double) {
+            let nextLid: CGFloat = goal.lidOpen ? 1 : 0
+            let nextLeft: CGFloat = goal.leftLifted ? 1 : 0
+            let nextRight: CGFloat = goal.rightLifted ? 1 : 0
+            if poseTimer != nil,
+               abs(goalLidOpen - nextLid) < 0.001,
+               abs(goalLeftLift - nextLeft) < 0.001,
+               abs(goalRightLift - nextRight) < 0.001 {
+                return
+            }
+            if poseTimer == nil,
+               abs(displayedLidOpen - nextLid) < 0.001,
+               abs(displayedLeftLift - nextLeft) < 0.001,
+               abs(displayedRightLift - nextRight) < 0.001 {
+                return
+            }
+
+            startLidOpen = displayedLidOpen
+            startLeftLift = displayedLeftLift
+            startRightLift = displayedRightLift
+            goalLidOpen = nextLid
+            goalLeftLift = nextLeft
+            goalRightLift = nextRight
+            poseStartInstant = .now
+            poseDuration = duration
+
+            guard poseTimer == nil else { return }
+            sceneView?.isPlaying = true
+            let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let start = self.poseStartInstant else { return }
+                    let dur = start.duration(to: .now)
+                    let elapsed = Double(dur.components.seconds) + Double(dur.components.attoseconds) / 1e18
+                    let u = min(1.0, max(0.0, elapsed / max(0.05, self.poseDuration)))
+                    let ease = 1.0 - pow(1.0 - u, 3.0)
+                    let lerp = { (a: CGFloat, b: CGFloat) -> CGFloat in a + (b - a) * CGFloat(ease) }
+                    self.displayedLidOpen = lerp(self.startLidOpen, self.goalLidOpen)
+                    self.displayedLeftLift = lerp(self.startLeftLift, self.goalLeftLift)
+                    self.displayedRightLift = lerp(self.startRightLift, self.goalRightLift)
+
+                    SCNTransaction.begin()
+                    SCNTransaction.animationDuration = 0
+                    self.rig?.applyPose(
+                        lidOpen: self.displayedLidOpen,
+                        leftLift: self.displayedLeftLift,
+                        rightLift: self.displayedRightLift
+                    )
+                    SCNTransaction.commit()
+
+                    if u >= 1.0 {
+                        self.poseTimer?.invalidate()
+                        self.poseTimer = nil
+                        if self.hasAlignedToFront {
+                            self.sceneView?.isPlaying = false
+                        }
+                    }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            poseTimer = timer
+        }
+
+        func updateTargetPoseMidFlight(_ goal: AirPodsCasePose) {
+            let nextLid: CGFloat = goal.lidOpen ? 1 : 0
+            let nextLeft: CGFloat = goal.leftLifted ? 1 : 0
+            let nextRight: CGFloat = goal.rightLifted ? 1 : 0
+            guard abs(goalLidOpen - nextLid) > 0.001
+                || abs(goalLeftLift - nextLeft) > 0.001
+                || abs(goalRightLift - nextRight) > 0.001 else {
+                return
+            }
+            goalLidOpen = nextLid
+            goalLeftLift = nextLeft
+            goalRightLift = nextRight
+            if hasStartedLift {
+                startLidOpen = displayedLidOpen
+                startLeftLift = displayedLeftLift
+                startRightLift = displayedRightLift
+                hasMidFlightPoseRetarget = true
+                retargetStartInstant = .now
+                retargetDuration = 0.36
+                poseComplete = false
+                progressStore?.poseProgress = 0
+            }
+        }
+
+        func beginFrontAlignment(with goal: AirPodsCasePose) {
+            guard !isAligningToFront, !hasAlignedToFront else { return }
+            poseTimer?.invalidate()
+            poseTimer = nil
+            alignTimer?.invalidate()
+            alignTimer = nil
+
+            isAligningToFront = true
+            turnComplete = false
+            poseComplete = false
+            hasStartedLift = false
+            hasMidFlightPoseRetarget = false
+            retargetStartInstant = nil
+
+            guard let pivot = rig?.pivotNode else {
+                progressStore?.frontProgress = 1.0
+                progressStore?.poseProgress = 1.0
+                isAligningToFront = false
+                hasAlignedToFront = true
+                onAlignedToFront?()
+                return
+            }
+
+            let liveYaw = Double(pivot.presentation.eulerAngles.y)
+            let livePitch = Double(pivot.presentation.eulerAngles.x)
+            pivot.removeAction(forKey: "turntable")
+            SCNTransaction.begin()
+            SCNTransaction.animationDuration = 0
+            pivot.eulerAngles = SCNVector3(Float(livePitch), Float(liveYaw), 0)
+            SCNTransaction.commit()
+
+            let yawDelta = AirPodsTurntableAlignment.signedYawDelta(from: liveYaw)
+            let turnDuration = abs(yawDelta) <= 0.015 && abs(livePitch) <= 0.015
+                ? 0.0
+                : AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: abs(yawDelta) / (2.0 * .pi))
+
+            startLidOpen = displayedLidOpen
+            startLeftLift = displayedLeftLift
+            startRightLift = displayedRightLift
+            goalLidOpen = goal.lidOpen ? 1 : 0
+            goalLeftLift = goal.leftLifted ? 1 : 0
+            goalRightLift = goal.rightLifted ? 1 : 0
+            let poseAlreadySettled = (rig?.isOverEar == true)
+                || (abs(startLidOpen - goalLidOpen) < 0.001
+                    && abs(startLeftLift - goalLeftLift) < 0.001
+                    && abs(startRightLift - goalRightLift) < 0.001)
+            let liftDuration = poseAlreadySettled ? 0.0 : AirPodsTurntableAlignment.earbudLiftDuration
+            let settleBeat = AirPodsTurntableAlignment.postLiftSettleBeat
+
+            if turnDuration == 0 && poseAlreadySettled {
+                SCNTransaction.begin()
+                SCNTransaction.animationDuration = 0
+                pivot.eulerAngles = SCNVector3Zero
+                rig?.applyPose(lidOpen: goalLidOpen, leftLift: goalLeftLift, rightLift: goalRightLift)
+                SCNTransaction.commit()
+                progressStore?.frontProgress = 1.0
+                progressStore?.poseProgress = 1.0
+                isAligningToFront = false
+                hasAlignedToFront = true
+                sceneView?.isPlaying = false
+                onAlignedToFront?()
+                return
+            }
+
+            let alignStart = ContinuousClock.now
+            sceneView?.isPlaying = true
+            let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isAligningToFront, let rig = self.rig else {
+                        self?.alignTimer?.invalidate()
+                        self?.alignTimer = nil
+                        return
+                    }
+                    let now = ContinuousClock.now
+                    let elapsedDur = alignStart.duration(to: now)
+                    let elapsed = Double(elapsedDur.components.seconds) + Double(elapsedDur.components.attoseconds) / 1e18
+
+                    // Stage 1: Turn case back to dead-on front while earbuds stay cleanly docked.
+                    // Stage 2: Smoothly lift worn earbud(s) out once aligned, then pause briefly before shrink.
+                    let seq = AirPodsTurntableAlignment.sequentialPrepareProgress(
+                        elapsed: elapsed,
+                        turnDuration: turnDuration,
+                        liftDuration: liftDuration,
+                        settleBeat: settleBeat
+                    )
+                    let easeTurn = 1.0 - pow(1.0 - seq.turnProgress, 2.6)
+
+                    if seq.liftProgress > 0 && !self.hasStartedLift {
+                        self.hasStartedLift = true
+                        self.startLidOpen = self.displayedLidOpen
+                        self.startLeftLift = self.displayedLeftLift
+                        self.startRightLift = self.displayedRightLift
+                    }
+
+                    let poseUnit: Double
+                    if self.hasMidFlightPoseRetarget, let retargetStart = self.retargetStartInstant {
+                        let rDur = retargetStart.duration(to: now)
+                        let rElapsed = Double(rDur.components.seconds) + Double(rDur.components.attoseconds) / 1e18
+                        poseUnit = min(1.0, max(0.0, rElapsed / max(0.05, self.retargetDuration)))
+                    } else {
+                        poseUnit = seq.liftProgress
+                    }
+                    let easePose = 1.0 - pow(1.0 - poseUnit, 2.8)
+
+                    if self.hasStartedLift || self.hasMidFlightPoseRetarget {
+                        let lerp = { (a: CGFloat, b: CGFloat) -> CGFloat in a + (b - a) * CGFloat(easePose) }
+                        self.displayedLidOpen = lerp(self.startLidOpen, self.goalLidOpen)
+                        self.displayedLeftLift = lerp(self.startLeftLift, self.goalLeftLift)
+                        self.displayedRightLift = lerp(self.startRightLift, self.goalRightLift)
+                    } else {
+                        // Finish opening the hinged lid cleanly if handoff began mid-open, while keeping buds docked.
+                        let lidEase = min(1.0, self.displayedLidOpen + 0.08)
+                        self.displayedLidOpen = self.goalLidOpen > 0.5 ? lidEase : self.displayedLidOpen
+                    }
+
+                    SCNTransaction.begin()
+                    SCNTransaction.animationDuration = 0
+                    if seq.turnProgress >= 1.0 {
+                        rig.pivotNode.eulerAngles = SCNVector3Zero
+                    } else {
+                        rig.pivotNode.eulerAngles = SCNVector3(
+                            Float(livePitch * (1.0 - easeTurn)),
+                            Float(liveYaw + yawDelta * easeTurn),
+                            0
+                        )
+                    }
+                    rig.applyPose(
+                        lidOpen: self.displayedLidOpen,
+                        leftLift: self.displayedLeftLift,
+                        rightLift: self.displayedRightLift
+                    )
+                    SCNTransaction.commit()
+
+                    self.progressStore?.frontProgress = seq.turnProgress >= 1.0 ? 1.0 : easeTurn
+                    self.progressStore?.poseProgress = poseUnit >= 1.0 ? 1.0 : easePose
+
+                    let retargetDone = !self.hasMidFlightPoseRetarget || poseUnit >= 1.0
+                    if seq.readyForWingShrink && seq.turnProgress >= 1.0 && seq.liftProgress >= 1.0 && retargetDone {
+                        self.alignTimer?.invalidate()
+                        self.alignTimer = nil
+                        self.turnComplete = true
+                        self.poseComplete = true
+                        self.isAligningToFront = false
+                        self.hasAlignedToFront = true
+                        SCNTransaction.begin()
+                        SCNTransaction.animationDuration = 0
+                        rig.pivotNode.eulerAngles = SCNVector3Zero
+                        rig.applyPose(
+                            lidOpen: self.goalLidOpen,
+                            leftLift: self.goalLeftLift,
+                            rightLift: self.goalRightLift
+                        )
+                        SCNTransaction.commit()
+                        self.progressStore?.frontProgress = 1.0
+                        self.progressStore?.poseProgress = 1.0
+                        self.sceneView?.isPlaying = false
+                        self.onAlignedToFront?()
+                    }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            alignTimer = timer
+        }
+
+        func startTurntableIfNeeded(on pivot: SCNNode) {
+            guard pivot.action(forKey: "turntable") == nil else { return }
+            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7.2))
+            pivot.runAction(spin, forKey: "turntable")
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> SCNView {
+        let view = SCNView(frame: .zero)
+        view.backgroundColor = .clear
+        view.wantsLayer = true
+        view.layer?.isOpaque = false
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        view.allowsCameraControl = false
+        view.antialiasingMode = .multisampling2X
+        view.autoenablesDefaultLighting = false
+        view.preferredFramesPerSecond = 30
+
+        let coord = context.coordinator
+        coord.sceneView = view
+        coord.progressStore = progressStore
+        coord.onAlignedToFront = onAlignedToFront
+        installRig(into: view, coordinator: coord)
+        if !reduceMotion && alignToFront {
+            coord.beginFrontAlignment(with: targetPose)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: SCNView, context: Context) {
+        let coord = context.coordinator
+        coord.sceneView = nsView
+        coord.progressStore = progressStore
+        coord.onAlignedToFront = onAlignedToFront
+
+        if coord.currentModel != model {
+            installRig(into: nsView, coordinator: coord)
+        }
+
+        if reduceMotion {
+            coord.stopTimers()
+            coord.isAligningToFront = false
+            coord.hasAlignedToFront = false
+            coord.rig?.pivotNode.removeAllActions()
+            coord.rig?.pivotNode.eulerAngles = alignToFront ? SCNVector3Zero : SCNVector3(0.14, -0.28, 0)
+            coord.snapPose(
+                lidOpen: targetPose.lidOpen ? 1 : 0,
+                leftLift: targetPose.leftLifted ? 1 : 0,
+                rightLift: targetPose.rightLifted ? 1 : 0
+            )
+            nsView.isPlaying = false
+            return
+        }
+
+        if alignToFront {
+            if !coord.isAligningToFront && !coord.hasAlignedToFront {
+                coord.beginFrontAlignment(with: targetPose)
+            } else if coord.isAligningToFront {
+                coord.updateTargetPoseMidFlight(targetPose)
+            } else if coord.hasAlignedToFront {
+                coord.animateOpenPose(to: targetPose, duration: 0.34)
+            }
+        } else {
+            if coord.isAligningToFront || coord.hasAlignedToFront {
+                coord.stopTimers()
+                coord.isAligningToFront = false
+                coord.hasAlignedToFront = false
+                coord.rig?.pivotNode.eulerAngles = SCNVector3(0.14, -0.28, 0)
+            }
+            nsView.isPlaying = true
+            if let pivot = coord.rig?.pivotNode {
+                coord.startTurntableIfNeeded(on: pivot)
+            }
+            if coord.rig?.isOverEar == true {
+                coord.snapPose(lidOpen: 1, leftLift: 0, rightLift: 0)
+            } else {
+                coord.isOpening = true
+                coord.animateOpenPose(
+                    to: AirPodsCasePose(lidOpen: true, leftLifted: false, rightLifted: false),
+                    duration: 0.52
+                )
+            }
+        }
+    }
+
+    static func dismantleNSView(_ nsView: SCNView, coordinator: Coordinator) {
+        coordinator.stopTimers()
+        coordinator.isAligningToFront = false
+        coordinator.hasAlignedToFront = false
+        coordinator.onAlignedToFront = nil
+        coordinator.rig?.pivotNode.removeAllActions()
+        coordinator.rig = nil
+        coordinator.currentModel = nil
+        coordinator.sceneView = nil
+        nsView.isPlaying = false
+        nsView.stop(nil)
+        nsView.scene = nil
+    }
+
+    func installRig(into view: SCNView, coordinator: Coordinator) {
+        coordinator.stopTimers()
+        coordinator.isAligningToFront = false
+        coordinator.hasAlignedToFront = false
+        coordinator.isOpening = false
+
+        let rig = AirPodsSceneKitBuilder.buildRig(for: model)
+        coordinator.currentModel = model
+        coordinator.rig = rig
+
+        if reduceMotion {
+            rig.pivotNode.eulerAngles = alignToFront ? SCNVector3Zero : SCNVector3(0.14, -0.28, 0)
+            coordinator.snapPose(
+                lidOpen: targetPose.lidOpen ? 1 : 0,
+                leftLift: targetPose.leftLifted ? 1 : 0,
+                rightLift: targetPose.rightLifted ? 1 : 0
+            )
+            view.scene = rig.scene
+            view.isPlaying = false
+        } else {
+            rig.pivotNode.eulerAngles = SCNVector3(0.14, -0.28, 0)
+            if rig.isOverEar {
+                coordinator.snapPose(lidOpen: 1, leftLift: 0, rightLift: 0)
+                view.scene = rig.scene
+                view.isPlaying = true
+                coordinator.startTurntableIfNeeded(on: rig.pivotNode)
+            } else {
+                coordinator.snapPose(lidOpen: 0, leftLift: 0, rightLift: 0)
+                view.scene = rig.scene
+                view.isPlaying = true
+                coordinator.startTurntableIfNeeded(on: rig.pivotNode)
+                coordinator.isOpening = true
+                coordinator.animateOpenPose(
+                    to: AirPodsCasePose(lidOpen: true, leftLifted: false, rightLifted: false),
+                    duration: 0.52
+                )
+            }
+        }
+    }
+}
+
+/// Hardware-accelerated muted looping `AVPlayerLayer` host for optional HEVC-with-Alpha `.mov`/`.mp4` showcase clips.
+/// Shows an isolated frame-0 `posterLayer` until `AVPlayerLayer.isReadyForDisplay` becomes true (hiding the poster immediately
+/// to prevent ghosting behind transparent rotating frames), smoothly rotates to the front-facing frame when `alignToFront` triggers,
+/// and tears down decoder buffers immediately on dismantle.

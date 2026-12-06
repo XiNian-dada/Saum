@@ -37,32 +37,14 @@ extension UIBenchmarkRunner {
                       let contentView = pop.contentViewController?.view else { return "no_window" }
                 let hoverViews = collectHoverViews(in: contentView)
                 let bounds = contentView.bounds
-                var currentHover: HoverBackdropNSView?
-                var hoverTransitions = 0
                 let ticks = 360
-                let sweepStart = monotonicSeconds()
-                for i in 0..<ticks {
+                let result = await sweepHoverTrajectory(in: popWin, hoverViews: hoverViews, ticks: ticks) { i in
                     let t = Double(i) / Double(ticks)
                     let x = 24.0 + (bounds.width - 48.0) * (0.5 + 0.48 * sin(t * 24.0))
                     let y = 24.0 + (bounds.height - 48.0) * (0.5 + 0.48 * cos(t * 17.0))
-                    let pt = NSPoint(x: x, y: y)
-                    if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: pt) {
-                        popWin.sendEvent(ev)
-                        let hit = hitHoverView(atWindowPoint: pt, in: hoverViews)
-                        if hit !== currentHover {
-                            currentHover?.mouseExited(with: ev)
-                            hit?.mouseEntered(with: ev)
-                            currentHover = hit
-                            hoverTransitions += 1
-                        }
-                    }
-                    try? await Task.sleep(for: .milliseconds(8))
+                    return NSPoint(x: x, y: y)
                 }
-                let actualHz = Double(ticks) / max(0.001, monotonicSeconds() - sweepStart)
-                if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
-                    currentHover?.mouseExited(with: ev)
-                }
-                return String(format: "hoverViews=%d transitions=%d ticks=%d actualHz=%.1f", hoverViews.count, hoverTransitions, ticks, actualHz)
+                return String(format: "hoverViews=%d transitions=%d ticks=%d actualHz=%.1f", hoverViews.count, result.transitions, ticks, result.actualHz)
             }
         }
 
@@ -162,30 +144,14 @@ extension UIBenchmarkRunner {
                       let contentView = pop.contentViewController?.view else { return "no_window" }
                 let hoverViews = collectHoverViews(in: contentView)
                 let bounds = contentView.bounds
-                var currentHover: HoverBackdropNSView?
                 let ticks = 360
-                let sweepStart = monotonicSeconds()
-                for i in 0..<ticks {
+                let result = await sweepHoverTrajectory(in: popWin, hoverViews: hoverViews, ticks: ticks) { i in
                     let t = Double(i) / Double(ticks)
                     let x = 30.0 + (bounds.width - 60.0) * (0.5 + 0.45 * sin(t * 16.0))
                     let y = 120.0 + 360.0 * (0.5 + 0.45 * cos(t * 13.0))
-                    let pt = NSPoint(x: x, y: y)
-                    if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: pt) {
-                        popWin.sendEvent(ev)
-                        let hit = hitHoverView(atWindowPoint: pt, in: hoverViews)
-                        if hit !== currentHover {
-                            currentHover?.mouseExited(with: ev)
-                            hit?.mouseEntered(with: ev)
-                            currentHover = hit
-                        }
-                    }
-                    try? await Task.sleep(for: .milliseconds(8))
+                    return NSPoint(x: x, y: y)
                 }
-                let actualHz = Double(ticks) / max(0.001, monotonicSeconds() - sweepStart)
-                if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
-                    currentHover?.mouseExited(with: ev)
-                }
-                return String(format: "hoverViews=%d battery=%d%% ticks=%d actualHz=%.1f", hoverViews.count, appState.battery?.chargePercent ?? -1, ticks, actualHz)
+                return String(format: "hoverViews=%d battery=%d%% ticks=%d actualHz=%.1f", hoverViews.count, appState.battery?.chargePercent ?? -1, ticks, result.actualHz)
             }
         }
 
@@ -221,23 +187,8 @@ extension UIBenchmarkRunner {
                     maxRows = max(maxRows, rowCount)
 
                     let hoverViews = collectHoverViews(in: contentView).filter { !$0.trackingAreas.isEmpty }
-                    var cur: HoverBackdropNSView?
-                    for j in 0..<10 {
-                        let y = 90.0 + 320.0 * Double(j) / 10.0
-                        let mpt = NSPoint(x: 220, y: y)
-                        if let mv = makeMouseEvent(window: popWin, type: .mouseMoved, point: mpt) {
-                            popWin.sendEvent(mv)
-                            let hit = hitHoverView(atWindowPoint: mpt, in: hoverViews)
-                            if hit !== cur {
-                                cur?.mouseExited(with: mv)
-                                hit?.mouseEntered(with: mv)
-                                cur = hit
-                            }
-                        }
-                        try? await Task.sleep(for: .milliseconds(8))
-                    }
-                    if let mv = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
-                        cur?.mouseExited(with: mv)
+                    _ = await sweepHoverTrajectory(in: popWin, hoverViews: hoverViews, ticks: 10) { j in
+                        NSPoint(x: 220, y: 90.0 + 320.0 * Double(j) / 10.0)
                     }
                 }
                 return "verifiedFlips=\(flips)/20 target=\(multiName)(\(multiChildren)ch) rows=\(minRows)..\(maxRows) roots=\(roots.count)"

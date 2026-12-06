@@ -284,6 +284,37 @@ final class UIBenchmarkRunner {
         return Double(info.phys_footprint) / (1024.0 * 1024.0)
     }
 
+    @discardableResult
+    func sweepHoverTrajectory(
+        in window: NSWindow,
+        hoverViews: [HoverBackdropNSView],
+        ticks: Int,
+        pointForTick: (Int) -> NSPoint
+    ) async -> (transitions: Int, actualHz: Double) {
+        var currentHover: HoverBackdropNSView?
+        var transitions = 0
+        let sweepStart = monotonicSeconds()
+        for i in 0..<ticks {
+            let pt = pointForTick(i)
+            if let ev = makeMouseEvent(window: window, type: .mouseMoved, point: pt) {
+                window.sendEvent(ev)
+                let hit = hitHoverView(atWindowPoint: pt, in: hoverViews)
+                if hit !== currentHover {
+                    currentHover?.mouseExited(with: ev)
+                    hit?.mouseEntered(with: ev)
+                    currentHover = hit
+                    transitions += 1
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        let actualHz = Double(ticks) / max(0.001, monotonicSeconds() - sweepStart)
+        if let ev = makeMouseEvent(window: window, type: .mouseMoved, point: .zero) {
+            currentHover?.mouseExited(with: ev)
+        }
+        return (transitions, actualHz)
+    }
+
     func sweepCurrentTabHover(ticks: Int) async {
         guard let pop = popoverProvider(),
               let popWin = pop.contentViewController?.view.window,
@@ -292,25 +323,11 @@ final class UIBenchmarkRunner {
         }
         let hoverViews = collectHoverViews(in: contentView)
         let bounds = contentView.bounds
-        var currentHover: HoverBackdropNSView?
-        for i in 0..<ticks {
+        _ = await sweepHoverTrajectory(in: popWin, hoverViews: hoverViews, ticks: ticks) { i in
             let t = Double(i) / Double(max(1, ticks))
             let x = 30.0 + (bounds.width - 60.0) * (0.5 + 0.45 * sin(t * 14.0))
             let y = 70.0 + (bounds.height - 140.0) * (0.5 + 0.45 * cos(t * 11.0))
-            let pt = NSPoint(x: x, y: y)
-            if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: pt) {
-                popWin.sendEvent(ev)
-                let hit = hitHoverView(atWindowPoint: pt, in: hoverViews)
-                if hit !== currentHover {
-                    currentHover?.mouseExited(with: ev)
-                    hit?.mouseEntered(with: ev)
-                    currentHover = hit
-                }
-            }
-            try? await Task.sleep(for: .milliseconds(8))
-        }
-        if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
-            currentHover?.mouseExited(with: ev)
+            return NSPoint(x: x, y: y)
         }
     }
 
