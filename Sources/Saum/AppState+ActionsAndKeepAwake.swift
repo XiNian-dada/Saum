@@ -314,25 +314,33 @@ extension AppState {
         return activePID == pid
     }
 
-    public func startKeepAwake(duration: TimeInterval) {
-        let clamped = max(60, duration)
+    private func canStartKeepAwakeOnCurrentBattery() -> Bool {
         guard !KeepAwakePolicy.shouldAutoReleaseForLowBattery(
             telemetry: latestSampledBattery ?? battery,
             isActive: true
         ) else {
             setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), isError: true)
-            return
+            return false
         }
+        return true
+    }
+
+    private func activateKeepAwakeAssertion(kind: KeepAwakeAssertionKind, reason: String) -> Bool {
+        guard keepAwakeAssertionsEnabled else { return true }
+        guard keepAwakeAssertionManager.activate(kind: kind, reason: reason) else {
+            setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+            return false
+        }
+        return true
+    }
+
+    public func startKeepAwake(duration: TimeInterval) {
+        let clamped = max(60, duration)
+        guard canStartKeepAwakeOnCurrentBattery() else { return }
 
         let keepDisplay = prefs.keepAwakePreventDisplaySleep
         let kind: KeepAwakeAssertionKind = keepDisplay ? .preventDisplayAndSystemSleep : .preventSystemSleepOnly
-        if keepAwakeAssertionsEnabled {
-            let reason = "Saum Keep Awake (\(Int(round(clamped / 60)))m)"
-            guard keepAwakeAssertionManager.activate(kind: kind, reason: reason) else {
-                setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
-                return
-            }
-        }
+        guard activateKeepAwakeAssertion(kind: kind, reason: "Saum Keep Awake (\(Int(round(clamped / 60)))m)") else { return }
 
         clearKeepAwakeTimersAndWatchers()
         let now = Date()
@@ -356,25 +364,11 @@ extension AppState {
     }
 
     public func startKeepAwakeIndefinitely() {
-        guard !KeepAwakePolicy.shouldAutoReleaseForLowBattery(
-            telemetry: latestSampledBattery ?? battery,
-            isActive: true
-        ) else {
-            setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), isError: true)
-            return
-        }
+        guard canStartKeepAwakeOnCurrentBattery() else { return }
 
         let keepDisplay = prefs.keepAwakePreventDisplaySleep
         let kind: KeepAwakeAssertionKind = keepDisplay ? .preventDisplayAndSystemSleep : .preventSystemSleepOnly
-        if keepAwakeAssertionsEnabled {
-            guard keepAwakeAssertionManager.activate(
-                kind: kind,
-                reason: "Saum Keep Awake (Indefinite)"
-            ) else {
-                setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
-                return
-            }
-        }
+        guard activateKeepAwakeAssertion(kind: kind, reason: "Saum Keep Awake (Indefinite)") else { return }
 
         clearKeepAwakeTimersAndWatchers()
         let state = KeepAwakeState(mode: .indefinite(startedAt: Date()), preventsDisplaySleep: keepDisplay)
@@ -384,13 +378,7 @@ extension AppState {
     }
 
     public func startKeepAwakeUntilProcessExits(pid: Int32, name: String) {
-        guard !KeepAwakePolicy.shouldAutoReleaseForLowBattery(
-            telemetry: latestSampledBattery ?? battery,
-            isActive: true
-        ) else {
-            setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), isError: true)
-            return
-        }
+        guard canStartKeepAwakeOnCurrentBattery() else { return }
 
         let appInfo = resolveActivatableParentApp(for: pid)
         let watchToken = UUID()

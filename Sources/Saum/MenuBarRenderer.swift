@@ -466,12 +466,7 @@ enum MenuBarRenderer {
                     // Punch a crisp knockout halo in the bottom-right corner before drawing the micro-badge.
                     let ovX = snap(symX + sym.size.width - ov.size.width + overlayOverhang, scale: scale)
                     let ovY = snap(max(0.5, symY - 2.0), scale: scale)
-                    let ovRect = CGRect(x: ovX, y: ovY, width: ov.size.width, height: ov.size.height)
-                    ctx.saveGState()
-                    ctx.setBlendMode(.clear)
-                    ctx.fillEllipse(in: ovRect.insetBy(dx: -1.1, dy: -1.1))
-                    ctx.restoreGState()
-                    ctx.draw(ov.cgImage, in: ovRect)
+                    drawOverlayBadge(ov, at: CGPoint(x: ovX, y: ovY), in: ctx)
                 }
             }
             x += metric.slotWidth + symbolToTextGap
@@ -544,33 +539,17 @@ enum MenuBarRenderer {
         let padBottom: CGFloat = 2.0
         let totalW = ceil(sym.size.width + overhang)
         let totalH = ceil(sym.size.height + padBottom)
-        let pxW = max(1, Int(ceil(totalW * scale)))
-        let pxH = max(1, Int(ceil(totalH * scale)))
-        guard let ctx = CGContext(
-            data: nil,
-            width: pxW,
-            height: pxH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
+        guard let ctx = makeBitmapContext(width: totalW, height: totalH, scale: scale) else {
             let fallback = NSImage(cgImage: sym.cgImage, size: sym.size)
             fallback.isTemplate = false
             return fallback
         }
-        ctx.scaleBy(x: scale, y: scale)
         ctx.interpolationQuality = .high
         ctx.draw(sym.cgImage, in: CGRect(x: 0, y: padBottom, width: sym.size.width, height: sym.size.height))
 
         let ovX = snap(sym.size.width - ov.size.width + overhang, scale: scale)
         let ovY = snap(max(0.5, padBottom - 2.0), scale: scale)
-        let ovRect = CGRect(x: ovX, y: ovY, width: ov.size.width, height: ov.size.height)
-        ctx.saveGState()
-        ctx.setBlendMode(.clear)
-        ctx.fillEllipse(in: ovRect.insetBy(dx: -1.1, dy: -1.1))
-        ctx.restoreGState()
-        ctx.draw(ov.cgImage, in: ovRect)
+        drawOverlayBadge(ov, at: CGPoint(x: ovX, y: ovY), in: ctx)
 
         guard let cg = ctx.makeImage() else {
             let fallback = NSImage(cgImage: sym.cgImage, size: sym.size)
@@ -633,22 +612,9 @@ enum MenuBarRenderer {
         }
         guard ptSize.width > 0, ptSize.height > 0 else { return nil }
 
-        let pxW = max(1, Int(ceil(ptSize.width * scale)))
-        let pxH = max(1, Int(ceil(ptSize.height * scale)))
-
-        guard let ctx = CGContext(
-            data: nil,
-            width: pxW,
-            height: pxH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
+        guard let ctx = makeBitmapContext(width: ptSize.width, height: ptSize.height, scale: scale) else {
             return nil
         }
-
-        ctx.scaleBy(x: scale, y: scale)
         if let symbol {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
@@ -674,5 +640,32 @@ enum MenuBarRenderer {
         let entry = CachedSymbol(cgImage: cg, size: ptSize)
         symbolCache[key] = entry
         return entry
+    }
+
+    private static func makeBitmapContext(width: CGFloat, height: CGFloat, scale: CGFloat) -> CGContext? {
+        let pxW = max(1, Int(ceil(width * scale)))
+        let pxH = max(1, Int(ceil(height * scale)))
+        guard let ctx = CGContext(
+            data: nil,
+            width: pxW,
+            height: pxH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        ctx.scaleBy(x: scale, y: scale)
+        return ctx
+    }
+
+    private static func drawOverlayBadge(_ ov: CachedSymbol, at origin: CGPoint, in ctx: CGContext) {
+        let ovRect = CGRect(origin: origin, size: ov.size)
+        ctx.saveGState()
+        ctx.setBlendMode(.clear)
+        ctx.fillEllipse(in: ovRect.insetBy(dx: -1.1, dy: -1.1))
+        ctx.restoreGState()
+        ctx.draw(ov.cgImage, in: ovRect)
     }
 }

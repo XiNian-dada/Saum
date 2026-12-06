@@ -506,16 +506,20 @@ public final class AppState {
 
             triggerForegroundVitalsRefreshIfNeeded(delayMs: 180)
         } else {
-            pendingTabRefreshTask?.cancel()
-            pendingTabRefreshTask = nil
-            pendingVitalsRefreshTask?.cancel()
-            pendingVitalsRefreshTask = nil
-            inFlightFullProcessTask?.cancel()
-            inFlightFullProcessTask = nil
+            cancelPendingForegroundRefreshTasks()
             rescheduleProcessLoop()
             _ = preservingSettings
             showQuitFanGuard = false
         }
+    }
+
+    private func cancelPendingForegroundRefreshTasks() {
+        pendingTabRefreshTask?.cancel()
+        pendingTabRefreshTask = nil
+        pendingVitalsRefreshTask?.cancel()
+        pendingVitalsRefreshTask = nil
+        inFlightFullProcessTask?.cancel()
+        inFlightFullProcessTask = nil
     }
 
     public func refreshAllNow() {
@@ -543,12 +547,7 @@ public final class AppState {
 
     func releaseClosedUICaches() {
         guard !isPopoverOpen else { return }
-        pendingTabRefreshTask?.cancel()
-        pendingTabRefreshTask = nil
-        pendingVitalsRefreshTask?.cancel()
-        pendingVitalsRefreshTask = nil
-        inFlightFullProcessTask?.cancel()
-        inFlightFullProcessTask = nil
+        cancelPendingForegroundRefreshTasks()
         inFlightTreeRebuildTask?.cancel()
         inFlightTreeRebuildTask = nil
         inFlightProcessDeriveTask?.cancel()

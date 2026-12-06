@@ -576,29 +576,9 @@ extension AppState {
                 for _ in 0..<3 {
                     let sortRev = self.commitGuard.sortRevision
                     let displayRev = self.commitGuard.displayInputRevision
-                    let sortByCPU = (self.processSortMode == .cpu)
-                    let isTree = (self.processViewMode == .tree)
-                    let query = self.processSearchQuery
-                    let expanded = self.expandedProcessPIDs
-                    let inspected = self.inspectedProcessPID
-                    let runaway = self.prefs.runawayThresholdSeconds
-                    let lang = self.language
-
+                    let inputs = self.captureProcessDisplayInputs()
                     let built = await Task.detached(priority: .userInitiated) {
-                        let tree = ProcessTreeBuilder.buildTree(from: full, sortByCPU: sortByCPU)
-                        let derived = ProcessDisplayDeriver.derive(
-                            isTreeMode: isTree,
-                            sortByCPU: sortByCPU,
-                            query: query,
-                            roots: tree.roots,
-                            flatEntries: full,
-                            ancestorChainByPID: tree.ancestorChainByPID,
-                            expandedPIDs: expanded,
-                            inspectedPID: inspected,
-                            runawayThresholdSeconds: runaway,
-                            language: lang
-                        )
-                        return (tree, derived)
+                        Self.buildTreeAndDeriveDisplay(from: full, inputs: inputs)
                     }.value
                     guard !Task.isCancelled else { return }
 
@@ -669,6 +649,48 @@ extension AppState {
         recomputeTelemetryAnomalies()
     }
 
+    private struct ProcessDisplayInputs: Sendable {
+        let sortByCPU: Bool
+        let isTreeMode: Bool
+        let query: String
+        let expandedPIDs: Set<Int32>
+        let inspectedPID: Int32?
+        let runawayThresholdSeconds: TimeInterval
+        let language: AppLanguage
+    }
+
+    private func captureProcessDisplayInputs() -> ProcessDisplayInputs {
+        ProcessDisplayInputs(
+            sortByCPU: processSortMode == .cpu,
+            isTreeMode: processViewMode == .tree,
+            query: processSearchQuery,
+            expandedPIDs: expandedProcessPIDs,
+            inspectedPID: inspectedProcessPID,
+            runawayThresholdSeconds: prefs.runawayThresholdSeconds,
+            language: language
+        )
+    }
+
+    private nonisolated static func buildTreeAndDeriveDisplay(
+        from entries: [ProcessEntry],
+        inputs: ProcessDisplayInputs
+    ) -> ((roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]), DerivedProcessDisplay) {
+        let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: inputs.sortByCPU)
+        let derived = ProcessDisplayDeriver.derive(
+            isTreeMode: inputs.isTreeMode,
+            sortByCPU: inputs.sortByCPU,
+            query: inputs.query,
+            roots: tree.roots,
+            flatEntries: entries,
+            ancestorChainByPID: tree.ancestorChainByPID,
+            expandedPIDs: inputs.expandedPIDs,
+            inspectedPID: inputs.inspectedPID,
+            runawayThresholdSeconds: inputs.runawayThresholdSeconds,
+            language: inputs.language
+        )
+        return (tree, derived)
+    }
+
     func rebuildProcessTree() {
         inFlightTreeRebuildTask?.cancel()
         let entries = topProcesses
@@ -679,31 +701,12 @@ extension AppState {
             derivedProcessDisplay = .empty
             return
         }
-        let sortByCPU = (processSortMode == .cpu)
-        let isTree = (processViewMode == .tree)
-        let query = processSearchQuery
-        let expanded = expandedProcessPIDs
-        let inspected = inspectedProcessPID
-        let runaway = prefs.runawayThresholdSeconds
-        let lang = language
+        let inputs = captureProcessDisplayInputs()
         let token = commitGuard.beginSortRebuild()
 
         inFlightTreeRebuildTask = Task { [weak self] in
             let computed = await Task.detached(priority: .userInitiated) {
-                let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: sortByCPU)
-                let derived = ProcessDisplayDeriver.derive(
-                    isTreeMode: isTree,
-                    sortByCPU: sortByCPU,
-                    query: query,
-                    roots: tree.roots,
-                    flatEntries: entries,
-                    ancestorChainByPID: tree.ancestorChainByPID,
-                    expandedPIDs: expanded,
-                    inspectedPID: inspected,
-                    runawayThresholdSeconds: runaway,
-                    language: lang
-                )
-                return (tree, derived)
+                Self.buildTreeAndDeriveDisplay(from: entries, inputs: inputs)
             }.value
             guard !Task.isCancelled,
                   let self,
