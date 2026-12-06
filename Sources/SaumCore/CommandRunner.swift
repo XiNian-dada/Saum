@@ -269,87 +269,9 @@ private final class ProcessExecution: @unchecked Sendable {
 
         let stdoutPipe = Pipe()
         let stderrPipe: Pipe? = captureStderr ? Pipe() : nil
-        let nullFD = open("/dev/null", O_RDWR)
-        guard nullFD >= 0 else {
-            completeSpawnFailure("Unable to open /dev/null: \(String(cString: strerror(errno)))")
+        guard let childPID = spawnChildProcess(stdoutPipe: stdoutPipe, stderrPipe: stderrPipe) else {
             return
         }
-        defer { close(nullFD) }
-
-        var actions: posix_spawn_file_actions_t?
-        var attributes: posix_spawnattr_t?
-        var spawnError = posix_spawn_file_actions_init(&actions)
-        guard spawnError == 0 else {
-            completeSpawnFailure("posix_spawn_file_actions_init: \(String(cString: strerror(spawnError)))")
-            return
-        }
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        spawnError = posix_spawnattr_init(&attributes)
-        guard spawnError == 0 else {
-            completeSpawnFailure("posix_spawnattr_init: \(String(cString: strerror(spawnError)))")
-            return
-        }
-        defer { posix_spawnattr_destroy(&attributes) }
-
-        let outRead = stdoutPipe.fileHandleForReading.fileDescriptor
-        let outWrite = stdoutPipe.fileHandleForWriting.fileDescriptor
-        let errRead = stderrPipe?.fileHandleForReading.fileDescriptor
-        let errWrite = stderrPipe?.fileHandleForWriting.fileDescriptor
-        func addAction(_ result: Int32) {
-            if spawnError == 0 && result != 0 { spawnError = result }
-        }
-        addAction(posix_spawn_file_actions_adddup2(&actions, nullFD, STDIN_FILENO))
-        addAction(posix_spawn_file_actions_adddup2(&actions, outWrite, STDOUT_FILENO))
-        addAction(posix_spawn_file_actions_adddup2(&actions, errWrite ?? nullFD, STDERR_FILENO))
-        if nullFD > STDERR_FILENO {
-            addAction(posix_spawn_file_actions_addclose(&actions, nullFD))
-        }
-        for fd in [outRead, outWrite, errRead, errWrite].compactMap({ $0 }) {
-            if fd != STDIN_FILENO && fd != STDOUT_FILENO && fd != STDERR_FILENO {
-                addAction(posix_spawn_file_actions_addclose(&actions, fd))
-            }
-        }
-        addAction(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)))
-        addAction(posix_spawnattr_setpgroup(&attributes, 0))
-        guard spawnError == 0 else {
-            completeSpawnFailure("Unable to configure child process: \(String(cString: strerror(spawnError)))")
-            return
-        }
-
-        let argvStrings = [executable] + arguments
-        var argv: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
-        guard argv.allSatisfy({ $0 != nil }) else {
-            argv.compactMap({ $0 }).forEach { free($0) }
-            completeSpawnFailure("Unable to allocate child arguments")
-            return
-        }
-        argv.append(nil)
-        defer { argv.compactMap({ $0 }).forEach { free($0) } }
-
-        let envStrings = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
-        var envp: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) }
-        guard envp.allSatisfy({ $0 != nil }) else {
-            envp.compactMap({ $0 }).forEach { free($0) }
-            completeSpawnFailure("Unable to allocate child environment")
-            return
-        }
-        envp.append(nil)
-        defer { envp.compactMap({ $0 }).forEach { free($0) } }
-
-        var pid: pid_t = 0
-        let executablePath = URL(fileURLWithPath: executable).path
-        let launchResult = executablePath.withCString { executablePath in
-            argv.withUnsafeMutableBufferPointer { argvBuf in
-                envp.withUnsafeMutableBufferPointer { envpBuf in
-                    posix_spawn(&pid, executablePath, &actions, &attributes, argvBuf.baseAddress, envpBuf.baseAddress)
-                }
-            }
-        }
-        guard launchResult == 0 else {
-            completeSpawnFailure(String(cString: strerror(launchResult)))
-            return
-        }
-        let childPID = pid
 
         // Parent must close all child-side descriptors so EOF is observable.
         try? stdoutPipe.fileHandleForWriting.close()
@@ -367,25 +289,176 @@ private final class ProcessExecution: @unchecked Sendable {
             st.stderrDone = errSource == nil
             return false
         }
-        // Always reap the direct child, including the cancellation-during-spawn race.
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            var status: Int32 = 0
-            var result: pid_t
-            repeat { result = waitpid(childPID, &status, 0) } while result < 0 && errno == EINTR
-            guard let self else { return }
-            let waitStatus = result == childPID ? status : -1
-            self.ioQueue.async { self.handleProcessExit(waitStatus: waitStatus) }
-        }
+
+        // Always reap the direct child via non-blocking kqueue exit monitoring.
+        installExitReaper(childPID: childPID)
 
         if abortedDuringLaunch {
-            outSource.cancel(); outSource.resume()
-            errSource?.cancel(); errSource?.resume()
+            outSource.cancel()
+            outSource.resume()
+            errSource?.cancel()
+            errSource?.resume()
             terminateProcess(childPID)
             finishIfReady(force: true)
             return
         }
         outSource.resume()
         errSource?.resume()
+    }
+
+    private func spawnChildProcess(stdoutPipe: Pipe, stderrPipe: Pipe?) -> pid_t? {
+        let nullFD = open("/dev/null", O_RDWR)
+        guard nullFD >= 0 else {
+            completeSpawnFailure("Unable to open /dev/null: \(String(cString: strerror(errno)))")
+            return nil
+        }
+        defer { close(nullFD) }
+
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        var spawnError = posix_spawn_file_actions_init(&actions)
+        guard spawnError == 0 else {
+            completeSpawnFailure("posix_spawn_file_actions_init: \(String(cString: strerror(spawnError)))")
+            return nil
+        }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+
+        spawnError = posix_spawnattr_init(&attributes)
+        guard spawnError == 0 else {
+            completeSpawnFailure("posix_spawnattr_init: \(String(cString: strerror(spawnError)))")
+            return nil
+        }
+        defer { posix_spawnattr_destroy(&attributes) }
+
+        spawnError = configureSpawn(
+            actions: &actions,
+            attributes: &attributes,
+            nullFD: nullFD,
+            stdoutPipe: stdoutPipe,
+            stderrPipe: stderrPipe
+        )
+        guard spawnError == 0 else {
+            completeSpawnFailure("Unable to configure child process: \(String(cString: strerror(spawnError)))")
+            return nil
+        }
+
+        guard var argv = makeNullTerminatedCStringArray([executable] + arguments) else {
+            completeSpawnFailure("Unable to allocate child arguments")
+            return nil
+        }
+        defer { freeCStringArray(argv) }
+
+        let envStrings = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
+        guard var envp = makeNullTerminatedCStringArray(envStrings) else {
+            completeSpawnFailure("Unable to allocate child environment")
+            return nil
+        }
+        defer { freeCStringArray(envp) }
+
+        var pid: pid_t = 0
+        let executablePath = URL(fileURLWithPath: executable).path
+        let launchResult = executablePath.withCString { pathPtr in
+            argv.withUnsafeMutableBufferPointer { argvBuf in
+                envp.withUnsafeMutableBufferPointer { envpBuf in
+                    posix_spawn(&pid, pathPtr, &actions, &attributes, argvBuf.baseAddress, envpBuf.baseAddress)
+                }
+            }
+        }
+        guard launchResult == 0 else {
+            completeSpawnFailure(String(cString: strerror(launchResult)))
+            return nil
+        }
+        return pid
+    }
+
+    private func configureSpawn(
+        actions: inout posix_spawn_file_actions_t?,
+        attributes: inout posix_spawnattr_t?,
+        nullFD: Int32,
+        stdoutPipe: Pipe,
+        stderrPipe: Pipe?
+    ) -> Int32 {
+        let outRead = stdoutPipe.fileHandleForReading.fileDescriptor
+        let outWrite = stdoutPipe.fileHandleForWriting.fileDescriptor
+        let errRead = stderrPipe?.fileHandleForReading.fileDescriptor
+        let errWrite = stderrPipe?.fileHandleForWriting.fileDescriptor
+
+        var spawnError: Int32 = 0
+        func record(_ result: Int32) {
+            if spawnError == 0 && result != 0 {
+                spawnError = result
+            }
+        }
+
+        record(posix_spawn_file_actions_adddup2(&actions, nullFD, STDIN_FILENO))
+        record(posix_spawn_file_actions_adddup2(&actions, outWrite, STDOUT_FILENO))
+        record(posix_spawn_file_actions_adddup2(&actions, errWrite ?? nullFD, STDERR_FILENO))
+        if nullFD > STDERR_FILENO {
+            record(posix_spawn_file_actions_addclose(&actions, nullFD))
+        }
+        for fd in [outRead, outWrite, errRead, errWrite].compactMap({ $0 }) {
+            if fd != STDIN_FILENO && fd != STDOUT_FILENO && fd != STDERR_FILENO {
+                record(posix_spawn_file_actions_addclose(&actions, fd))
+            }
+        }
+        record(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)))
+        record(posix_spawnattr_setpgroup(&attributes, 0))
+        return spawnError
+    }
+
+    private func makeNullTerminatedCStringArray(_ values: [String]) -> [UnsafeMutablePointer<CChar>?]? {
+        var array: [UnsafeMutablePointer<CChar>?] = values.map { strdup($0) }
+        guard array.allSatisfy({ $0 != nil }) else {
+            freeCStringArray(array)
+            return nil
+        }
+        array.append(nil)
+        return array
+    }
+
+    private func freeCStringArray(_ array: [UnsafeMutablePointer<CChar>?]) {
+        for ptr in array {
+            if let ptr {
+                free(ptr)
+            }
+        }
+    }
+
+    private func installExitReaper(childPID: pid_t) {
+        let reapedFlag = OSAllocatedUnfairLock(initialState: false)
+        let source = DispatchSource.makeProcessSource(identifier: childPID, eventMask: .exit, queue: ioQueue)
+        let tryReap: @Sendable () -> Int32? = {
+            let resultStatus = reapedFlag.withLock { reaped -> Int32? in
+                guard !reaped else { return nil }
+                var status: Int32 = 0
+                var res: pid_t = 0
+                repeat {
+                    res = waitpid(childPID, &status, WNOHANG)
+                } while res < 0 && errno == EINTR
+                if res == childPID {
+                    reaped = true
+                    return status
+                }
+                if res < 0 && errno == ECHILD {
+                    reaped = true
+                    return -1
+                }
+                return nil
+            }
+            guard let resultStatus else { return nil }
+            source.setEventHandler(handler: nil)
+            source.cancel()
+            return resultStatus
+        }
+
+        source.setEventHandler { [weak self] in
+            guard let waitStatus = tryReap() else { return }
+            self?.handleProcessExit(waitStatus: waitStatus)
+        }
+        source.resume()
+        if let waitStatus = tryReap() {
+            handleProcessExit(waitStatus: waitStatus)
+        }
     }
 
     private func completeSpawnFailure(_ message: String) {
@@ -489,7 +562,13 @@ private final class ProcessExecution: @unchecked Sendable {
             // Child is flooding far beyond cap: terminate process and complete cleanly with truncated output.
             source.cancel()
             let pid = state.withLock { st -> pid_t? in
-                if isStdout { st.stdoutDone = true; st.stdoutSource = nil } else { st.stderrDone = true; st.stderrSource = nil }
+                if isStdout {
+                    st.stdoutDone = true
+                    st.stdoutSource = nil
+                } else {
+                    st.stderrDone = true
+                    st.stderrSource = nil
+                }
                 return st.processID
             }
             if let pid {
@@ -570,14 +649,24 @@ private final class ProcessExecution: @unchecked Sendable {
 
     private func terminateProcess(_ pid: pid_t) {
         guard pid > 0 else { return }
-        state.withLock { st in
+        let shouldStartTermination = state.withLock { st -> Bool in
+            guard !st.finished, !st.processExited, st.processID == pid, !st.terminationPending else {
+                return false
+            }
             st.terminationPending = true
             st.terminationGraceElapsed = false
+            return true
         }
+        guard shouldStartTermination else { return }
         _ = kill(-pid, SIGTERM)
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            _ = kill(-pid, SIGKILL)
             guard let self else { return }
+            let stillPending = self.state.withLock { st -> Bool in
+                !st.finished && st.terminationPending && st.processID == pid
+            }
+            if stillPending {
+                _ = kill(-pid, SIGKILL)
+            }
             self.ioQueue.async {
                 self.state.withLock { $0.terminationGraceElapsed = true }
                 self.finishIfReady(force: true)

@@ -99,12 +99,12 @@ extension AppState {
             if starting {
                 let result = await SystemActions.applyBatteryDischarge(true, language: language)
                 if case .failure(let error) = result,
-                   error.localizedDescription.contains("SAUM_DISCHARGE_ROLLBACK_FAILED") {
+                   error.localizedDescription.contains(SystemActions.dischargeRollbackFailedMarker) {
                     setBatteryError(t("battery.msg.discharge_rollback_failed"))
                     await refreshBatteryOnlyAsync()
                     applied = false
                 } else if case .failure(let error) = result,
-                          error.localizedDescription.contains("SAUM_DISCHARGE_ENABLE_FAILED") {
+                          error.localizedDescription.contains(SystemActions.dischargeEnableFailedMarker) {
                     setBatteryError(t("battery.msg.discharge_enable_failed"))
                     applied = false
                 } else {

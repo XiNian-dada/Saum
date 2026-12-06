@@ -248,7 +248,15 @@ final class UIBenchmarkRunner {
         scenarioResults.append(.init(name: name, status: phasePassed ? .passed : .failed, reason: failReason))
         if !budgetPassed {
             exitStatus = 2
-            log("UI_BENCH_BUDGET_FAIL scenario=\(name) tier=\(budget.tier) wall=\(String(format: "%.2f", wall))/\(budget.maxWallSeconds)s cpu=\(String(format: "%.1f", selfCPUPct))/\(budget.maxCPUPercent)% footprint=\(String(format: "%.1f", fpPeak))/\(budget.maxFootprintMB)MB")
+            let wallStr = String(format: "%.2f", wall)
+            let cpuStr = String(format: "%.1f", selfCPUPct)
+            let fpStr = String(format: "%.1f", fpPeak)
+            log(
+                "UI_BENCH_BUDGET_FAIL scenario=\(name) tier=\(budget.tier) "
+                    + "wall=\(wallStr)/\(budget.maxWallSeconds)s "
+                    + "cpu=\(cpuStr)/\(budget.maxCPUPercent)% "
+                    + "footprint=\(fpStr)/\(budget.maxFootprintMB)MB"
+            )
         }
         recordedMetrics.append(
             PhaseMetric(

@@ -12,10 +12,10 @@ public struct NowPlayingBaselineGate: Sendable {
         generations[source, default: 0] == capturedGeneration
     }
 
-    /// Parses seven tab-delimited AppleScript fields: state, title, artist, album, ID,
-    /// duration, and position. AppleScript duration for Music is seconds; its notification
-    /// parser expects milliseconds. Spotify duration is milliseconds (parser accepts ms or s),
-    /// while both players' positions are seconds (Spotify parser consumes seconds directly).
+    /// Parses seven tab-delimited JXA (`osascript -l JavaScript`) fields: state, title,
+    /// artist, album, ID, duration, and position. Music reports duration in seconds while
+    /// its notification parser expects milliseconds; Spotify reports duration in milliseconds
+    /// (parser accepts ms or s), and both players report positions in seconds.
     public static func parseBaselineOutput(source: NowPlayingSource, stdout: String) -> NowPlayingNotificationParser.ParseOutcome {
         let output = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         if output.lowercased() == "stopped" { return .stopped }

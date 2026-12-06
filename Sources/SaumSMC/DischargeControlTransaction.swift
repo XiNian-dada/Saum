@@ -2,15 +2,23 @@ import Foundation
 
 /// Transaction boundary for discharge control; closures keep the sequence unit-testable.
 public enum DischargeControlTransaction {
+    public static let enableFailedMarker = "SAUM_DISCHARGE_ENABLE_FAILED"
+    public static let rollbackFailedMarker = "SAUM_DISCHARGE_ROLLBACK_FAILED"
+
     public enum Failure: Error, LocalizedError {
         case operation(Error)
         case rollback(operation: Error, rollback: Error)
 
         public var errorDescription: String? {
             switch self {
-            case .operation(let error): return "SAUM_DISCHARGE_ENABLE_FAILED: Discharge operation failed: \(error.localizedDescription)"
+            case .operation(let error):
+                return "\(DischargeControlTransaction.enableFailedMarker): "
+                    + "Discharge operation failed: \(error.localizedDescription)"
             case .rollback(let operation, let rollback):
-                return "SAUM_DISCHARGE_ROLLBACK_FAILED: Discharge operation failed (\(operation.localizedDescription)); charging state rollback could not be verified (\(rollback.localizedDescription)). Battery charging state may be unknown."
+                return "\(DischargeControlTransaction.rollbackFailedMarker): "
+                    + "Discharge operation failed (\(operation.localizedDescription)); "
+                    + "charging state rollback could not be verified (\(rollback.localizedDescription)). "
+                    + "Battery charging state may be unknown."
             }
         }
     }

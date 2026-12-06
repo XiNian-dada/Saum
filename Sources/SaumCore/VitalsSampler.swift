@@ -10,7 +10,11 @@ struct NetworkInterfaceCounter: Sendable, Equatable {
 }
 
 struct NetworkRateAccumulator: Sendable {
-    private struct Baseline: Sendable { let rx: UInt64; let tx: UInt64; let at: Date }
+    private struct Baseline: Sendable {
+        let rx: UInt64
+        let tx: UInt64
+        let at: Date
+    }
     private var baselines: [UInt32: Baseline] = [:]
 
     mutating func sample(_ counters: [NetworkInterfaceCounter], at now: Date) -> (rxPerSec: Double, txPerSec: Double) {
@@ -411,7 +415,9 @@ public actor VitalsSampler {
                     let hasName = name.withUnsafeMutableBufferPointer { buffer in
                         if_indextoname(UInt32(header.ifm_index), buffer.baseAddress) != nil
                     }
-                    if hasName, name[0] == 0x65, name[1] == 0x6e {
+                    let asciiE = CChar(UInt8(ascii: "e"))
+                    let asciiN = CChar(UInt8(ascii: "n"))
+                    if hasName, name[0] == asciiE, name[1] == asciiN {
                         result.append(
                             NetworkInterfaceCounter(
                                 identity: UInt32(header.ifm_index),

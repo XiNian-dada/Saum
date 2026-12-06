@@ -6,9 +6,37 @@ import XCTest
 final class ProcessExecAndNetRateTests: XCTestCase {
     func testPathChangeInvalidatesIdentityAndSamePathKeepsIdentity() {
         let old = identity(path: "/usr/bin/old-image", name: "old-image", args: "/usr/bin/old-image --old")
-        XCTAssertFalse(ProcessMonitor.isSameProcessInstance(old, uid: old.uid, startAbstime: old.startAbstime, startTimeSec: old.startTimeSec, startTimeUsec: old.startTimeUsec, knownPath: "/usr/bin/new-image"))
-        XCTAssertTrue(ProcessMonitor.isSameProcessInstance(old, uid: old.uid, startAbstime: old.startAbstime, startTimeSec: old.startTimeSec, startTimeUsec: old.startTimeUsec, knownPath: "/usr/bin/old-image"))
-        XCTAssertTrue(ProcessMonitor.isSameProcessInstance(old, uid: old.uid, startAbstime: old.startAbstime, startTimeSec: old.startTimeSec, startTimeUsec: old.startTimeUsec, knownPath: nil), "Unreadable path must preserve graceful cache fallback")
+        XCTAssertFalse(
+            ProcessMonitor.isSameProcessInstance(
+                old,
+                uid: old.uid,
+                startAbstime: old.startAbstime,
+                startTimeSec: old.startTimeSec,
+                startTimeUsec: old.startTimeUsec,
+                knownPath: "/usr/bin/new-image"
+            )
+        )
+        XCTAssertTrue(
+            ProcessMonitor.isSameProcessInstance(
+                old,
+                uid: old.uid,
+                startAbstime: old.startAbstime,
+                startTimeSec: old.startTimeSec,
+                startTimeUsec: old.startTimeUsec,
+                knownPath: "/usr/bin/old-image"
+            )
+        )
+        XCTAssertTrue(
+            ProcessMonitor.isSameProcessInstance(
+                old,
+                uid: old.uid,
+                startAbstime: old.startAbstime,
+                startTimeSec: old.startTimeSec,
+                startTimeUsec: old.startTimeUsec,
+                knownPath: nil
+            ),
+            "Unreadable path must preserve graceful cache fallback"
+        )
         let refreshed = ProcessMonitor.extractIdentity(fromCommandLine: "/Applications/New.app/Contents/MacOS/New --type=renderer", knownExecutablePath: "/Applications/New.app/Contents/MacOS/New")
         XCTAssertEqual(refreshed.name, "New")
         XCTAssertEqual(refreshed.executablePath, "/Applications/New.app/Contents/MacOS/New")
@@ -47,7 +75,14 @@ final class ProcessExecAndNetRateTests: XCTestCase {
         var rates = NetworkRateAccumulator()
         let t0 = Date(timeIntervalSince1970: 200)
         _ = rates.sample([.init(identity: 1, rxBytes: 100, txBytes: 100), .init(identity: 2, rxBytes: 500, txBytes: 500)], at: t0)
-        let added = rates.sample([.init(identity: 1, rxBytes: 200, txBytes: 300), .init(identity: 2, rxBytes: 700, txBytes: 600), .init(identity: 3, rxBytes: 10_000, txBytes: 10_000)], at: t0.addingTimeInterval(1))
+        let added = rates.sample(
+            [
+                .init(identity: 1, rxBytes: 200, txBytes: 300),
+                .init(identity: 2, rxBytes: 700, txBytes: 600),
+                .init(identity: 3, rxBytes: 10_000, txBytes: 10_000),
+            ],
+            at: t0.addingTimeInterval(1)
+        )
         XCTAssertEqual(added.rxPerSec, 300, accuracy: 0.001)
         XCTAssertEqual(added.txPerSec, 300, accuracy: 0.001)
         let resetAndRemoved = rates.sample([.init(identity: 1, rxBytes: 5, txBytes: 5), .init(identity: 3, rxBytes: 10_100, txBytes: 10_200)], at: t0.addingTimeInterval(2))

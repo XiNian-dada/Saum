@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Threshold preset for identifying "Apps Using Significant Energy" (aligned with macOS Activity Monitor Energy Impact).
 public enum HighEnergyThreshold: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -62,26 +63,6 @@ public enum NotchNotificationMode: String, Codable, CaseIterable, Identifiable, 
     }
 }
 
-/// Persisted user customization for menu bar items, visible tabs, overview cards, battery limits, and fan curve.
-
-/// Explicit lifecycle for the background process sample used by anomaly analysis.
-public enum BackgroundProcessSnapshotState: Sendable {
-    case unsampled
-    case sampled([ProcessEntry], Date)
-    case failed(Date)
-}
-
-/// Selects the process list for telemetry without treating an empty successful sample as "not sampled".
-public func selectTelemetryProcesses(
-    snapshot: BackgroundProcessSnapshotState,
-    topProcesses: [ProcessEntry]
-) -> [ProcessEntry] {
-    if case .sampled(let processes, _) = snapshot {
-        return processes
-    }
-    return topProcesses
-}
-
 public struct UserPreferencesLoadResult: Sendable {
     public let preferences: UserPreferences
     public let corruptedKeys: Set<String>
@@ -94,14 +75,13 @@ public struct UserPreferencesLoadResult: Sendable {
     }
 }
 
-private final class UserPreferencesDiagnostics: @unchecked Sendable {
-    var corruptedKeys = Set<String>()
-}
+private typealias UserPreferencesDiagnosticsBox = OSAllocatedUnfairLock<Set<String>>
 
 private extension CodingUserInfoKey {
     static let userPreferencesDiagnostics = CodingUserInfoKey(rawValue: "Saum.userPreferencesDiagnostics")!
 }
 
+/// Persisted user customization for menu bar items, visible tabs, overview cards, battery limits, and fan curve.
 public struct UserPreferences: Codable, Sendable, Equatable {
     private static let storageKey = "Saum.preferences"
     public static let corruptedBackupStorageKey = "Saum.preferences.corruptedBackup"
@@ -243,7 +223,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let diagnostics = decoder.userInfo[.userPreferencesDiagnostics] as? UserPreferencesDiagnostics
+        let diagnostics = decoder.userInfo[.userPreferencesDiagnostics] as? UserPreferencesDiagnosticsBox
 
         c.decodeLossy(&hasCompletedOnboarding, forKey: .hasCompletedOnboarding, diagnostics: diagnostics)
         c.decodeLossy(&updateChannel, forKey: .updateChannel, diagnostics: diagnostics)
@@ -360,12 +340,13 @@ public struct UserPreferences: Codable, Sendable, Equatable {
             return UserPreferencesLoadResult(preferences: UserPreferences())
         }
 
-        let diagnostics = UserPreferencesDiagnostics()
+        let diagnostics = UserPreferencesDiagnosticsBox(initialState: Set<String>())
         let decoder = JSONDecoder()
         decoder.userInfo[.userPreferencesDiagnostics] = diagnostics
         do {
             let preferences = try decoder.decode(UserPreferences.self, from: data)
-            return UserPreferencesLoadResult(preferences: preferences, corruptedKeys: diagnostics.corruptedKeys)
+            let corruptedKeys = diagnostics.withLock { $0 }
+            return UserPreferencesLoadResult(preferences: preferences, corruptedKeys: corruptedKeys)
         } catch {
             // Keep the opaque blob available for recovery/diagnosis instead of silently discarding it.
             defaults.set(data, forKey: corruptedBackupStorageKey)
@@ -418,14 +399,14 @@ private extension KeyedDecodingContainer {
     func decodeLossy<T: Decodable>(
         _ target: inout T,
         forKey key: Key,
-        diagnostics: UserPreferencesDiagnostics?
+        diagnostics: UserPreferencesDiagnosticsBox?
     ) {
         do {
             if let value = try decodeIfPresent(T.self, forKey: key) {
                 target = value
             }
         } catch {
-            diagnostics?.corruptedKeys.insert(key.stringValue)
+            diagnostics?.withLock { _ = $0.insert(key.stringValue) }
         }
     }
 }

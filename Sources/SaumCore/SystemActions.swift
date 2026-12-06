@@ -346,6 +346,14 @@ public enum SystemActions {
         await executeSMC(.charge(allowed: allowed), allowInteractiveFallback: allowInteractiveFallback, language: language)
     }
 
+    public static var dischargeEnableFailedMarker: String {
+        DischargeControlTransaction.enableFailedMarker
+    }
+
+    public static var dischargeRollbackFailedMarker: String {
+        DischargeControlTransaction.rollbackFailedMarker
+    }
+
     public static func applyBatteryDischarge(
         _ enabled: Bool,
         allowInteractiveFallback: Bool = true,

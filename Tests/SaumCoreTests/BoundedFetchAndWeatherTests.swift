@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import SaumCore
 
@@ -101,9 +102,13 @@ final class BoundedFetchAndWeatherTests: XCTestCase {
         let task = Task { try await BoundedHTTPFetcher.fetch(req, in: sess, limit: 512 * 1024) }
         try await Task.sleep(for: .milliseconds(100))
         task.cancel()
-        do { _ = try await task.value; XCTFail("expected cancellation") }
-        catch is CancellationError { }
-        catch let error as URLError { XCTAssertEqual(error.code, .cancelled) }
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .cancelled)
+        }
         let stoppedAfterCancel = await waitForStop()
         XCTAssertTrue(stoppedAfterCancel)
     }
@@ -140,37 +145,57 @@ private final class BoundedTestURLProtocol: URLProtocol, @unchecked Sendable {
         var chunked = false
         var delay: TimeInterval = 0
     }
-    private static let lock = NSLock()
+    private struct SharedState: Sendable {
+        var handler = Handler(status: 200, body: Data())
+        var lastStopped = false
+    }
+
+    private static let sharedState = OSAllocatedUnfairLock(initialState: SharedState())
     private static let deliveryQueue = DispatchQueue(label: "SaumCoreTests.BoundedTestURLProtocol", qos: .userInitiated)
-    nonisolated(unsafe) private static var _handler = Handler(status: 200, body: Data())
-    nonisolated(unsafe) private static var _lastStopped = false
 
     static var handler: Handler {
-        get { lock.withLock { _handler } }
-        set { lock.withLock { _handler = newValue; _lastStopped = false } }
-    }
-    static var lastStopped: Bool {
-        lock.withLock { _lastStopped }
+        get { sharedState.withLock { $0.handler } }
+        set {
+            sharedState.withLock { state in
+                state.handler = newValue
+                state.lastStopped = false
+            }
+        }
     }
 
-    private var stopped = false
+    static var lastStopped: Bool {
+        sharedState.withLock { $0.lastStopped }
+    }
+
+    private let instanceStopped = OSAllocatedUnfairLock(initialState: false)
 
     private func isStopped() -> Bool {
-        Self.lock.withLock { stopped }
+        instanceStopped.withLock { $0 }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
     override func startLoading() {
-        let h = Self.lock.withLock {
-            self.stopped = false
-            Self._lastStopped = false
-            return Self._handler
+        instanceStopped.withLock { $0 = false }
+        let h = Self.sharedState.withLock { state -> Handler in
+            state.lastStopped = false
+            return state.handler
         }
         var headers = [String: String]()
-        if h.sendContentLength { headers["Content-Length"] = String(h.contentLength ?? h.body.count) }
-        if h.chunked { headers["Transfer-Encoding"] = "chunked"; headers.removeValue(forKey: "Content-Length") }
-        let response = HTTPURLResponse(url: request.url!, statusCode: h.status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        if h.sendContentLength {
+            headers["Content-Length"] = String(h.contentLength ?? h.body.count)
+        }
+        if h.chunked {
+            headers["Transfer-Encoding"] = "chunked"
+            headers.removeValue(forKey: "Content-Length")
+        }
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: h.status,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
 
         let body = h.body
@@ -191,10 +216,9 @@ private final class BoundedTestURLProtocol: URLProtocol, @unchecked Sendable {
             }
         }
     }
+
     override func stopLoading() {
-        Self.lock.withLock {
-            stopped = true
-            Self._lastStopped = true
-        }
+        instanceStopped.withLock { $0 = true }
+        Self.sharedState.withLock { $0.lastStopped = true }
     }
 }

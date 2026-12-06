@@ -892,7 +892,13 @@ extension UIBenchmarkRunner {
                 let sample16 = structuredSamples.first(where: { $0.elapsedSeconds == 16 })
                 let rootsCleared = (sample13?.processTreeRoots == 0) && (sample16?.processTreeRoots == 0)
                 let popoverReleased = (sample13?.popoverAlive == false) && (sample16?.popoverAlive == false)
-                let reclaim = BenchmarkGate.evaluateReclaim(preCloseMB: preCloseMB, samples: structuredSamples.map { (seconds: $0.elapsedSeconds, footprintMB: $0.footprintMB) }, preCloseRoots: preCloseRoots, rootsCleared: rootsCleared, popoverReleased: popoverReleased)
+                let reclaim = BenchmarkGate.evaluateReclaim(
+                    preCloseMB: preCloseMB,
+                    samples: structuredSamples.map { (seconds: $0.elapsedSeconds, footprintMB: $0.footprintMB) },
+                    preCloseRoots: preCloseRoots,
+                    rootsCleared: rootsCleared,
+                    popoverReleased: popoverReleased
+                )
                 let verified = reclaim.verified
                 let report = NaturalReclaimReport(
                     preCloseMB: preCloseMB,
