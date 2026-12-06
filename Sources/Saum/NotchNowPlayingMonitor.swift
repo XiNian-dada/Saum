@@ -67,6 +67,8 @@ final class NotchNowPlayingMonitor {
     private var mediaKeyMonitor: Any?
     private var eventRefresh: Task<Void, Never>?
     private var desktopObservers: [pid_t: AXObserver] = [:]
+    private var baselineTasks: [NowPlayingSource: Task<Void, Never>] = [:]
+    private var baselineGate = NowPlayingBaselineGate()
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -101,6 +103,22 @@ final class NotchNowPlayingMonitor {
             let snapshot = Self.extractSendablePayload(note.userInfo)
             MainActor.assumeIsolated {
                 self?.handleDistributedNotification(source: .spotify, payload: snapshot)
+            }
+        }
+
+        for source in [NowPlayingSource.appleMusic, .spotify] {
+            guard NowPlayingBaselineGate.shouldQuery(isPlayerRunning: !NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).isEmpty) else { continue }
+            let generation = baselineGate.generation(for: source)
+            baselineTasks[source] = Task { [weak self] in
+                guard let self else { return }
+                let outcome = await Self.queryPlaybackBaseline(source: source)
+                guard !Task.isCancelled, self.isRunning, self.baselineGate.acceptsBaseline(for: source, capturedGeneration: generation) else { return }
+                self.baselineTasks[source] = nil
+                switch outcome {
+                case .track(let track): self.accept(track)
+                case .stopped where self.currentTrack?.source == source: self.clearTrack()
+                case .stopped, .ignored: break
+                }
             }
         }
 
@@ -146,6 +164,8 @@ final class NotchNowPlayingMonitor {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        for task in baselineTasks.values { task.cancel() }
+        baselineTasks.removeAll()
         let dnc = DistributedNotificationCenter.default()
         if let obs = musicObserver { dnc.removeObserver(obs); musicObserver = nil }
         if let obs = spotifyObserver { dnc.removeObserver(obs); spotifyObserver = nil }
@@ -563,6 +583,11 @@ final class NotchNowPlayingMonitor {
 
     private func handleDistributedNotification(source: NowPlayingSource, payload: SendableNotificationPayload) {
         guard isRunning else { return }
+        if source == .appleMusic || source == .spotify {
+            baselineGate.noteUpdate(for: source)
+            baselineTasks[source]?.cancel()
+            baselineTasks[source] = nil
+        }
         let userInfo = payload.asUserInfo
         let now = Date()
         let outcome: NowPlayingNotificationParser.ParseOutcome = switch source {
@@ -584,6 +609,46 @@ final class NotchNowPlayingMonitor {
             guard track.isPlaying || currentTrack == nil || currentTrack?.source == source else { return }
             accept(track)
         }
+    }
+
+    private nonisolated static func queryPlaybackBaseline(source: NowPlayingSource) async -> NowPlayingNotificationParser.ParseOutcome {
+        let script: String
+        switch source {
+        case .appleMusic:
+            script = """
+            try {
+              var app = Application("com.apple.Music");
+              if (!app.running()) { "unavailable"; }
+              else {
+                var s = String(app.playerState());
+                if (s === "stopped") { "stopped"; }
+                else {
+                  var t = app.currentTrack();
+                  [s, t.name(), t.artist(), t.album(), t.persistentID(), t.duration(), app.playerPosition()].join("\\t");
+                }
+              }
+            } catch (e) { "unavailable"; }
+            """
+        case .spotify:
+            script = """
+            try {
+              var app = Application("com.spotify.client");
+              if (!app.running()) { "unavailable"; }
+              else {
+                var s = String(app.playerState());
+                if (s === "stopped") { "stopped"; }
+                else {
+                  var t = app.currentTrack();
+                  [s, t.name(), t.artist(), t.album(), t.id(), t.duration(), app.playerPosition()].join("\\t");
+                }
+              }
+            } catch (e) { "unavailable"; }
+            """
+        default: return .ignored
+        }
+        let result = await CommandRunner.run(executable: "/usr/bin/osascript", arguments: ["-l", "JavaScript", "-e", script], timeout: 2, maxOutputBytes: 2048)
+        guard result.exitCode == 0, !result.timedOut, !result.cancelled else { return .ignored }
+        return NowPlayingBaselineGate.parseBaselineOutput(source: source, stdout: result.stdout)
     }
 
     private func accept(_ track: NowPlayingTrack) {
