@@ -530,16 +530,41 @@ public struct SMCClient: Sendable {
         let conn = try openConnection()
         defer { IOServiceClose(conn) }
 
+        let dischargeKey = keyExists("CHIE", on: conn) ? "CHIE" : (keyExists("CH0I", on: conn) ? "CH0I" : nil)
+        guard let dischargeKey else { throw SMCError.unsupportedType("CHIE/CH0I") }
+        let dischargeValue: [UInt8] = dischargeKey == "CHIE" ? [enabled ? 0x08 : 0x00] : [enabled ? 0x01 : 0x00]
         if enabled {
-            try? writeChargingAllowed(false, on: conn)
-        }
-
-        if keyExists("CHIE", on: conn) {
-            try writeKey("CHIE", bytes: enabled ? [0x08] : [0x00], on: conn)
-        } else if keyExists("CH0I", on: conn) {
-            try writeKey("CH0I", bytes: enabled ? [0x01] : [0x00], on: conn)
+            let chargingKey = keyExists("CHTE", on: conn) ? "CHTE" : (keyExists("CH0B", on: conn) ? "CH0B" : nil)
+            guard let chargingKey else { throw SMCError.unsupportedType("CHTE/CH0B") }
+            let companionKey = chargingKey == "CH0B" && keyExists("CH0C", on: conn) ? "CH0C" : nil
+            try DischargeControlTransaction.enable(
+                preflight: {
+                    guard self.keyExists(dischargeKey, on: conn), self.keyExists(chargingKey, on: conn) else {
+                        throw SMCError.unsupportedType("discharge/charging control keys")
+                    }
+                },
+                readOriginalChargingState: {
+                    (primary: try self.readKey(chargingKey, on: conn).bytes,
+                     companion: try companionKey.map { try self.readKey($0, on: conn).bytes })
+                },
+                disabledChargingState: (primary: chargingKey == "CHTE" ? [0x01, 0x00, 0x00, 0x00] : [0x02], companion: companionKey == nil ? nil : [0x02]),
+                writeCharging: { state in
+                    try self.writeKey(chargingKey, bytes: state.primary, on: conn)
+                    if let companionKey, let bytes = state.companion { try self.writeKey(companionKey, bytes: bytes, on: conn) }
+                },
+                writeDischarge: { try self.writeKey(dischargeKey, bytes: dischargeValue, on: conn) },
+                readbackVerify: { try self.readKey(dischargeKey, on: conn).bytes == dischargeValue },
+                rollbackVerify: { state in
+                    guard try self.readKey(chargingKey, on: conn).bytes == state.primary else { return false }
+                    if let companionKey, let bytes = state.companion { return try self.readKey(companionKey, on: conn).bytes == bytes }
+                    return true
+                }
+            )
         } else {
-            throw SMCError.unsupportedType("CHIE/CH0I")
+            try DischargeControlTransaction.disable(
+                writeDischarge: { try self.writeKey(dischargeKey, bytes: dischargeValue, on: conn) },
+                readbackVerify: { try self.readKey(dischargeKey, on: conn).bytes == dischargeValue }
+            )
         }
     }
 

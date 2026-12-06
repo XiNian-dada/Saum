@@ -413,6 +413,8 @@
 "battery.msg.allowed" = "Charging allowed via SMC.";
 "battery.msg.discharge_on" = "Discharge mode enabled (auto-stops at limit or 15%).";
 "battery.msg.discharge_off" = "Discharge mode disabled; restored AC power.";
+"battery.msg.discharge_enable_failed" = "Discharge could not be enabled. The previous charging state was restored; verify the battery status before retrying.";
+"battery.msg.discharge_rollback_failed" = "Discharge failed and charging rollback could not be verified. Battery state may be unknown. Check the battery status and manually re-enable charging in Battery settings or retry “Allow Charging” before continuing.";
 "battery.msg.topup_started" = "Top-up to 100% started.";
 "battery.msg.limit_requires_helper" = "Install the passwordless SMC helper for automatic background limit control.";
 "battery.unsupported" = "This Mac does not expose supported SMC charge/discharge keys.";

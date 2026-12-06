@@ -413,6 +413,8 @@
 "battery.msg.allowed" = "已恢复允许充电。";
 "battery.msg.discharge_on" = "已开启放电模式（降至目标上限或 15% 时自动停用）。";
 "battery.msg.discharge_off" = "已停止放电，恢复电源供电。";
+"battery.msg.discharge_enable_failed" = "无法开启放电。原充电状态已恢复；请先确认电池状态再重试。";
+"battery.msg.discharge_rollback_failed" = "放电失败且无法确认充电状态已回滚，电池状态可能未知。请检查电池状态，并在“电池”设置中手动恢复充电，或先重试“允许充电”后再继续。";
 "battery.msg.topup_started" = "已开始单次充满至 100%。";
 "battery.msg.limit_requires_helper" = "开启自动限充需先安装免密 SMC 助手，避免后台弹窗要密码。";
 "battery.unsupported" = "当前机型未暴露受支持的 SMC 充放电控制键。";

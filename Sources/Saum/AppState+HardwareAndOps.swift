@@ -97,10 +97,22 @@ extension AppState {
             defer { isApplyingBattery = false }
             let applied: Bool
             if starting {
-                applied = batteryCommandSucceeded(await SystemActions.applyBatteryDischarge(true, language: language))
-                if applied {
-                    isDischargeActive = true
-                    isTopUpActive = false
+                let result = await SystemActions.applyBatteryDischarge(true, language: language)
+                if case .failure(let error) = result,
+                   error.localizedDescription.contains("SAUM_DISCHARGE_ROLLBACK_FAILED") {
+                    setBatteryError(t("battery.msg.discharge_rollback_failed"))
+                    await refreshBatteryOnlyAsync()
+                    applied = false
+                } else if case .failure(let error) = result,
+                          error.localizedDescription.contains("SAUM_DISCHARGE_ENABLE_FAILED") {
+                    setBatteryError(t("battery.msg.discharge_enable_failed"))
+                    applied = false
+                } else {
+                    applied = batteryCommandSucceeded(result)
+                    if applied {
+                        isDischargeActive = true
+                        isTopUpActive = false
+                    }
                 }
             } else {
                 applied = await applyBatteryDecision(
