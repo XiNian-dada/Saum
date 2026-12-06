@@ -8,6 +8,14 @@ import SaumCore
 
 extension UIBenchmarkRunner {
     func runMenuBarAndNotchScenarios(filter: String?) async {
+        let hooksOnlyScenarios = ["menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf", "notch_island"]
+        for name in hooksOnlyScenarios where shouldRun(filter: filter, name) && featureHooks == nil {
+            scenarioResults.append(.init(name: name, status: .skipped, reason: "missing_feature_hooks"))
+        }
+        let hardwareScenarios = ["usb_handoff", "audio_connection", "notch_symmetry"]
+        for name in hardwareScenarios where shouldRun(filter: filter, name) && (!appState.hasHardwareNotchScreen || featureHooks == nil) {
+            scenarioResults.append(.init(name: name, status: .skipped, reason: featureHooks == nil ? "missing_feature_hooks" : "missing_hardware_notch"))
+        }
         if shouldRun(filter: filter, "menubar_readouts"), let hooks = featureHooks {
             await measure("9b_menubar_readouts_settings_position") {
                 let (passed, note) = await verifyMenuBarReadouts(hooks)

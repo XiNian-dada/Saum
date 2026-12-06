@@ -1,0 +1,122 @@
+import Foundation
+
+public enum BenchmarkGate {
+    public static let knownFilters: Set<String> = [
+        "", "all",
+        "open_idle", "overview_steady", "hover_overview", "hover_calayer", "hover_glass_chrome",
+        "tab_switch", "battery_flow", "processes_stress", "popover_open_close", "self_tree_check",
+        "alerts_settings", "all_tabs_interactive", "cache_scan_restart", "onboarding",
+        "menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf",
+        "usb_handoff", "audio_connection", "notch_symmetry", "notch_island",
+        "gif_music_airpods", "gif_showcase", "natural_reclaim", "visual_audit",
+    ]
+
+    public static func validFilter(_ filter: String?) -> Bool {
+        guard let filter else { return true }
+        return knownFilters.contains(filter)
+    }
+
+    public enum Status: String, Codable, Sendable, Equatable {
+        case passed
+        case failed
+        case skipped
+    }
+
+    public struct ScenarioResult: Codable, Sendable, Equatable {
+        public let name: String
+        public let status: Status
+        public let reason: String?
+
+        public init(name: String, status: Status, reason: String? = nil) {
+            self.name = name
+            self.status = status
+            self.reason = reason
+        }
+    }
+
+    public static func hasExecutedNonSkippedScenario(_ results: [ScenarioResult]) -> Bool {
+        results.contains { $0.status != .skipped }
+    }
+
+    public struct ReclaimEvaluation: Codable, Sendable, Equatable {
+        public let footprintPassed: Bool
+        public let lifecyclePassed: Bool
+        public let verified: Bool
+        public let minReclaimMB: Double
+        public let bestObservedDropMB: Double
+    }
+
+    public static func evaluateReclaim(
+        preCloseMB: Double,
+        samples: [(seconds: Int, footprintMB: Double)],
+        preCloseRoots: Int,
+        rootsCleared: Bool,
+        popoverReleased: Bool,
+        minReclaimMB: Double = 3.0
+    ) -> ReclaimEvaluation {
+        let later = samples.filter { $0.seconds == 13 || $0.seconds == 16 }.map(\.footprintMB)
+        let bestDrop = later.map { preCloseMB - $0 }.max() ?? 0
+        let footprintPassed = !later.isEmpty && bestDrop >= minReclaimMB
+        let lifecyclePassed = preCloseRoots > 0 && rootsCleared && popoverReleased
+        return ReclaimEvaluation(
+            footprintPassed: footprintPassed,
+            lifecyclePassed: lifecyclePassed,
+            verified: footprintPassed && lifecyclePassed,
+            minReclaimMB: minReclaimMB,
+            bestObservedDropMB: bestDrop
+        )
+    }
+
+    public struct Budget: Codable, Sendable, Equatable {
+        public let tier: String
+        public let maxWallSeconds: Double
+        public let maxCPUPercent: Double
+        public let maxFootprintMB: Double
+
+        public init(tier: String, maxWallSeconds: Double, maxCPUPercent: Double, maxFootprintMB: Double) {
+            self.tier = tier
+            self.maxWallSeconds = maxWallSeconds
+            self.maxCPUPercent = maxCPUPercent
+            self.maxFootprintMB = maxFootprintMB
+        }
+    }
+
+    public static func budget(
+        for phaseName: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Budget {
+        let base: Budget
+        if phaseName.contains("idle") {
+            base = Budget(tier: "idle", maxWallSeconds: 20, maxCPUPercent: 80, maxFootprintMB: 512)
+        } else if phaseName.contains("natural_reclaim") {
+            base = Budget(tier: "reclaim", maxWallSeconds: 30, maxCPUPercent: 100, maxFootprintMB: 512)
+        } else if phaseName.contains("hover") || phaseName.contains("shelf") || phaseName.contains("menubar") {
+            base = Budget(tier: "interactive", maxWallSeconds: 40, maxCPUPercent: 250, maxFootprintMB: 640)
+        } else {
+            base = Budget(tier: "stress", maxWallSeconds: 60, maxCPUPercent: 350, maxFootprintMB: 768)
+        }
+        let mult = Double(environment["SAUM_BENCH_BUDGET_MULTIPLIER"] ?? "").flatMap { $0 > 0 ? $0 : nil } ?? 1.0
+        guard mult != 1.0 else { return base }
+        return Budget(
+            tier: base.tier,
+            maxWallSeconds: base.maxWallSeconds * mult,
+            maxCPUPercent: base.maxCPUPercent * mult,
+            maxFootprintMB: base.maxFootprintMB * mult
+        )
+    }
+
+    public static func withinBudget(
+        wallSeconds: Double,
+        cpuPercent: Double,
+        footprintMB: Double,
+        budget: Budget,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if environment["SAUM_BENCH_DISABLE_BUDGET"] == "1" {
+            return true
+        }
+        return wallSeconds <= budget.maxWallSeconds
+            && cpuPercent <= budget.maxCPUPercent
+            && footprintMB <= budget.maxFootprintMB
+    }
+}
