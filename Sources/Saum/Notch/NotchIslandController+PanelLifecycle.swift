@@ -112,6 +112,7 @@ extension NotchIslandController {
         isSurfaceActive = false
         isPointerInsideIsland = false
         cachedOtherScreenFrames = []
+        cancelDetailsRevealTask()
         cancelPendingTimers()
         removePointerMonitors()
         removeDismissMonitors()
@@ -174,9 +175,7 @@ extension NotchIslandController {
         model.activeTimer = nil
         model.keepAwakeState = nil
         model.activeCountdownHint = nil
-        cancelDropShelfThumbnailTasks()
-        let clearedDropItems = dropShelfQueue.clear()
-        deleteManagedTempFiles(clearedDropItems)
+        clearDropShelfContents()
         model.clearDropShelfPresentation()
         lyricsLoadTask?.cancel()
         lyricsLoadTask = nil

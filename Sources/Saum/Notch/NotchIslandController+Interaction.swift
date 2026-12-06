@@ -492,10 +492,14 @@ extension NotchIslandController {
             presentSchedulePeek(for: countdown, now: Date(), persistent: true)
             if model.activeTimer != nil { scheduleNextTimerTick() }
             return
-        } else if settingsPreview == nil, !userInitiated, previousPhase != .systemEvent, showNextPendingSystemEvent() {
+        } else if settingsPreview == nil,
+                  NotchTransientQueuePolicy.shouldDeliverPending(from: .systemEvent, userInitiated: userInitiated),
+                  showNextPendingSystemEvent() {
             if model.activeTimer != nil { scheduleNextTimerTick() }
             return
-        } else if settingsPreview == nil, !userInitiated, previousPhase != .weatherGreeting, showNextPendingWeather() {
+        } else if settingsPreview == nil,
+                  NotchTransientQueuePolicy.shouldDeliverPending(from: .weatherGreeting, userInitiated: userInitiated),
+                  showNextPendingWeather() {
             if model.activeTimer != nil { scheduleNextTimerTick() }
             return
         } else {

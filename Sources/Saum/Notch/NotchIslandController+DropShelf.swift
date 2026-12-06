@@ -23,6 +23,7 @@ extension NotchIslandController {
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
         cancelHoverAndDismissTasks()
+        cancelDetailsRevealTask()
 
         let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .nowPlaying)
         withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
@@ -557,6 +558,14 @@ extension NotchIslandController {
     }
 
     func clearDropShelf() {
+        clearDropShelfContents()
+        if model.phase == .dropShelf {
+            collapse(userInitiated: true)
+        }
+    }
+
+    /// Clears queue-owned presentation and only removes managed files inside the app staging directory.
+    func clearDropShelfContents() {
         cancelDropShelfThumbnailTasks()
         let removed = dropShelfQueue.clear()
         deleteManagedTempFiles(removed)
@@ -565,9 +574,6 @@ extension NotchIslandController {
         model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
         model.isDropTargeted = false
         model.dropShelfStatusMessage = nil
-        if model.phase == .dropShelf {
-            collapse(userInitiated: true)
-        }
     }
 
     func airDropShelfItems() {

@@ -122,6 +122,7 @@ final class NotchIslandController {
     var hoverAutoExpandTask: Task<Void, Never>?
     var hoverLeaveTask: Task<Void, Never>?
     var hudDismissTask: Task<Void, Never>?
+    var detailsRevealTask: Task<Void, Never>?
     var restingClearanceRefreshTask: Task<Void, Never>?
     var countdownTickTask: Task<Void, Never>?
     var settingsPreview: NotchIslandController?
@@ -532,6 +533,12 @@ final class NotchIslandController {
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
+        hudDismissTask = nil
+    }
+
+    func cancelDetailsRevealTask() {
+        detailsRevealTask?.cancel()
+        detailsRevealTask = nil
     }
 
     func cancelTransientPhaseTasks(
@@ -539,6 +546,7 @@ final class NotchIslandController {
         includeNowPlayingTick: Bool = false
     ) {
         cancelHoverAndDismissTasks()
+        cancelDetailsRevealTask()
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
         airPodsMorphTask?.cancel()

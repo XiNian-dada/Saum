@@ -32,7 +32,11 @@ extension NotchIslandController {
         guard let pendingWeather else { return false }
         self.pendingWeather = nil
         guard isPreviewSurface || appState.prefs.notchShowWeatherGreeting,
-              pendingWeather.receivedAt.duration(to: .now) <= .seconds(90) else { return false }
+              NotchTransientQueuePolicy.isFresh(
+                receivedAt: pendingWeather.receivedAt,
+                now: .now,
+                maxAge: NotchTransientQueuePolicy.weatherGreetingMaxAge
+              ) else { return false }
         showWeatherGreeting(pendingWeather.notice)
         return true
     }
@@ -42,6 +46,7 @@ extension NotchIslandController {
         hoverAutoExpandTask?.cancel()
         hoverLeaveTask?.cancel()
         hudDismissTask?.cancel()
+        cancelDetailsRevealTask()
 
         let start = ContinuousClock.now
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -66,8 +71,8 @@ extension NotchIslandController {
         syncPanelMousePassThrough()
 
         let noticeID = notice.id
-        hudDismissTask = Task { [weak self] in
-            if !reduceMotion {
+        if !reduceMotion {
+            detailsRevealTask = Task { [weak self] in
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(SaumChoreography.contentDelayMs)), clock: .continuous)
                 guard !Task.isCancelled, let self,
                       self.model.phase == .weatherGreeting,
@@ -76,6 +81,8 @@ extension NotchIslandController {
                     self.model.weatherDetailsRevealed = true
                 }
             }
+        }
+        hudDismissTask = Task { [weak self] in
             guard let self, !self.isPreviewSurface else { return }
             try? await Task.sleep(until: start.advanced(by: .milliseconds(5400)), clock: .continuous)
             guard !Task.isCancelled,
@@ -196,11 +203,7 @@ extension NotchIslandController {
         }
 
         if !appState.prefs.notchDropShelfEnabled {
-            cancelDropShelfThumbnailTasks()
-            dropShelfQueue.clear()
-            model.dropShelfItems = []
-            model.dropShelfIcons.removeAll(keepingCapacity: false)
-            model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
+            clearDropShelfContents()
             sensorDropTargeted = false
             panelDropTargeted = false
             dropUntargetTask?.cancel()
@@ -341,16 +344,23 @@ extension NotchIslandController {
         guard let pending = pendingSystemEvent else { return false }
         pendingSystemEvent = nil
         let maxAge: Duration = {
-            if case .timerComplete = pending.payload { return .seconds(60) }
-            return .seconds(12)
+            if case .timerComplete = pending.payload {
+                return NotchTransientQueuePolicy.timerCompleteMaxAge
+            }
+            return NotchTransientQueuePolicy.systemEventMaxAge
         }()
-        guard pending.receivedAt.duration(to: .now) <= maxAge else { return false }
+        guard NotchTransientQueuePolicy.isFresh(
+            receivedAt: pending.receivedAt,
+            now: .now,
+            maxAge: maxAge
+        ) else { return false }
         showSystemEvent(pending.payload)
         return true
     }
 
     func showSystemEvent(_ payload: NotchSystemEventPayload) {
         cancelHoverAndDismissTasks()
+        cancelDetailsRevealTask()
 
         let start = ContinuousClock.now
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -384,8 +394,8 @@ extension NotchIslandController {
         case .listeningMode: 2_600
         default: 4_200
         }
-        hudDismissTask = Task { [weak self] in
-            if !reduceMotion && !isInPlaceModeMorph {
+        if !reduceMotion && !isInPlaceModeMorph {
+            detailsRevealTask = Task { [weak self] in
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(SaumChoreography.contentDelayMs)), clock: .continuous)
                 guard !Task.isCancelled, let self,
                       self.model.phase == .systemEvent,
@@ -394,6 +404,8 @@ extension NotchIslandController {
                     self.model.systemEventDetailsRevealed = true
                 }
             }
+        }
+        hudDismissTask = Task { [weak self] in
             guard let self, !self.isPreviewSurface else { return }
             try? await Task.sleep(until: start.advanced(by: .milliseconds(holdMs)), clock: .continuous)
             guard !Task.isCancelled,
