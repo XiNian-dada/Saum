@@ -105,6 +105,11 @@ jobs:
             Sources/SaumCore/Resources/en.lproj/Localizable.strings \
             Sources/SaumCore/Resources/zh-Hans.lproj/Localizable.strings
 
+      - name: Enforce strict code hygiene baseline
+        run: |
+          set -euo pipefail
+          ./scripts/check-code-hygiene.sh
+
       - name: Run unit and smoke tests
         run: |
           set -euo pipefail
