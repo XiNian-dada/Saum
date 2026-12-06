@@ -1,0 +1,321 @@
+import AppKit
+import Darwin
+import Foundation
+import QuartzCore
+import ScreenCaptureKit
+import SwiftUI
+import SaumCore
+
+/// Automated in-process UI stress & CPU/memory profiler invoked ONLY when launched with `--ui-bench`
+/// (or `--ui-bench=<scenario>`). Separates monotonic wall time, `RUSAGE_SELF` CPU, `RUSAGE_CHILDREN` CPU,
+/// peak physical footprint, delivered event rate, and natural vs forced idle memory reclaim.
+@MainActor
+final class UIBenchmarkRunner {
+    struct PhaseMetric: Encodable {
+        let name: String
+        let wallSeconds: Double
+        let selfUserMs: Double
+        let selfSysMs: Double
+        let selfCPUPercent: Double
+        let childUserMs: Double
+        let childSysMs: Double
+        let childCPUPercent: Double
+        let fpBeforeMB: Double
+        let fpAfterMB: Double
+        let fpPeakMB: Double
+        let note: String
+    }
+
+    struct NaturalReclaimSample: Encodable {
+        let elapsedSeconds: Int
+        let footprintMB: Double
+        let processTreeRoots: Int
+        let popoverAlive: Bool
+    }
+
+    struct NaturalReclaimReport: Encodable {
+        let preCloseMB: Double
+        let preCloseRoots: Int
+        let samples: [NaturalReclaimSample]
+        let rootsClearedAt13s: Bool
+        let popoverReleasedAt13s: Bool
+        let reclaimVerified: Bool
+    }
+
+    struct RUsageSnapshot {
+        let selfUser: Double
+        let selfSys: Double
+        let childUser: Double
+        let childSys: Double
+    }
+
+    @MainActor
+    struct FeatureHooks {
+        let statusBarButton: () -> NSStatusBarButton?
+        func statusBarWidthProvider() -> CGFloat { statusBarButton()?.image?.size.width ?? 0 }
+        let setYieldSpace: (Bool) -> Void
+        let toggleOverflowBar: () -> Void
+        let overflowPanelViewProvider: () -> NSView?
+        let shelfScanFinished: () -> Bool
+        let setShelfBenchPointer: (NSPoint?) -> Void
+        let verifyUnavailableOverflowTarget: () async -> Bool
+        let syncNotchState: () -> Void
+        let isNotchPanelAlive: () -> Bool
+        let isNotchIgnoringMouseEvents: () -> Bool
+        let notchPanelViewProvider: () -> NSView?
+        let notchController: () -> NotchIslandController?
+        let settingsPreviewPhase: () -> NotchIslandPhase?
+        let settingsPreviewController: () -> NotchIslandController?
+        let endSettingsPreview: () -> Void
+        let expandNotch: () -> Void
+        let collapseNotch: () -> Void
+        let previewNotchHoverPeek: () -> Void
+        let previewNotchFocusHUD: () -> Void
+        let previewNotchSchedulePeek: () -> Void
+        let injectNotchSample: (Bool, [CalendarEventSummary]) -> Void
+        let previewNotchNotificationStack: (Int) -> Void
+        let notchMenuBarClearanceProvider: () -> (islandMinX: CGFloat, islandMaxX: CGFloat, statusMinX: CGFloat, statusMaxX: CGFloat)?
+        let openOnboarding: (OnboardingStep) -> Void
+        let selectOnboardingStep: (OnboardingStep) -> Void
+        let closeOnboarding: () -> Void
+        let onboardingWindowProvider: () -> NSWindow?
+        let isOnboardingAlive: () -> Bool
+        let settingsWindowProvider: () -> NSWindow?
+        let isSettingsWindowAlive: () -> Bool
+    }
+
+    let appState: AppState
+    let popoverProvider: () -> NSPopover?
+    let openAction: () -> Void
+    let closeAction: () -> Void
+    let reclaimAction: () async -> Void
+    let beforeExit: () async -> Void
+    let featureHooks: FeatureHooks?
+    let captureDirectory: URL?
+    var recordedMetrics: [PhaseMetric] = []
+
+    var exitStatus: Int32 = 0
+
+    init(
+        appState: AppState,
+        popoverProvider: @escaping () -> NSPopover?,
+        openAction: @escaping () -> Void,
+        closeAction: @escaping () -> Void,
+        reclaimAction: @escaping () async -> Void,
+        beforeExit: @escaping () async -> Void = {},
+        featureHooks: FeatureHooks? = nil,
+        captureDirectory: URL? = nil
+    ) {
+        self.appState = appState
+        self.popoverProvider = popoverProvider
+        self.openAction = openAction
+        self.closeAction = closeAction
+        self.reclaimAction = reclaimAction
+        self.beforeExit = beforeExit
+        self.featureHooks = featureHooks
+        self.captureDirectory = captureDirectory
+    }
+
+    func shouldRun(filter: String?, _ name: String) -> Bool {
+        guard let filter, !filter.isEmpty, filter != "all" else { return true }
+        return filter == name
+    }
+
+    func run(filter: String?) async {
+        let pid = getpid()
+        exitStatus = 0
+        log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all")")
+
+        // Open popover and let real async AppState samplers (vitals, 950+ processes, battery, fans) populate.
+        try? await Task.sleep(for: .milliseconds(200))
+        openAction()
+        await waitUntilDataReady(timeout: 5.0)
+        try? await Task.sleep(for: .milliseconds(400))
+
+        let rootCount = appState.processTreeRoots.count
+        let procCount = appState.processTreeRoots.reduce(0) { $0 + $1.totalProcessCount }
+        let maxChildren = appState.processTreeRoots.map(\.children.count).max() ?? 0
+        let batW = appState.battery?.systemPowerW.map { String(format: "%.1fW", $0) } ?? "nil"
+        log("DATA_READY roots=\(rootCount) procs=\(procCount) maxChildren=\(maxChildren) battery=\(appState.battery != nil)(\(batW)) fans=\(appState.fans.count) startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count)")
+
+        await runPopoverAndSettingsScenarios(filter: filter, pid: pid)
+        await runMenuBarAndNotchScenarios(filter: filter)
+        await runExtraTabsAndReclaimScenarios(filter: filter)
+
+        if let jsonData = try? JSONEncoder().encode(recordedMetrics),
+           let jsonStr = String(data: jsonData, encoding: .utf8) {
+            log("UI_BENCH_JSON \(jsonStr)")
+        }
+        log("UI_BENCH_RESULT exitStatus=\(exitStatus)")
+        await beforeExit()
+        exit(exitStatus)
+    }
+
+    func waitUntilDataReady(timeout: TimeInterval) async {
+        let deadline = monotonicSeconds() + timeout
+        while monotonicSeconds() < deadline {
+            if appState.vitals != nil && !appState.processTreeRoots.isEmpty {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    func measure(_ name: String, work: () async -> String) async {
+        let fpBefore = currentFootprintMB()
+        var fpPeak = fpBefore
+        let ruBefore = currentRUsage()
+        let t0 = monotonicSeconds()
+
+        let peakTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, let self else { break }
+                let cur = self.currentFootprintMB()
+                if cur > fpPeak {
+                    fpPeak = cur
+                }
+            }
+        }
+
+        log("PHASE_BEGIN \(name)")
+        let note = await work()
+        peakTask.cancel()
+
+        let wall = max(0.001, monotonicSeconds() - t0)
+        let ruAfter = currentRUsage()
+        let fpAfter = currentFootprintMB()
+        fpPeak = max(fpPeak, fpAfter)
+
+        let selfUserMs = (ruAfter.selfUser - ruBefore.selfUser) * 1000.0
+        let selfSysMs = (ruAfter.selfSys - ruBefore.selfSys) * 1000.0
+        let selfCPUPct = ((selfUserMs + selfSysMs) / (wall * 1000.0)) * 100.0
+
+        let childUserMs = (ruAfter.childUser - ruBefore.childUser) * 1000.0
+        let childSysMs = (ruAfter.childSys - ruBefore.childSys) * 1000.0
+        let childCPUPct = ((childUserMs + childSysMs) / (wall * 1000.0)) * 100.0
+
+        recordedMetrics.append(
+            PhaseMetric(
+                name: name,
+                wallSeconds: wall,
+                selfUserMs: selfUserMs,
+                selfSysMs: selfSysMs,
+                selfCPUPercent: selfCPUPct,
+                childUserMs: childUserMs,
+                childSysMs: childSysMs,
+                childCPUPercent: childCPUPct,
+                fpBeforeMB: fpBefore,
+                fpAfterMB: fpAfter,
+                fpPeakMB: fpPeak,
+                note: note
+            )
+        )
+
+        let paddedName = name.padding(toLength: 38, withPad: " ", startingAt: 0)
+        log(String(
+            format: "PHASE_END %@ wall=%.2fs selfCPU=%.2f%%(u=%.1f,s=%.1fms) childCPU=%.2f%%(u=%.1f,s=%.1fms) fp=%.1f->%.1f(peak=%.1f)MB (%@)",
+            paddedName, wall, selfCPUPct, selfUserMs, selfSysMs, childCPUPct, childUserMs, childSysMs, fpBefore, fpAfter, fpPeak, note
+        ))
+    }
+
+    func collectHoverViews(in view: NSView) -> [HoverBackdropNSView] {
+        guard !view.isHidden else { return [] }
+        var found: [HoverBackdropNSView] = []
+        if let hover = view as? HoverBackdropNSView {
+            found.append(hover)
+        }
+        for sub in view.subviews {
+            found.append(contentsOf: collectHoverViews(in: sub))
+        }
+        return found
+    }
+
+    func hitHoverView(atWindowPoint pt: NSPoint, in views: [HoverBackdropNSView]) -> HoverBackdropNSView? {
+        for v in views where !v.isHiddenOrHasHiddenAncestor {
+            let local = v.convert(pt, from: nil)
+            if v.bounds.contains(local) {
+                return v
+            }
+        }
+        return nil
+    }
+
+    func makeMouseEvent(window: NSWindow?, type: NSEvent.EventType, point: NSPoint) -> NSEvent? {
+        NSEvent.mouseEvent(
+            with: type,
+            location: point,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window?.windowNumber ?? 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: (type == .leftMouseDown || type == .leftMouseUp) ? 1 : 0,
+            pressure: (type == .leftMouseDown) ? 1.0 : 0.0
+        )
+    }
+
+    func monotonicSeconds() -> Double {
+        Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000.0
+    }
+
+    func currentRUsage() -> RUsageSnapshot {
+        var ruSelf = rusage()
+        getrusage(RUSAGE_SELF, &ruSelf)
+        var ruChild = rusage()
+        getrusage(RUSAGE_CHILDREN, &ruChild)
+        return RUsageSnapshot(
+            selfUser: Double(ruSelf.ru_utime.tv_sec) + Double(ruSelf.ru_utime.tv_usec) / 1_000_000.0,
+            selfSys: Double(ruSelf.ru_stime.tv_sec) + Double(ruSelf.ru_stime.tv_usec) / 1_000_000.0,
+            childUser: Double(ruChild.ru_utime.tv_sec) + Double(ruChild.ru_utime.tv_usec) / 1_000_000.0,
+            childSys: Double(ruChild.ru_stime.tv_sec) + Double(ruChild.ru_stime.tv_usec) / 1_000_000.0
+        )
+    }
+
+    func currentFootprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<natural_t>.stride)
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return -1 }
+        return Double(info.phys_footprint) / (1024.0 * 1024.0)
+    }
+
+    func sweepCurrentTabHover(ticks: Int) async {
+        guard let pop = popoverProvider(),
+              let popWin = pop.contentViewController?.view.window,
+              let contentView = pop.contentViewController?.view else {
+            return
+        }
+        let hoverViews = collectHoverViews(in: contentView)
+        let bounds = contentView.bounds
+        var currentHover: HoverBackdropNSView?
+        for i in 0..<ticks {
+            let t = Double(i) / Double(max(1, ticks))
+            let x = 30.0 + (bounds.width - 60.0) * (0.5 + 0.45 * sin(t * 14.0))
+            let y = 70.0 + (bounds.height - 140.0) * (0.5 + 0.45 * cos(t * 11.0))
+            let pt = NSPoint(x: x, y: y)
+            if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: pt) {
+                popWin.sendEvent(ev)
+                let hit = hitHoverView(atWindowPoint: pt, in: hoverViews)
+                if hit !== currentHover {
+                    currentHover?.mouseExited(with: ev)
+                    hit?.mouseEntered(with: ev)
+                    currentHover = hit
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        if let ev = makeMouseEvent(window: popWin, type: .mouseMoved, point: .zero) {
+            currentHover?.mouseExited(with: ev)
+        }
+    }
+
+    func log(_ message: String) {
+        print(message)
+        fflush(stdout)
+    }
+}

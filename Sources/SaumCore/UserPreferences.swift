@@ -201,113 +201,111 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public init() {}
 
     public init(from decoder: Decoder) throws {
+        self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = UserPreferences()
 
-        self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? d.hasCompletedOnboarding
-        self.updateChannel = try c.decodeIfPresent(UpdateChannel.self, forKey: .updateChannel) ?? d.updateChannel
-        self.autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? d.autoCheckUpdates
-        self.skippedUpdateTag = try c.decodeIfPresent(String.self, forKey: .skippedUpdateTag) ?? d.skippedUpdateTag
-        self.lastUpdateCheckTimestamp = try c.decodeIfPresent(TimeInterval.self, forKey: .lastUpdateCheckTimestamp) ?? d.lastUpdateCheckTimestamp
-        self.menuBarIcons = (try? c.decode(MenuBarIconPreferences.self, forKey: .menuBarIcons)) ?? d.menuBarIcons
-        self.menuBarDotOnly = try c.decodeIfPresent(Bool.self, forKey: .menuBarDotOnly) ?? d.menuBarDotOnly
-        self.showMenuBarCPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarCPU) ?? d.showMenuBarCPU
-        self.showMenuBarGPU = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarGPU) ?? d.showMenuBarGPU
-        self.showMenuBarMemory = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarMemory) ?? d.showMenuBarMemory
-        self.showMenuBarBattery = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarBattery) ?? d.showMenuBarBattery
-        self.showMenuBarPowerWatts = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarPowerWatts) ?? d.showMenuBarPowerWatts
-        self.showMenuBarTemp = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarTemp) ?? d.showMenuBarTemp
-        self.showMenuBarFanRPM = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarFanRPM) ?? d.showMenuBarFanRPM
-        self.showMenuBarNetwork = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarNetwork) ?? d.showMenuBarNetwork
+        try c.decode(&hasCompletedOnboarding, forKey: .hasCompletedOnboarding)
+        try c.decode(&updateChannel, forKey: .updateChannel)
+        try c.decode(&autoCheckUpdates, forKey: .autoCheckUpdates)
+        try c.decode(&skippedUpdateTag, forKey: .skippedUpdateTag)
+        try c.decode(&lastUpdateCheckTimestamp, forKey: .lastUpdateCheckTimestamp)
+        c.decodeLossy(&menuBarIcons, forKey: .menuBarIcons)
+        try c.decode(&menuBarDotOnly, forKey: .menuBarDotOnly)
+        try c.decode(&showMenuBarCPU, forKey: .showMenuBarCPU)
+        try c.decode(&showMenuBarGPU, forKey: .showMenuBarGPU)
+        try c.decode(&showMenuBarMemory, forKey: .showMenuBarMemory)
+        try c.decode(&showMenuBarBattery, forKey: .showMenuBarBattery)
+        try c.decode(&showMenuBarPowerWatts, forKey: .showMenuBarPowerWatts)
+        try c.decode(&showMenuBarTemp, forKey: .showMenuBarTemp)
+        try c.decode(&showMenuBarFanRPM, forKey: .showMenuBarFanRPM)
+        try c.decode(&showMenuBarNetwork, forKey: .showMenuBarNetwork)
 
-        self.globalHotkeysEnabled = try c.decodeIfPresent(Bool.self, forKey: .globalHotkeysEnabled) ?? d.globalHotkeysEnabled
-        self.hotkeyTogglePopover = try c.decodeIfPresent(Bool.self, forKey: .hotkeyTogglePopover) ?? d.hotkeyTogglePopover
-        self.hotkeyToggleShelf = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleShelf) ?? d.hotkeyToggleShelf
-        self.hotkeyToggleFocusTimer = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleFocusTimer) ?? d.hotkeyToggleFocusTimer
-        self.hotkeyToggleCollapsedLyrics = try c.decodeIfPresent(Bool.self, forKey: .hotkeyToggleCollapsedLyrics) ?? d.hotkeyToggleCollapsedLyrics
-        self.hotkeyCaptureScreenshot = try c.decodeIfPresent(Bool.self, forKey: .hotkeyCaptureScreenshot) ?? d.hotkeyCaptureScreenshot
+        try c.decode(&globalHotkeysEnabled, forKey: .globalHotkeysEnabled)
+        try c.decode(&hotkeyTogglePopover, forKey: .hotkeyTogglePopover)
+        try c.decode(&hotkeyToggleShelf, forKey: .hotkeyToggleShelf)
+        try c.decode(&hotkeyToggleFocusTimer, forKey: .hotkeyToggleFocusTimer)
+        try c.decode(&hotkeyToggleCollapsedLyrics, forKey: .hotkeyToggleCollapsedLyrics)
+        try c.decode(&hotkeyCaptureScreenshot, forKey: .hotkeyCaptureScreenshot)
 
-        self.menuBarShelfMode = try c.decodeIfPresent(MenuBarShelfMode.self, forKey: .menuBarShelfMode) ?? d.menuBarShelfMode
-        self.menuBarLayoutStyle = try c.decodeIfPresent(MenuBarLayoutStyle.self, forKey: .menuBarLayoutStyle) ?? d.menuBarLayoutStyle
-        self.menuBarOverflowIdleSeconds = try c.decodeIfPresent(Double.self, forKey: .menuBarOverflowIdleSeconds) ?? d.menuBarOverflowIdleSeconds
-        self.menuBarYieldAutoRestoreSeconds = try c.decodeIfPresent(Double.self, forKey: .menuBarYieldAutoRestoreSeconds) ?? d.menuBarYieldAutoRestoreSeconds
-        self.menuBarUseHideBarrier = try c.decodeIfPresent(Bool.self, forKey: .menuBarUseHideBarrier) ?? d.menuBarUseHideBarrier
-        self.menuBarOverflowRightZonePt = try c.decodeIfPresent(Double.self, forKey: .menuBarOverflowRightZonePt) ?? d.menuBarOverflowRightZonePt
+        try c.decode(&menuBarShelfMode, forKey: .menuBarShelfMode)
+        try c.decode(&menuBarLayoutStyle, forKey: .menuBarLayoutStyle)
+        try c.decode(&menuBarOverflowIdleSeconds, forKey: .menuBarOverflowIdleSeconds)
+        try c.decode(&menuBarYieldAutoRestoreSeconds, forKey: .menuBarYieldAutoRestoreSeconds)
+        try c.decode(&menuBarUseHideBarrier, forKey: .menuBarUseHideBarrier)
+        try c.decode(&menuBarOverflowRightZonePt, forKey: .menuBarOverflowRightZonePt)
 
-        self.notchIslandEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchIslandEnabled) ?? d.notchIslandEnabled
-        self.notchHoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .notchHoverToExpand) ?? d.notchHoverToExpand
-        self.notchShowFocusPrompts = try c.decodeIfPresent(Bool.self, forKey: .notchShowFocusPrompts) ?? d.notchShowFocusPrompts
-        self.notchShowCalendar = try c.decodeIfPresent(Bool.self, forKey: .notchShowCalendar) ?? d.notchShowCalendar
-        self.notchShowCountdownHints = try c.decodeIfPresent(Bool.self, forKey: .notchShowCountdownHints) ?? d.notchShowCountdownHints
+        try c.decode(&notchIslandEnabled, forKey: .notchIslandEnabled)
+        try c.decode(&notchHoverToExpand, forKey: .notchHoverToExpand)
+        try c.decode(&notchShowFocusPrompts, forKey: .notchShowFocusPrompts)
+        try c.decode(&notchShowCalendar, forKey: .notchShowCalendar)
+        try c.decode(&notchShowCountdownHints, forKey: .notchShowCountdownHints)
         if let rawPresets = try c.decodeIfPresent([Int].self, forKey: .focusTimerPresetsMinutes) {
-            self.focusTimerPresetsMinutes = Self.sanitizedFocusTimerPresets(rawPresets)
-        } else {
-            self.focusTimerPresetsMinutes = d.focusTimerPresetsMinutes
+            focusTimerPresetsMinutes = Self.sanitizedFocusTimerPresets(rawPresets)
         }
-        self.keepAwakePreventDisplaySleep = try c.decodeIfPresent(Bool.self, forKey: .keepAwakePreventDisplaySleep) ?? d.keepAwakePreventDisplaySleep
-        self.notchShowUSBConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowUSBConnections) ?? d.notchShowUSBConnections
-        self.notchShowDisplayConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowDisplayConnections) ?? d.notchShowDisplayConnections
-        self.notchShowAudioConnections = try c.decodeIfPresent(Bool.self, forKey: .notchShowAudioConnections) ?? d.notchShowAudioConnections
-        self.notchAirPodsCaseOpenPopup = try c.decodeIfPresent(Bool.self, forKey: .notchAirPodsCaseOpenPopup) ?? d.notchAirPodsCaseOpenPopup
-        self.notchAirPodsUseCustomAssets = try c.decodeIfPresent(Bool.self, forKey: .notchAirPodsUseCustomAssets) ?? d.notchAirPodsUseCustomAssets
-        self.notchShowBatteryMilestones = try c.decodeIfPresent(Bool.self, forKey: .notchShowBatteryMilestones) ?? d.notchShowBatteryMilestones
-        self.notchShowBluetoothPeripherals = try c.decodeIfPresent(Bool.self, forKey: .notchShowBluetoothPeripherals) ?? d.notchShowBluetoothPeripherals
-        self.notchShowVolumeHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowVolumeHUD) ?? d.notchShowVolumeHUD
-        self.notchShowBrightnessHUD = try c.decodeIfPresent(Bool.self, forKey: .notchShowBrightnessHUD) ?? d.notchShowBrightnessHUD
-        self.notchShowPrivacyIndicators = try c.decodeIfPresent(Bool.self, forKey: .notchShowPrivacyIndicators) ?? d.notchShowPrivacyIndicators
-        self.notchDropShelfEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchDropShelfEnabled) ?? d.notchDropShelfEnabled
-        self.notchOnlineArtwork = try c.decodeIfPresent(Bool.self, forKey: .notchOnlineArtwork) ?? d.notchOnlineArtwork
-        self.notchShowLyrics = try c.decodeIfPresent(Bool.self, forKey: .notchShowLyrics) ?? d.notchShowLyrics
-        self.notchShowCollapsedLyrics = try c.decodeIfPresent(Bool.self, forKey: .notchShowCollapsedLyrics) ?? d.notchShowCollapsedLyrics
-        self.notchShowNowPlaying = try c.decodeIfPresent(Bool.self, forKey: .notchShowNowPlaying) ?? d.notchShowNowPlaying
-        self.notchShowNetworkStatus = try c.decodeIfPresent(Bool.self, forKey: .notchShowNetworkStatus) ?? d.notchShowNetworkStatus
-        self.notchShowWeatherGreeting = try c.decodeIfPresent(Bool.self, forKey: .notchShowWeatherGreeting) ?? d.notchShowWeatherGreeting
-        self.weatherLocationMode = try c.decodeIfPresent(WeatherLocationMode.self, forKey: .weatherLocationMode) ?? d.weatherLocationMode
-        self.weatherManualCity = try c.decodeIfPresent(SavedWeatherCity.self, forKey: .weatherManualCity) ?? d.weatherManualCity
-        self.weatherGreetingCadence = try c.decodeIfPresent(WeatherGreetingCadence.self, forKey: .weatherGreetingCadence) ?? d.weatherGreetingCadence
-        self.notchWeatherChangeAlerts = try c.decodeIfPresent(Bool.self, forKey: .notchWeatherChangeAlerts) ?? d.notchWeatherChangeAlerts
-        self.notchShowSystemPulse = try c.decodeIfPresent(Bool.self, forKey: .notchShowSystemPulse) ?? d.notchShowSystemPulse
-        self.notchNotificationMode = try c.decodeIfPresent(NotchNotificationMode.self, forKey: .notchNotificationMode) ?? d.notchNotificationMode
-        self.notchNotificationHidePreview = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationHidePreview) ?? d.notchNotificationHidePreview
-        self.notchNotificationPrivacyMode = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationPrivacyMode) ?? d.notchNotificationPrivacyMode
-        self.notchNotificationMuteInFocus = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationMuteInFocus) ?? d.notchNotificationMuteInFocus
-        self.notchNotificationIncludeMirroredDevices = try c.decodeIfPresent(Bool.self, forKey: .notchNotificationIncludeMirroredDevices) ?? d.notchNotificationIncludeMirroredDevices
+        try c.decode(&keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
+        try c.decode(&notchShowUSBConnections, forKey: .notchShowUSBConnections)
+        try c.decode(&notchShowDisplayConnections, forKey: .notchShowDisplayConnections)
+        try c.decode(&notchShowAudioConnections, forKey: .notchShowAudioConnections)
+        try c.decode(&notchAirPodsCaseOpenPopup, forKey: .notchAirPodsCaseOpenPopup)
+        try c.decode(&notchAirPodsUseCustomAssets, forKey: .notchAirPodsUseCustomAssets)
+        try c.decode(&notchShowBatteryMilestones, forKey: .notchShowBatteryMilestones)
+        try c.decode(&notchShowBluetoothPeripherals, forKey: .notchShowBluetoothPeripherals)
+        try c.decode(&notchShowVolumeHUD, forKey: .notchShowVolumeHUD)
+        try c.decode(&notchShowBrightnessHUD, forKey: .notchShowBrightnessHUD)
+        try c.decode(&notchShowPrivacyIndicators, forKey: .notchShowPrivacyIndicators)
+        try c.decode(&notchDropShelfEnabled, forKey: .notchDropShelfEnabled)
+        try c.decode(&notchOnlineArtwork, forKey: .notchOnlineArtwork)
+        try c.decode(&notchShowLyrics, forKey: .notchShowLyrics)
+        try c.decode(&notchShowCollapsedLyrics, forKey: .notchShowCollapsedLyrics)
+        try c.decode(&notchShowNowPlaying, forKey: .notchShowNowPlaying)
+        try c.decode(&notchShowNetworkStatus, forKey: .notchShowNetworkStatus)
+        try c.decode(&notchShowWeatherGreeting, forKey: .notchShowWeatherGreeting)
+        try c.decode(&weatherLocationMode, forKey: .weatherLocationMode)
+        try c.decode(&weatherManualCity, forKey: .weatherManualCity)
+        try c.decode(&weatherGreetingCadence, forKey: .weatherGreetingCadence)
+        try c.decode(&notchWeatherChangeAlerts, forKey: .notchWeatherChangeAlerts)
+        try c.decode(&notchShowSystemPulse, forKey: .notchShowSystemPulse)
+        try c.decode(&notchNotificationMode, forKey: .notchNotificationMode)
+        try c.decode(&notchNotificationHidePreview, forKey: .notchNotificationHidePreview)
+        try c.decode(&notchNotificationPrivacyMode, forKey: .notchNotificationPrivacyMode)
+        try c.decode(&notchNotificationMuteInFocus, forKey: .notchNotificationMuteInFocus)
+        try c.decode(&notchNotificationIncludeMirroredDevices, forKey: .notchNotificationIncludeMirroredDevices)
 
-        self.showProcessesTab = try c.decodeIfPresent(Bool.self, forKey: .showProcessesTab) ?? d.showProcessesTab
-        self.showBatteryTab = try c.decodeIfPresent(Bool.self, forKey: .showBatteryTab) ?? d.showBatteryTab
-        self.showFansTab = try c.decodeIfPresent(Bool.self, forKey: .showFansTab) ?? d.showFansTab
-        self.showStartupTab = try c.decodeIfPresent(Bool.self, forKey: .showStartupTab) ?? d.showStartupTab
-        self.showPortsTab = try c.decodeIfPresent(Bool.self, forKey: .showPortsTab) ?? d.showPortsTab
+        try c.decode(&showProcessesTab, forKey: .showProcessesTab)
+        try c.decode(&showBatteryTab, forKey: .showBatteryTab)
+        try c.decode(&showFansTab, forKey: .showFansTab)
+        try c.decode(&showStartupTab, forKey: .showStartupTab)
+        try c.decode(&showPortsTab, forKey: .showPortsTab)
 
-        self.showOverviewCPU = try c.decodeIfPresent(Bool.self, forKey: .showOverviewCPU) ?? d.showOverviewCPU
-        self.showOverviewMemory = try c.decodeIfPresent(Bool.self, forKey: .showOverviewMemory) ?? d.showOverviewMemory
-        self.showOverviewDisk = try c.decodeIfPresent(Bool.self, forKey: .showOverviewDisk) ?? d.showOverviewDisk
-        self.showOverviewBattery = try c.decodeIfPresent(Bool.self, forKey: .showOverviewBattery) ?? d.showOverviewBattery
-        self.showOverviewNetFans = try c.decodeIfPresent(Bool.self, forKey: .showOverviewNetFans) ?? d.showOverviewNetFans
-        self.showOverviewTopGroups = try c.decodeIfPresent(Bool.self, forKey: .showOverviewTopGroups) ?? d.showOverviewTopGroups
-        self.showOverviewSparklines = try c.decodeIfPresent(Bool.self, forKey: .showOverviewSparklines) ?? d.showOverviewSparklines
+        try c.decode(&showOverviewCPU, forKey: .showOverviewCPU)
+        try c.decode(&showOverviewMemory, forKey: .showOverviewMemory)
+        try c.decode(&showOverviewDisk, forKey: .showOverviewDisk)
+        try c.decode(&showOverviewBattery, forKey: .showOverviewBattery)
+        try c.decode(&showOverviewNetFans, forKey: .showOverviewNetFans)
+        try c.decode(&showOverviewTopGroups, forKey: .showOverviewTopGroups)
+        try c.decode(&showOverviewSparklines, forKey: .showOverviewSparklines)
 
-        self.chargeLimitEnabled = try c.decodeIfPresent(Bool.self, forKey: .chargeLimitEnabled) ?? d.chargeLimitEnabled
-        self.chargeLimitPercent = try c.decodeIfPresent(Int.self, forKey: .chargeLimitPercent) ?? d.chargeLimitPercent
-        self.chargeHysteresisPercent = try c.decodeIfPresent(Int.self, forKey: .chargeHysteresisPercent) ?? d.chargeHysteresisPercent
-        self.batteryShowDetailedStats = try c.decodeIfPresent(Bool.self, forKey: .batteryShowDetailedStats) ?? d.batteryShowDetailedStats
+        try c.decode(&chargeLimitEnabled, forKey: .chargeLimitEnabled)
+        try c.decode(&chargeLimitPercent, forKey: .chargeLimitPercent)
+        try c.decode(&chargeHysteresisPercent, forKey: .chargeHysteresisPercent)
+        try c.decode(&batteryShowDetailedStats, forKey: .batteryShowDetailedStats)
 
-        self.highEnergyThreshold = try c.decodeIfPresent(HighEnergyThreshold.self, forKey: .highEnergyThreshold) ?? d.highEnergyThreshold
-        self.includeSystemInHighEnergy = try c.decodeIfPresent(Bool.self, forKey: .includeSystemInHighEnergy) ?? d.includeSystemInHighEnergy
+        try c.decode(&highEnergyThreshold, forKey: .highEnergyThreshold)
+        try c.decode(&includeSystemInHighEnergy, forKey: .includeSystemInHighEnergy)
 
-        self.fanAutoCurveEnabled = try c.decodeIfPresent(Bool.self, forKey: .fanAutoCurveEnabled) ?? d.fanAutoCurveEnabled
-        self.fanCurveStartTempC = try c.decodeIfPresent(Double.self, forKey: .fanCurveStartTempC) ?? d.fanCurveStartTempC
-        self.fanCurveHighTempC = try c.decodeIfPresent(Double.self, forKey: .fanCurveHighTempC) ?? d.fanCurveHighTempC
-        self.fanCurveHighPercent = try c.decodeIfPresent(Double.self, forKey: .fanCurveHighPercent) ?? d.fanCurveHighPercent
+        try c.decode(&fanAutoCurveEnabled, forKey: .fanAutoCurveEnabled)
+        try c.decode(&fanCurveStartTempC, forKey: .fanCurveStartTempC)
+        try c.decode(&fanCurveHighTempC, forKey: .fanCurveHighTempC)
+        try c.decode(&fanCurveHighPercent, forKey: .fanCurveHighPercent)
 
-        self.notificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? d.notificationsEnabled
-        self.runawayThresholdSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .runawayThresholdSeconds) ?? d.runawayThresholdSeconds
-        self.highDiskWriteAlertMBPerSec = try c.decodeIfPresent(Double.self, forKey: .highDiskWriteAlertMBPerSec) ?? d.highDiskWriteAlertMBPerSec
-        self.showCacheScannerInPorts = try c.decodeIfPresent(Bool.self, forKey: .showCacheScannerInPorts) ?? d.showCacheScannerInPorts
-        self.mutedAnomalyKeys = try c.decodeIfPresent([String].self, forKey: .mutedAnomalyKeys) ?? d.mutedAnomalyKeys
-        self.snoozedAnomalyUntil = try c.decodeIfPresent([String: Date].self, forKey: .snoozedAnomalyUntil) ?? d.snoozedAnomalyUntil
-        self.snoozedAnomalyUntilReboot = try c.decodeIfPresent([String: String].self, forKey: .snoozedAnomalyUntilReboot) ?? d.snoozedAnomalyUntilReboot
-        self.snoozedAnomalyUntilAC = try c.decodeIfPresent([String].self, forKey: .snoozedAnomalyUntilAC) ?? d.snoozedAnomalyUntilAC
+        try c.decode(&notificationsEnabled, forKey: .notificationsEnabled)
+        try c.decode(&runawayThresholdSeconds, forKey: .runawayThresholdSeconds)
+        try c.decode(&highDiskWriteAlertMBPerSec, forKey: .highDiskWriteAlertMBPerSec)
+        try c.decode(&showCacheScannerInPorts, forKey: .showCacheScannerInPorts)
+        try c.decode(&mutedAnomalyKeys, forKey: .mutedAnomalyKeys)
+        try c.decode(&snoozedAnomalyUntil, forKey: .snoozedAnomalyUntil)
+        try c.decode(&snoozedAnomalyUntilReboot, forKey: .snoozedAnomalyUntilReboot)
+        try c.decode(&snoozedAnomalyUntilAC, forKey: .snoozedAnomalyUntilAC)
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> UserPreferences {
@@ -332,6 +330,12 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         legacySuiteNames: [String] = ["com.bernard.Saum", "com.bernard.SysPulse"]
     ) -> Bool {
         guard target.data(forKey: storageKey) == nil else { return false }
+        let migratedSuffixes = [
+            "language",
+            "weatherDeliveredSlots",
+            "qqMusicPrefersTraditionalLyrics",
+            "savedAppendPrimaryPosition"
+        ]
         for suite in legacySuiteNames {
             guard let legacy = UserDefaults(suiteName: suite) else { continue }
             let rawData = legacy.data(forKey: storageKey) ?? legacy.data(forKey: "SysPulse.preferences")
@@ -340,23 +344,35 @@ public struct UserPreferences: Codable, Sendable, Equatable {
                 continue
             }
             decoded.save(to: target)
-            let keyPairs: [(String, String)] = [
-                ("Saum.language", "Saum.language"),
-                ("SysPulse.language", "Saum.language"),
-                ("Saum.weatherDeliveredSlots", "Saum.weatherDeliveredSlots"),
-                ("SysPulse.weatherDeliveredSlots", "Saum.weatherDeliveredSlots"),
-                ("Saum.qqMusicPrefersTraditionalLyrics", "Saum.qqMusicPrefersTraditionalLyrics"),
-                ("SysPulse.qqMusicPrefersTraditionalLyrics", "Saum.qqMusicPrefersTraditionalLyrics"),
-                ("Saum.savedAppendPrimaryPosition", "Saum.savedAppendPrimaryPosition"),
-                ("SysPulse.savedAppendPrimaryPosition", "Saum.savedAppendPrimaryPosition")
-            ]
-            for (oldKey, newKey) in keyPairs where target.object(forKey: newKey) == nil {
-                if let value = legacy.object(forKey: oldKey) {
-                    target.set(value, forKey: newKey)
+            for suffix in migratedSuffixes {
+                let targetKey = "Saum.\(suffix)"
+                guard target.object(forKey: targetKey) == nil else { continue }
+                if let value = legacy.object(forKey: targetKey) ?? legacy.object(forKey: "SysPulse.\(suffix)") {
+                    target.set(value, forKey: targetKey)
                 }
             }
             return true
         }
         return false
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func decode<T: Decodable>(_ target: inout T, forKey key: Key) throws {
+        if let value = try decodeIfPresent(T.self, forKey: key) {
+            target = value
+        }
+    }
+
+    func decode<T: Decodable>(_ target: inout T?, forKey key: Key) throws {
+        if let value = try decodeIfPresent(T.self, forKey: key) {
+            target = value
+        }
+    }
+
+    func decodeLossy<T: Decodable>(_ target: inout T, forKey key: Key) {
+        if let value = try? decode(T.self, forKey: key) {
+            target = value
+        }
     }
 }
