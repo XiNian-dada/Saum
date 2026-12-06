@@ -454,6 +454,12 @@ final class ProcessTreeTests: XCTestCase {
             return (0, 0, ri)
         }
 
+        let seedPathProvider: @Sendable (Int32) -> String = { pid in
+            pid == 415
+                ? "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+                : "/Applications/Saum.app/Contents/MacOS/Saum"
+        }
+
         // 1. First sample seeds baseline via `/bin/ps`.
         let t0 = Date(timeIntervalSince1970: 1_700_000_100)
         let seedOutcome = await monitor.sampleFullProcessesOutcome(
@@ -461,11 +467,7 @@ final class ProcessTreeTests: XCTestCase {
             psRunner: runner,
             nativeOverrides: nil,
             kinfoProvider: { seedKInfo },
-            pathProvider: { pid in
-                pid == 415
-                    ? "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
-                    : "/Applications/Saum.app/Contents/MacOS/Saum"
-            },
+            pathProvider: seedPathProvider,
             rusageProvider: fakeRusage
         )
         guard case .complete(let seeded) = seedOutcome else { return XCTFail("Expected .complete on seed") }
@@ -520,6 +522,7 @@ final class ProcessTreeTests: XCTestCase {
             psRunner: runner,
             nativeOverrides: nil,
             kinfoProvider: { nil },
+            pathProvider: seedPathProvider,
             rusageProvider: fakeRusage
         )
         guard case .complete = fallbackOutcome else { return XCTFail("Expected .complete on fallback") }
@@ -533,6 +536,7 @@ final class ProcessTreeTests: XCTestCase {
             psRunner: runner,
             nativeOverrides: nil,
             kinfoProvider: { seedKInfo },
+            pathProvider: seedPathProvider,
             rusageProvider: fakeRusage
         )
         guard case .complete = periodicOutcome else { return XCTFail("Expected .complete on periodic refresh") }

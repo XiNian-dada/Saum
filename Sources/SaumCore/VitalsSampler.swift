@@ -2,6 +2,36 @@ import Darwin
 import Foundation
 import IOKit
 
+
+struct NetworkInterfaceCounter: Sendable, Equatable {
+    let identity: UInt32
+    let rxBytes: UInt64
+    let txBytes: UInt64
+}
+
+struct NetworkRateAccumulator: Sendable {
+    private struct Baseline: Sendable { let rx: UInt64; let tx: UInt64; let at: Date }
+    private var baselines: [UInt32: Baseline] = [:]
+
+    mutating func sample(_ counters: [NetworkInterfaceCounter], at now: Date) -> (rxPerSec: Double, txPerSec: Double) {
+        var rxRate = 0.0, txRate = 0.0
+        var next: [UInt32: Baseline] = [:]
+        next.reserveCapacity(counters.count)
+        for item in counters {
+            if let previous = baselines[item.identity] {
+                let dt = now.timeIntervalSince(previous.at)
+                if dt > 0.05, item.rxBytes >= previous.rx, item.txBytes >= previous.tx {
+                    rxRate += Double(item.rxBytes - previous.rx) / dt
+                    txRate += Double(item.txBytes - previous.tx) / dt
+                }
+            }
+            next[item.identity] = Baseline(rx: item.rxBytes, tx: item.txBytes, at: now)
+        }
+        baselines = next
+        return (rxRate, txRate)
+    }
+}
+
 /// Stateful native sampler for CPU, Mach memory pressure, APFS disk space/I-O, network throughput, and thermal/power.
 public actor VitalsSampler {
     private struct CPUTicks {
@@ -11,11 +41,6 @@ public actor VitalsSampler {
         let nice: UInt64
     }
 
-    private struct NetTotals {
-        let rxBytes: UInt64
-        let txBytes: UInt64
-        let timestamp: Date
-    }
 
     private struct DiskIOTotals {
         let readBytes: UInt64
@@ -32,7 +57,8 @@ public actor VitalsSampler {
     }
 
     private var previousCPU: CPUTicks?
-    private var previousNet: NetTotals?
+    private var networkRates = NetworkRateAccumulator()
+    private let networkStatsProvider: @Sendable () -> [NetworkInterfaceCounter]
     private var previousDiskIO: DiskIOTotals?
     private var cachedDiskUsage: DiskUsageCache?
     private var closedTickCounter: UInt64 = 0
@@ -49,6 +75,13 @@ public actor VitalsSampler {
     private let smcClient = SMCClient()
 
     public init() {
+        self.networkStatsProvider = Self.readNetworkInterfaceCounters
+        self.cachedTotalMemoryBytes = Self.readTotalMemoryBytes()
+        self.cachedLogicalCores = max(1, ProcessInfo.processInfo.activeProcessorCount)
+    }
+
+    init(networkStatsProvider: @escaping @Sendable () -> [NetworkInterfaceCounter]) {
+        self.networkStatsProvider = networkStatsProvider
         self.cachedTotalMemoryBytes = Self.readTotalMemoryBytes()
         self.cachedLogicalCores = max(1, ProcessInfo.processInfo.activeProcessorCount)
     }
@@ -90,7 +123,7 @@ public actor VitalsSampler {
             if includeNetwork {
                 net = sampleNetwork(now: now)
             } else {
-                previousNet = nil
+                networkRates = NetworkRateAccumulator()
                 net = (0, 0)
             }
         } else {
@@ -183,21 +216,7 @@ public actor VitalsSampler {
     }
 
     private func sampleNetwork(now: Date) -> (rxPerSec: Double, txPerSec: Double) {
-        let totals = Self.readNetworkByteTotals()
-        defer {
-            previousNet = NetTotals(rxBytes: totals.rx, txBytes: totals.tx, timestamp: now)
-        }
-
-        guard let prev = previousNet else {
-            return (0, 0)
-        }
-
-        let dt = now.timeIntervalSince(prev.timestamp)
-        guard dt > 0.05 else { return (0, 0) }
-
-        let dRx = totals.rx >= prev.rxBytes ? totals.rx - prev.rxBytes : 0
-        let dTx = totals.tx >= prev.txBytes ? totals.tx - prev.txBytes : 0
-        return (Double(dRx) / dt, Double(dTx) / dt)
+        networkRates.sample(networkStatsProvider(), at: now)
     }
 
     private func sampleDiskIO(now: Date) -> (readPerSec: Double, writePerSec: Double) {
@@ -365,38 +384,46 @@ public actor VitalsSampler {
         return (total, free, importantFree, path)
     }
 
-    private static func readNetworkByteTotals() -> (rx: UInt64, tx: UInt64) {
-        var ifaddrsPtr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddrsPtr) == 0, let firstAddr = ifaddrsPtr else {
-            return (0, 0)
-        }
-        defer { freeifaddrs(ifaddrsPtr) }
-
-        var rxTotal: UInt64 = 0
-        var txTotal: UInt64 = 0
-
-        var cursor: UnsafeMutablePointer<ifaddrs>? = firstAddr
-        while let current = cursor {
-            let ifa = current.pointee
-            if let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
-               let rawData = ifa.ifa_data,
-               let cName = ifa.ifa_name {
-                let flags = Int32(ifa.ifa_flags)
-                let isUp = (flags & IFF_UP) != 0
-                let isRunning = (flags & IFF_RUNNING) != 0
-                let isLoopback = (flags & IFF_LOOPBACK) != 0
-                // Zero-allocation C byte check for `en*` physical/Wi-Fi interfaces.
-                let isEnPrefix = (cName[0] == 0x65 && cName[1] == 0x6E)
-
-                if isUp && isRunning && !isLoopback && isEnPrefix {
-                    let data = rawData.assumingMemoryBound(to: if_data.self).pointee
-                    rxTotal &+= UInt64(data.ifi_ibytes)
-                    txTotal &+= UInt64(data.ifi_obytes)
+    static func readNetworkInterfaceCounters() -> [NetworkInterfaceCounter] {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+        var size = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, u_int(mib.count), &bytes, &size, nil, 0) == 0 else { return [] }
+        var result: [NetworkInterfaceCounter] = []
+        let minPrefixSize = 4
+        let ifHeader2Size = MemoryLayout<if_msghdr2>.size
+        var offset = 0
+        while offset + minPrefixSize <= size {
+            let (messageLength, messageType) = bytes.withUnsafeBytes { raw -> (Int, UInt8) in
+                let msglen = Int(raw.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
+                let msgtype = raw.loadUnaligned(fromByteOffset: offset + 3, as: UInt8.self)
+                return (msglen, msgtype)
+            }
+            guard messageLength >= minPrefixSize, offset + messageLength <= size else { break }
+            if messageType == UInt8(truncatingIfNeeded: RTM_IFINFO2), messageLength >= ifHeader2Size {
+                let header = bytes.withUnsafeBytes { raw in
+                    raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
+                }
+                if (header.ifm_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING),
+                   (header.ifm_flags & IFF_LOOPBACK) == 0 {
+                    var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+                    let hasName = name.withUnsafeMutableBufferPointer { buffer in
+                        if_indextoname(UInt32(header.ifm_index), buffer.baseAddress) != nil
+                    }
+                    if hasName, name[0] == 0x65, name[1] == 0x6e {
+                        result.append(
+                            NetworkInterfaceCounter(
+                                identity: UInt32(header.ifm_index),
+                                rxBytes: header.ifm_data.ifi_ibytes,
+                                txBytes: header.ifm_data.ifi_obytes
+                            )
+                        )
+                    }
                 }
             }
-            cursor = ifa.ifa_next
+            offset += messageLength
         }
-
-        return (rxTotal, txTotal)
+        return result
     }
 }

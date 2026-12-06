@@ -170,11 +170,10 @@ public actor ProcessMonitor {
             )
 
             let path: String
-            if !isReusedPID, let cached = cachedPathsByPID[pid] {
-                path = cached
-            } else {
-                path = Self.readProcessPath(pid: pid)
-            }
+            // proc_pidpath is intentionally checked on every accessible live PID: exec(2)
+            // preserves PID/start time but changes the mapped executable image.
+            let livePath = Self.readProcessPath(pid: pid)
+            path = livePath.isEmpty ? (isReusedPID ? "" : (cachedPathsByPID[pid] ?? "")) : livePath
             if !path.isEmpty {
                 nextPaths[pid] = path
             }
@@ -575,13 +574,11 @@ public actor ProcessMonitor {
         resolvePath: (Int32) -> String,
         into nextPaths: inout [Int32: String]
     ) {
-        if !isReusedPID, let cached = cachedPathsByPID[pid] {
+        let livePath = resolvePath(pid)
+        if !livePath.isEmpty {
+            nextPaths[pid] = livePath
+        } else if !isReusedPID, let cached = cachedPathsByPID[pid] {
             nextPaths[pid] = cached
-        } else {
-            let path = resolvePath(pid)
-            if !path.isEmpty {
-                nextPaths[pid] = path
-            }
         }
     }
 

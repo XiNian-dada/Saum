@@ -142,8 +142,9 @@ extension ProcessMonitor {
                 }
             }
 
-            // Resolve identity: O(1) cache hit for steady-state PIDs, `KERN_PROCARGS2` + `proc_pidpath` / `p_comm` only on miss.
+            // Probe the live image for every PID; only re-read command-line arguments when instance or image identity changes.
             let identity: CachedIdentity
+            let observedPath = resolvePath(pid)
             if !isReusedPID,
                let hit = cachedIdentityByPID[pid],
                (hit.hasFullArgs || !isOwned),
@@ -153,7 +154,7 @@ extension ProcessMonitor {
                    startAbstime: startAbstime,
                    startTimeSec: kp.startTimeSec,
                    startTimeUsec: kp.startTimeUsec,
-                   knownPath: nil
+                   knownPath: observedPath.isEmpty ? nil : observedPath
                ) {
                 if (hit.startTimeSec == 0 && kp.startTimeSec != 0) || (hit.startAbstime == 0 && startAbstime != 0) {
                     identity = CachedIdentity(
@@ -171,18 +172,16 @@ extension ProcessMonitor {
                 } else {
                     identity = hit
                 }
-                if !identity.executablePath.isEmpty {
+                if !observedPath.isEmpty {
+                    nextPaths[pid] = observedPath
+                } else if !identity.executablePath.isEmpty {
                     nextPaths[pid] = identity.executablePath
                 } else if let cachedPath = cachedPathsByPID[pid] {
                     nextPaths[pid] = cachedPath
                 }
             } else {
                 let path: String
-                if !isReusedPID, let cachedPath = cachedPathsByPID[pid], !cachedPath.isEmpty {
-                    path = cachedPath
-                } else {
-                    path = resolvePath(pid)
-                }
+                path = !observedPath.isEmpty ? observedPath : (isReusedPID ? "" : (cachedPathsByPID[pid] ?? ""))
                 if !path.isEmpty {
                     nextPaths[pid] = path
                 }
