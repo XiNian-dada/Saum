@@ -60,6 +60,7 @@ final class NotchWeatherMonitor {
     private var retryTask: Task<Void, Never>?
     private var retryAttempt = 0
     private var activeFetchTask: Task<Void, Never>?
+    private var fetchGenerationState = WeatherFetchGenerationState()
 
     private var locationManager: CLLocationManager?
     private var locationDelegate: LocationDelegateBridge?
@@ -103,6 +104,11 @@ final class NotchWeatherMonitor {
         self.language = language
 
         if modeChanged || cityChanged {
+            // Invalidate the old request before scheduling the new configuration. The
+            // old task may still be unwinding, so its defer must not own the new handle.
+            activeFetchTask?.cancel()
+            activeFetchTask = nil
+            fetchGenerationState.configurationChanged()
             cachedForecast = nil
             lastObservedSnapshot = nil
             lastChangeCheckAt = nil
@@ -116,7 +122,7 @@ final class NotchWeatherMonitor {
         if isRunning && (cadenceChanged || changeAlertsChanged) {
             scheduleNextSlotBoundary()
         }
-        if isRunning && (modeChanged || cadenceChanged || (mode == .manual && cityChanged && manualCity != nil)) {
+        if isRunning && (modeChanged || cityChanged || cadenceChanged) {
             evaluateSchedule(forceDeliver: false)
         }
     }
@@ -152,6 +158,7 @@ final class NotchWeatherMonitor {
         retryAttempt = 0
         activeFetchTask?.cancel()
         activeFetchTask = nil
+        fetchGenerationState.stop()
         removeReturnActivityMonitor()
         locationPromptFallbackTask?.cancel()
         locationPromptFallbackTask = nil
@@ -460,7 +467,12 @@ final class NotchWeatherMonitor {
     }
 
     private func performFetchAndDeliver(forceDeliver: Bool) async {
-        defer { activeFetchTask = nil }
+        let startingHandle = fetchGenerationState.beginFetch(coordinateKey: "")
+        defer {
+            if fetchGenerationState.finish(startingHandle) {
+                activeFetchTask = nil
+            }
+        }
         let now = Date()
         let activeSlot = WeatherGreetingSlot.activeSlot(for: now)
         let dueScheduled = forceDeliver ? nil : tracker.pendingDelivery(for: now, cadence: cadence)
@@ -495,6 +507,8 @@ final class NotchWeatherMonitor {
         guard !Task.isCancelled else { return }
 
         let coordKey = String(format: "%.2f,%.2f", targetCity.latitude, targetCity.longitude)
+        guard let fetchHandle = fetchGenerationState.bindCoordinateKey(coordKey, for: startingHandle),
+              fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
         let maxAge: TimeInterval = forceDeliver
             ? Self.manualRefreshCacheTTL
             : ((cadence == .hourly || dueChangeCheck) ? Self.hourlyForecastCacheTTL : Self.forecastCacheTTL)
@@ -524,7 +538,8 @@ final class NotchWeatherMonitor {
                 }
                 return
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,
+                  fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
             cachedForecast = (coordKey, fetched)
             snapshot = fetched
         }
@@ -539,6 +554,7 @@ final class NotchWeatherMonitor {
             }
         }
 
+        guard fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
         let detectedChange = changeAlertsEnabled
             ? WeatherChangeDetector.detect(previous: lastObservedSnapshot, current: snapshot)
             : nil
@@ -588,6 +604,7 @@ final class NotchWeatherMonitor {
             return
         }
 
+        guard fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
         let accepted = onGreetingReady?(notice) ?? false
         guard accepted else {
             Self.log.notice("Notch surface not ready for weather greeting; deferring slot=\(targetSlot.rawValue, privacy: .public)")
@@ -597,6 +614,7 @@ final class NotchWeatherMonitor {
             return
         }
 
+        guard fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
         retryAttempt = 0
         retryTask?.cancel()
         retryTask = nil
@@ -778,15 +796,13 @@ final class NotchWeatherMonitor {
         request.timeoutInterval = 10
         request.setValue("Saum/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
         do {
-            let (data, response) = try await urlSession.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  (200...299).contains(http.statusCode),
-                  !data.isEmpty,
-                  data.count <= Self.maxResponseBytes else {
-                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                Self.log.notice("Weather HTTP unexpected status=\(status) bytes=\(data.count)")
-                return nil
-            }
+            let data = try await BoundedHTTPFetcher.fetch(
+                request,
+                in: urlSession,
+                limit: Self.maxResponseBytes,
+                acceptableStatusCodes: 200...299
+            )
+            guard !data.isEmpty else { return nil }
             return data
         } catch {
             Self.log.notice("Weather fetch failed: \(error.localizedDescription, privacy: .public)")

@@ -327,14 +327,20 @@ actor DesktopMusicCatalog {
     }
 
     nonisolated static func data(for request: URLRequest, in session: URLSession, limit: Int) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw URLError(.badServerResponse)
+        do {
+            return try await BoundedHTTPFetcher.fetch(
+                request,
+                in: session,
+                limit: limit,
+                acceptableStatusCodes: 200...200
+            )
+        } catch let error as BoundedHTTPFetchError {
+            switch error {
+            case .contentLengthExceedsLimit, .responseExceedsLimit:
+                throw URLError(.dataLengthExceedsMaximum)
+            case .unacceptableStatus, .invalidResponse:
+                throw URLError(.badServerResponse)
+            }
         }
-        if http.expectedContentLength > limit || data.count > limit {
-            throw URLError(.dataLengthExceedsMaximum)
-        }
-        return data
     }
 }
