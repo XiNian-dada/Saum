@@ -96,19 +96,7 @@ extension NotchIslandController {
         }
 
         withAnimation(SaumMotion.Notch.adaptive(SaumMotion.Notch.hud, reduceMotion: reduceMotion)) {
-            model.visibleNotifications = []
-            model.notificationOverflowCount = 0
-            model.isNotificationStackHovered = false
-            model.usbNotice = nil
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.focusHUD = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
+            model.clearTransientPayloads(.allTransients, preserving: [.weather, .airPodsShowcase])
             model.weatherWingWidth = wingWidth
             model.weatherDetailsRevealed = reduceMotion
             model.weatherNotice = notice
@@ -326,11 +314,7 @@ extension NotchIslandController {
             model.volumeBoundaryImpulse = nextImpulse
         } else {
             withAnimation(notchAnimation(alreadyVisible ? SaumMotion.Notch.morph : SaumMotion.Notch.hud)) {
-                model.previewEvent = nil
-                model.isPersistentSchedulePeek = false
-                model.weatherNotice = nil
-                model.focusHUD = nil
-                model.systemEvent = nil
+                model.clearTransientPayloads([.schedulePeek, .weather, .focusHUD, .systemEvent])
                 model.volumeState = next
                 model.volumeBoundaryImpulse = nextImpulse
                 model.phase = .volumeHUD
@@ -405,10 +389,7 @@ extension NotchIslandController {
     }
 
     func showSystemEvent(_ payload: NotchSystemEventPayload) {
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
-        hudDismissTask?.cancel()
+        cancelHoverAndDismissTasks()
 
         let start = ContinuousClock.now
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -425,19 +406,7 @@ extension NotchIslandController {
             }
 
         withAnimation(SaumMotion.Notch.adaptive(isInPlaceModeMorph ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)) {
-            model.visibleNotifications = []
-            model.notificationOverflowCount = 0
-            model.isNotificationStackHovered = false
-            model.usbNotice = nil
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.weatherNotice = nil
-            model.focusHUD = nil
-            model.volumeState = nil
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
+            model.clearTransientPayloads(.allTransients, preserving: [.systemEvent, .airPodsShowcase])
             model.systemEventWingWidth = wingWidth
             model.systemEventDetailsRevealed = reduceMotion || isInPlaceModeMorph
             model.systemEvent = payload
@@ -915,10 +884,7 @@ extension NotchIslandController {
         startDetailsRevealed: Bool = false,
         seamlessFromShowcase: Bool = false
     ) {
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
-        hudDismissTask?.cancel()
+        cancelHoverAndDismissTasks()
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
         airPodsMorphTask?.cancel()
@@ -944,21 +910,8 @@ extension NotchIslandController {
             ? SaumMotion.Notch.reducedFade
             : SaumMotion.Notch.morph
         withAnimation(transitionAnim) {
-            model.usbNotice = nil
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = nil
-            model.previewEvent = nil
-            model.airPodsShowcase = nil
-            if !seamlessFromShowcase {
-                model.airPodsShowcaseStage = .idle
-                model.airPodsShowcaseConnecting = false
-                model.airPodsShowcaseTargetWingWidth = nil
-                model.airPodsShowcaseHandoffPlacement = nil
-            } else {
-                model.airPodsShowcaseStage = .idle
-            }
+            model.clearTransientPayloads([.usb, .weather, .volume, .systemEvent, .focusHUD, .schedulePeek])
+            model.clearAirPodsShowcase(preserveTargetGeometry: seamlessFromShowcase)
             model.audioWingWidth = wingWidth
             model.audioDetailsRevealed = immediateReveal
             model.audioSeamlessFromShowcase = seamlessFromShowcase
@@ -994,10 +947,7 @@ extension NotchIslandController {
     func presentAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate, forceImmediate: Bool = false) {
         guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchAirPodsCaseOpenPopup else { return }
         guard forceImmediate || model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .airPodsShowcase else { return }
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
-        hudDismissTask?.cancel()
+        cancelHoverAndDismissTasks()
         airPodsMorphTask?.cancel()
         airPodsMorphTask = nil
         pendingAirPodsHandoffNotice = nil
@@ -1007,15 +957,7 @@ extension NotchIslandController {
             NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
         }
         withAnimation(notchAnimation(SaumMotion.Notch.expand)) {
-            model.usbNotice = nil
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioSeamlessFromShowcase = false
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = nil
-            model.previewEvent = nil
+            model.clearTransientPayloads([.usb, .audio, .weather, .volume, .systemEvent, .focusHUD, .schedulePeek])
             model.airPodsShowcase = update
             model.airPodsShowcaseStage = .idle
             model.airPodsShowcaseConnecting = false
@@ -1244,10 +1186,7 @@ extension NotchIslandController {
     }
 
     func showUSB(_ notice: USBConnectionNotice) {
-        hudDismissTask?.cancel()
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
+        cancelHoverAndDismissTasks()
         usbUpdateTask?.cancel()
         usbShownAt = .now
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1258,13 +1197,7 @@ extension NotchIslandController {
             NotchUSBLayout(cutout: $0.cutout, menuBar: $0.bar, statusFrames: $0.statusFrames)
         }
         withAnimation(animation) {
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
+            model.clearTransientPayloads([.audio, .weather, .volume, .systemEvent])
             model.usbLayout = layout
             model.usbNotice = notice
             model.phase = .usbConnection

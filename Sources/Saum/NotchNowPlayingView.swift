@@ -241,39 +241,18 @@ struct NotchNowPlayingCardView: View {
                     .help(L10n.string("notch.music.toggle_lyrics", language: language))
                     .accessibilityLabel(L10n.string("notch.music.toggle_lyrics", language: language))
 
-                    Button(action: onOpenAgenda) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(L10n.string("notch.music.open_agenda", language: language))
+                    NotchCircleIconButton(
+                        systemName: "calendar",
+                        helpText: L10n.string("notch.music.open_agenda", language: language),
+                        action: onOpenAgenda
+                    )
 
-                    Button(action: onCollapse) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(L10n.string("notch.action.collapse", language: language))
+                    NotchCircleIconButton(
+                        systemName: "chevron.up",
+                        fontSize: 10,
+                        helpText: L10n.string("notch.action.collapse", language: language),
+                        action: onCollapse
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }

@@ -170,57 +170,25 @@ extension NotchIslandController {
         panel = nil
         model.phase = .collapsed
         model.rubberBandStretch = 0
-        model.usbNotice = nil
-        model.audioNotice = nil
-        model.audioCardSessionID = nil
-        model.audioSeamlessFromShowcase = false
-        model.airPodsShowcase = nil
-        model.airPodsShowcaseStage = .idle
-        model.airPodsShowcaseConnecting = false
-        model.airPodsShowcaseTargetWingWidth = nil
-        model.airPodsShowcaseHandoffPlacement = nil
-        model.weatherNotice = nil
-        model.weatherWingWidth = nil
-        model.weatherDetailsRevealed = false
-        model.volumeState = nil
-        model.volumeBoundaryImpulse = 0
-        model.systemEvent = nil
-        model.systemEventWingWidth = nil
-        model.systemEventDetailsRevealed = false
+        model.clearTransientPayloads([.allTransients, .expandedControls], resetAuxiliaryLayout: true, resetDayOffset: true)
         model.activeTimer = nil
-        model.showTimerPresetBar = false
         model.keepAwakeState = nil
-        model.showKeepAwakePresetBar = false
         model.activeCountdownHint = nil
         cancelDropShelfThumbnailTasks()
         let clearedDropItems = dropShelfQueue.clear()
         deleteManagedTempFiles(clearedDropItems)
-        model.dropShelfItems = []
-        model.dropShelfIcons.removeAll(keepingCapacity: false)
-        model.dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
-        model.isDropTargeted = false
-        model.dropShelfStatusMessage = nil
+        model.clearDropShelfPresentation()
         lyricsLoadTask?.cancel()
         lyricsLoadTask = nil
         lyricsLoadingKey = nil
         rawNowPlayingLyrics = nil
-        model.nowPlayingTrack = nil
-        model.nowPlayingArtwork = nil
-        model.nowPlayingLyrics = nil
-        model.nowPlayingLyricsFailed = false
+        model.clearNowPlayingPresentation()
         model.holdCollapsedLyricChin = false
-        model.focusHUD = nil
-        model.previewEvent = nil
-        model.isPersistentSchedulePeek = false
         model.isCapsLockActive = false
         model.privacySensorSnapshot = PrivacySensorSnapshot()
-        model.visibleNotifications = []
-        model.notificationOverflowCount = 0
         notificationIcons.removeAll(keepingCapacity: false)
-        model.isNotificationStackHovered = false
         model.scheduleDigest = .empty
         model.dayAgendas = []
-        model.selectedDayOffset = 0
         model.visibleEventCount = 0
         lastObservedExternalPower = nil
         lastObservedCapsLock = nil

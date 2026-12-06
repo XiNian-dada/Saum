@@ -4,11 +4,6 @@ import SaumCore
 
 extension NotchIslandController {
     func presentPowerChangeHUD(connected: Bool, percent: Int) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
-              model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
-        if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
-        hudDismissTask?.cancel()
-
         let hud = NotchFocusHUD(
             id: UUID(),
             symbolName: connected ? "bolt.fill" : "battery.75percent",
@@ -17,33 +12,10 @@ extension NotchIslandController {
             subtitle: "\(percent)%",
             motionKind: connected ? .powerConnected : .powerDisconnected
         )
-        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = hud
-            model.phase = .focusHUD
-        }
-        syncPanelMousePassThrough()
-
-        let hudID = hud.id
-        hudDismissTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.4))
-            guard !Task.isCancelled, let self, self.model.focusHUD?.id == hudID else { return }
-            if self.model.phase == .focusHUD {
-                self.collapse()
-            }
-        }
+        presentFocusStyleHUD(hud, duration: .seconds(2.4))
     }
 
     func presentFocusHUD(for focus: FocusModeState) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
-              model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
-        if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
-        hudDismissTask?.cancel()
-
         let hud = NotchFocusHUD(
             id: UUID(),
             symbolName: focus.isActive ? focus.symbolName : "moon.zzz",
@@ -52,25 +24,7 @@ extension NotchIslandController {
             subtitle: appState.t(focus.isActive ? "notch.hud.enabled" : "notch.hud.disabled"),
             motionKind: focus.isActive ? .focusOn : .focusOff
         )
-        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = hud
-            model.phase = .focusHUD
-        }
-        syncPanelMousePassThrough()
-
-        let hudID = hud.id
-        hudDismissTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3.2))
-            guard !Task.isCancelled, let self, self.model.focusHUD?.id == hudID else { return }
-            if self.model.phase == .focusHUD {
-                self.collapse()
-            }
-        }
+        presentFocusStyleHUD(hud, duration: .seconds(3.2))
     }
 
     func presentSchedulePeek(for event: CalendarEventSummary, now: Date, persistent: Bool) {
@@ -93,15 +47,7 @@ extension NotchIslandController {
 
         withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.clockTick = now
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.usbNotice = nil
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = nil
+            model.clearTransientPayloads([.audio, .usb, .weather, .volume, .systemEvent, .focusHUD])
             model.previewEvent = event
             model.isPersistentSchedulePeek = persistent
             model.phase = .schedulePeek
@@ -368,16 +314,7 @@ extension NotchIslandController {
         model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
 
         withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
-            model.focusHUD = nil
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.usbNotice = nil
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.previewEvent = nil
+            model.clearTransientPayloads(.allTransients, preserving: [.notifications, .airPodsShowcase])
             model.visibleNotifications = visibleNotificationRows()
             model.notificationOverflowCount = notificationQueue.overflowCount
             model.phase = .notificationStack

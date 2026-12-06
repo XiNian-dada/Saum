@@ -102,11 +102,6 @@ extension NotchIslandController {
     }
 
     func presentCapsLockHUD(enabled: Bool) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
-              model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
-        if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
-        hudDismissTask?.cancel()
-
         let hud = NotchFocusHUD(
             id: UUID(),
             symbolName: enabled ? "capslock.fill" : "capslock",
@@ -115,25 +110,7 @@ extension NotchIslandController {
             subtitle: appState.t(enabled ? "notch.hud.enabled" : "notch.hud.disabled"),
             motionKind: enabled ? .capsOn : .capsOff
         )
-        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = hud
-            model.phase = .focusHUD
-        }
-        syncPanelMousePassThrough()
-
-        let hudID = hud.id
-        hudDismissTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(enabled ? 1400 : 1200))
-            guard !Task.isCancelled, let self, self.model.focusHUD?.id == hudID else { return }
-            if self.model.phase == .focusHUD {
-                self.collapse()
-            }
-        }
+        presentFocusStyleHUD(hud, duration: .milliseconds(enabled ? 1400 : 1200))
     }
 
     /// Evaluates hit geometry with +16pt top overhang (guarded by `cachedOtherScreenFrames` for stacked multi-display setups).
@@ -433,43 +410,14 @@ extension NotchIslandController {
         let previousPhase = model.phase
         resetRubberBandStretch(animated: false)
         cardShrinkAnchorRect = nil
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
-        hudDismissTask?.cancel()
-        audioDisconnectGraceTask?.cancel()
-        audioDisconnectGraceTask = nil
-        airPodsMorphTask?.cancel()
-        airPodsMorphTask = nil
-        notificationExpiryTask?.cancel()
-        notificationExpiryTask = nil
-        countdownTickTask?.cancel()
-        countdownTickTask = nil
-        nowPlayingTickTask?.cancel()
-        nowPlayingTickTask = nil
-        delayedNotificationTask?.cancel()
+        cancelTransientPhaseTasks(includeDelayedNotifications: true, includeNowPlayingTick: true)
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
         notificationIcons.removeAll(keepingCapacity: false)
 
         let isLateralSheetSwap = (previousPhase == .nowPlaying || previousPhase == .dropShelf)
         withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.usbNotice = nil
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.showTimerPresetBar = false
-            model.showKeepAwakePresetBar = false
-            model.visibleNotifications = []
-            model.notificationOverflowCount = 0
-            model.isNotificationStackHovered = false
-            model.focusHUD = nil
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
+            model.clearTransientPayloads([.allTransients, .expandedControls])
             model.clockTick = Date()
             model.phase = .expanded
         }
@@ -501,20 +449,7 @@ extension NotchIslandController {
             revealNotificationStack()
             return
         }
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
-        hudDismissTask?.cancel()
-        audioDisconnectGraceTask?.cancel()
-        audioDisconnectGraceTask = nil
-        airPodsMorphTask?.cancel()
-        airPodsMorphTask = nil
-        notificationExpiryTask?.cancel()
-        notificationExpiryTask = nil
-        countdownTickTask?.cancel()
-        countdownTickTask = nil
-        nowPlayingTickTask?.cancel()
-        nowPlayingTickTask = nil
+        cancelTransientPhaseTasks(includeDelayedNotifications: false, includeNowPlayingTick: true)
         removeDismissMonitors()
 
         if userInitiated {
@@ -530,18 +465,11 @@ extension NotchIslandController {
         notificationIcons.removeAll(keepingCapacity: false)
         if settingsPreview == nil, showNextPendingPeripheral() {
             withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
-                model.visibleNotifications = []
-                model.notificationOverflowCount = 0
-                model.isNotificationStackHovered = false
-                model.selectedDayOffset = 0
-                model.focusHUD = nil
-                model.weatherNotice = nil
-                model.volumeState = nil
-                model.systemEvent = nil
-                model.showTimerPresetBar = false
-                model.showKeepAwakePresetBar = false
-                model.previewEvent = nil
-                model.isPersistentSchedulePeek = false
+                model.clearTransientPayloads(
+                    [.allTransients, .expandedControls],
+                    preserving: [.usb, .audio, .airPodsShowcase],
+                    resetDayOffset: true
+                )
             }
             if model.activeTimer != nil { scheduleNextTimerTick() }
             return
@@ -555,26 +483,11 @@ extension NotchIslandController {
                   countdown.startDate > Date() {
             // Morph directly back into the active final-3-minute countdown strip without snapping to collapsed first.
             withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
-                model.visibleNotifications = []
-                model.notificationOverflowCount = 0
-                model.isNotificationStackHovered = false
-                model.selectedDayOffset = 0
-                model.usbNotice = nil
-                model.audioNotice = nil
-                model.audioCardSessionID = nil
-                model.audioInitialPose = nil
-                model.audioPlacementSteps = []
-                model.audioSeamlessFromShowcase = false
-                model.airPodsShowcase = nil
-                model.airPodsShowcaseStage = .idle
-                model.airPodsShowcaseConnecting = false
-                model.airPodsShowcaseTargetWingWidth = nil
-                model.airPodsShowcaseHandoffPlacement = nil
-                model.weatherNotice = nil
-                model.volumeState = nil
-                model.systemEvent = nil
-                model.showTimerPresetBar = false
-                model.showKeepAwakePresetBar = false
+                model.clearTransientPayloads(
+                    [.allTransients, .expandedControls],
+                    preserving: [.focusHUD, .schedulePeek],
+                    resetDayOffset: true
+                )
             }
             presentSchedulePeek(for: countdown, now: Date(), persistent: true)
             if model.activeTimer != nil { scheduleNextTimerTick() }
@@ -599,29 +512,7 @@ extension NotchIslandController {
                 }
             }
             withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.collapse) {
-                model.visibleNotifications = []
-                model.notificationOverflowCount = 0
-                model.isNotificationStackHovered = false
-                model.selectedDayOffset = 0
-                model.focusHUD = nil
-                model.previewEvent = nil
-                model.isPersistentSchedulePeek = false
-                model.usbNotice = nil
-                model.audioNotice = nil
-                model.audioCardSessionID = nil
-                model.audioInitialPose = nil
-                model.audioPlacementSteps = []
-                model.audioSeamlessFromShowcase = false
-                model.airPodsShowcase = nil
-                model.airPodsShowcaseStage = .idle
-                model.airPodsShowcaseConnecting = false
-                model.airPodsShowcaseTargetWingWidth = nil
-                model.airPodsShowcaseHandoffPlacement = nil
-                model.weatherNotice = nil
-                model.volumeState = nil
-                model.systemEvent = nil
-                model.showTimerPresetBar = false
-                model.showKeepAwakePresetBar = false
+                model.clearTransientPayloads([.allTransients, .expandedControls], resetDayOffset: true)
                 model.isDropTargeted = false
                 model.phase = .collapsed
             }

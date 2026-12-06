@@ -117,54 +117,24 @@ extension NotchIslandSurfaceView {
                             .fixedSize()
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 3)
-                            .background(
-                                ZStack {
-                                    Capsule().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Capsule())
+                            .notchControlChrome(in: Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
                         .help(appState.t("notch.action.open_saum"))
                     }
 
-                    Button(action: onOpenSettings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(appState.t("header.settings.help"))
-                    .accessibilityLabel(appState.t("header.settings.help"))
+                    NotchCircleIconButton(
+                        systemName: "gearshape",
+                        helpText: appState.t("header.settings.help"),
+                        action: onOpenSettings
+                    )
 
-                    Button(action: onCollapse) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(appState.t("notch.action.collapse"))
-                    .accessibilityLabel(appState.t("notch.action.collapse"))
+                    NotchCircleIconButton(
+                        systemName: "chevron.up",
+                        fontSize: 10,
+                        helpText: appState.t("notch.action.collapse"),
+                        action: onCollapse
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }

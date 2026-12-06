@@ -523,6 +523,58 @@ final class NotchIslandController {
     }
 
 
+    func cancelHoverAndDismissTasks() {
+        hoverEnterTask?.cancel()
+        hoverAutoExpandTask?.cancel()
+        hoverLeaveTask?.cancel()
+        hudDismissTask?.cancel()
+    }
+
+    func cancelTransientPhaseTasks(
+        includeDelayedNotifications: Bool = true,
+        includeNowPlayingTick: Bool = false
+    ) {
+        cancelHoverAndDismissTasks()
+        audioDisconnectGraceTask?.cancel()
+        audioDisconnectGraceTask = nil
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
+        notificationExpiryTask?.cancel()
+        notificationExpiryTask = nil
+        countdownTickTask?.cancel()
+        countdownTickTask = nil
+        if includeNowPlayingTick {
+            nowPlayingTickTask?.cancel()
+            nowPlayingTickTask = nil
+        }
+        if includeDelayedNotifications {
+            delayedNotificationTask?.cancel()
+        }
+    }
+
+    func presentFocusStyleHUD(_ hud: NotchFocusHUD, duration: Duration) {
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
+              model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
+        if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
+        hudDismissTask?.cancel()
+
+        withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
+            model.clearTransientPayloads([.schedulePeek, .weather, .volume, .systemEvent])
+            model.focusHUD = hud
+            model.phase = .focusHUD
+        }
+        syncPanelMousePassThrough()
+
+        let hudID = hud.id
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self, self.model.focusHUD?.id == hudID else { return }
+            if self.model.phase == .focusHUD {
+                self.collapse()
+            }
+        }
+    }
+
     func stop() {
         removeSettingsPreview()
         guard isStarted else { return }

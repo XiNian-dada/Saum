@@ -358,3 +358,45 @@ struct SaumSpecularSheen: View, Animatable {
     }
 }
 
+// MARK: - Shared Notch Control Surfaces
+
+extension View {
+    func notchControlChrome<S: InsettableShape>(
+        in shape: S,
+        fill: Color = NotchSurface.controlFill,
+        topRimOpacity: Double = NotchSurface.controlTopRimOpacity,
+        bottomRimOpacity: Double = NotchSurface.controlBottomRimOpacity
+    ) -> some View {
+        self
+            .background(
+                ZStack {
+                    shape.fill(fill)
+                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
+                }
+            )
+            .overlay(NotchTopLitBorder(shape: shape, topOpacity: topRimOpacity, bottomOpacity: bottomRimOpacity))
+            .clipShape(shape)
+    }
+}
+
+struct NotchCircleIconButton: View {
+    let systemName: String
+    var fontSize: CGFloat = 10.5
+    var helpText: String
+    var accessibilityText: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: fontSize, weight: .medium))
+                .foregroundStyle(NotchInk.secondary)
+                .frame(width: 22, height: 22)
+                .notchControlChrome(in: Circle())
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .help(helpText)
+        .accessibilityLabel(accessibilityText ?? helpText)
+    }
+}
+

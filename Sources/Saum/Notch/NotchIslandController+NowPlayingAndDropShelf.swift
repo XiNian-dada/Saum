@@ -99,37 +99,11 @@ extension NotchIslandController {
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
-        hudDismissTask?.cancel()
-        audioDisconnectGraceTask?.cancel()
-        audioDisconnectGraceTask = nil
-        airPodsMorphTask?.cancel()
-        airPodsMorphTask = nil
-        notificationExpiryTask?.cancel()
-        notificationExpiryTask = nil
-        countdownTickTask?.cancel()
-        countdownTickTask = nil
-        delayedNotificationTask?.cancel()
+        cancelTransientPhaseTasks(includeDelayedNotifications: true)
 
         let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .dropShelf)
         withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.usbNotice = nil
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = nil
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
-            model.showTimerPresetBar = false
-            model.visibleNotifications = []
-            model.notificationOverflowCount = 0
-            model.isNotificationStackHovered = false
+            model.clearTransientPayloads([.allTransients, .expandedControls])
             model.clockTick = Date()
             model.phase = .nowPlaying
         }
@@ -537,25 +511,11 @@ extension NotchIslandController {
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
-        hoverEnterTask?.cancel()
-        hoverAutoExpandTask?.cancel()
-        hoverLeaveTask?.cancel()
-        hudDismissTask?.cancel()
+        cancelHoverAndDismissTasks()
 
         let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .nowPlaying)
         withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
-            model.audioNotice = nil
-            model.audioCardSessionID = nil
-            model.usbNotice = nil
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.focusHUD = nil
-            model.previewEvent = nil
-            model.isPersistentSchedulePeek = false
-            model.showTimerPresetBar = false
-            model.visibleNotifications = []
-            model.notificationOverflowCount = 0
+            model.clearTransientPayloads([.allTransients, .expandedControls])
             model.dropShelfStatusMessage = nil
             model.isDropTargeted = targeted
             model.phase = .dropShelf

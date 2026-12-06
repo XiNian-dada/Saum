@@ -23,37 +23,11 @@ extension NotchIslandController {
         preview.model.isCapsLockActive = model.isCapsLockActive
         preview.model.privacySensorSnapshot = PrivacySensorSnapshot()
         preview.model.clockTick = Date()
-        preview.model.selectedDayOffset = 0
-        preview.model.focusHUD = nil
-        preview.model.previewEvent = nil
-        preview.model.isPersistentSchedulePeek = false
-        preview.model.usbNotice = nil
-        preview.model.audioNotice = nil
-        preview.model.audioInitialPose = nil
-        preview.model.audioPlacementSteps = []
+        preview.model.clearTransientPayloads([.allTransients, .expandedControls], resetAuxiliaryLayout: true, resetDayOffset: true)
         preview.model.reduceAudioPreviewMotion = reduceAudioMotion
-        preview.model.weatherNotice = nil
-        preview.model.weatherWingWidth = nil
-        preview.model.weatherDetailsRevealed = false
-        preview.model.volumeState = nil
-        preview.model.volumeBoundaryImpulse = 0
-        preview.model.systemEvent = nil
-        preview.model.systemEventWingWidth = nil
-        preview.model.systemEventDetailsRevealed = false
         preview.model.activeTimer = nil
-        preview.model.showTimerPresetBar = false
-        preview.model.dropShelfItems = []
-        preview.model.dropShelfIcons = [:]
-        preview.model.dropShelfThumbnailIDs = []
-        preview.model.isDropTargeted = false
-        preview.model.nowPlayingTrack = nil
-        preview.model.nowPlayingArtwork = nil
-        preview.model.nowPlayingLyrics = nil
-        preview.model.nowPlayingLyricsFailed = false
-        preview.model.nowPlayingAccentColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
-        preview.model.visibleNotifications = []
-        preview.model.notificationOverflowCount = 0
-        preview.model.isNotificationStackHovered = false
+        preview.model.clearDropShelfPresentation()
+        preview.model.clearNowPlayingPresentation(resetAccentColor: true)
         preview.model.phase = .collapsed
         preview.updateScreenGeometry(for: screen)
         preview.model.showLyrics = appState.prefs.notchShowLyrics
@@ -231,38 +205,12 @@ extension NotchIslandController {
         model.restingSideClearance = 160
         model.hardwareNotchCenterOffset = 0
         model.clockTick = Date()
-        model.selectedDayOffset = 0
         model.privacySensorSnapshot = PrivacySensorSnapshot()
-        model.focusHUD = nil
-        model.previewEvent = nil
-        model.isPersistentSchedulePeek = false
-        model.usbNotice = nil
-        model.audioNotice = nil
-        model.audioInitialPose = nil
-        model.audioPlacementSteps = []
+        model.clearTransientPayloads([.allTransients, .expandedControls], resetAuxiliaryLayout: true, resetDayOffset: true)
         model.reduceAudioPreviewMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        model.weatherNotice = nil
-        model.weatherWingWidth = nil
-        model.weatherDetailsRevealed = false
-        model.volumeState = nil
-        model.volumeBoundaryImpulse = 0
-        model.systemEvent = nil
-        model.systemEventWingWidth = nil
-        model.systemEventDetailsRevealed = false
         model.activeTimer = nil
-        model.showTimerPresetBar = false
-        model.dropShelfItems = []
-        model.dropShelfIcons = [:]
-        model.dropShelfThumbnailIDs = []
-        model.isDropTargeted = false
-        model.nowPlayingTrack = nil
-        model.nowPlayingArtwork = nil
-        model.nowPlayingLyrics = nil
-        model.nowPlayingLyricsFailed = false
-        model.nowPlayingAccentColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
-        model.visibleNotifications = []
-        model.notificationOverflowCount = 0
-        model.isNotificationStackHovered = false
+        model.clearDropShelfPresentation()
+        model.clearNowPlayingPresentation(resetAccentColor: true)
         model.showLyrics = appState.prefs.notchShowLyrics
         model.showCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
         model.showCalendarSection = appState.prefs.notchShowCalendar
@@ -287,20 +235,9 @@ extension NotchIslandController {
         clearDeferredEjections()
         withAnimation(notchAnimation(SaumMotion.Notch.collapse)) {
             model.privacySensorSnapshot = PrivacySensorSnapshot()
-            model.focusHUD = nil
-            model.previewEvent = nil
-            model.usbNotice = nil
-            model.audioNotice = nil
-            model.audioInitialPose = nil
-            model.audioPlacementSteps = []
-            model.weatherNotice = nil
-            model.volumeState = nil
-            model.systemEvent = nil
-            model.dropShelfItems = []
-            model.nowPlayingTrack = nil
-            model.nowPlayingArtwork = nil
-            model.nowPlayingLyrics = nil
-            model.visibleNotifications = []
+            model.clearTransientPayloads([.allTransients, .expandedControls])
+            model.clearDropShelfPresentation()
+            model.clearNowPlayingPresentation()
             model.phase = .collapsed
         }
         isSurfaceActive = false

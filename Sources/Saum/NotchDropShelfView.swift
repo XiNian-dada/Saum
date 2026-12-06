@@ -283,23 +283,12 @@ struct NotchDropShelfContentView: View {
 
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
-                    Button(action: onPasteFromClipboard) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(L10n.string("notch.drop.paste_help", language: language))
-                    .accessibilityLabel(L10n.string("notch.drop.paste", language: language))
+                    NotchCircleIconButton(
+                        systemName: "doc.on.clipboard",
+                        helpText: L10n.string("notch.drop.paste_help", language: language),
+                        accessibilityText: L10n.string("notch.drop.paste", language: language),
+                        action: onPasteFromClipboard
+                    )
 
                     if !items.isEmpty {
                         Button(action: onClearAll) {
@@ -310,35 +299,18 @@ struct NotchDropShelfContentView: View {
                                 .fixedSize()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
-                                .background(
-                                    ZStack {
-                                        Capsule().fill(NotchSurface.controlFill)
-                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                    }
-                                )
-                                .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                                .clipShape(Capsule())
+                                .notchControlChrome(in: Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
                     }
 
-                    Button(action: onCollapse) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(L10n.string("notch.action.collapse", language: language))
+                    NotchCircleIconButton(
+                        systemName: "chevron.up",
+                        fontSize: 10,
+                        helpText: L10n.string("notch.action.collapse", language: language),
+                        action: onCollapse
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }

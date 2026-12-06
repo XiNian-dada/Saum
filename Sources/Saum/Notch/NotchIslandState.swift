@@ -449,5 +449,115 @@ final class NotchIslandModel {
             return notchHeight + badgeRow + chinHeight + hoverBreath
         }
     }
+
+    // MARK: - Unified Transient Payload Reset
+
+    struct TransientPayloadMask: OptionSet {
+        let rawValue: UInt16
+        static let usb = Self(rawValue: 1 << 0)
+        static let audio = Self(rawValue: 1 << 1)
+        static let airPodsShowcase = Self(rawValue: 1 << 2)
+        static let weather = Self(rawValue: 1 << 3)
+        static let volume = Self(rawValue: 1 << 4)
+        static let systemEvent = Self(rawValue: 1 << 5)
+        static let focusHUD = Self(rawValue: 1 << 6)
+        static let schedulePeek = Self(rawValue: 1 << 7)
+        static let notifications = Self(rawValue: 1 << 8)
+        static let expandedControls = Self(rawValue: 1 << 9)
+
+        static let allTransients: Self = [
+            .usb, .audio, .airPodsShowcase, .weather, .volume,
+            .systemEvent, .focusHUD, .schedulePeek, .notifications
+        ]
+    }
+
+    func clearAirPodsShowcase(preserveTargetGeometry: Bool = false) {
+        airPodsShowcase = nil
+        airPodsShowcaseStage = .idle
+        if !preserveTargetGeometry {
+            airPodsShowcaseConnecting = false
+            airPodsShowcaseTargetWingWidth = nil
+            airPodsShowcaseHandoffPlacement = nil
+        }
+    }
+
+    func clearTransientPayloads(
+        _ mask: TransientPayloadMask = .allTransients,
+        preserving: TransientPayloadMask = [],
+        resetAuxiliaryLayout: Bool = false,
+        resetDayOffset: Bool = false
+    ) {
+        let effective = mask.subtracting(preserving)
+        if effective.contains(.notifications) {
+            visibleNotifications = []
+            notificationOverflowCount = 0
+            isNotificationStackHovered = false
+        }
+        if effective.contains(.usb) {
+            usbNotice = nil
+        }
+        if effective.contains(.audio) {
+            audioNotice = nil
+            audioCardSessionID = nil
+            audioInitialPose = nil
+            audioPlacementSteps = []
+            audioSeamlessFromShowcase = false
+        }
+        if effective.contains(.airPodsShowcase) {
+            clearAirPodsShowcase()
+        }
+        if effective.contains(.weather) {
+            weatherNotice = nil
+            if resetAuxiliaryLayout {
+                weatherWingWidth = nil
+                weatherDetailsRevealed = false
+            }
+        }
+        if effective.contains(.volume) {
+            volumeState = nil
+            if resetAuxiliaryLayout {
+                volumeBoundaryImpulse = 0
+            }
+        }
+        if effective.contains(.systemEvent) {
+            systemEvent = nil
+            if resetAuxiliaryLayout {
+                systemEventWingWidth = nil
+                systemEventDetailsRevealed = false
+            }
+        }
+        if effective.contains(.focusHUD) {
+            focusHUD = nil
+        }
+        if effective.contains(.schedulePeek) {
+            previewEvent = nil
+            isPersistentSchedulePeek = false
+        }
+        if effective.contains(.expandedControls) {
+            showTimerPresetBar = false
+            showKeepAwakePresetBar = false
+        }
+        if resetDayOffset {
+            selectedDayOffset = 0
+        }
+    }
+
+    func clearDropShelfPresentation() {
+        dropShelfItems = []
+        dropShelfIcons.removeAll(keepingCapacity: false)
+        dropShelfThumbnailIDs.removeAll(keepingCapacity: false)
+        isDropTargeted = false
+        dropShelfStatusMessage = nil
+    }
+
+    func clearNowPlayingPresentation(resetAccentColor: Bool = false) {
+        nowPlayingTrack = nil
+        nowPlayingArtwork = nil
+        nowPlayingLyrics = nil
+        nowPlayingLyricsFailed = false
+        if resetAccentColor {
+            nowPlayingAccentColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
+        }
+    }
 }
 
