@@ -147,7 +147,7 @@ public enum LaunchdAuditor {
 
             for file in files.sorted() where file.hasSuffix(".plist") {
                 let fullPath = "\(dir.path)/\(file)"
-                guard let data = try? Data(contentsOf: URL(fileURLWithPath: fullPath)) else {
+                guard let data = readPlistData(path: fullPath) else {
                     complete = false
                     continue
                 }
@@ -424,6 +424,33 @@ public enum LaunchdAuditor {
             }
         }
         return LaunchctlPrintSummary(state: state, runs: runs, lastExitCode: lastExitCode)
+    }
+
+    private static let maximumPlistBytes = 1024 * 1024
+
+    /// Opens only regular, non-symlink files and reads at most the configured cap.
+    /// O_NONBLOCK prevents special files from stalling the audit; O_NOFOLLOW rejects symlinks.
+    static func readPlistData(path: String) -> Data? {
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size >= 0, info.st_size <= maximumPlistBytes else { return nil }
+        var data = Data()
+        data.reserveCapacity(Int(info.st_size))
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            guard !Task.isCancelled else { return nil }
+            let count = read(fd, &buffer, buffer.count)
+            if count == 0 { return data }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            guard data.count <= maximumPlistBytes - count else { return nil }
+            data.append(contentsOf: buffer[..<count])
+        }
     }
 
     /// Parses a `.plist` payload cleanly, distinguishing empty placeholders (`{}`) from corrupt XML.

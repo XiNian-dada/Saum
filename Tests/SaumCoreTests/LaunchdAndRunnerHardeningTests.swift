@@ -1,0 +1,73 @@
+import Darwin
+import CoreFoundation
+import Foundation
+import XCTest
+@testable import SaumCore
+
+final class LaunchdAndRunnerHardeningTests: XCTestCase {
+    func testPlistReaderAcceptsRegularFileAndRejectsOversizedAndSpecialFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let valid = root.appendingPathComponent("valid.plist")
+        let payload = Data("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Label</key><string>test</string></dict></plist>".utf8)
+        try payload.write(to: valid)
+        let loaded = try XCTUnwrap(LaunchdAuditor.readPlistData(path: valid.path))
+        XCTAssertEqual(loaded, payload)
+        if case .valid(let label, _, _, _, _, _) = LaunchdAuditor.parsePlistData(
+            loaded, path: valid.path, scope: .userAgent, fileExists: { _ in true }
+        ) {
+            XCTAssertEqual(label, "test")
+        } else {
+            XCTFail("valid plist should parse")
+        }
+
+        let oversized = root.appendingPathComponent("large.plist")
+        try Data(repeating: 65, count: 1024 * 1024 + 1).write(to: oversized)
+        XCTAssertNil(LaunchdAuditor.readPlistData(path: oversized.path))
+
+        let directory = root.appendingPathComponent("directory.plist")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        XCTAssertNil(LaunchdAuditor.readPlistData(path: directory.path))
+
+        let link = root.appendingPathComponent("link.plist")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: valid)
+        XCTAssertNil(LaunchdAuditor.readPlistData(path: link.path))
+
+        let fifo = root.appendingPathComponent("fifo.plist")
+        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
+        let start = CFAbsoluteTimeGetCurrent()
+        XCTAssertNil(LaunchdAuditor.readPlistData(path: fifo.path))
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 0.5)
+    }
+
+    func testTimeoutKillsDescendantsInProcessGroup() async {
+        await assertTreeKilled(timeout: 0.35, cancel: false)
+    }
+
+    func testCancellationKillsDescendantsInProcessGroup() async {
+        await assertTreeKilled(timeout: 5, cancel: true)
+    }
+
+    private func assertTreeKilled(timeout: TimeInterval, cancel: Bool) async {
+        let script = "sleep 30 & echo $!; wait"
+        let task = Task {
+            await CommandRunner.run(executable: "/bin/sh", arguments: ["-c", script], timeout: timeout, captureStderr: false)
+        }
+        if cancel {
+            try? await Task.sleep(for: .milliseconds(250))
+            task.cancel()
+        }
+        let start = CFAbsoluteTimeGetCurrent()
+        let result = await task.value
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 1.5)
+        XCTAssertTrue(cancel ? result.cancelled : result.timedOut)
+        if let pid = Int32(result.stdout.split(whereSeparator: \.isNewline).first ?? "") {
+            try? await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(kill(pid, 0), -1, "grandchild should have exited")
+        } else {
+            XCTFail("grandchild PID was not recorded")
+        }
+    }
+}

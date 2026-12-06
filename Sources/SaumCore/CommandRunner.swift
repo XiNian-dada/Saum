@@ -78,7 +78,10 @@ private final class ProcessExecution: @unchecked Sendable {
         var stderrData = Data()
         var stdoutDiscardedBytes = 0
         var stderrDiscardedBytes = 0
-        var process: Process?
+        var processID: pid_t?
+        var terminationStatus: Int32 = -1
+        var terminationPending = false
+        var terminationGraceElapsed = false
         var stdoutPipe: Pipe?
         var stderrPipe: Pipe?
         var stdoutSource: DispatchSourceRead?
@@ -134,8 +137,8 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     func start(continuation: CheckedContinuation<CommandResult, Never>) {
-        // Arm a single shared monotonic deadline timer immediately at submission time (covering queue wait, spawn, runtime, and drain)
-        // on a concurrent global queue so a blocked `process.run()` or busy `ioQueue` cannot delay expiration.
+        // Arm a shared monotonic deadline timer at submission time (queue wait, spawn, runtime, and drain)
+        // on a concurrent global queue so a busy `ioQueue` cannot delay expiration.
         let timer: DispatchSourceTimer? = deadline.map { dl in
             let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: qos))
             t.schedule(deadline: dl.dispatchTime)
@@ -198,7 +201,7 @@ private final class ProcessExecution: @unchecked Sendable {
             if !st.started {
                 return nil
             }
-            if st.process == nil {
+            if st.processID == nil {
                 // Not launched yet on ioQueue; complete immediately and cancel shared deadline timer.
                 st.finished = true
                 st.deadlineTimer?.cancel()
@@ -223,11 +226,11 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     private func handleDeadlineExpired() {
-        let outcome = state.withLock { st -> (proc: Process?, immediateCont: CheckedContinuation<CommandResult, Never>?) in
+        let outcome = state.withLock { st -> (pid: pid_t?, immediateCont: CheckedContinuation<CommandResult, Never>?) in
             guard !st.finished else { return (nil, nil) }
             st.timedOut = true
-            if st.process == nil {
-                // Still queued on ioQueue or blocked inside `process.run()`: complete caller immediately.
+            if st.processID == nil {
+                // Still queued on ioQueue or before spawn: complete caller immediately.
                 st.finished = true
                 st.deadlineTimer?.cancel()
                 st.deadlineTimer = nil
@@ -235,7 +238,7 @@ private final class ProcessExecution: @unchecked Sendable {
                 st.continuation = nil
                 return (nil, c)
             }
-            return (st.process, nil)
+            return (st.processID, nil)
         }
 
         if let immediateCont = outcome.immediateCont {
@@ -245,8 +248,8 @@ private final class ProcessExecution: @unchecked Sendable {
             return
         }
 
-        if let proc = outcome.proc {
-            terminateProcess(proc)
+        if let pid = outcome.pid {
+            terminateProcess(pid)
         }
         ioQueue.async { [self] in
             finishIfReady(force: true)
@@ -264,81 +267,139 @@ private final class ProcessExecution: @unchecked Sendable {
             return
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-
         let stdoutPipe = Pipe()
         let stderrPipe: Pipe? = captureStderr ? Pipe() : nil
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe ?? FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        let nullFD = open("/dev/null", O_RDWR)
+        guard nullFD >= 0 else {
+            completeSpawnFailure("Unable to open /dev/null: \(String(cString: strerror(errno)))")
+            return
+        }
+        defer { close(nullFD) }
 
-        process.terminationHandler = { [weak self] _ in
-            guard let self else { return }
-            self.ioQueue.async {
-                self.handleProcessExit()
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        var spawnError = posix_spawn_file_actions_init(&actions)
+        guard spawnError == 0 else {
+            completeSpawnFailure("posix_spawn_file_actions_init: \(String(cString: strerror(spawnError)))")
+            return
+        }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        spawnError = posix_spawnattr_init(&attributes)
+        guard spawnError == 0 else {
+            completeSpawnFailure("posix_spawnattr_init: \(String(cString: strerror(spawnError)))")
+            return
+        }
+        defer { posix_spawnattr_destroy(&attributes) }
+
+        let outRead = stdoutPipe.fileHandleForReading.fileDescriptor
+        let outWrite = stdoutPipe.fileHandleForWriting.fileDescriptor
+        let errRead = stderrPipe?.fileHandleForReading.fileDescriptor
+        let errWrite = stderrPipe?.fileHandleForWriting.fileDescriptor
+        func addAction(_ result: Int32) {
+            if spawnError == 0 && result != 0 { spawnError = result }
+        }
+        addAction(posix_spawn_file_actions_adddup2(&actions, nullFD, STDIN_FILENO))
+        addAction(posix_spawn_file_actions_adddup2(&actions, outWrite, STDOUT_FILENO))
+        addAction(posix_spawn_file_actions_adddup2(&actions, errWrite ?? nullFD, STDERR_FILENO))
+        if nullFD > STDERR_FILENO {
+            addAction(posix_spawn_file_actions_addclose(&actions, nullFD))
+        }
+        for fd in [outRead, outWrite, errRead, errWrite].compactMap({ $0 }) {
+            if fd != STDIN_FILENO && fd != STDOUT_FILENO && fd != STDERR_FILENO {
+                addAction(posix_spawn_file_actions_addclose(&actions, fd))
             }
         }
-
-        do {
-            try process.run()
-        } catch {
-            let cont = state.withLock { st -> CheckedContinuation<CommandResult, Never>? in
-                guard !st.finished else { return nil }
-                st.finished = true
-                st.deadlineTimer?.cancel()
-                st.deadlineTimer = nil
-                let c = st.continuation
-                st.continuation = nil
-                return c
-            }
-            cont?.resume(
-                returning: CommandResult(
-                    exitCode: -1,
-                    stdout: "",
-                    stderr: error.localizedDescription,
-                    timedOut: false,
-                    truncated: false,
-                    cancelled: false
-                )
-            )
+        addAction(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)))
+        addAction(posix_spawnattr_setpgroup(&attributes, 0))
+        guard spawnError == 0 else {
+            completeSpawnFailure("Unable to configure child process: \(String(cString: strerror(spawnError)))")
             return
         }
 
-        // Parent closes write ends so EOF arrives promptly once child (and any inheriting descendants) exit.
+        let argvStrings = [executable] + arguments
+        var argv: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
+        guard argv.allSatisfy({ $0 != nil }) else {
+            argv.compactMap({ $0 }).forEach { free($0) }
+            completeSpawnFailure("Unable to allocate child arguments")
+            return
+        }
+        argv.append(nil)
+        defer { argv.compactMap({ $0 }).forEach { free($0) } }
+
+        let envStrings = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
+        var envp: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) }
+        guard envp.allSatisfy({ $0 != nil }) else {
+            envp.compactMap({ $0 }).forEach { free($0) }
+            completeSpawnFailure("Unable to allocate child environment")
+            return
+        }
+        envp.append(nil)
+        defer { envp.compactMap({ $0 }).forEach { free($0) } }
+
+        var pid: pid_t = 0
+        let executablePath = URL(fileURLWithPath: executable).path
+        let launchResult = executablePath.withCString { executablePath in
+            argv.withUnsafeMutableBufferPointer { argvBuf in
+                envp.withUnsafeMutableBufferPointer { envpBuf in
+                    posix_spawn(&pid, executablePath, &actions, &attributes, argvBuf.baseAddress, envpBuf.baseAddress)
+                }
+            }
+        }
+        guard launchResult == 0 else {
+            completeSpawnFailure(String(cString: strerror(launchResult)))
+            return
+        }
+        let childPID = pid
+
+        // Parent must close all child-side descriptors so EOF is observable.
         try? stdoutPipe.fileHandleForWriting.close()
         try? stderrPipe?.fileHandleForWriting.close()
-
         let outSource = makeReadSource(pipe: stdoutPipe, isStdout: true)
         let errSource = stderrPipe.map { makeReadSource(pipe: $0, isStdout: false) }
 
         let abortedDuringLaunch = state.withLock { st -> Bool in
-            if st.finished || st.cancelled || st.timedOut {
-                st.process = process
-                return true
-            }
-            st.process = process
+            st.processID = childPID
+            guard !st.finished && !st.cancelled && !st.timedOut else { return true }
             st.stdoutPipe = stdoutPipe
             st.stderrPipe = stderrPipe
             st.stdoutSource = outSource
             st.stderrSource = errSource
-            st.stderrDone = (errSource == nil)
+            st.stderrDone = errSource == nil
             return false
+        }
+        // Always reap the direct child, including the cancellation-during-spawn race.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var status: Int32 = 0
+            var result: pid_t
+            repeat { result = waitpid(childPID, &status, 0) } while result < 0 && errno == EINTR
+            guard let self else { return }
+            let waitStatus = result == childPID ? status : -1
+            self.ioQueue.async { self.handleProcessExit(waitStatus: waitStatus) }
         }
 
         if abortedDuringLaunch {
-            outSource.cancel()
-            outSource.resume()
-            errSource?.cancel()
-            errSource?.resume()
-            terminateProcess(process)
+            outSource.cancel(); outSource.resume()
+            errSource?.cancel(); errSource?.resume()
+            terminateProcess(childPID)
             finishIfReady(force: true)
             return
         }
-
         outSource.resume()
         errSource?.resume()
+    }
+
+    private func completeSpawnFailure(_ message: String) {
+        let cont = state.withLock { st -> CheckedContinuation<CommandResult, Never>? in
+            guard !st.finished else { return nil }
+            st.finished = true
+            st.deadlineTimer?.cancel()
+            st.deadlineTimer = nil
+            let continuation = st.continuation
+            st.continuation = nil
+            return continuation
+        }
+        cont?.resume(returning: CommandResult(exitCode: -1, stdout: "", stderr: message,
+                                               timedOut: false, truncated: false, cancelled: false))
     }
 
     private func makeReadSource(pipe: Pipe, isStdout: Bool) -> DispatchSourceRead {
@@ -427,12 +488,12 @@ private final class ProcessExecution: @unchecked Sendable {
         if exceededHardLimit {
             // Child is flooding far beyond cap: terminate process and complete cleanly with truncated output.
             source.cancel()
-            let proc = state.withLock { st -> Process? in
+            let pid = state.withLock { st -> pid_t? in
                 if isStdout { st.stdoutDone = true; st.stdoutSource = nil } else { st.stderrDone = true; st.stderrSource = nil }
-                return st.process
+                return st.processID
             }
-            if let proc {
-                terminateProcess(proc)
+            if let pid {
+                terminateProcess(pid)
             }
             finishIfReady(force: true)
             return
@@ -453,12 +514,22 @@ private final class ProcessExecution: @unchecked Sendable {
         }
     }
 
-    private func handleProcessExit() {
+    private func handleProcessExit(waitStatus: Int32) {
         let needsGraceTimer = state.withLock { st -> Bool in
             st.processExited = true
+            if waitStatus >= 0 {
+                st.terminationStatus = (waitStatus & 0x7f) == 0
+                    ? ((waitStatus >> 8) & 0xff)
+                    : (waitStatus & 0x7f)
+            }
             return !st.finished && !(st.stdoutDone && st.stderrDone)
         }
 
+        let terminationPending = state.withLock { $0.terminationPending }
+        if terminationPending {
+            finishIfReady(force: true)
+            return
+        }
         if !needsGraceTimer {
             finishIfReady(force: false)
             return
@@ -484,28 +555,32 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     private func abortExecution(timedOut: Bool, cancelled: Bool) {
-        let procToKill = state.withLock { st -> Process? in
+        let pidToKill = state.withLock { st -> pid_t? in
             if st.finished { return nil }
             if timedOut { st.timedOut = true }
             if cancelled { st.cancelled = true }
-            return st.process
+            return st.processID
         }
 
-        if let procToKill {
-            terminateProcess(procToKill)
+        if let pidToKill {
+            terminateProcess(pidToKill)
         }
         finishIfReady(force: true)
     }
 
-    private func terminateProcess(_ process: Process) {
-        guard process.isRunning else { return }
-        let pid = process.processIdentifier
-        process.terminate()
-        if pid > 0 {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.15) {
-                if process.isRunning {
-                    kill(pid, SIGKILL)
-                }
+    private func terminateProcess(_ pid: pid_t) {
+        guard pid > 0 else { return }
+        state.withLock { st in
+            st.terminationPending = true
+            st.terminationGraceElapsed = false
+        }
+        _ = kill(-pid, SIGTERM)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            _ = kill(-pid, SIGKILL)
+            guard let self else { return }
+            self.ioQueue.async {
+                self.state.withLock { $0.terminationGraceElapsed = true }
+                self.finishIfReady(force: true)
             }
         }
     }
@@ -514,6 +589,9 @@ private final class ProcessExecution: @unchecked Sendable {
         let completion: (CheckedContinuation<CommandResult, Never>, CommandResult)? = state.withLock { st in
             guard !st.finished else { return nil }
             if !force && !(st.processExited && st.stdoutDone && st.stderrDone) {
+                return nil
+            }
+            if st.terminationPending && (!st.processExited || !st.terminationGraceElapsed) {
                 return nil
             }
             st.finished = true
@@ -526,12 +604,7 @@ private final class ProcessExecution: @unchecked Sendable {
             st.stderrSource?.cancel()
             st.stderrSource = nil
 
-            let exitCode: Int32
-            if let proc = st.process, !proc.isRunning {
-                exitCode = proc.terminationStatus
-            } else {
-                exitCode = -1
-            }
+            let exitCode = st.processExited ? st.terminationStatus : -1
 
             let result = CommandResult(
                 exitCode: exitCode,
@@ -544,7 +617,7 @@ private final class ProcessExecution: @unchecked Sendable {
 
             st.stdoutPipe = nil
             st.stderrPipe = nil
-            st.process = nil
+            st.processID = nil
 
             guard let cont = st.continuation else { return nil }
             st.continuation = nil
