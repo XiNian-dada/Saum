@@ -89,12 +89,14 @@ SHA_PATH="$ROOT_DIR/dist/SHA256SUMS"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/saum-dmg.XXXXXX")"
 STAGE_DIR="$WORK_DIR/stage"
 RW_DMG="$WORK_DIR/rw.dmg"
-MOUNT_DIR=""
+MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/saum-dmg-mount.XXXXXX")"
+ATTACHED_DEVICE=""
 
 cleanup() {
-    if [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ]; then
-        hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$MOUNT_DIR" -force -quiet || true
+    if [ -n "$ATTACHED_DEVICE" ]; then
+        hdiutil detach "$ATTACHED_DEVICE" -quiet || hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$ATTACHED_DEVICE" -force -quiet || true
     fi
+    [ ! -d "$MOUNT_DIR" ] || rmdir "$MOUNT_DIR" 2>/dev/null || true
     rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
@@ -292,15 +294,8 @@ if [ -f "$ROOT_DIR/Assets/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Assets/AppIcon.icns" "$STAGE_DIR/.VolumeIcon.icns"
 fi
 
-# Detach any previously mounted read-only DMG volumes sharing this volume name so Finder
-# unambiguously targets our fresh read-write volume when writing .DS_Store layout metadata.
-for existing_vol in "/Volumes/$VOL_NAME" "/Volumes/$VOL_NAME "[0-9]*; do
-    if [ -d "$existing_vol" ]; then
-        hdiutil detach "$existing_vol" -quiet || true
-    fi
-done
-
 # Create temporary read-write DMG with generous headroom for .DS_Store & HiDPI background.
+# Uses a unique per-run mountpoint below so pre-existing user volumes sharing $VOL_NAME are never touched.
 hdiutil create \
     -volname "$VOL_NAME" \
     -srcfolder "$STAGE_DIR" \
@@ -310,10 +305,10 @@ hdiutil create \
     -size 40m \
     "$RW_DMG" >/dev/null
 
-ATTACH_OUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")"
-MOUNT_DIR="$(echo "$ATTACH_OUT" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')"
+ATTACH_OUT="$(hdiutil attach -mountpoint "$MOUNT_DIR" -readwrite -noverify -noautoopen "$RW_DMG")"
+ATTACHED_DEVICE="$(printf '%s\n' "$ATTACH_OUT" | awk '{print $1; exit}')"
 
-if [ -z "$MOUNT_DIR" ] || [ ! -d "$MOUNT_DIR" ]; then
+if [ -z "$ATTACHED_DEVICE" ] || [ ! -d "$MOUNT_DIR" ]; then
     echo "Error: failed to mount temporary RW DMG" >&2
     exit 1
 fi
@@ -325,12 +320,11 @@ chflags hidden "$MOUNT_DIR/.background" "$MOUNT_DIR/.VolumeIcon.icns" 2>/dev/nul
 
 # Apply Finder drag-to-Applications window geometry & background when running inside a GUI session.
 if [ "${SAUM_DMG_HEADLESS:-0}" != "1" ] && pgrep -qx Finder; then
-    MOUNT_DISK_NAME="$(basename "$MOUNT_DIR")"
-    osascript - "$MOUNT_DISK_NAME" <<'APPLESCRIPT'
+    osascript - "$MOUNT_DIR" <<'APPLESCRIPT'
 on run argv
-    set diskName to item 1 of argv
+    set mountPath to POSIX file (item 1 of argv) as alias
     tell application "Finder"
-        tell disk diskName
+        tell mountPath
             open
             set current view of container window to icon view
             set toolbar visible of container window to false
@@ -381,8 +375,8 @@ APPLESCRIPT
 fi
 
 sync
-hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$MOUNT_DIR" -force -quiet
-MOUNT_DIR=""
+hdiutil detach "$ATTACHED_DEVICE" -quiet || hdiutil detach "$ATTACHED_DEVICE" -force -quiet
+ATTACHED_DEVICE=""
 
 rm -f "$DMG_PATH" "$ROOT_DIR/dist/Saum.dmg"
 echo "Creating compressed DMG: $DMG_PATH"

@@ -255,7 +255,7 @@ Saum/
 │   ├── SaumSMC/                  # 纯底层 AppleSMC / IPC 协议与签名身份校验
 │   └── saum-smc/                 # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
 └── Tests/
-    └── SaumCoreTests/            # 204 项单元测试、双语与字面量 Key 门禁及硬件冒烟测试
+    └── SaumCoreTests/            # 单元测试、双语与字面量 Key 门禁及硬件冒烟测试（详见 swift test 与顶部测试徽标）
 ```
 
 ## 仓库与许可说明

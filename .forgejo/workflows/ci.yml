@@ -87,3 +87,42 @@ jobs:
         with:
           name: Saum-macos-x64
           path: artifacts
+
+      - name: Build isolated UI benchmark bundle
+        run: |
+          set -euo pipefail
+          ./scripts/build-app.sh --benchmark
+          test -d dist/SaumBench.app
+
+      - name: Run UI benchmark when GUI session is available
+        env:
+          CI_COMMIT_SHA: ${{ forgejo.sha }}
+        run: |
+          set -euo pipefail
+          LOG_DIR="$RUNNER_TEMP/saum-ui-benchmark"
+          mkdir -p "$LOG_DIR"
+          SUMMARY="$GITHUB_STEP_SUMMARY"
+          {
+            echo "## UI benchmark environment"
+            echo "- Commit: $CI_COMMIT_SHA"
+            echo "- Runner: $(uname -a)"
+            echo "- macOS: $(sw_vers -productVersion)"
+          } | tee -a "$SUMMARY"
+          SESSION_TYPE="$(launchctl managername 2>/dev/null || echo unknown)"
+          if [ "$SESSION_TYPE" != "Aqua" ] || ! pgrep -qx WindowServer; then
+            echo "- Scenario state: **unsupported (headless; session=$SESSION_TYPE, no Aqua GUI session)**" | tee -a "$SUMMARY"
+            printf 'UI_BENCH_STATUS=unsupported-headless\ncommit=%s\nsession=%s\nrunner=%s\n' "$CI_COMMIT_SHA" "$SESSION_TYPE" "$(uname -a)" > "$LOG_DIR/status.txt"
+            echo "Runner has no Aqua GUI session ($SESSION_TYPE); UI scenarios were not run (not reported as pass)."
+            exit 0
+          fi
+          echo "- Scenario state: running all + natural_reclaim" | tee -a "$SUMMARY"
+          for scenario in all natural_reclaim; do
+            log="$LOG_DIR/$scenario.log"
+            dist/SaumBench.app/Contents/MacOS/Saum "--ui-bench=$scenario" >"$log" 2>&1
+            grep -E 'UI_BENCH_RESULT|UI_BENCH_SUMMARY|NATURAL_RECLAIM|reclaimVerified' "$log" | tee -a "$SUMMARY"
+            if ! grep -q 'UI_BENCH_RESULT exitStatus=0' "$log"; then
+              echo "UI benchmark scenario failed: $scenario (log: $log)" >&2
+              exit 1
+            fi
+          done
+          echo "UI_BENCH_STATUS=passed" > "$LOG_DIR/status.txt"

@@ -85,13 +85,34 @@ else
     swift build -c release
     BIN_DIR="$(swift build -c release --show-bin-path)"
 fi
-APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
+FINAL_APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
+mkdir -p "$ROOT_DIR/dist"
+STAGING_PARENT="$(mktemp -d "$ROOT_DIR/dist/.${APP_NAME}.stage.XXXXXX")"
+STAGING_APP_DIR="$STAGING_PARENT/$APP_NAME.app"
+BACKUP_PARENT=""
+BACKUP_APP_DIR=""
+APP_SWAP_COMMITTED=0
+cleanup_app_staging() {
+    local status=$?
+    trap - EXIT
+    if [ "$APP_SWAP_COMMITTED" != "1" ] && [ -n "$BACKUP_APP_DIR" ] && [ -e "$BACKUP_APP_DIR" ] && [ ! -e "$FINAL_APP_DIR" ]; then
+        mv "$BACKUP_APP_DIR" "$FINAL_APP_DIR" || echo "Error: failed to restore previous app bundle from $BACKUP_APP_DIR" >&2
+    fi
+    if [ -n "$BACKUP_PARENT" ] && [ -d "$BACKUP_PARENT" ]; then
+        rm -rf "$BACKUP_PARENT" || true
+    fi
+    if [ -d "$STAGING_PARENT" ]; then
+        rm -rf "$STAGING_PARENT" || true
+    fi
+    exit "$status"
+}
+trap cleanup_app_staging EXIT
+APP_DIR="$STAGING_APP_DIR"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 FRAMEWORKS_DIR="$CONTENTS_DIR/Frameworks"
 
-rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$FRAMEWORKS_DIR"
 
 cp "$BIN_DIR/Saum" "$MACOS_DIR/Saum"
@@ -268,4 +289,20 @@ if [ "$RELEASE_BUILD" = "1" ]; then
     fi
 fi
 
-echo "Packaged and verified: $APP_DIR"
+if [ -e "$FINAL_APP_DIR" ]; then
+    BACKUP_PARENT="$(mktemp -d "$ROOT_DIR/dist/.${APP_NAME}.backup.XXXXXX")"
+    BACKUP_APP_DIR="$BACKUP_PARENT/$APP_NAME.app"
+    mv "$FINAL_APP_DIR" "$BACKUP_APP_DIR"
+fi
+if ! mv "$STAGING_APP_DIR" "$FINAL_APP_DIR"; then
+    if [ -n "$BACKUP_APP_DIR" ] && [ -e "$BACKUP_APP_DIR" ] && [ ! -e "$FINAL_APP_DIR" ]; then
+        mv "$BACKUP_APP_DIR" "$FINAL_APP_DIR" || true
+    fi
+    echo "Error: failed to install staged app bundle; previous bundle restored if present." >&2
+    exit 1
+fi
+APP_SWAP_COMMITTED=1
+if [ -n "$BACKUP_PARENT" ] && [ -d "$BACKUP_PARENT" ]; then
+    rm -rf "$BACKUP_PARENT"
+fi
+echo "Packaged and verified: $FINAL_APP_DIR"

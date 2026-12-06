@@ -105,15 +105,10 @@ jobs:
             Sources/SaumCore/Resources/en.lproj/Localizable.strings \
             Sources/SaumCore/Resources/zh-Hans.lproj/Localizable.strings
 
-      - name: Run unit, smoke, and SMC trust tests
+      - name: Run unit and smoke tests
         run: |
           set -euo pipefail
           swift test
-          if [ -n "${SAUM_CODESIGN_IDENTITY:-}" ] || security find-identity -v -p codesigning 2>/dev/null | grep -Eq '"(Saum|SysPulse) Local Signing"'; then
-            python3 scripts/test-smc-helper-trust.py
-          else
-            echo "Skipping certificate-backed test-smc-helper-trust.py on ad-hoc CI runner (swift test SMCHelperProtocolTests passed)."
-          fi
 
       - name: Prepare signing mode and optional Developer ID credentials
         env:
@@ -239,6 +234,27 @@ jobs:
           echo "Temporary Developer ID keychain and notary key prepared; secret contents were not logged."
           # On success, keep the signing and notarization files for the build step.
           trap - EXIT
+
+      - name: Run SMC helper trust test with prepared signing identity
+        env:
+          SAUM_CODESIGN_IDENTITY: ${{ secrets.SAUM_DEVELOPER_IDENTITY_SHA1 }}
+          SAUM_CODESIGN_KEYCHAIN: ${{ env.SAUM_CODESIGN_KEYCHAIN }}
+          RELEASE_SIGNING_MODE: ${{ env.RELEASE_SIGNING_MODE }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_SIGNING_MODE" = "developer-id-notarized" ]; then
+            python3 scripts/test-smc-helper-trust.py
+            echo "SMC helper trust test: passed (Developer ID identity and temporary keychain)." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            LOCAL_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | grep -E '"(Saum|SysPulse) Local Signing"' | head -n 1 || true)"
+            if [ -n "$LOCAL_IDENTITY" ]; then
+              python3 scripts/test-smc-helper-trust.py
+              echo "SMC helper trust test: passed (local signing identity)." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "SMC helper trust test: skipped (ad-hoc mode; no signing identity available)."
+              echo "SMC helper trust test: **skipped** (ad-hoc mode; no signing identity available)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
 
       - name: Build, verify, and optionally notarize architecture-specific DMGs
         env:
