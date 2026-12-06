@@ -355,55 +355,22 @@ struct SettingsView: View {
 
             Section {
                 ForEach(mutedKeys, id: \.self) { key in
-                    LabeledContent {
-                        Button(state.t("alerts.restore")) {
-                            state.unmuteAnomalyKey(key)
-                        }
-                    } label: {
-                        Text(readableLabel(forMuteKey: key))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(state.t("alerts.muted_permanently"))
-                    }
+                    suppressedAlertRow(key: key, subtitle: state.t("alerts.muted_permanently"))
                 }
 
                 ForEach(activeSnoozes, id: \.key) { entry in
-                    LabeledContent {
-                        Button(state.t("alerts.restore")) {
-                            state.unmuteAnomalyKey(entry.key)
-                        }
-                    } label: {
-                        Text(readableLabel(forMuteKey: entry.key))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(entry.value.timeIntervalSince(now), language: state.language)))
-                    }
+                    suppressedAlertRow(
+                        key: entry.key,
+                        subtitle: state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(entry.value.timeIntervalSince(now), language: state.language))
+                    )
                 }
 
                 ForEach(activeRebootSnoozes, id: \.self) { key in
-                    LabeledContent {
-                        Button(state.t("alerts.restore")) {
-                            state.unmuteAnomalyKey(key)
-                        }
-                    } label: {
-                        Text(readableLabel(forMuteKey: key))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(state.t("alerts.snoozed_until_reboot"))
-                    }
+                    suppressedAlertRow(key: key, subtitle: state.t("alerts.snoozed_until_reboot"))
                 }
 
                 ForEach(activeACSnoozes, id: \.self) { key in
-                    LabeledContent {
-                        Button(state.t("alerts.restore")) {
-                            state.unmuteAnomalyKey(key)
-                        }
-                    } label: {
-                        Text(readableLabel(forMuteKey: key))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(state.t("alerts.snoozed_until_ac"))
-                    }
+                    suppressedAlertRow(key: key, subtitle: state.t("alerts.snoozed_until_ac"))
                 }
             } header: {
                 HStack {
@@ -514,6 +481,19 @@ struct SettingsView: View {
                 }
                 Text(title)
             }
+        }
+    }
+
+    private func suppressedAlertRow(key: String, subtitle: String) -> some View {
+        LabeledContent {
+            Button(state.t("alerts.restore")) {
+                state.unmuteAnomalyKey(key)
+            }
+        } label: {
+            Text(readableLabel(forMuteKey: key))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(subtitle)
         }
     }
 

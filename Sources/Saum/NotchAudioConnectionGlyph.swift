@@ -50,7 +50,7 @@ struct NotchAudioConnectionCard: View {
                     }
                     .padding(.bottom, 6)
                     .frame(height: Self.wideDetailsHeight, alignment: .center)
-                    .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
+                    .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
                 }
             } else {
                 VStack(spacing: 2) {
@@ -73,7 +73,7 @@ struct NotchAudioConnectionCard: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
                 .frame(width: notchWidth)
-                .modifier(AudioDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
+                .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
                 .padding(.top, notchHeight + 2)
             }
         }
@@ -279,20 +279,6 @@ struct NotchAudioConnectionCard: View {
             }
         }
         return parts.joined(separator: L10n.string("notch.audio.battery.separator", language: language))
-    }
-}
-
-private struct AudioDetailsReveal: ViewModifier {
-    let revealed: Bool
-    let reduceMotion: Bool
-
-    func body(content: Content) -> some View {
-        let visible = revealed || reduceMotion
-        content
-            .blur(radius: visible ? 0 : 3)
-            .scaleEffect(visible ? 1 : 0.94, anchor: .top)
-            .offset(y: visible ? 0 : -4)
-            .opacity(revealed ? 1 : 0)
     }
 }
 

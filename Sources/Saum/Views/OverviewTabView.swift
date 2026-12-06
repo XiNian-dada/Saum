@@ -129,20 +129,7 @@ private struct OverviewPrimaryVitalsSection: View {
                 }
                 .frame(height: 28, alignment: .center)
 
-                Group {
-                    if let v = state.vitals {
-                        Text(state.f("overview.load_fmt", v.load1, v.load5, v.load15))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    } else {
-                        Text("—")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                }
-                .frame(height: 15, alignment: .leading)
+                vitalFooterCaption(state.vitals.map { state.f("overview.load_fmt", $0.load1, $0.load5, $0.load15) })
             }
         }
     }
@@ -201,20 +188,7 @@ private struct OverviewPrimaryVitalsSection: View {
                 }
                 .frame(height: 28, alignment: .center)
 
-                Group {
-                    if let v = state.vitals {
-                        Text(state.f("overview.comp_swap_fmt", SaumFormat.bytes(v.memoryCompressedBytes), SaumFormat.bytes(v.swapUsedBytes)))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    } else {
-                        Text("—")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                }
-                .frame(height: 15, alignment: .leading)
+                vitalFooterCaption(state.vitals.map { state.f("overview.comp_swap_fmt", SaumFormat.bytes($0.memoryCompressedBytes), SaumFormat.bytes($0.swapUsedBytes)) })
             }
         }
     }
@@ -256,22 +230,18 @@ private struct OverviewPrimaryVitalsSection: View {
                 )
                 .frame(height: 28, alignment: .center)
 
-                Group {
-                    if let v = state.vitals {
-                        Text(state.f("overview.disk_io_fmt", SaumFormat.rate(v.diskReadBytesPerSec), SaumFormat.rate(v.diskWriteBytesPerSec)))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    } else {
-                        Text("—")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                }
-                .frame(height: 15, alignment: .leading)
+                vitalFooterCaption(state.vitals.map { state.f("overview.disk_io_fmt", SaumFormat.rate($0.diskReadBytesPerSec), SaumFormat.rate($0.diskWriteBytesPerSec)) })
             }
         }
+    }
+
+    private func vitalFooterCaption(_ text: String?) -> some View {
+        Text(text ?? "—")
+            .font(.subheadline)
+            .foregroundStyle(Color.readableSecondary)
+            .monospacedDigit()
+            .lineLimit(1)
+            .frame(height: 15, alignment: .leading)
     }
 
     private func batteryCard(_ bat: BatteryTelemetry) -> some View {

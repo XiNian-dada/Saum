@@ -656,20 +656,14 @@ extension View {
             }()
             self.glassEffect(baseGlass, in: shape)
         } else {
-            self
-                .background {
-                    ZStack {
-                        shape.fill(.thinMaterial)
-                        if let tint {
-                            shape.fill(tint)
-                        }
-                    }
-                }
-                .overlay(
-                    shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
-                )
+            liquidGlassFallbackSurface(in: shape, tint: tint)
         }
         #else
+        liquidGlassFallbackSurface(in: shape, tint: tint)
+        #endif
+    }
+
+    private func liquidGlassFallbackSurface<S: Shape>(in shape: S, tint: Color?) -> some View {
         self
             .background {
                 ZStack {
@@ -682,7 +676,6 @@ extension View {
             .overlay(
                 shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
             )
-        #endif
     }
 
     func liquidGlassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {

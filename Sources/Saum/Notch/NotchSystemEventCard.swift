@@ -272,6 +272,30 @@ struct NotchSystemEventCard: View {
         }
     }
 
+    private func eventActionPill(
+        _ title: String,
+        foreground: Color = .white.opacity(0.92),
+        fill: Color,
+        stroke: Color? = nil,
+        horizontalPadding: CGFloat = 7,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(title, action: action)
+            .font(NotchType.caption.weight(.semibold))
+            .foregroundStyle(foreground)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, 3)
+            .background(fill, in: Capsule())
+            .overlay {
+                if let stroke {
+                    Capsule().strokeBorder(stroke, lineWidth: 0.5)
+                }
+            }
+            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+    }
+
     @ViewBuilder
     func bottomRow(compact: Bool) -> some View {
         switch payload {
@@ -287,57 +311,32 @@ struct NotchSystemEventCard: View {
                 if !compact {
                     Spacer(minLength: 4)
                     if isBreak {
-                        Button(L10n.format("notch.timer.focus_fmt", language: language, defaultFocusMinutes)) {
-                            onStartTimer?(TimeInterval(defaultFocusMinutes * 60), false)
-                        }
-                        .font(NotchType.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(SaumPalette.warning.opacity(0.22), in: Capsule())
-                        .overlay(Capsule().strokeBorder(SaumPalette.warning.opacity(0.36), lineWidth: 0.5))
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                        eventActionPill(
+                            L10n.format("notch.timer.focus_fmt", language: language, defaultFocusMinutes),
+                            fill: SaumPalette.warning.opacity(0.22),
+                            stroke: SaumPalette.warning.opacity(0.36)
+                        ) { onStartTimer?(TimeInterval(defaultFocusMinutes * 60), false) }
                     } else {
-                        Button(L10n.format("notch.timer.break_fmt", language: language, 5)) {
-                            onStartTimer?(5 * 60, true)
-                        }
-                        .font(NotchType.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(SaumPalette.normal.opacity(0.22), in: Capsule())
-                        .overlay(Capsule().strokeBorder(SaumPalette.normal.opacity(0.36), lineWidth: 0.5))
-                        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                        eventActionPill(
+                            L10n.format("notch.timer.break_fmt", language: language, 5),
+                            fill: SaumPalette.normal.opacity(0.22),
+                            stroke: SaumPalette.normal.opacity(0.36)
+                        ) { onStartTimer?(5 * 60, true) }
                     }
 
-                    Button(L10n.string("notch.timer.restart", language: language)) {
-                        onStartTimer?(duration, isBreak)
-                    }
-                    .font(NotchType.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.90))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.14), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    eventActionPill(
+                        L10n.string("notch.timer.restart", language: language),
+                        foreground: .white.opacity(0.90),
+                        fill: Color.white.opacity(0.14),
+                        stroke: Color.white.opacity(0.10)
+                    ) { onStartTimer?(duration, isBreak) }
 
-                    Button(L10n.string("notch.timer.done", language: language)) {
-                        onDismiss?()
-                    }
-                    .font(NotchType.caption.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(accentTint, in: Capsule())
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+                    eventActionPill(
+                        L10n.string("notch.timer.done", language: language),
+                        foreground: .black,
+                        fill: accentTint,
+                        horizontalPadding: 8
+                    ) { onDismiss?() }
                 }
             }
         case .processExited(let notice):
@@ -351,19 +350,16 @@ struct NotchSystemEventCard: View {
 
                 if !compact, let appPID = notice.appToActivatePID {
                     Spacer(minLength: 4)
-                    Button(L10n.string("notch.process_exit.open", language: language)) {
+                    eventActionPill(
+                        L10n.string("notch.process_exit.open", language: language),
+                        foreground: .white.opacity(0.94),
+                        fill: SaumPalette.normal.opacity(0.24),
+                        stroke: SaumPalette.normal.opacity(0.40),
+                        horizontalPadding: 8
+                    ) {
                         onActivateProcessApp?(appPID)
                         onDismiss?()
                     }
-                    .font(NotchType.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(SaumPalette.normal.opacity(0.24), in: Capsule())
-                    .overlay(Capsule().strokeBorder(SaumPalette.normal.opacity(0.40), lineWidth: 0.5))
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
             }
         case .keepAwakeReleased(let notice):
@@ -389,19 +385,14 @@ struct NotchSystemEventCard: View {
                    let pid = appPID,
                    let onActivateProcessApp {
                     Spacer(minLength: 4)
-                    Button(L10n.string("notch.process_exit.open", language: language)) {
+                    eventActionPill(
+                        L10n.string("notch.process_exit.open", language: language),
+                        fill: SaumPalette.normal.opacity(0.24),
+                        stroke: SaumPalette.normal.opacity(0.40)
+                    ) {
                         onActivateProcessApp(pid)
                         onDismiss?()
                     }
-                    .font(NotchType.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(SaumPalette.normal.opacity(0.24), in: Capsule())
-                    .overlay(Capsule().strokeBorder(SaumPalette.normal.opacity(0.40), lineWidth: 0.5))
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 }
             }
         default:

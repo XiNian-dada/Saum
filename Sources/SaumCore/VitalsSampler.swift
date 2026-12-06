@@ -399,14 +399,4 @@ public actor VitalsSampler {
 
         return (rxTotal, txTotal)
     }
-
-    private static func readUptime(now: Date) -> TimeInterval {
-        var boottime = timeval()
-        var size = MemoryLayout<timeval>.stride
-        if sysctlbyname("kern.boottime", &boottime, &size, nil, 0) == 0, boottime.tv_sec > 0 {
-            let bootDate = Date(timeIntervalSince1970: Double(boottime.tv_sec) + Double(boottime.tv_usec) / 1_000_000.0)
-            return max(0, now.timeIntervalSince(bootDate))
-        }
-        return ProcessInfo.processInfo.systemUptime
-    }
 }
