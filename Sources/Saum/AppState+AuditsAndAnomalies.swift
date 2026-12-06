@@ -138,7 +138,7 @@ extension AppState {
     }
 
     func recomputeTelemetryAnomalies() {
-        let procsForEval = backgroundUserProcesses.isEmpty ? topProcesses : backgroundUserProcesses
+        let procsForEval = selectTelemetryProcesses(snapshot: backgroundProcessSnapshot, topProcesses: topProcesses)
         cachedTelemetryAnomalies = AnomalyEngine.evaluateTelemetryAnomalies(
             vitals: latestSampledVitals ?? vitals,
             processes: procsForEval,

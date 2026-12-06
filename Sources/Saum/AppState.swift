@@ -336,6 +336,7 @@ public final class AppState {
     @ObservationIgnored var cacheScanID: UUID?
     @ObservationIgnored var commitGuard = ProcessSnapshotCommitGuard()
     @ObservationIgnored var backgroundUserProcesses: [ProcessEntry] = []
+    @ObservationIgnored var backgroundProcessSnapshot: BackgroundProcessSnapshotState = .unsampled
     @ObservationIgnored var cachedAuditAnomalies: [Anomaly] = []
     @ObservationIgnored var cachedTelemetryAnomalies: [Anomaly] = []
     @ObservationIgnored var internalCPUHistory: [Double] = []
