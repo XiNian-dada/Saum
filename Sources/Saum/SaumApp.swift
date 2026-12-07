@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var suppressToggleUntil: CFAbsoluteTime = 0
     var isTrackingStatusBar = false
     var statusBarObservationGeneration: UInt64 = 0
+    var lastStatusBarFeatureSyncKey: StatusBarFeatureSyncKey?
 
     static let sharedDelegate = AppDelegate()
 
@@ -172,8 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         overflow.onOpenOverflowSettings = { [weak self] in
             guard let st = self?.appState else { return }
-            st.selectedSettingsSection = .menuBar
-            st.showSettings = true
+            st.openSettings(section: .menuBar)
         }
         self.overflowController = overflow
         overflow.refreshPermissionAndScreenInfo()
@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func setupNotchIslandController(state: AppState) -> NotchIslandController {
         let notch = NotchIslandController(appState: state)
         notch.onOpenMainPopover = { [weak self] in self?.openPopoverProgrammatically(activateApp: true) }
-        notch.onOpenSettings = { [weak self] in self?.appState?.showSettings = true }
+        notch.onOpenSettings = { [weak self] in self?.appState?.openSettings() }
         notch.onTriggerMenuBarShelf = { [weak self] in self?.handleSecondaryStatusBarClick() }
         notch.onCaptureScreenshot = { [weak self] in self?.triggerScreenshotCapture() }
         notch.onNotificationAccessChanged = { [weak self] axGranted, dbGranted in
@@ -213,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func bindAppStateCallbacks(state: AppState, notch: NotchIslandController) {
+        state.onBatteryTelemetrySampled = { [weak notch] _ in notch?.syncDynamicTelemetryHints() }
         state.onToggleYieldSpace = { [weak self] in self?.toggleYieldMenuBarSpace() }
         state.onOverflowIdleDelayChanged = { [weak self] in self?.overflowController?.resetIdleCountdown() }
         state.onPreviewOverflowBar = { [weak self] in self?.overflowController?.show(asSettingsPreview: true) }
@@ -491,6 +492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         benchmarkAppsObservation?.invalidate()
         benchmarkAppsObservation = nil
         appState?.shutdownBackgroundResources()
+        screenshotCoordinator.tearDown()
+        appState?.restoreTransientHardwareOverridesOnQuit()
         appState?.flushPendingPreferencesSave()
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil

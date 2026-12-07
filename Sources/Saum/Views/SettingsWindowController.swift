@@ -33,6 +33,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         if let existing = window {
             syncSelectedSection(appState.selectedSettingsSection)
             refreshLocalizedTitles()
+            existing.deminiaturize(nil)
             if activateApp {
                 NSApp.activate(ignoringOtherApps: true)
                 existing.makeKeyAndOrderFront(nil)

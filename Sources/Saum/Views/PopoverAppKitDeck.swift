@@ -216,18 +216,20 @@ final class AppKitTabDeckNSView: NSView {
         let newIdx = tabs.firstIndex(of: selectedTab) ?? 0
         let direction: CGFloat = newIdx >= oldIdx ? 1.0 : -1.0
 
-        // Hide any stale third host immediately; keep only the directly outgoing tab alive for a brief GPU cross-slide.
+        // Detach any stale third host immediately; keep only the directly outgoing tab alive for a brief GPU cross-slide.
         for (tab, host) in hosts where tab != selectedTab && tab != previousTab {
             host.layer?.removeAllAnimations()
             host.layer?.opacity = 1
-            host.isHidden = true
+            host.isHidden = false
+            host.removeFromSuperview()
         }
 
         let outgoingHost: NSHostingView<AnyView>? = (previousTab != nil && previousTab != selectedTab) ? hosts[previousTab!] : nil
         if let prevHost = outgoingHost, !shouldAnimate {
             prevHost.layer?.removeAllAnimations()
             prevHost.layer?.opacity = 1
-            prevHost.isHidden = true
+            prevHost.isHidden = false
+            prevHost.removeFromSuperview()
         }
 
         let activeHost: NSHostingView<AnyView>
@@ -292,10 +294,11 @@ final class AppKitTabDeckNSView: NSView {
                     CATransaction.setCompletionBlock { [weak self, weak prevHost] in
                         Task { @MainActor in
                             guard let self, let prevHost else { return }
-                            // Only hide if this tab is still not the active tab.
+                            // Detach inactive host so it stops processing SwiftUI invalidations while cached.
                             if self.hosts[self.mountedTab ?? selectedTab] !== prevHost {
-                                prevHost.isHidden = true
                                 prevHost.layer?.opacity = 1
+                                prevHost.isHidden = false
+                                prevHost.removeFromSuperview()
                             } else if self.transitionGeneration == gen {
                                 prevHost.layer?.opacity = 1
                             }

@@ -44,12 +44,8 @@ public enum FanCurveController {
             return .keepCurrent
         }
 
-        let t: Double
-        if highTempC > startTempC {
-            t = min(1.0, max(0.0, (tempC - startTempC) / (highTempC - startTempC)))
-        } else {
-            t = 1.0
-        }
+        let effectiveHighTempC = max(startTempC + 5.0, highTempC)
+        let t = min(1.0, max(0.0, (tempC - startTempC) / (effectiveHighTempC - startTempC)))
 
         let targetPercent = min(100.0, max(25.0, 25.0 + (clampedHigh - 25.0) * t))
         if !isCurrentlyManual {

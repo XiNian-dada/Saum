@@ -22,7 +22,7 @@ struct OverviewAnomaliesSection: View {
     }
 
     var body: some View {
-        if !state.anomalies.isEmpty || !state.suppressedAnomalies.isEmpty {
+        if !state.anomalies.isEmpty {
             let currentUser = NSUserName()
             SurfaceCard(padding: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -270,10 +270,6 @@ struct OverviewAnomaliesSection: View {
 
         case .diskWrite:
             HStack(spacing: 6) {
-                Button(state.t("alerts.action.view_processes")) {
-                    state.routeToAnomaly(anomaly)
-                }
-                .compactPillButton(.prominent)
                 snoozeMenu(for: anomaly)
                 Spacer(minLength: 0)
                 Button(state.t("alerts.action.ignore")) {

@@ -114,12 +114,10 @@ final class StatusBarForceTouchOverlayView: NSView {
         hostButton?.highlight(false)
 
         guard wasTracking, !triggeredDeep else { return }
-        if eventWindow === self.window {
-            let localPoint = convert(upLocationInWindow, from: nil)
-            if bounds.insetBy(dx: -12, dy: -12).contains(localPoint) {
-                onPrimaryClick?()
-            }
-        } else {
+        guard let window else { return }
+        let location = eventWindow === window ? upLocationInWindow : window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let localPoint = convert(location, from: nil)
+        if bounds.insetBy(dx: -12, dy: -12).contains(localPoint) {
             onPrimaryClick?()
         }
     }

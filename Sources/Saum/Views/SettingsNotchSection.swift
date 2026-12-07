@@ -133,6 +133,10 @@ extension SettingsView {
                     weatherGreetingSettingsBlock
                 }
             }
+            .onDisappear { cancelWeatherCitySearch() }
+            .onChange(of: state.prefs.notchShowWeatherGreeting) { _, enabled in
+                if !enabled { cancelWeatherCitySearch() }
+            }
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchShowWeatherGreeting)
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.weatherLocationMode)
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.weatherGreetingCadence)
@@ -482,13 +486,12 @@ extension SettingsView {
                 }
             }
         }
+    }
 
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onDisappear {
-                weatherSearchTask?.cancel()
-                weatherSearchTask = nil
-            }
+    private func cancelWeatherCitySearch() {
+        weatherSearchTask?.cancel()
+        weatherSearchTask = nil
+        isSearchingWeatherCity = false
     }
 
     private func triggerWeatherCitySearch() {
@@ -528,6 +531,7 @@ extension SettingsView {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .accessibilityLabel(state.t("settings.notch.timer_presets"))
                     .controlSize(.small)
                     .fixedSize()
                 }

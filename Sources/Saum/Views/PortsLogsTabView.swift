@@ -13,7 +13,7 @@ struct PortsLogsTabView: View {
             : state.selectedPortsSection
 
         VStack(spacing: 12) {
-            Picker("", selection: Binding(
+            Picker(state.t("tab.ports"), selection: Binding(
                 get: { activeSection },
                 set: { next in
                     if reduceMotion {

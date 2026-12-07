@@ -230,7 +230,7 @@ struct FansTabView: View {
                     FanRotorGlyph(
                         rpm: fan.actualRPM,
                         tint: NSColor.systemOrange,
-                        isAnimating: state.isPopoverOpen && !reduceMotion && fan.actualRPM >= 100
+                        isAnimating: state.isPopoverOpen && state.selectedTab == .fans && !reduceMotion && fan.actualRPM >= 100
                     )
                     .frame(width: 13, height: 13)
                     Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
@@ -278,7 +278,7 @@ struct FansTabView: View {
                     FanRotorGlyph(
                         rpm: fan.actualRPM,
                         tint: fan.actualRPM >= 100 ? NSColor.controlAccentColor : NSColor.secondaryLabelColor,
-                        isAnimating: state.isPopoverOpen && !reduceMotion && fan.actualRPM >= 100
+                        isAnimating: state.isPopoverOpen && state.selectedTab == .fans && !reduceMotion && fan.actualRPM >= 100
                     )
                     .frame(width: 13, height: 13)
                     Text(fan.localizedName(totalFans: state.fans.count, language: state.language))
@@ -563,30 +563,24 @@ struct FansTabView: View {
                         SaumHairlineDivider()
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(state.f("fans.curve.start_temp_fmt", state.prefs.fanCurveStartTempC))
-                                .font(.callout)
-                                .monospacedDigit()
-                            Slider(value: $state.prefs.fanCurveStartTempC, in: 50...85, step: 1)
+                            Text(state.f("fans.curve.start_temp_fmt", state.prefs.fanCurveStartTempC)).font(.callout).monospacedDigit()
+                            Slider(value: Binding(
+                                get: { state.prefs.fanCurveStartTempC },
+                                set: {
+                                    state.prefs.fanCurveStartTempC = $0
+                                    state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveHighTempC, $0 + 5)
+                                }
+                            ), in: 50...85, step: 1)
                         }
-
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(state.f("fans.curve.high_temp_fmt", max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC)))
-                                .font(.callout)
-                                .monospacedDigit()
-                            Slider(
-                                value: Binding(
-                                    get: { max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC) },
-                                    set: { state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveStartTempC + 5, $0) }
-                                ),
-                                in: 60...100,
-                                step: 1
-                            )
+                            Text(state.f("fans.curve.high_temp_fmt", max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC))).font(.callout).monospacedDigit()
+                            Slider(value: Binding(
+                                get: { max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC) },
+                                set: { state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveStartTempC + 5, $0) }
+                            ), in: 60...100, step: 1)
                         }
-
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(state.f("fans.curve.high_pct_fmt", state.prefs.fanCurveHighPercent))
-                                .font(.callout)
-                                .monospacedDigit()
+                            Text(state.f("fans.curve.high_pct_fmt", state.prefs.fanCurveHighPercent)).font(.callout).monospacedDigit()
                             Slider(value: $state.prefs.fanCurveHighPercent, in: 35...100, step: 5)
                         }
 

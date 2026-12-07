@@ -377,22 +377,17 @@ extension MenuBarOverflowController {
             if hasNativeMenu {
                 // Keep the revealed icon visible while the native menu is open, then restore once it closes.
                 self.nativeInterfaceWatchTask?.cancel()
-                self.nativeInterfaceWatchTask = nil
                 let menuOwnerPIDs = primaryPIDs
                 let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
                 let baselineNormalWindows = Set(menuOwnerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
-                Task { @MainActor [weak self] in
+                self.nativeInterfaceWatchTask = Task { @MainActor [weak self] in
                     let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-                    while ContinuousClock.now < deadline {
+                    while !Task.isCancelled && ContinuousClock.now < deadline {
                         try? await Task.sleep(for: .milliseconds(160))
-                        guard let self, self.forwardingReveal != nil else { return }
-                        let hasLiveMenu = (self.nativeInterfaceIsOpen?() == true) || Self.scanRawStatusWindows().contains { win in
-                            menuOwnerPIDs.contains(win.ownerPID)
-                                && win.layer >= 25
-                                && win.bounds.height > 28
-                                && win.bounds.width > 60
-                        }
+                        guard !Task.isCancelled, let self, self.forwardingReveal != nil else { return }
+                        let hasLiveMenu = (self.nativeInterfaceIsOpen?() == true) || Self.hasOpenPopupMenuWindow(ownerPIDs: menuOwnerPIDs)
                         if !hasLiveMenu {
+                            self.nativeInterfaceWatchTask = nil
                             self.restoreForwardingReveal()
                             self.nativeInterfaceIsOpen = nil
                             let openedNormal = !Set(menuOwnerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
@@ -413,6 +408,8 @@ extension MenuBarOverflowController {
                             return
                         }
                     }
+                    guard !Task.isCancelled else { return }
+                    self?.nativeInterfaceWatchTask = nil
                     self?.restoreForwardingReveal()
                 }
                 return

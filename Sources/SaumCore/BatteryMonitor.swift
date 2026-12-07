@@ -115,7 +115,9 @@ public enum HardwareProbePlanner {
         isTopUpActive: Bool,
         isDischargeActive: Bool,
         hasManualFans: Bool,
-        hasActiveBatteryOverride: Bool
+        hasActiveBatteryOverride: Bool,
+        isKeepAwakeActive: Bool = false,
+        needsBackgroundBatteryHints: Bool = false
     ) -> HardwareProbePlan {
         var options: SMCSampleOptions = []
         var readBattery = false
@@ -172,6 +174,9 @@ public enum HardwareProbePlanner {
         if mayHaveBattery && (prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || hasActiveBatteryOverride) {
             readBattery = true
             options.insert(.batteryControl)
+        }
+        if mayHaveBattery && (isKeepAwakeActive || needsBackgroundBatteryHints) {
+            readBattery = true
         }
         if prefs.fanAutoCurveEnabled {
             options.insert(.socTemp)

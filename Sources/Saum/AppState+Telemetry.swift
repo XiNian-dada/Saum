@@ -4,26 +4,21 @@ import Observation
 import os
 import ServiceManagement
 import SaumCore
-
 extension AppState {
     // MARK: - Private Polling & Enforcement
-
     func startLoops() {
         vitalsTask = Task { [weak self] in
             guard let self else { return }
             // Zero-SMC CPU tick baseline warmup.
             _ = await self.vitalsSampler.sample(includeThermalPower: false, lightweightClosedMode: true)
             try? await Task.sleep(for: .milliseconds(250))
-
             while !Task.isCancelled {
                 await self.refreshVitalsOnce()
                 let interval: Duration = self.isPopoverOpen ? .milliseconds(2500) : .seconds(4)
                 try? await Task.sleep(for: interval)
             }
         }
-
         rescheduleProcessLoop()
-
         auditTask = Task { [weak self] in
             // Stagger initial audit 1.5s after launch so startup never stacks vitals + processes + audits simultaneously.
             try? await Task.sleep(for: .milliseconds(1500))
@@ -34,7 +29,6 @@ extension AppState {
             }
         }
     }
-
     func rescheduleProcessLoop() {
         processTask?.cancel()
         processTask = Task { [weak self] in
@@ -67,7 +61,6 @@ extension AppState {
             }
         }
     }
-
     func refreshBatteryOnlyAsync() async {
         guard batteryPresence != .absent else { return }
         let smc = self.smcClient
@@ -93,7 +86,6 @@ extension AppState {
         lastBatteryPowerSampleAt = now
         _ = applySampledBattery(readBat, forcePublish: isPopoverOpen)
     }
-
     func triggerForegroundVitalsRefreshIfNeeded(delayMs: Int) {
         guard isPopoverOpen, !showSettings else { return }
         let now = Date()
@@ -106,7 +98,6 @@ extension AppState {
         let needsSocTemp = (selectedTab == .fans || (selectedTab == .overview && prefs.showOverviewCPU))
             && (lastHardwareSMCSampleAt.map { now.timeIntervalSince($0) > 2.5 } ?? true)
         guard vitalsStale || needsBatteryPower || needsFans || needsSocTemp else { return }
-
         pendingVitalsRefreshTask?.cancel()
         pendingVitalsRefreshTask = Task { [weak self] in
             if delayMs > 0 {
@@ -116,7 +107,6 @@ extension AppState {
             await self.refreshVitalsOnce()
         }
     }
-
     var hardwareConsumerTab: HardwareConsumerTab {
         switch selectedTab {
         case .overview: return .overview
@@ -127,7 +117,6 @@ extension AppState {
         case .ports: return .ports
         }
     }
-
     func refreshVitalsOnce() async {
         guard !isSamplingVitals else {
             if isPopoverOpen {
@@ -137,11 +126,9 @@ extension AppState {
         }
         isSamplingVitals = true
         defer { isSamplingVitals = false }
-
         repeat {
             pendingVitalsRefresh = false
             onMusicSamplingTick?()
-
             let plan = HardwareProbePlanner.plan(
                 isPopoverOpen: isPopoverOpen,
                 showSettings: showSettings,
@@ -151,14 +138,15 @@ extension AppState {
                 isTopUpActive: isTopUpActive,
                 isDischargeActive: isDischargeActive,
                 hasManualFans: hasManualFans,
-                hasActiveBatteryOverride: hasActiveBatteryOverride
+                hasActiveBatteryOverride: hasActiveBatteryOverride,
+                isKeepAwakeActive: keepAwakeState != nil,
+                needsBackgroundBatteryHints: (prefs.notchIslandEnabled && hasHardwareNotchScreen)
+                    || !prefs.snoozedAnomalyUntilAC.isEmpty
             )
-
             let sampled: SystemVitals
             let now = Date()
             let closedLightweight = plan.useLightweightClosedVitals
             var batteryFreshlySampled = false
-
             if plan.requiresAnyHardwareProbe {
                 let smc = self.smcClient
                 let smcOptions = plan.smcOptions
@@ -178,7 +166,12 @@ extension AppState {
                         bat = BatteryMonitor.readTelemetryResult(
                             smcClient: smc,
                             preloadedThermalPower: mergedThermal,
-                            preloadedControlState: selective.batteryControl
+                            preloadedControlState: selective.batteryControl ?? SMCBatteryControlState(
+                                chargingInhibited: previousBattery?.isChargingInhibitedSMC ?? false,
+                                dischargeActive: previousBattery?.isAdapterInhibitedSMC ?? false,
+                                supportsChargeControl: previousBattery?.supportsChargeControl ?? false,
+                                supportsDischargeControl: previousBattery?.supportsDischargeControl ?? false
+                            )
                         )
                     } else {
                         bat = nil
@@ -258,6 +251,7 @@ extension AppState {
     @discardableResult
     func applySampledBattery(_ result: BatteryReadResult, forcePublish: Bool) -> Bool {
         let resolution = batteryPresenceTracker.record(result, previousTelemetry: latestSampledBattery)
+        let batteryChanged = latestSampledBattery != resolution.telemetry
         latestSampledBattery = resolution.telemetry
         updateActiveBatteryOverrideFlag()
         if resolution.shouldPublish,
@@ -275,6 +269,7 @@ extension AppState {
         ) {
             stopKeepAwake(reason: .lowBattery(percent: resolution.telemetry?.chargePercent ?? KeepAwakePolicy.lowBatteryAutoReleasePercent))
         }
+        if resolution.isFreshPresent || batteryChanged { onBatteryTelemetrySampled?(resolution.telemetry) }
         return resolution.isFreshPresent
     }
 
@@ -832,7 +827,11 @@ extension AppState {
 
     func shouldPublishClosedVitals(from prev: SystemVitals?, to next: SystemVitals) -> Bool {
         guard let prev else { return true }
-        if prefs.menuBarDotOnly { return false }
+        if prefs.menuBarDotOnly || !prefs.showMenuBarCPU && !prefs.showMenuBarGPU
+            && !prefs.showMenuBarMemory && !prefs.showMenuBarPowerWatts
+            && !prefs.showMenuBarTemp && !prefs.showMenuBarNetwork && !prefs.showMenuBarFanRPM && !prefs.showMenuBarBattery {
+            return AppDelegate.gaugeNeedleSymbol(vitals: prev) != AppDelegate.gaugeNeedleSymbol(vitals: next)
+        }
         if prefs.showMenuBarCPU && Int(prev.cpuTotalPercent.rounded()) != Int(next.cpuTotalPercent.rounded()) {
             return true
         }
@@ -863,5 +862,6 @@ extension AppState {
         }
         return false
     }
+
 
 }

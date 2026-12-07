@@ -4,14 +4,12 @@ import Observation
 import os
 import ServiceManagement
 import SaumCore
-
 public enum AppUpdateCheckState: Equatable, Sendable {
     case idle
     case checking
     case upToDate(Date)
     case available(AppUpdateCandidate)
     case failed(String)
-
     func isAvailable(forTag tag: String) -> Bool {
         guard case .available(let candidate) = self else { return false }
         return candidate.tagName == tag
@@ -217,6 +215,13 @@ public final class AppState {
         }
     }
 
+    func openSettings(section: SettingsSection? = nil) {
+        if let section { selectedSettingsSection = section }
+        let wasOpen = showSettings
+        showSettings = true
+        if wasOpen { onSettingsVisibilityChanged?(true) }
+    }
+
     public var isSMCHelperInstalled = false
     public var helperVersion: String?
     public var hasCheckedHelperVersion = false
@@ -290,6 +295,7 @@ public final class AppState {
     @ObservationIgnored public var onAutoFitRightZone: (() -> Void)?
     @ObservationIgnored public var onRealignCleanMenuBar: (() -> Void)?
     @ObservationIgnored var onSettingsVisibilityChanged: ((Bool) -> Void)?
+    @ObservationIgnored var onBatteryTelemetrySampled: ((BatteryTelemetry?) -> Void)?
     @ObservationIgnored var onSettingsSectionChanged: ((SettingsSection) -> Void)?
     @ObservationIgnored var onPreviewNotchEffect: ((NotchPreviewEffect) -> Void)?
     @ObservationIgnored public var onNotchAlertNotification: ((Anomaly) -> Void)?
@@ -330,6 +336,7 @@ public final class AppState {
     @ObservationIgnored var keepAwakeProcessWatchToken: UUID?
     @ObservationIgnored public var suppressPreferencesPersistence = false
     @ObservationIgnored var hardwareControlEnabled = true
+    @ObservationIgnored var keepOverridesOnTermination = false
     @ObservationIgnored var pendingPrefsSaveTask: Task<Void, Never>?
     @ObservationIgnored var cacheScanTask: Task<Void, Never>?
     @ObservationIgnored var cacheScanCancelFlag: OSAllocatedUnfairLock<Bool>?
@@ -647,44 +654,37 @@ public final class AppState {
         case .listeningPort(let id, _, _, _, _, _):
             inspectListeningPort(id: id)
         case .largeLog:
-            if prefs.showPortsTab {
-                selectedPortsSection = .logs
-                selectedTab = .ports
-            }
+            prefs.showPortsTab = true
+            selectedPortsSection = .logs
+            selectedTab = .ports
         case .none:
             switch anomaly.category {
             case .cpu:
-                if prefs.showProcessesTab {
-                    selectedTab = .processes
-                    processSortMode = .cpu
-                }
+                prefs.showProcessesTab = true
+                selectedTab = .processes
+                processSortMode = .cpu
             case .memory:
                 inspectMemoryConsumers()
             case .disk:
                 inspectDiskCaches()
             case .startup:
-                if prefs.showStartupTab {
-                    selectedTab = .startup
-                    showOnlyStartupIssues = true
-                }
+                prefs.showStartupTab = true
+                selectedTab = .startup
+                showOnlyStartupIssues = true
             case .network:
-                if prefs.showPortsTab {
-                    selectedPortsSection = .ports
-                    selectedTab = .ports
-                }
+                prefs.showPortsTab = true
+                selectedPortsSection = .ports
+                selectedTab = .ports
             case .logs:
-                if prefs.showPortsTab {
-                    selectedPortsSection = .logs
-                    selectedTab = .ports
-                }
+                prefs.showPortsTab = true
+                selectedPortsSection = .logs
+                selectedTab = .ports
             case .fans:
-                if prefs.showFansTab {
-                    selectedTab = .fans
-                }
+                prefs.showFansTab = true
+                selectedTab = .fans
             case .battery:
-                if prefs.showBatteryTab {
-                    selectedTab = .battery
-                }
+                prefs.showBatteryTab = true
+                selectedTab = .battery
             }
         }
     }

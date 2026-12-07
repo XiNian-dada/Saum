@@ -5,6 +5,36 @@ import QuartzCore
 import SwiftUI
 import SaumCore
 
+struct StatusBarFeatureSyncKey: Equatable {
+    let flags: [Bool]
+    let language: AppLanguage
+    let weatherMode: WeatherLocationMode
+    let weatherCadence: WeatherGreetingCadence
+    let weatherCity: SavedWeatherCity?
+    let notificationMode: NotchNotificationMode
+
+    init(prefs: UserPreferences, language: AppLanguage, isBenchMode: Bool) {
+        flags = [
+            isBenchMode, prefs.notchIslandEnabled, prefs.notchHoverToExpand, prefs.notchShowFocusPrompts,
+            prefs.notchShowUSBConnections, prefs.notchShowDisplayConnections, prefs.notchShowAudioConnections,
+            prefs.notchAirPodsCaseOpenPopup, prefs.notchShowWeatherGreeting, prefs.notchShowBatteryMilestones,
+            prefs.notchShowBluetoothPeripherals, prefs.notchShowVolumeHUD, prefs.notchShowBrightnessHUD,
+            prefs.notchShowPrivacyIndicators, prefs.notchDropShelfEnabled, prefs.notchOnlineArtwork,
+            prefs.notchShowLyrics, prefs.notchShowCollapsedLyrics, prefs.notchShowNowPlaying, prefs.notchShowNetworkStatus,
+            prefs.notchWeatherChangeAlerts, prefs.notchShowCalendar, prefs.notchShowCountdownHints, prefs.notchShowSystemPulse,
+            prefs.notchNotificationHidePreview, prefs.notchNotificationPrivacyMode, prefs.notchNotificationMuteInFocus,
+            prefs.notchNotificationIncludeMirroredDevices, prefs.globalHotkeysEnabled, prefs.hotkeyTogglePopover,
+            prefs.hotkeyToggleShelf, prefs.hotkeyToggleFocusTimer, prefs.hotkeyToggleCollapsedLyrics,
+            prefs.hotkeyToggleClipboard, prefs.hotkeyCaptureScreenshot
+        ]
+        self.language = language
+        weatherMode = prefs.weatherLocationMode
+        weatherCadence = prefs.weatherGreetingCadence
+        weatherCity = prefs.weatherManualCity
+        notificationMode = prefs.notchNotificationMode
+    }
+}
+
 extension AppDelegate {
     // MARK: - Primary Status Item & Clean Minimal Auto-Anchor
 
@@ -665,45 +695,13 @@ extension AppDelegate {
         } else if !isAligningCleanMinimal {
             syncHideBarrier(enabled: shouldUseBarrier)
         }
-        _ = state.prefs.notchIslandEnabled
-        _ = state.prefs.notchHoverToExpand
-        _ = state.prefs.notchShowFocusPrompts
-        _ = state.prefs.notchShowUSBConnections
-        _ = state.prefs.notchShowDisplayConnections
-        _ = state.prefs.notchShowAudioConnections
-        _ = state.prefs.notchAirPodsCaseOpenPopup
-        _ = state.prefs.notchShowWeatherGreeting
-        _ = state.prefs.notchShowBatteryMilestones
-        _ = state.prefs.notchShowBluetoothPeripherals
-        _ = state.prefs.notchShowVolumeHUD
-        _ = state.prefs.notchShowBrightnessHUD
-        _ = state.prefs.notchShowPrivacyIndicators
-        _ = state.prefs.notchDropShelfEnabled
-        _ = state.prefs.notchOnlineArtwork
-        _ = state.prefs.notchShowLyrics
-        _ = state.prefs.notchShowCollapsedLyrics
-        _ = state.prefs.notchShowNowPlaying
-        _ = state.prefs.notchShowNetworkStatus
-        _ = state.prefs.weatherLocationMode
-        _ = state.prefs.weatherGreetingCadence
-        _ = state.prefs.notchWeatherChangeAlerts
-        _ = (state.prefs.weatherManualCity?.id.isEmpty == false)
-        _ = state.prefs.notchShowCalendar
-        _ = state.prefs.notchShowCountdownHints
-        _ = state.prefs.notchShowSystemPulse
-        _ = state.prefs.notchNotificationMode
-        _ = state.prefs.notchNotificationHidePreview
-        _ = state.prefs.notchNotificationMuteInFocus
-        _ = state.prefs.notchNotificationIncludeMirroredDevices
-        _ = state.language
-        _ = state.prefs.globalHotkeysEnabled
-        _ = state.prefs.hotkeyTogglePopover
-        _ = state.prefs.hotkeyToggleShelf
-        _ = state.prefs.hotkeyToggleFocusTimer
-        _ = state.prefs.hotkeyToggleCollapsedLyrics
-        hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
-        notchIslandController?.syncEnabledState()
-        notchIslandController?.syncDynamicTelemetryHints()
+        let featureKey = StatusBarFeatureSyncKey(prefs: state.prefs, language: state.language, isBenchMode: isBenchMode)
+        if featureKey != lastStatusBarFeatureSyncKey {
+            lastStatusBarFeatureSyncKey = featureKey
+            hotkeyManager.sync(prefs: state.prefs, isBenchMode: isBenchMode)
+            notchIslandController?.syncEnabledState()
+            notchIslandController?.syncDynamicTelemetryHints()
+        }
 
         if state.isYieldingMenuBarSpace || isAligningCleanMinimal {
             let yieldTone: MenuBarRenderer.StatusTone = switch state.healthLevel {

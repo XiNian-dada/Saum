@@ -502,7 +502,29 @@ extension AppState {
     }
 
     public func quitKeepingOverrides() {
+        keepOverridesOnTermination = true
         NSApp.terminate(nil)
+    }
+
+    /// Best-effort synchronous cleanup of transient overrides (forced discharge & active fan overrides) on graceful quit.
+    /// Persistent charge limits and explicit "Keep Overrides & Quit" requests are respected.
+    func restoreTransientHardwareOverridesOnQuit() {
+        guard hardwareControlEnabled, isSMCHelperInstalled, !keepOverridesOnTermination else { return }
+        let disableDischarge = isDischargeActive || latestSampledBattery?.isAdapterInhibitedSMC == true
+        let restoreFans = hasManualFans || prefs.fanAutoCurveEnabled
+        guard disableDischarge || restoreFans else { return }
+        SystemActions.restoreTransientHardwareOverridesSync(
+            disableDischarge: disableDischarge,
+            restoreFansAuto: restoreFans,
+            timeoutSeconds: 0.75
+        )
+        if disableDischarge {
+            isDischargeActive = false
+        }
+        if restoreFans {
+            hasManualFans = false
+            lastCurveAppliedPercent = nil
+        }
     }
 
 }

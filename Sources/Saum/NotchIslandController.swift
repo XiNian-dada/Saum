@@ -343,8 +343,12 @@ final class NotchIslandController {
             let showCal = appState.prefs.notchShowCalendar
             let lang = appState.language
             let notifMode = appState.prefs.notchNotificationMode
-            model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
-            model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
+            if model.hideNotificationPreview != appState.prefs.notchNotificationHidePreview {
+                model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
+            }
+            if model.notificationPrivacyMode != appState.prefs.notchNotificationPrivacyMode {
+                model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
+            }
             if !isStarted {
                 lastSyncedShowCalendar = showCal
                 lastSyncedLanguage = lang
@@ -402,7 +406,7 @@ final class NotchIslandController {
 
     func syncDynamicTelemetryHints() {
         guard isSurfaceActive else { return }
-        if let bat = appState.battery {
+        if let bat = appState.latestSampledBattery ?? appState.battery {
             if let prevAC = lastObservedExternalPower, prevAC != bat.isExternalConnected {
                 lastObservedExternalPower = bat.isExternalConnected
                 presentPowerChangeHUD(connected: bat.isExternalConnected, percent: bat.chargePercent)

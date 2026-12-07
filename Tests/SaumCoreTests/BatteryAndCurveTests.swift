@@ -1,6 +1,5 @@
 import XCTest
 @testable import SaumCore
-
 final class BatteryAndCurveTests: XCTestCase {
     private func makeTelemetry(
         chargePercent: Int,
@@ -42,7 +41,6 @@ final class BatteryAndCurveTests: XCTestCase {
             supportsDischargeControl: true
         )
     }
-
     func testBatteryChargeControllerLimitAndHysteresis() {
         // Disabled limit returns .none
         let t85 = makeTelemetry(chargePercent: 85)
@@ -57,7 +55,6 @@ final class BatteryAndCurveTests: XCTestCase {
             ),
             .none
         )
-
         // Above limit & not inhibited -> pauseCharging
         XCTAssertEqual(
             BatteryChargeController.decide(
@@ -70,7 +67,6 @@ final class BatteryAndCurveTests: XCTestCase {
             ),
             .pauseCharging
         )
-
         // Between limit and hysteresis (79% with limit 80, hyst 2 -> resume <= 78) stays paused
         let t79Paused = makeTelemetry(chargePercent: 79, isChargingInhibitedSMC: true)
         XCTAssertEqual(
@@ -84,7 +80,6 @@ final class BatteryAndCurveTests: XCTestCase {
             ),
             .none
         )
-
         // At or below hysteresis (78%) while inhibited -> allowCharging
         let t78Paused = makeTelemetry(chargePercent: 78, isChargingInhibitedSMC: true)
         XCTAssertEqual(
@@ -99,7 +94,6 @@ final class BatteryAndCurveTests: XCTestCase {
             .allowCharging
         )
     }
-
     func testBatteryTopUpAndDischargeSafetyGuards() {
         // TopUp active at 90% while inhibited -> allowCharging
         let t90Paused = makeTelemetry(chargePercent: 90, isChargingInhibitedSMC: true)
@@ -114,7 +108,6 @@ final class BatteryAndCurveTests: XCTestCase {
             ),
             .allowCharging
         )
-
         // TopUp reaches 100% -> completeTopUp
         let t100 = makeTelemetry(chargePercent: 100, isFullyCharged: true)
         XCTAssertEqual(
@@ -128,7 +121,6 @@ final class BatteryAndCurveTests: XCTestCase {
             ),
             .completeTopUp
         )
-
         // Discharge drops to 15% floor -> auto completeDischarge (allowCharging = true since 15 < 80)
         let t15 = makeTelemetry(chargePercent: 15, isAdapterInhibitedSMC: true)
         XCTAssertEqual(
@@ -142,7 +134,6 @@ final class BatteryAndCurveTests: XCTestCase {
             ),
             .completeDischarge(allowCharging: true)
         )
-
         // Discharge unplugged -> auto completeDischarge
         let tUnplugged = makeTelemetry(chargePercent: 90, isExternalConnected: false, isAdapterInhibitedSMC: true)
         XCTAssertEqual(
@@ -157,7 +148,6 @@ final class BatteryAndCurveTests: XCTestCase {
             .completeDischarge(allowCharging: false)
         )
     }
-
     func testCurveUsesEachFansRange() {
         func fan(_ index: Int, maximum: Double) -> FanInfo {
             FanInfo(index: index, name: "test", actualRPM: 1800, minRPM: 1499, maxRPM: maximum,
@@ -171,7 +161,6 @@ final class BatteryAndCurveTests: XCTestCase {
         XCTAssertEqual(FanCurveController.targets(for: fans, percent: -1).map(\.rpm), [1499, 1499])
         XCTAssertEqual(FanCurveController.targets(for: [fans[0], fan(1, maximum: 4296)], percent: 50).map(\.rpm), [2897.5, 2897.5])
     }
-
     func testFanCurveRestoresOnlyItsOwnManualOverrideWhenTemperatureIsUnavailable() {
         XCTAssertTrue(FanCurveController.shouldRestoreAfterTemperatureFailure(
             fanAutoCurveEnabled: true, isCurrentlyManual: true
@@ -183,45 +172,48 @@ final class BatteryAndCurveTests: XCTestCase {
             fanAutoCurveEnabled: true, isCurrentlyManual: false
         ))
     }
-
     func testFanCurveEvaluationAndHysteresis() {
         // Below start & auto -> keepCurrent
         XCTAssertEqual(
             FanCurveController.evaluate(tempC: 55, startTempC: 65, highTempC: 85, highPercent: 85, isCurrentlyManual: false, lastAppliedPercent: nil),
             .keepCurrent
         )
-
         // Hits start temp -> 25%
         XCTAssertEqual(
             FanCurveController.evaluate(tempC: 65, startTempC: 65, highTempC: 85, highPercent: 85, isCurrentlyManual: false, lastAppliedPercent: nil),
             .setPercent(25)
         )
-
         // Midpoint 75C -> 55%
         XCTAssertEqual(
             FanCurveController.evaluate(tempC: 75, startTempC: 65, highTempC: 85, highPercent: 85, isCurrentlyManual: true, lastAppliedPercent: 25),
             .setPercent(55)
         )
-
         // Small delta < 5% -> keepCurrent
         XCTAssertEqual(
             FanCurveController.evaluate(tempC: 76, startTempC: 65, highTempC: 85, highPercent: 85, isCurrentlyManual: true, lastAppliedPercent: 55),
             .keepCurrent
         )
-
         // Cools to 62C (still > 65 - 5 = 60) -> keepCurrent
         XCTAssertEqual(
             FanCurveController.evaluate(tempC: 62, startTempC: 65, highTempC: 85, highPercent: 85, isCurrentlyManual: true, lastAppliedPercent: 55),
             .keepCurrent
         )
-
         // Cools to 60C (<= 65 - 5) -> restoreAuto
         XCTAssertEqual(
             FanCurveController.evaluate(tempC: 60, startTempC: 65, highTempC: 85, highPercent: 85, isCurrentlyManual: true, lastAppliedPercent: 55),
             .restoreAuto
         )
     }
-
+    func testFanCurveNormalizesOverlappingTemperatureThresholds() {
+        for highTemp in [60.0, 65.0] {
+            for (temperature, expected) in [(65.0, 25.0), (67.5, 55.0), (70.0, 85.0)] {
+                XCTAssertEqual(FanCurveController.evaluate(
+                    tempC: temperature, startTempC: 65, highTempC: highTemp, highPercent: 85,
+                    isCurrentlyManual: false, lastAppliedPercent: nil
+                ), .setPercent(expected))
+            }
+        }
+    }
     func testUserPreferencesCodableRoundTrip() throws {
         var prefs = UserPreferences()
         prefs.showMenuBarBattery = true
@@ -229,12 +221,10 @@ final class BatteryAndCurveTests: XCTestCase {
         prefs.showBatteryTab = false
         prefs.chargeLimitPercent = 85
         prefs.fanCurveStartTempC = 68
-
         let encoded = try JSONEncoder().encode(prefs)
         let decoded = try JSONDecoder().decode(UserPreferences.self, from: encoded)
         XCTAssertEqual(decoded, prefs)
     }
-
     func testResolveBatteryPowerUsesCurrentVoltageWhenSMCPPBREqualsZero() throws {
         // Charging on Apple Silicon where PPBR returns 0 W
         let chargingW = try XCTUnwrap(
@@ -248,7 +238,6 @@ final class BatteryAndCurveTests: XCTestCase {
             )
         )
         XCTAssertEqual(chargingW, 31.66335, accuracy: 0.05)
-
         // Zero reported current while IsCharging = true falls back to Adapter - System
         let inferredW = try XCTUnwrap(
             BatteryMonitor.resolveBatteryPowerW(
@@ -261,7 +250,6 @@ final class BatteryAndCurveTests: XCTestCase {
             )
         )
         XCTAssertEqual(inferredW, 32.0, accuracy: 0.01)
-
         // Discharging produces negative watts
         let dischargingW = try XCTUnwrap(
             BatteryMonitor.resolveBatteryPowerW(
@@ -459,6 +447,18 @@ final class BatteryAndCurveTests: XCTestCase {
         XCTAssertFalse(closedDefault.requiresAnyHardwareProbe)
         XCTAssertEqual(closedDefault.smcOptions, [])
         XCTAssertFalse(closedDefault.readSmartBattery)
+
+        for (keepAwake, backgroundHints) in [(true, false), (false, true)] {
+            let plan = HardwareProbePlanner.plan(
+                isPopoverOpen: false, showSettings: false, selectedTab: .overview, prefs: basePrefs,
+                batteryPresence: .present, isTopUpActive: false, isDischargeActive: false,
+                hasManualFans: false, hasActiveBatteryOverride: false,
+                isKeepAwakeActive: keepAwake, needsBackgroundBatteryHints: backgroundHints
+            )
+            XCTAssertTrue(plan.readSmartBattery)
+            XCTAssertFalse(plan.smcOptions.contains(.batteryControl))
+            XCTAssertTrue(plan.smcOptions.isEmpty)
+        }
 
         // 2. Closed RPM-only menu bar: only `.fans` (no temp, power, battery, or fan target keys).
         var rpmPrefs = basePrefs

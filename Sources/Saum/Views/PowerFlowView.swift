@@ -582,27 +582,34 @@ private final class PowerConduitNSView: NSView {
         return win.isVisible && win.occlusionState.contains(.visible)
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
     private func updateColors() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
 
-        let trackColor = (isDark ? NSColor.white : NSColor.black).withAlphaComponent(isDark ? 0.14 : 0.12).cgColor
-        upperTrack.strokeColor = trackColor
-        lowerTrack.strokeColor = trackColor
+            let trackColor = (isDark ? NSColor.white : NSColor.black).withAlphaComponent(isDark ? 0.14 : 0.12).cgColor
+            upperTrack.strokeColor = trackColor
+            lowerTrack.strokeColor = trackColor
 
-        upperGlow.strokeColor = upperColor.withAlphaComponent(isDark ? 0.14 : 0.11).cgColor
-        lowerGlow.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.14 : 0.11).cgColor
+            upperGlow.strokeColor = upperColor.withAlphaComponent(isDark ? 0.14 : 0.11).cgColor
+            lowerGlow.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.14 : 0.11).cgColor
 
-        upperPulseHalo.strokeColor = upperColor.withAlphaComponent(isDark ? 0.28 : 0.22).cgColor
-        lowerPulseHalo.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.28 : 0.22).cgColor
+            upperPulseHalo.strokeColor = upperColor.withAlphaComponent(isDark ? 0.28 : 0.22).cgColor
+            lowerPulseHalo.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.28 : 0.22).cgColor
 
-        upperPulse.strokeColor = upperColor.cgColor
-        lowerPulse.strokeColor = lowerColor.cgColor
+            upperPulse.strokeColor = upperColor.cgColor
+            lowerPulse.strokeColor = lowerColor.cgColor
 
-        junctionHalo.fillColor = upperColor.withAlphaComponent(isDark ? 0.26 : 0.20).cgColor
-        junctionDot.fillColor = (isDark ? NSColor.white : NSColor.labelColor).withAlphaComponent(0.82).cgColor
+            junctionHalo.fillColor = upperColor.withAlphaComponent(isDark ? 0.26 : 0.20).cgColor
+            junctionDot.fillColor = (isDark ? NSColor.white : NSColor.labelColor).withAlphaComponent(0.82).cgColor
 
-        CATransaction.commit()
+            CATransaction.commit()
+        }
     }
 
     private func updatePaths() {

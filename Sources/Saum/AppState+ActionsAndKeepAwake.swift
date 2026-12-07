@@ -211,21 +211,32 @@ extension AppState {
         }
         autoUpdateStartupTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled, let self, !self.suppressPreferencesPersistence, self.prefs.autoCheckUpdates else {
+            guard !Task.isCancelled, let self, !self.suppressPreferencesPersistence,
+                  self.prefs.autoCheckUpdates, self.updateCheckState != .checking else {
                 return
             }
+            let checkedAt = self.prefs.lastUpdateCheckTimestamp > 0
+                ? Date(timeIntervalSince1970: self.prefs.lastUpdateCheckTimestamp)
+                : nil
+            guard AppUpdateEvaluator.shouldPerformAutomaticCheck(
+                enabled: self.prefs.autoCheckUpdates,
+                lastCheckedAt: checkedAt
+            ) else { return }
             self.checkForUpdates(userInitiated: false)
         }
     }
 
     public func openSettingsForUpdateCheck() {
-        selectedSettingsSection = .general
-        showSettings = true
+        openSettings(section: .general)
         checkForUpdates(userInitiated: true)
     }
 
     public func checkForUpdates(userInitiated: Bool) {
         guard !suppressPreferencesPersistence else { return }
+        if userInitiated {
+            autoUpdateStartupTask?.cancel()
+            autoUpdateStartupTask = nil
+        }
         updateCheckTask?.cancel()
         if userInitiated {
             updateCheckState = .checking
@@ -270,12 +281,9 @@ extension AppState {
     }
 
     public func handleUpdateChannelChanged() {
-        switch updateCheckState {
-        case .upToDate, .available, .failed:
-            updateCheckState = .idle
-        case .idle, .checking:
-            break
-        }
+        updateCheckTask?.cancel()
+        updateCheckTask = nil
+        updateCheckState = .idle
     }
 
     public func skipUpdate(_ candidate: AppUpdateCandidate) {

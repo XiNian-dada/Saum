@@ -679,4 +679,24 @@ final class MenuBarOverflowController {
             height: rect.height
         )
     }
+
+    static func hasOpenPopupMenuWindow(ownerPIDs: Set<pid_t>) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let popUpLayer = Int(NSWindow.Level.popUpMenu.rawValue)
+        let mainMenuLayer = Int(NSWindow.Level.mainMenu.rawValue)
+        let statusLayer = Int(NSWindow.Level.statusBar.rawValue)
+        for window in windows {
+            guard let pid = window[kCGWindowOwnerPID as String] as? Int32,
+                  ownerPIDs.contains(pid),
+                  let layer = window[kCGWindowLayer as String] as? Int,
+                  layer == popUpLayer || layer == mainMenuLayer || layer == statusLayer,
+                  let dict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: dict),
+                  frame.height > 28,
+                  frame.width > 60 else { continue }
+            return true
+        }
+        return false
+    }
 }

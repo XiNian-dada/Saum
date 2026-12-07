@@ -488,6 +488,8 @@ private struct OverviewTopGroupsSection: View {
                         Text(state.t("processes.sort.cpu")).tag(AppState.ProcessSortMode.cpu)
                         Text(state.t("processes.sort.ram")).tag(AppState.ProcessSortMode.ram)
                     }
+                    .labelsHidden()
+                    .accessibilityLabel(state.t("overview.top_groups"))
                     .pickerStyle(.segmented)
                     .frame(width: 104)
 

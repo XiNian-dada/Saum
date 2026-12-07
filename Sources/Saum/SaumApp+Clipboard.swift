@@ -17,8 +17,7 @@ extension AppDelegate {
         }
         panel.onOpenSettings = { [weak self] in
             guard let state = self?.appState else { return }
-            state.selectedSettingsSection = .clipboard
-            state.showSettings = true
+            state.openSettings(section: .clipboard)
         }
         clipboardPanelController = panel
         syncClipboardState()

@@ -1,6 +1,32 @@
 import Carbon.HIToolbox
 import Foundation
+import os
 import SaumCore
+
+private final class CarbonHotKeyResources: Sendable {
+    private struct State: Sendable {
+        var handler: UInt = 0
+        var hotkeys: [UInt] = []
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func update(handler: EventHandlerRef?, hotkeys: [EventHotKeyRef]) {
+        let snapshot = State(handler: handler.map { UInt(bitPattern: $0) } ?? 0, hotkeys: hotkeys.map { UInt(bitPattern: $0) })
+        state.withLock {
+            $0 = snapshot
+        }
+    }
+
+    func tearDown() {
+        state.withLock { resources in
+            for bits in resources.hotkeys {
+                if let ref = EventHotKeyRef(bitPattern: bits) { UnregisterEventHotKey(ref) }
+            }
+            if let ref = EventHandlerRef(bitPattern: resources.handler) { RemoveEventHandler(ref) }
+            resources = State()
+        }
+    }
+}
 
 private enum CarbonHotKeyBridge {
     static func installPressedHandler(callback: EventHandlerUPP, owner: AnyObject) -> EventHandlerRef? {
@@ -48,6 +74,10 @@ final class GlobalHotkeyManager {
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [GlobalHotkeyAction: EventHotKeyRef] = [:]
     private var registeredActions: Set<GlobalHotkeyAction> = []
+    private var lastSyncedDesired: Set<GlobalHotkeyAction> = []
+    private let resources = CarbonHotKeyResources()
+
+    deinit { resources.tearDown() }
 
     func sync(prefs: UserPreferences, isBenchMode: Bool) {
         guard !isBenchMode, prefs.globalHotkeysEnabled else {
@@ -63,7 +93,8 @@ final class GlobalHotkeyManager {
         if prefs.hotkeyToggleClipboard { desired.insert(.toggleClipboardHistory) }
         if prefs.hotkeyCaptureScreenshot { desired.insert(.captureScreenshot) }
 
-        guard desired != registeredActions else { return }
+        guard desired != lastSyncedDesired else { return }
+        lastSyncedDesired = desired
 
         if desired.isEmpty {
             stop()
@@ -73,6 +104,7 @@ final class GlobalHotkeyManager {
         if eventHandlerRef == nil {
             eventHandlerRef = CarbonHotKeyBridge.installPressedHandler(callback: Self.carbonCallback, owner: self)
         }
+        guard eventHandlerRef != nil else { return }
 
         for removed in registeredActions.subtracting(desired) {
             if let ref = hotKeyRefs.removeValue(forKey: removed) {
@@ -95,18 +127,19 @@ final class GlobalHotkeyManager {
             }
         }
         registeredActions = Set(hotKeyRefs.keys)
-    }
-
-    func stop() {
-        for (_, ref) in hotKeyRefs {
-            UnregisterEventHotKey(ref)
-        }
-        hotKeyRefs.removeAll()
-        registeredActions.removeAll()
-        if let handler = eventHandlerRef {
+        if hotKeyRefs.isEmpty, let handler = eventHandlerRef {
             RemoveEventHandler(handler)
             eventHandlerRef = nil
         }
+        resources.update(handler: eventHandlerRef, hotkeys: Array(hotKeyRefs.values))
+    }
+
+    func stop() {
+        lastSyncedDesired.removeAll()
+        resources.tearDown()
+        hotKeyRefs.removeAll()
+        registeredActions.removeAll()
+        eventHandlerRef = nil
     }
 
     private static let carbonCallback: EventHandlerUPP = { _, eventRef, userData in
@@ -137,6 +170,9 @@ final class ScopedDropShelfPasteHotkey {
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRef: EventHotKeyRef?
+    private let resources = CarbonHotKeyResources()
+
+    deinit { resources.tearDown() }
 
     func register() {
         guard hotKeyRef == nil else { return }
@@ -159,18 +195,17 @@ final class ScopedDropShelfPasteHotkey {
         )
         if status == noErr, let ref {
             hotKeyRef = ref
+            resources.update(handler: eventHandlerRef, hotkeys: [ref])
+        } else if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
         }
     }
 
     func unregister() {
-        if let ref = hotKeyRef {
-            UnregisterEventHotKey(ref)
-            hotKeyRef = nil
-        }
-        if let handler = eventHandlerRef {
-            RemoveEventHandler(handler)
-            eventHandlerRef = nil
-        }
+        resources.tearDown()
+        hotKeyRef = nil
+        eventHandlerRef = nil
     }
 
     private static let carbonCallback: EventHandlerUPP = { _, eventRef, userData in

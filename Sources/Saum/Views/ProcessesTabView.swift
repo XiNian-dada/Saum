@@ -465,51 +465,58 @@ private struct ProcessInspectorDrawer: View {
                     .textSelection(.enabled)
             }
 
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid))
                     .font(.subheadline)
                     .foregroundStyle(Color.readableSecondary)
                     .monospacedDigit()
+                    .lineLimit(1)
 
-                Spacer()
-
-                Button(state.t("processes.copy_cmd")) {
-                    SystemActions.copyToClipboard(entry.commandLine)
-                    state.actionFeedback = state.t("feedback.cmd_copied")
-                    state.actionFeedbackIsError = false
-                }
-                .compactPillButton(.neutral)
-
-                if !entry.executablePath.isEmpty && entry.executablePath.hasPrefix("/") {
-                    Button(state.t("processes.reveal_finder")) {
-                        SystemActions.revealInFinder(path: entry.executablePath)
+                HStack(spacing: 6) {
+                    Button(state.t("processes.copy_cmd")) {
+                        SystemActions.copyToClipboard(entry.commandLine)
+                        state.actionFeedback = state.t("feedback.cmd_copied")
+                        state.actionFeedbackIsError = false
                     }
                     .compactPillButton(.neutral)
+
+                    if !entry.executablePath.isEmpty && entry.executablePath.hasPrefix("/") {
+                        Button(state.t("processes.reveal_finder")) {
+                            SystemActions.revealInFinder(path: entry.executablePath)
+                        }
+                        .compactPillButton(.neutral)
+                    }
+
+                    Spacer(minLength: 0)
                 }
 
                 if entry.isOwnedByCurrentUser {
-                    let isWatching = state.isWatchingProcessExit(pid: entry.pid)
-                    Button {
-                        state.toggleWatchProcessExit(pid: entry.pid, name: entry.name)
-                    } label: {
-                        Image(systemName: isWatching ? "bell.fill" : "bell")
-                    }
-                    .compactPillButton(isWatching ? .prominent : .neutral)
-                    .help(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
-                    .accessibilityLabel(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
+                    HStack(spacing: 6) {
+                        let isWatching = state.isWatchingProcessExit(pid: entry.pid)
+                        Button {
+                            state.toggleWatchProcessExit(pid: entry.pid, name: entry.name)
+                        } label: {
+                            Image(systemName: isWatching ? "bell.fill" : "bell")
+                        }
+                        .compactPillButton(isWatching ? .prominent : .neutral)
+                        .help(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
+                        .accessibilityLabel(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
 
-                    if let forceTarget = state.forceKillEligibleTargetsByPID[entry.pid] {
-                        Button(state.t("processes.force_quit"), role: .destructive) {
-                            processPendingTermination = .forceKill(forceTarget)
-                        }
-                        .compactPillButton(.destructive)
-                    } else {
-                        Button(state.t("processes.terminate"), role: .destructive) {
-                            if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
-                                processPendingTermination = .graceful(target)
+                        Spacer(minLength: 0)
+
+                        if let forceTarget = state.forceKillEligibleTargetsByPID[entry.pid] {
+                            Button(state.t("processes.force_quit"), role: .destructive) {
+                                processPendingTermination = .forceKill(forceTarget)
                             }
+                            .compactPillButton(.destructive)
+                        } else {
+                            Button(state.t("processes.terminate"), role: .destructive) {
+                                if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
+                                    processPendingTermination = .graceful(target)
+                                }
+                            }
+                            .compactPillButton(.destructive)
                         }
-                        .compactPillButton(.destructive)
                     }
                 }
             }

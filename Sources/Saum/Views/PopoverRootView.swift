@@ -221,10 +221,7 @@ struct PopoverHeaderBar: View {
                     .accessibilityLabel(state.t("header.refresh.help"))
 
                     Button {
-                        if state.hasAvailableUnignoredUpdate {
-                            state.selectedSettingsSection = .general
-                        }
-                        state.showSettings = true
+                        state.openSettings(section: state.hasAvailableUnignoredUpdate ? .general : nil)
                     } label: {
                         Image(systemName: "gearshape")
                             .font(.callout.weight(.medium))
@@ -686,7 +683,7 @@ struct PopoverFooterBar: View {
 
                     Menu {
                         Button(state.t("settings.title")) {
-                            state.showSettings = true
+                            state.openSettings()
                         }
                         Button(state.t("menu.check_for_updates")) {
                             state.openSettingsForUpdateCheck()
