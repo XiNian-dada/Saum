@@ -12,6 +12,7 @@ public enum ScreenshotToolKind: String, CaseIterable, Identifiable, Sendable {
     case pen
     case mosaic
     case text
+    case eyedropper
 
     public var id: String { rawValue }
 }

@@ -11,6 +11,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var onCopyOnly: (() -> Void)?
     var onSave: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onPickColor: ((PickedPixelColor, PickedColorFormat) -> Void)?
+    var onOCR: (() -> Void)?
 
     let capture: ScreenshotCaptureSession.CapturedDisplay
     let language: AppLanguage
@@ -25,6 +27,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var currentTool: ScreenshotToolKind = .select
     var currentColor: ScreenshotColorPreset = .red
     var currentStrokeWidth: ScreenshotStrokeWidth = .medium
+    var colorFormat: PickedColorFormat = .hex
 
     var dragOrigin: CGPoint = .zero
     var isCreatingSelection = false
@@ -35,7 +38,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var activeTextSelectionPoint: CGPoint = .zero
     var trackingArea: NSTrackingArea?
 
-    private lazy var toolbarView: ScreenshotToolbarView = {
+    lazy var toolbarView: ScreenshotToolbarView = {
         let view = ScreenshotToolbarView(language: language)
         view.isHidden = true
         view.onSelectTool = { [weak self] tool in
@@ -43,6 +46,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             self?.currentTool = tool
             self?.updateToolbarState()
             self?.refreshCursor()
+            self?.needsDisplay = true
         }
         view.onSelectColor = { [weak self] color in
             self?.currentColor = color
@@ -58,6 +62,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         view.onRedo = { [weak self] in self?.performRedo() }
         view.onSave = { [weak self] in self?.onSave?() }
         view.onCopy = { [weak self] in self?.onCopyOnly?() }
+        view.onOCR = { [weak self] in self?.onOCR?() }
         view.onCancel = { [weak self] in self?.onCancel?() }
         view.onDone = { [weak self] in self?.onConfirmStow?() }
         return view
@@ -81,7 +86,12 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func setOCRBusy(_ busy: Bool) {
+        toolbarView.setOCRBusy(busy)
+    }
+
     func tearDown() {
+        tearDownColorPicker()
         activeTextField?.delegate = nil
         activeTextField?.removeFromSuperview()
         activeTextField = nil
@@ -146,6 +156,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             if !isCreatingSelection {
                 drawHintPill(in: ctx)
             }
+            drawColorPicker(in: ctx)
             return
         }
 
@@ -181,6 +192,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
         // 5. Selection frame, 8 resize handles, and live Retina pixel dimensions pill.
         drawSelectionChrome(selection, scaleX: scaleX, scaleY: scaleY, in: ctx)
+        drawColorPicker(in: ctx)
     }
 
     func drawHintPill(in ctx: CGContext) {
@@ -327,6 +339,11 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             NSCursor.arrow.set()
             return
         }
+        if currentTool == .eyedropper {
+            needsDisplay = true
+            NSCursor.crosshair.set()
+            return
+        }
 
         if selectionRect == nil {
             updateHoveredWindow(at: point)
@@ -338,6 +355,13 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if !toolbarView.isHidden && toolbarView.frame.contains(point) {
+            return
+        }
+        if currentTool == .eyedropper {
+            pickColor(at: point)
+            return
+        }
 
         if let textField = activeTextField {
             if textField.frame.contains(point) {
@@ -488,6 +512,12 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     func handleWindowKeyEquivalent(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if handleColorPickerKey(event) { return true }
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if activeTextField == nil, flags.isEmpty, key == "o" {
+            onOCR?()
+            return true
+        }
         let keyCode = event.keyCode
 
         // Esc
@@ -648,115 +678,4 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         )
     }
 
-    func repositionToolbar() {
-        guard let selection = selectionRect else {
-            toolbarView.isHidden = true
-            return
-        }
-        toolbarView.layoutSubtreeIfNeeded()
-        let size = toolbarView.fittingSize
-        let margin: CGFloat = 12
-
-        let x = min(
-            max(bounds.minX + margin, floor(selection.midX - size.width * 0.5)),
-            max(bounds.minX + margin, bounds.maxX - size.width - margin)
-        )
-
-        let preferredBelowY = selection.maxY + margin
-        let preferredAboveY = selection.minY - size.height - margin
-        let y: CGFloat
-        if preferredBelowY + size.height <= bounds.maxY - margin {
-            y = preferredBelowY
-        } else if preferredAboveY >= bounds.minY + margin {
-            y = preferredAboveY
-        } else {
-            y = min(bounds.maxY - size.height - 16, max(bounds.minY + margin, selection.maxY - size.height - 16))
-        }
-
-        toolbarView.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
-        toolbarView.isHidden = false
-    }
-
-    func updateHoveredWindow(at viewPoint: CGPoint) {
-        let screenPoint = CGPoint(
-            x: capture.screen.frame.minX + viewPoint.x,
-            y: capture.screen.frame.maxY - viewPoint.y
-        )
-        let candidate = ScreenshotWindowCandidate.topMostWindow(at: screenPoint, from: capture.windowCandidates)
-        let nextRect: CGRect?
-        if let frame = candidate?.frame {
-            let viewRect = ScreenshotSelectionGeometry.flippedViewRect(
-                fromGlobalAppKitRect: frame,
-                in: capture.screen.frame
-            ).intersection(bounds)
-            nextRect = viewRect.isNull ? nil : viewRect
-        } else {
-            nextRect = nil
-        }
-
-        if nextRect != hoveredWindowRect {
-            hoveredWindowRect = nextRect
-            needsDisplay = true
-        }
-    }
-
-    func currentMouseViewPoint() -> CGPoint {
-        let screenPoint = NSEvent.mouseLocation
-        return CGPoint(
-            x: screenPoint.x - capture.screen.frame.minX,
-            y: capture.screen.frame.maxY - screenPoint.y
-        )
-    }
-
-    func clampedSelectionLocalPoint(fromViewPoint point: CGPoint, selection: CGRect) -> CGPoint {
-        let cx = min(max(point.x, selection.minX), selection.maxX) - selection.minX
-        let cy = min(max(point.y, selection.minY), selection.maxY) - selection.minY
-        return CGPoint(x: cx, y: cy)
-    }
-
-    func textFontSize(for width: ScreenshotStrokeWidth) -> CGFloat {
-        switch width {
-        case .thin: return 14
-        case .medium: return 18
-        case .thick: return 24
-        }
-    }
-
-    func refreshCursor(at point: CGPoint? = nil) {
-        let pt = point ?? currentMouseViewPoint()
-        if !toolbarView.isHidden && toolbarView.frame.contains(pt) {
-            NSCursor.arrow.set()
-            return
-        }
-        guard let selection = selectionRect else {
-            NSCursor.crosshair.set()
-            return
-        }
-        if activeResizeHandle == .body {
-            NSCursor.closedHand.set()
-            return
-        }
-        guard let handle = ScreenshotSelectionGeometry.hitTestHandle(at: pt, rect: selection, handleRadius: 8) else {
-            NSCursor.arrow.set()
-            return
-        }
-        switch handle {
-        case .left, .right:
-            NSCursor.resizeLeftRight.set()
-        case .top, .bottom:
-            NSCursor.resizeUpDown.set()
-        case .topLeft, .topRight, .bottomRight, .bottomLeft:
-            NSCursor.crosshair.set()
-        case .body:
-            switch currentTool {
-            case .select:
-                NSCursor.openHand.set()
-            case .text:
-                NSCursor.iBeam.set()
-            case .arrow, .ellipse, .rectangle, .pen, .mosaic:
-                NSCursor.crosshair.set()
-            }
-        }
-    }
 }
-

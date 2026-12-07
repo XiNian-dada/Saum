@@ -43,6 +43,8 @@ enum ScreenshotAnnotationRenderer {
                 )
             case .text:
                 drawText(annotation, selectionSize: selectionSize)
+            case .eyedropper:
+                break
             }
         }
     }
@@ -310,4 +312,3 @@ enum ScreenshotAnnotationRenderer {
         attributed.draw(with: drawRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
-

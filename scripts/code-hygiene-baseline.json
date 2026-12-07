@@ -14,7 +14,6 @@
     "Sources/Saum/NotchUSBConnectionGlyph.swift": 771,
     "Sources/Saum/NotchWeatherMonitor.swift": 849,
     "Sources/Saum/SaumApp+StatusBar.swift": 860,
-    "Sources/Saum/Screenshot/ScreenshotCanvasView.swift": 762,
     "Sources/Saum/Views/FansTabView.swift": 795,
     "Sources/Saum/Views/PopoverRootView.swift": 829,
     "Sources/SaumCore/Models.swift": 918,

@@ -12,8 +12,14 @@ final class ScreenshotOverlayWindowController: NSObject {
     var onCopyOnly: ((_ pngData: Data, _ image: NSImage) -> Void)?
     var onSaveComplete: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onColorPicked: ((_ formatted: String, _ color: PickedPixelColor) -> Void)?
+    var onOCRRecognized: ((_ text: String) -> Void)?
 
     private(set) var isSaving = false
+    private var ocrTask: Task<Void, Never>?
+    private var ocrGeneration: UInt64 = 0
+    private var feedbackTask: Task<Void, Never>?
+    private var feedbackBanner: NSVisualEffectView?
 
     var capturedDisplayID: CGDirectDisplayID? {
         guard let screen = capture?.screen,
@@ -61,6 +67,8 @@ final class ScreenshotOverlayWindowController: NSObject {
         canvas.onCopyOnly = { [weak self] in self?.copySelection() }
         canvas.onSave = { [weak self] in self?.saveSelection() }
         canvas.onCancel = { [weak self] in self?.cancelOverlay() }
+        canvas.onPickColor = { [weak self] color, format in self?.handlePickedColor(color, format: format) }
+        canvas.onOCR = { [weak self] in self?.recognizeSelectionText() }
 
         window.keyHandler = { [weak canvas] event in
             canvas?.handleWindowKeyEquivalent(event) ?? false
@@ -77,6 +85,14 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     func dismiss() {
+        ocrGeneration &+= 1
+        ocrTask?.cancel()
+        ocrTask = nil
+        canvasView?.setOCRBusy(false)
+        feedbackTask?.cancel()
+        feedbackTask = nil
+        feedbackBanner?.removeFromSuperview()
+        feedbackBanner = nil
         canvasView?.tearDown()
         canvasView = nil
         if let window = overlayWindow {
@@ -149,6 +165,154 @@ final class ScreenshotOverlayWindowController: NSObject {
         let callback = onCancel
         dismiss()
         callback?()
+    }
+
+    func handlePickedColor(_ color: PickedPixelColor, format: PickedColorFormat) {
+        let formatted = color.formatted(as: format)
+        writeStringToPasteboard(formatted)
+        let message = String(
+            format: L10n.string("screenshot.color.copied", language: language),
+            formatted
+        )
+        showFeedbackBanner(message)
+        let callback = onColorPicked
+        feedbackTask?.cancel()
+        feedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(380))
+            guard !Task.isCancelled, let self else { return }
+            self.dismiss()
+            callback?(formatted, color)
+        }
+    }
+
+    func recognizeSelectionText() {
+        guard ocrTask == nil, let cropped = cropUnannotatedSelection() else { return }
+        ocrGeneration &+= 1
+        let generation = ocrGeneration
+        let targetCanvas = canvasView
+        targetCanvas?.setOCRBusy(true)
+        showFeedbackBanner(L10n.string("screenshot.ocr.recognizing", language: language))
+
+        ocrTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.ocrGeneration == generation {
+                    self.ocrTask = nil
+                    targetCanvas?.setOCRBusy(false)
+                }
+            }
+            do {
+                let text = try await ScreenshotOCRService.recognizeText(in: cropped)
+                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    self.showTransientFeedback(L10n.string("screenshot.ocr.empty", language: self.language))
+                    return
+                }
+                self.writeStringToPasteboard(trimmed)
+                let copiedText = String(
+                    format: L10n.string("screenshot.ocr.copied", language: self.language),
+                    trimmed.count
+                )
+                self.showFeedbackBanner(copiedText)
+                let callback = self.onOCRRecognized
+                try? await Task.sleep(for: .milliseconds(420))
+                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
+                self.dismiss()
+                callback?(trimmed)
+            } catch {
+                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
+                self.showTransientFeedback(L10n.string("screenshot.ocr.failed", language: self.language))
+            }
+        }
+    }
+
+    private func cropUnannotatedSelection() -> CGImage? {
+        guard let capture, let canvasView,
+              let selection = canvasView.selectionRect,
+              selection.width >= 2,
+              selection.height >= 2,
+              canvasView.bounds.width > 0,
+              canvasView.bounds.height > 0 else {
+            return nil
+        }
+        let scaleX = CGFloat(capture.image.width) / canvasView.bounds.width
+        let scaleY = CGFloat(capture.image.height) / canvasView.bounds.height
+        let rawPixelRect = CGRect(
+            x: selection.minX * scaleX,
+            y: selection.minY * scaleY,
+            width: selection.width * scaleX,
+            height: selection.height * scaleY
+        ).integral
+        let imageBounds = CGRect(x: 0, y: 0, width: capture.image.width, height: capture.image.height)
+        let pixelRect = rawPixelRect.intersection(imageBounds)
+        guard !pixelRect.isNull, pixelRect.width >= 1, pixelRect.height >= 1 else {
+            return nil
+        }
+        return capture.image.cropping(to: pixelRect)
+    }
+
+    private func writeStringToPasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    private func showTransientFeedback(_ message: String) {
+        showFeedbackBanner(message)
+        feedbackTask?.cancel()
+        feedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled, let self else { return }
+            self.feedbackBanner?.removeFromSuperview()
+            self.feedbackBanner = nil
+        }
+    }
+
+    private func showFeedbackBanner(_ message: String) {
+        guard let canvasView else { return }
+        feedbackBanner?.removeFromSuperview()
+
+        let banner = NSVisualEffectView(frame: .zero)
+        banner.material = .hudWindow
+        banner.blendingMode = .withinWindow
+        banner.state = .active
+        banner.appearance = NSAppearance(named: .darkAqua)
+        banner.wantsLayer = true
+        banner.layer?.cornerRadius = 11
+        banner.layer?.cornerCurve = .continuous
+        banner.layer?.borderWidth = 1
+        banner.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+
+        let label = NSTextField(labelWithString: message)
+        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        label.textColor = .white
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        banner.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -14),
+            label.topAnchor.constraint(equalTo: banner.topAnchor, constant: 8),
+            label.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -8)
+        ])
+
+        banner.layoutSubtreeIfNeeded()
+        let size = banner.fittingSize
+        let anchorMidX = canvasView.selectionRect?.midX ?? canvasView.bounds.midX
+        let anchorY: CGFloat
+        if let selection = canvasView.selectionRect {
+            anchorY = max(24, selection.minY - size.height - 14)
+        } else {
+            anchorY = 36
+        }
+        let x = min(
+            max(16, floor(anchorMidX - size.width * 0.5)),
+            max(16, canvasView.bounds.width - size.width - 16)
+        )
+        banner.frame = CGRect(x: x, y: anchorY, width: size.width, height: size.height)
+        canvasView.addSubview(banner)
+        feedbackBanner = banner
     }
 
     // MARK: - Retina Export

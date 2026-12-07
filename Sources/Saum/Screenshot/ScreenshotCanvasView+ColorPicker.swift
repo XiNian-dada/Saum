@@ -1,0 +1,180 @@
+import AppKit
+import SaumCore
+
+@MainActor
+extension ScreenshotCanvasView {
+    func handleColorPickerKey(_ event: NSEvent) -> Bool {
+        guard activeTextField == nil else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.isEmpty else { return false }
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if key == "i" {
+            currentTool = currentTool == .eyedropper ? .select : .eyedropper
+            updateToolbarState()
+            refreshCursor()
+            needsDisplay = true
+            return true
+        }
+        guard currentTool == .eyedropper else { return false }
+        if event.keyCode == 48 {
+            colorFormat = colorFormat.next
+            needsDisplay = true
+            return true
+        }
+        if event.keyCode == 36 || key == "c" {
+            pickColor(at: currentMouseViewPoint())
+            return true
+        }
+        return false
+    }
+
+    func pickColor(at point: CGPoint) {
+        guard let color = PixelColorSampler.sample(
+            from: capture.image,
+            atViewPoint: point,
+            viewSize: bounds.size
+        ) else { return }
+        onPickColor?(color, colorFormat)
+    }
+
+    func drawColorPicker(in context: CGContext) {
+        guard currentTool == .eyedropper else { return }
+        let point = currentMouseViewPoint()
+        guard bounds.width > 0, bounds.height > 0,
+              let color = PixelColorSampler.sample(
+                  from: capture.image,
+                  atViewPoint: point,
+                  viewSize: bounds.size
+              ) else { return }
+
+        let centerPixelX = Int(min(max(point.x / bounds.width, 0), 1) * CGFloat(capture.image.width))
+        let centerPixelY = Int(min(max(point.y / bounds.height, 0), 1) * CGFloat(capture.image.height))
+        let grid = PixelColorSampler.sampleGrid(
+            from: capture.image,
+            centerPixelX: min(centerPixelX, max(0, capture.image.width - 1)),
+            centerPixelY: min(centerPixelY, max(0, capture.image.height - 1))
+        )
+
+        let cell: CGFloat = 10
+        let diameter = cell * 11
+        let preferredX = point.x + 22
+        let loupeX = preferredX + diameter + 12 <= bounds.maxX
+            ? preferredX
+            : max(12, point.x - diameter - 22)
+        let preferredY = point.y + 22
+        let loupeY = preferredY + diameter + 68 <= bounds.maxY
+            ? preferredY
+            : max(12, point.y - diameter - 74)
+        let origin = CGPoint(x: loupeX, y: loupeY)
+        let circle = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+
+        context.saveGState()
+        context.translateBy(x: origin.x, y: origin.y)
+        context.addEllipse(in: circle)
+        context.clip()
+        context.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.95).cgColor)
+        context.fill(circle)
+
+        for row in 0..<grid.count {
+            for column in 0..<grid[row].count {
+                guard let pixel = grid[row][column] else { continue }
+                let fillColor = NSColor(
+                    srgbRed: CGFloat(pixel.r) / 255,
+                    green: CGFloat(pixel.g) / 255,
+                    blue: CGFloat(pixel.b) / 255,
+                    alpha: 1
+                )
+                context.setFillColor(fillColor.cgColor)
+                context.fill(CGRect(x: CGFloat(column) * cell, y: CGFloat(row) * cell, width: cell, height: cell))
+            }
+        }
+        context.restoreGState()
+
+        let loupeRect = circle.offsetBy(dx: origin.x, dy: origin.y)
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+        context.setLineWidth(3.5)
+        context.strokeEllipse(in: loupeRect.insetBy(dx: 1.5, dy: 1.5))
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor)
+        context.setLineWidth(1.5)
+        context.strokeEllipse(in: loupeRect.insetBy(dx: 1.5, dy: 1.5))
+
+        let focusCell = CGRect(
+            x: origin.x + 5 * cell,
+            y: origin.y + 5 * cell,
+            width: cell,
+            height: cell
+        )
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.85).cgColor)
+        context.setLineWidth(2.5)
+        context.stroke(focusCell.insetBy(dx: -0.5, dy: -0.5))
+        context.setStrokeColor(NSColor.white.cgColor)
+        context.setLineWidth(1.2)
+        context.stroke(focusCell.insetBy(dx: 0.5, dy: 0.5))
+
+        drawColorReadoutCapsule(color: color, loupeRect: loupeRect, in: context)
+    }
+
+    private func drawColorReadoutCapsule(
+        color: PickedPixelColor,
+        loupeRect: CGRect,
+        in context: CGContext
+    ) {
+        let formatLabel = L10n.string(colorFormat.labelKey, language: language)
+        let readout = "\(formatLabel)  \(color.formatted(as: colorFormat))"
+        let labelText = NSAttributedString(
+            string: readout,
+            attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ]
+        )
+        let hintText = NSAttributedString(
+            string: L10n.string("screenshot.color.hint", language: language),
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.68)
+            ]
+        )
+
+        let labelSize = labelText.size()
+        let hintSize = hintText.size()
+        let capsuleWidth = min(bounds.width - 24, max(labelSize.width, hintSize.width) + 46)
+        let capsuleHeight: CGFloat = 46
+        let capsuleX = min(
+            max(12, loupeRect.midX - capsuleWidth * 0.5),
+            bounds.width - capsuleWidth - 12
+        )
+        let capsuleY = min(bounds.height - capsuleHeight - 12, loupeRect.maxY + 8)
+        let capsuleRect = CGRect(x: capsuleX, y: capsuleY, width: capsuleWidth, height: capsuleHeight)
+        let capsulePath = CGPath(roundedRect: capsuleRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
+
+        context.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.92).cgColor)
+        context.addPath(capsulePath)
+        context.fillPath()
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.22).cgColor)
+        context.setLineWidth(1)
+        context.addPath(capsulePath)
+        context.strokePath()
+
+        let swatchRect = CGRect(x: capsuleX + 11, y: capsuleY + 15, width: 16, height: 16)
+        let swatchColor = NSColor(
+            srgbRed: CGFloat(color.r) / 255,
+            green: CGFloat(color.g) / 255,
+            blue: CGFloat(color.b) / 255,
+            alpha: 1
+        )
+        context.setFillColor(swatchColor.cgColor)
+        context.fillEllipse(in: swatchRect)
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
+        context.setLineWidth(1)
+        context.strokeEllipse(in: swatchRect)
+
+        // Flipped coordinates (+Y down): primary readout on top row, hint on bottom row.
+        labelText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 7))
+        hintText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 25))
+    }
+
+    func tearDownColorPicker() {
+        colorFormat = .hex
+    }
+}

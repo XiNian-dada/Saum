@@ -10,7 +10,9 @@ final class ScreenshotCoordinator {
     func startCapture(
         language: AppLanguage,
         notchController: NotchIslandController?,
-        onPermissionDenied: @escaping @MainActor () -> Void
+        onPermissionDenied: @escaping @MainActor () -> Void,
+        onColorPicked: ((String, PickedPixelColor) -> Void)? = nil,
+        onOCRRecognized: ((String) -> Void)? = nil
     ) {
         guard !isCapturing else {
             return
@@ -68,6 +70,14 @@ final class ScreenshotCoordinator {
                 }
                 overlay.onCancel = { [weak self] in
                     self?.activeOverlay = nil
+                }
+                overlay.onColorPicked = { [weak self] formatted, color in
+                    self?.activeOverlay = nil
+                    onColorPicked?(formatted, color)
+                }
+                overlay.onOCRRecognized = { [weak self] text in
+                    self?.activeOverlay = nil
+                    onOCRRecognized?(text)
                 }
 
                 overlay.present(capture: capture, language: language)

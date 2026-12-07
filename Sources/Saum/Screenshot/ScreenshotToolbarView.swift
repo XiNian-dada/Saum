@@ -16,12 +16,14 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     var onCopy: (() -> Void)?
     var onCancel: (() -> Void)?
     var onDone: (() -> Void)?
+    var onOCR: (() -> Void)?
 
     var toolButtons: [(ScreenshotToolKind, NSButton)] = []
     var colorButtons: [(ScreenshotColorPreset, ScreenshotSwatchButton)] = []
     var widthButtons: [(ScreenshotStrokeWidth, ScreenshotStrokeButton)] = []
     var undoButton: NSButton!
     var redoButton: NSButton!
+    var ocrButton: NSButton!
 
     init(language: AppLanguage) {
         super.init(frame: .zero)
@@ -49,7 +51,8 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             (.rectangle, "rectangle", L10n.string("screenshot.tool.rectangle", language: language)),
             (.pen, "scribble.variable", L10n.string("screenshot.tool.pen", language: language)),
             (.mosaic, "checkerboard.rectangle", L10n.string("screenshot.tool.mosaic", language: language)),
-            (.text, "textformat", L10n.string("screenshot.tool.text", language: language))
+            (.text, "textformat", L10n.string("screenshot.tool.text", language: language)),
+            (.eyedropper, "eyedropper", L10n.string("screenshot.tool.eyedropper", language: language))
         ]
 
         for (kind, symbol, tooltip) in toolSpecs {
@@ -119,6 +122,14 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         copyButton.action = #selector(handleCopy)
         stack.addArrangedSubview(copyButton)
 
+        ocrButton = makeIconButton(
+            symbolName: "text.viewfinder",
+            tooltip: L10n.string("screenshot.action.ocr", language: language)
+        )
+        ocrButton.target = self
+        ocrButton.action = #selector(handleOCR)
+        stack.addArrangedSubview(ocrButton)
+
         let cancelButton = makeIconButton(
             symbolName: "xmark",
             tooltip: L10n.string("screenshot.action.cancel", language: language)
@@ -170,6 +181,15 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         undoButton.alphaValue = canUndo ? 1.0 : 0.36
         redoButton.isEnabled = canRedo
         redoButton.alphaValue = canRedo ? 1.0 : 0.36
+    }
+
+    func setOCRBusy(_ busy: Bool) {
+        ocrButton.isEnabled = !busy
+        ocrButton.alphaValue = busy ? 0.45 : 1
+        ocrButton.image = NSImage(
+            systemSymbolName: busy ? "hourglass" : "text.viewfinder",
+            accessibilityDescription: ocrButton.toolTip
+        )?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
     }
 
     func makeIconButton(symbolName: String, tooltip: String) -> NSButton {
@@ -258,6 +278,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     @objc func handleRedo() { onRedo?() }
     @objc func handleSave() { onSave?() }
     @objc func handleCopy() { onCopy?() }
+    @objc func handleOCR() { onOCR?() }
     @objc func handleCancel() { onCancel?() }
     @objc func handleDone() { onDone?() }
 }
