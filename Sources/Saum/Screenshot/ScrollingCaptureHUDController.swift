@@ -14,6 +14,7 @@ final class ScrollingCaptureHUDController {
     private let regionFrame = CaptureRegionFrameWindow()
     private var hudPanel: NSPanel?
     private var toastPanel: NSPanel?
+    private var startTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
 
     private var activeRegion: ScreenRecordingRegion?
@@ -49,12 +50,15 @@ final class ScrollingCaptureHUDController {
         regionFrame.show(around: region.globalAppKitRect, accentColor: .controlAccentColor)
         presentHUD(for: region, session: captureSession)
 
-        Task { @MainActor [weak self] in
+        startTask?.cancel()
+        startTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 try await captureSession.start(region: region)
+                guard !Task.isCancelled, captureSession.isActive else { return }
                 self.refreshHUD()
             } catch {
+                guard !Task.isCancelled else { return }
                 let message = String(
                     format: L10n.string("screenshot.scroll.failed", language: self.language),
                     error.localizedDescription
@@ -109,6 +113,8 @@ final class ScrollingCaptureHUDController {
     }
 
     func cancel() {
+        startTask?.cancel()
+        startTask = nil
         let captureSession = session
         session = nil
         Task { @MainActor [weak self] in

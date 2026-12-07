@@ -94,6 +94,34 @@ final class ScrollingAndRecordingTests: XCTestCase {
         )
     }
 
+    func testFloatingBottomButtonDoesNotRepeatInStitchedInterior() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        // Frames 0 and 1 have a bright red floating scroll-to-bottom pill centered near y = 166..182.
+        // Final frame 2 reaches the bottom so the floating pill disappears.
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 0, floatingBottomButton: true)),
+            .initial(pixelWidth: 160, pixelHeight: 200)
+        )
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 60, floatingBottomButton: true)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 120, floatingBottomButton: false)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 320, frameCount: 3)
+        )
+
+        let stitched = try XCTUnwrap(stitcher.finalize())
+        XCTAssertEqual(stitched.height, 320)
+        // Sampling the center column where the floating button hovered in frames 0 (y=174) and 1 (y=234)
+        // must reveal the underlying scrolling content, NOT the red (255, 0, 0) floating button.
+        for sampleY in [174, 234, 294] {
+            let actual = try rgb(stitched, x: 80, y: sampleY)
+            let expected = try expectedRGB(x: 80, y: sampleY)
+            XCTAssertEqual([actual.0, actual.1, actual.2], [expected.0, expected.1, expected.2])
+        }
+    }
+
     func testHeightLimitClampsAndStopsFurtherFrames() throws {
         var stitcher = ScrollingScreenshotStitcher(configuration: ScrollingStitchConfiguration(maxTotalHeightPixels: 280))
         _ = stitcher.append(try patternFrame(startY: 0))
@@ -118,10 +146,18 @@ final class ScrollingAndRecordingTests: XCTestCase {
         XCTAssertEqual(stitcher.append(try unrelatedFrame()), .rejectedOverlap)
     }
 
-    private func patternFrame(startY: Int, scrollbarVariant: Int = 0, stickyHeader: Bool = false) throws -> CGImage {
+    private func patternFrame(
+        startY: Int,
+        scrollbarVariant: Int = 0,
+        stickyHeader: Bool = false,
+        floatingBottomButton: Bool = false
+    ) throws -> CGImage {
         try makeImage { x, y in
             if stickyHeader, y < 24 {
                 return rgbValues(x: x, y: 7)
+            }
+            if floatingBottomButton, (72...88).contains(x), (166...182).contains(y) {
+                return (255, 0, 0)
             }
             if scrollbarVariant > 0, x >= 136 {
                 let value = UInt8((x + y * scrollbarVariant) % 256)

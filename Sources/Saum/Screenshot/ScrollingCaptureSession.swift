@@ -37,6 +37,7 @@ final class ScrollingCaptureSession {
     private var pipeline: ScrollingStitchPipeline?
     private var scrollTimer: DispatchSourceTimer?
     private var activeRegion: ScreenRecordingRegion?
+    private var startGeneration: UInt64 = 0
     private var lastReportedFrameCount = 0
     private var idleAutoScrollTicks = 0
 
@@ -50,6 +51,8 @@ final class ScrollingCaptureSession {
             _ = CGRequestScreenCaptureAccess()
             throw ScreenRecordingError.permissionDenied
         }
+        startGeneration &+= 1
+        let generation = startGeneration
 
         let content: SCShareableContent
         do {
@@ -57,6 +60,7 @@ final class ScrollingCaptureSession {
         } catch {
             throw ScreenRecordingError.writerSetupFailed(error.localizedDescription)
         }
+        guard !Task.isCancelled, startGeneration == generation else { return }
 
         guard let display = content.displays.first(where: { $0.displayID == region.displayID })
             ?? content.displays.first else {
@@ -89,7 +93,9 @@ final class ScrollingCaptureSession {
             },
             onFailure: { [weak self] message in
                 Task { @MainActor [weak self] in
-                    self?.onError?(message)
+                    guard let self else { return }
+                    await self.cancel()
+                    self.onError?(message)
                 }
             }
         )
@@ -114,6 +120,12 @@ final class ScrollingCaptureSession {
         } catch {
             pipeline.reset()
             throw ScreenRecordingError.writerSetupFailed(error.localizedDescription)
+        }
+
+        guard !Task.isCancelled, startGeneration == generation else {
+            try? await stream.stopCapture()
+            pipeline.reset()
+            return
         }
 
         self.stream = stream
@@ -169,6 +181,7 @@ final class ScrollingCaptureSession {
     }
 
     func cancel() async {
+        startGeneration &+= 1
         setAutoScrolling(false)
         isActive = false
         let activeStream = stream
@@ -220,14 +233,6 @@ final class ScrollingCaptureSession {
 
     private static func postSmoothScroll(at quartzPoint: CGPoint, deltaPixels: Int32) {
         let source = CGEventSource(stateID: .combinedSessionState)
-        if let move = CGEvent(
-            mouseEventSource: source,
-            mouseType: .mouseMoved,
-            mouseCursorPosition: quartzPoint,
-            mouseButton: .left
-        ) {
-            move.post(tap: .cgSessionEventTap)
-        }
         if let scroll = CGEvent(
             scrollWheelEvent2Source: source,
             units: .pixel,

@@ -46,6 +46,7 @@ final class ScreenRecordingSession {
 
     private var stream: SCStream?
     private var pipeline: ScreenRecordingWriterPipeline?
+    private var startGeneration: UInt64 = 0
 
     func start(region: ScreenRecordingRegion, captureAudio: Bool) async throws {
         guard status == .idle else { return }
@@ -53,6 +54,8 @@ final class ScreenRecordingSession {
             _ = CGRequestScreenCaptureAccess()
             throw ScreenRecordingError.permissionDenied
         }
+        startGeneration &+= 1
+        let generation = startGeneration
 
         let content: SCShareableContent
         do {
@@ -60,6 +63,7 @@ final class ScreenRecordingSession {
         } catch {
             throw ScreenRecordingError.writerSetupFailed(error.localizedDescription)
         }
+        guard !Task.isCancelled, startGeneration == generation else { return }
 
         guard let display = content.displays.first(where: { $0.displayID == region.displayID })
             ?? content.displays.first else {
@@ -84,7 +88,9 @@ final class ScreenRecordingSession {
             captureAudio: captureAudio,
             onStreamFailure: { [weak self] message in
                 Task { @MainActor [weak self] in
-                    self?.onError?(message)
+                    guard let self else { return }
+                    await self.cancel()
+                    self.onError?(message)
                 }
             }
         )
@@ -115,6 +121,12 @@ final class ScreenRecordingSession {
         } catch {
             await pipeline.drainAndCancel()
             throw ScreenRecordingError.writerSetupFailed(error.localizedDescription)
+        }
+
+        guard !Task.isCancelled, startGeneration == generation else {
+            try? await stream.stopCapture()
+            await pipeline.drainAndCancel()
+            return
         }
 
         self.stream = stream
@@ -161,6 +173,7 @@ final class ScreenRecordingSession {
     }
 
     func cancel() async {
+        startGeneration &+= 1
         let activeStream = stream
         let activePipeline = pipeline
         stream = nil

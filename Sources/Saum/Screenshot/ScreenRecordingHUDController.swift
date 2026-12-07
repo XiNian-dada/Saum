@@ -87,6 +87,7 @@ final class ScreenRecordingHUDController {
     private let regionFrame = CaptureRegionFrameWindow()
     private var hudPanel: NSPanel?
     private var toastPanel: NSPanel?
+    private var startTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
     private var timer: DispatchSourceTimer?
 
@@ -121,12 +122,15 @@ final class ScreenRecordingHUDController {
         regionFrame.show(around: region.globalAppKitRect, accentColor: .systemRed)
         presentHUD(for: region)
 
-        Task { @MainActor [weak self] in
+        startTask?.cancel()
+        startTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 try await self.session.start(region: region, captureAudio: captureAudio)
+                guard !Task.isCancelled, self.session.status == .recording else { return }
                 self.startElapsedTimer()
             } catch {
+                guard !Task.isCancelled else { return }
                 let message = String(
                     format: L10n.string("screenshot.recording.failed", language: self.language),
                     error.localizedDescription
@@ -167,6 +171,8 @@ final class ScreenRecordingHUDController {
     }
 
     func cancelRecording() {
+        startTask?.cancel()
+        startTask = nil
         stopElapsedTimer()
         Task { @MainActor [weak self] in
             guard let self else { return }

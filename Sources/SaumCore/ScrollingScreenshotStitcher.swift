@@ -35,7 +35,10 @@ public struct ScrollingScreenshotStitcher: Sendable {
     public private(set) var consecutiveUnchangedCount = 0
 
     private let configuration: ScrollingStitchConfiguration
-    private var slices: [CGImage] = []
+    private var committedSlices: [CGImage] = []
+    private var committedHeight = 0
+    private var lastFrame: CGImage?
+    private var tailStartY = 0
     private var previousSignature: FrameSignature?
 
     public init(configuration: ScrollingStitchConfiguration = ScrollingStitchConfiguration()) {
@@ -47,7 +50,7 @@ public struct ScrollingScreenshotStitcher: Sendable {
     }
 
     public var hasReachedHeightLimit: Bool {
-        !slices.isEmpty && (totalPixelHeight >= configuration.maxTotalHeightPixels || frameCount >= configuration.maxFrames)
+        lastFrame != nil && (totalPixelHeight >= configuration.maxTotalHeightPixels || frameCount >= configuration.maxFrames)
     }
 
     public mutating func append(_ frame: CGImage) -> ScrollingStitchStatus {
@@ -55,28 +58,38 @@ public struct ScrollingScreenshotStitcher: Sendable {
             return .rejectedOverlap
         }
 
-        guard let previousSignature else {
+        guard let previousSignature, let previousFrame = lastFrame else {
             guard configuration.maxTotalHeightPixels > 0, configuration.maxFrames > 0 else {
                 return .heightLimitReached(totalWidth: 0, totalHeight: 0)
             }
             let initialHeight = min(frame.height, configuration.maxTotalHeightPixels)
-            guard initialHeight == frame.height else {
+            let baseFrame: CGImage
+            if initialHeight == frame.height {
+                baseFrame = frame
+            } else {
                 guard let cropped = frame.cropping(to: CGRect(x: 0, y: 0, width: frame.width, height: initialHeight)) else {
                     return .rejectedOverlap
                 }
-                slices = [cropped]
-                totalPixelWidth = frame.width
-                totalPixelHeight = initialHeight
-                frameCount = 1
-                self.previousSignature = signature
-                return .initial(pixelWidth: frame.width, pixelHeight: initialHeight)
+                baseFrame = cropped
             }
-            slices = [frame]
-            totalPixelWidth = frame.width
-            totalPixelHeight = frame.height
+
+            let seamY = Self.interiorSeamY(forHeight: baseFrame.height)
+            if seamY > 0, seamY < baseFrame.height,
+               let topSlice = baseFrame.cropping(to: CGRect(x: 0, y: 0, width: baseFrame.width, height: seamY)) {
+                committedSlices = [topSlice]
+                committedHeight = seamY
+                tailStartY = seamY
+            } else {
+                committedSlices = []
+                committedHeight = 0
+                tailStartY = 0
+            }
+            lastFrame = baseFrame
+            totalPixelWidth = baseFrame.width
+            totalPixelHeight = baseFrame.height
             frameCount = 1
             self.previousSignature = signature
-            return .initial(pixelWidth: frame.width, pixelHeight: frame.height)
+            return .initial(pixelWidth: baseFrame.width, pixelHeight: baseFrame.height)
         }
 
         guard frame.width == totalPixelWidth, signature.height == previousSignature.height else {
@@ -97,14 +110,88 @@ public struct ScrollingScreenshotStitcher: Sendable {
 
         let allowedHeight = max(configuration.maxTotalHeightPixels - totalPixelHeight, 0)
         let actualDelta = min(delta, allowedHeight)
-        guard actualDelta > 0,
-              let strip = frame.cropping(
-                to: CGRect(x: 0, y: frame.height - delta, width: frame.width, height: actualDelta)
-              ) else {
-            return .rejectedOverlap
+        guard actualDelta > 0 else {
+            return .heightLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
         }
-        slices.append(strip)
-        totalPixelHeight += actualDelta
+
+        if actualDelta < delta {
+            // Reached height cap mid-step: commit previous tail cleanly, then append only the remaining bottom rows.
+            if tailStartY < previousFrame.height,
+               let prevTail = previousFrame.cropping(
+                   to: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: previousFrame.height - tailStartY)
+               ) {
+                committedSlices.append(prevTail)
+                committedHeight += prevTail.height
+            }
+            guard let finalStrip = frame.cropping(
+                to: CGRect(x: 0, y: frame.height - delta, width: frame.width, height: actualDelta)
+            ) else {
+                return .rejectedOverlap
+            }
+            committedSlices.append(finalStrip)
+            committedHeight += finalStrip.height
+            lastFrame = frame
+            tailStartY = frame.height
+            totalPixelHeight = committedHeight
+            frameCount += 1
+            self.previousSignature = signature
+            consecutiveUnchangedCount = 0
+            return .appended(
+                deltaPixels: actualDelta,
+                totalWidth: totalPixelWidth,
+                totalHeight: totalPixelHeight,
+                frameCount: frameCount
+            )
+        }
+
+        // Stitch along the clean interior seam above floating bottom chrome (e.g. scroll-to-bottom buttons / sticky footers)
+        // and below sticky top headers, keeping the bottom tail uncommitted until finalize().
+        let stickyTop = Self.stickyTopInset(forHeight: frame.height)
+        let newTailStartY = Self.interiorSeamY(forHeight: frame.height)
+        let correspondingY = tailStartY - delta
+
+        var addedSlices: [CGImage] = []
+        var addedHeight = 0
+
+        if correspondingY >= stickyTop {
+            let stripHeight = newTailStartY - correspondingY
+            guard stripHeight > 0,
+                  let cleanStrip = frame.cropping(
+                      to: CGRect(x: 0, y: correspondingY, width: frame.width, height: stripHeight)
+                  ) else {
+                return .rejectedOverlap
+            }
+            addedSlices.append(cleanStrip)
+            addedHeight += cleanStrip.height
+        } else {
+            let bridgeHeight = min(stickyTop - correspondingY, previousFrame.height - tailStartY)
+            if bridgeHeight > 0 {
+                guard let bridgeSlice = previousFrame.cropping(
+                    to: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: bridgeHeight)
+                ) else {
+                    return .rejectedOverlap
+                }
+                addedSlices.append(bridgeSlice)
+                addedHeight += bridgeSlice.height
+            }
+            let currentStart = correspondingY + bridgeHeight
+            let stripHeight = newTailStartY - currentStart
+            if stripHeight > 0 {
+                guard let cleanStrip = frame.cropping(
+                    to: CGRect(x: 0, y: currentStart, width: frame.width, height: stripHeight)
+                ) else {
+                    return .rejectedOverlap
+                }
+                addedSlices.append(cleanStrip)
+                addedHeight += cleanStrip.height
+            }
+        }
+
+        committedSlices.append(contentsOf: addedSlices)
+        committedHeight += addedHeight
+        lastFrame = frame
+        tailStartY = newTailStartY
+        totalPixelHeight = committedHeight + max(frame.height - tailStartY, 0)
         frameCount += 1
         self.previousSignature = signature
         consecutiveUnchangedCount = 0
@@ -117,21 +204,34 @@ public struct ScrollingScreenshotStitcher: Sendable {
     }
 
     public func finalize() -> CGImage? {
-        guard let firstSlice = slices.first else { return nil }
-        guard slices.count > 1 else { return firstSlice }
+        guard let lastFrame else { return nil }
+        var allSlices = committedSlices
+        if tailStartY < lastFrame.height {
+            if tailStartY == 0 {
+                allSlices.append(lastFrame)
+            } else if let tail = lastFrame.cropping(
+                to: CGRect(x: 0, y: tailStartY, width: lastFrame.width, height: lastFrame.height - tailStartY)
+            ) {
+                allSlices.append(tail)
+            }
+        }
+        guard let firstSlice = allSlices.first else { return nil }
+        guard allSlices.count > 1 else { return firstSlice }
+
+        let finalHeight = allSlices.reduce(0) { $0 + $1.height }
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
             data: nil,
             width: totalPixelWidth,
-            height: totalPixelHeight,
+            height: finalHeight,
             bitsPerComponent: 8,
             bytesPerRow: totalPixelWidth * 4,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 
-        var top = totalPixelHeight
-        for slice in slices {
+        var top = finalHeight
+        for slice in allSlices {
             top -= slice.height
             context.draw(slice, in: CGRect(x: 0, y: top, width: slice.width, height: slice.height))
         }
@@ -143,14 +243,27 @@ public struct ScrollingScreenshotStitcher: Sendable {
         totalPixelHeight = 0
         frameCount = 0
         consecutiveUnchangedCount = 0
-        slices.removeAll(keepingCapacity: false)
+        committedSlices.removeAll(keepingCapacity: false)
+        committedHeight = 0
+        lastFrame = nil
+        tailStartY = 0
         previousSignature = nil
+    }
+
+    private static func stickyTopInset(forHeight height: Int) -> Int {
+        min(max(Int(Double(height) * 0.14), 0), min(160, max(height - 1, 0)))
+    }
+
+    private static func interiorSeamY(forHeight height: Int) -> Int {
+        guard height > 32 else { return height }
+        let bottomGuard = min(max(Int(Double(height) * 0.24), 48), min(240, height / 2))
+        return max(stickyTopInset(forHeight: height) + 16, height - bottomGuard)
     }
 
     private func findDownwardShift(_ previous: FrameSignature, _ current: FrameSignature) -> Int? {
         let height = previous.height
-        let stickyTop = min(max(Int(Double(height) * 0.14), 0), min(160, max(height - 1, 0)))
-        let stickyBottomInset = min(Int(Double(height) * 0.10), 100)
+        let stickyTop = Self.stickyTopInset(forHeight: height)
+        let stickyBottomInset = min(Int(Double(height) * 0.12), 120)
         let stickyBottom = min(max(height - stickyBottomInset, stickyTop + 1), height)
         let maximumShift = Int(Double(height) * 0.80)
         guard maximumShift >= 4 else { return nil }
