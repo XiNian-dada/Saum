@@ -34,7 +34,7 @@
 "tab.fans_manual" = "Fans · M";
 
 "footer.updated" = "Updated %@";
-"footer.sampling" = "Sampling...";
+"footer.sampling" = "Sampling…";
 "footer.copy_report" = "Copy Report";
 "footer.copied" = "Copied";
 "footer.quit" = "Quit Saum";
@@ -59,7 +59,7 @@
 "overview.fans_lr_fmt" = "L %.0f · R %.0f RPM";
 "overview.fans_rpm_suffix" = "RPM";
 "overview.top_groups" = "Top App & Process Trees";
-"overview.collecting_processes" = "Collecting process snapshot...";
+"overview.collecting_processes" = "Collecting process snapshot…";
 "overview.process_count_fmt" = "%d procs";
 
 "processes.search_placeholder" = "Filter by app, process, command or PID";
@@ -257,7 +257,7 @@
 "error.helper.cancelled" = "Administrator authorization cancelled.";
 "error.helper.timeout" = "Authorization timed out.";
 "error.helper.osascript_exit_fmt" = "osascript exited with code %d.";
-"error.helper.publisher" = "Ask an administrator to enroll the verified publisher certificate. See “Enable AppleSMC Writes” in the Saum README.";
+"error.helper.publisher" = "Ask an administrator to enroll the verified publisher certificate. See 「Enable AppleSMC Writes」 in the Saum README.";
 "error.helper.app_signature" = "This build could not be verified for hardware control. Open a release signed by the enrolled publisher.";
 "error.helper.path" = "The helper installation directories are missing or have unsafe permissions.";
 "error.helper.stage" = "Saum could not prepare verified helper files. Check the system drive and try again.";
@@ -414,7 +414,7 @@
 "battery.msg.discharge_on" = "Discharge mode enabled (auto-stops at limit or 15%).";
 "battery.msg.discharge_off" = "Discharge mode disabled; restored AC power.";
 "battery.msg.discharge_enable_failed" = "Discharge could not be enabled. The previous charging state was restored; verify the battery status before retrying.";
-"battery.msg.discharge_rollback_failed" = "Discharge failed and charging rollback could not be verified. Battery state may be unknown. Check the battery status and manually re-enable charging in Battery settings or retry “Allow Charging” before continuing.";
+"battery.msg.discharge_rollback_failed" = "Discharge failed and charging rollback could not be verified. Battery state may be unknown. Check the battery status, try disabling Force Discharge again, or restart your Mac to restore charging.";
 "battery.msg.topup_started" = "Top-up to 100% started.";
 "battery.msg.limit_requires_helper" = "Install the passwordless SMC helper for automatic background limit control.";
 "battery.unsupported" = "This Mac does not expose supported SMC charge/discharge keys.";
@@ -434,7 +434,7 @@
 
 "caches.title" = "Dev Cache Quick Check";
 "caches.scan" = "Scan Caches";
-"caches.scanning" = "Scanning...";
+"caches.scanning" = "Scanning…";
 "caches.empty" = "No common dev caches >= 50 MB found.";
 "caches.hint" = "Read-only on-demand scan of common caches (Edge, Playwright, Colima, Homebrew, Xcode, pnpm, Go).";
 "caches.reveal" = "Reveal";
@@ -466,7 +466,7 @@
 "health.critical_short_fmt" = "%d Crit";
 "health.warning_short_fmt" = "%d Warn";
 "header.alerts_pill.help" = "Click to view active alerts and actions";
-"menubar.tooltip.more_fmt" = "...and %d more alerts";
+"menubar.tooltip.more_fmt" = "…and %d more alerts";
 "overview.click_to_handle" = "Click to handle";
 
 "feedback.alert_muted_fmt" = "Muted alert: %@ (restore from Overview or Settings)";
@@ -532,7 +532,7 @@
 "overflow.yield.tooltip" = "Saum yielded menu bar space — click to restore";
 "overflow.barrier.tooltip_expanded" = "Click to re-hide left menu bar icons";
 "overflow.barrier.tooltip_place_left" = "Hold ⌘ and drag this divider to the left of Saum to hide icons past it";
-"overflow.loading" = "Scanning overflow menu bar items...";
+"overflow.loading" = "Scanning overflow menu bar items…";
 "overflow.empty" = "No menu bar icons outside the right safe zone";
 "overflow.action.yield_native" = "Temporarily yield space for native bar";
 "overflow.action.open_original" = "Open Original Menu";
@@ -1081,7 +1081,7 @@
 "settings.hotkeys.toggle_shelf" = "Toggle Overflow Bar";
 "settings.hotkeys.toggle_timer" = "Start / Pause Focus Timer";
 "settings.hotkeys.toggle_collapsed_lyrics" = "Toggle Collapsed Notch Lyrics";
-"settings.hotkeys.capture_screenshot" = "Screenshot & Stow to Notch";
+"settings.hotkeys.capture_screenshot" = "Capture Screenshot / Record / Scroll";
 
 /* First-Run Onboarding */
 "settings.general.onboarding" = "Welcome Guide";
@@ -1251,7 +1251,8 @@
 "clipboard.action.paste" = "Paste";
 "clipboard.action.pin" = "Pin";
 "clipboard.action.unpin" = "Unpin";
-"clipboard.action.send_to_shelf" = "Send to Shelf";
+"clipboard.action.send_to_shelf" = "Send to Drop Shelf";
+"clipboard.action.paste_plain" = "Paste as Plain Text";
 "clipboard.action.delete" = "Delete";
 "clipboard.action.clear_unpinned" = "Clear Unpinned Items";
 "clipboard.footer.hints" = "↑↓ Navigate · Return Copy · Esc Close";
@@ -1259,8 +1260,8 @@
 "clipboard.count.items" = "%d items";
 "clipboard.chars" = "%d chars";
 "clipboard.files_count" = "%d files";
-"screenshot.tool.eyedropper" = "Color Picker";
-"screenshot.action.ocr" = "Recognize Text";
+"screenshot.tool.eyedropper" = "Color Picker (I)";
+"screenshot.action.ocr" = "Recognize Text (O)";
 "screenshot.ocr.recognizing" = "Recognizing text…";
 "screenshot.ocr.copied" = "Copied %d characters";
 "screenshot.ocr.empty" = "No text found";
@@ -1287,6 +1288,10 @@
 "screenshot.recording.reveal" = "Show in Finder";
 "screenshot.recording.open" = "Open";
 "screenshot.recording.failed" = "Screen recording failed: %@";
+"screenshot.recording.error.display_unavailable" = "Display is unavailable for screen recording.";
+"screenshot.recording.error.no_frames" = "No video frames were captured.";
+"screenshot.recording.error.video_writer" = "Cannot attach H.264 video writer input.";
+"screenshot.recording.error.audio_writer" = "Cannot attach AAC audio writer input.";
 "screenshot.scroll.title" = "Scrolling Capture";
 "screenshot.scroll.frames" = "%d frames";
 "screenshot.scroll.hint.auto" = "Auto-scrolling… scroll manually anytime";
@@ -1298,5 +1303,5 @@
 "screenshot.scroll.save" = "Save";
 "screenshot.scroll.done" = "Done";
 "screenshot.scroll.cancel" = "Cancel";
-"screenshot.scroll.copied" = "Scrolling screenshot copied (%dx%d)";
+"screenshot.scroll.copied" = "Scrolling screenshot copied (%d×%d)";
 "screenshot.scroll.failed" = "Scrolling capture failed: %@";

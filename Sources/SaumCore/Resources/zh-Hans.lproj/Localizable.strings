@@ -34,7 +34,7 @@
 "tab.fans_manual" = "风扇·手动";
 
 "footer.updated" = "更新于 %@";
-"footer.sampling" = "采样中...";
+"footer.sampling" = "采样中…";
 "footer.copy_report" = "复制报告";
 "footer.copied" = "已复制";
 "footer.quit" = "退出 Saum";
@@ -59,7 +59,7 @@
 "overview.fans_lr_fmt" = "左 %.0f · 右 %.0f RPM";
 "overview.fans_rpm_suffix" = "RPM";
 "overview.top_groups" = "高占用应用与进程树";
-"overview.collecting_processes" = "正在采集进程快照...";
+"overview.collecting_processes" = "正在采集进程快照…";
 "overview.process_count_fmt" = "%d 进程";
 
 "processes.search_placeholder" = "搜索应用、进程、命令行或 PID";
@@ -414,7 +414,7 @@
 "battery.msg.discharge_on" = "已开启放电模式（降至目标上限或 15% 时自动停用）。";
 "battery.msg.discharge_off" = "已停止放电，恢复电源供电。";
 "battery.msg.discharge_enable_failed" = "无法开启放电。原充电状态已恢复；请先确认电池状态再重试。";
-"battery.msg.discharge_rollback_failed" = "放电失败且无法确认充电状态已回滚，电池状态可能未知。请检查电池状态，并在“电池”设置中手动恢复充电，或先重试“允许充电”后再继续。";
+"battery.msg.discharge_rollback_failed" = "放电失败且无法确认充电状态已回滚，电池状态可能未知。请检查电池状态，并重试关闭强制放电或重启电脑以恢复充电。";
 "battery.msg.topup_started" = "已开始单次充满至 100%。";
 "battery.msg.limit_requires_helper" = "开启自动限充需先安装免密 SMC 助手，避免后台弹窗要密码。";
 "battery.unsupported" = "当前机型未暴露受支持的 SMC 充放电控制键。";
@@ -434,7 +434,7 @@
 
 "caches.title" = "常见开发缓存体积快查";
 "caches.scan" = "扫描缓存";
-"caches.scanning" = "扫描中...";
+"caches.scanning" = "扫描中…";
 "caches.empty" = "未发现 ≥ 50 MB 的常见开发缓存。";
 "caches.hint" = "按需只读扫描常见目录（Edge、Playwright、Colima、Homebrew、Xcode、pnpm、Go 等）。";
 "caches.reveal" = "定位";
@@ -532,7 +532,7 @@
 "overflow.yield.tooltip" = "Saum 已折叠让出菜单栏空间 — 点击恢复完整显示";
 "overflow.barrier.tooltip_expanded" = "点击重新收起左侧菜单栏图标";
 "overflow.barrier.tooltip_place_left" = "按住 ⌘ 将此图标拖到 Saum 左侧，即可自动隐藏左侧菜单栏图标";
-"overflow.loading" = "正在扫描溢出菜单栏图标...";
+"overflow.loading" = "正在扫描溢出菜单栏图标…";
 "overflow.empty" = "当前没有超出右侧保留区的菜单栏图标";
 "overflow.action.yield_native" = "临时让位露出原生菜单栏";
 "overflow.action.open_original" = "打开原始菜单";
@@ -634,7 +634,7 @@
 "notch.notif.more_fmt" = "还有 +%d 条通知";
 "notch.notif.clear_all" = "清除全部通知";
 "notch.notif.dismiss_one" = "收起此通知";
-"notch.notif.preview_single_body" = "Agent finished: Saum 灵动半岛通知已就绪";
+"notch.notif.preview_single_body" = "任务已完成：Saum 灵动半岛通知已就绪";
 "notch.notif.preview_video_body" = "发了视频：让无缓再次伟大 · SK Hynix 实测报告";
 "notch.notif.preview_chat_title" = "海若青空";
 "notch.notif.preview_chat_body" = "消息机器人：消息通道配置提醒";
@@ -1030,7 +1030,7 @@
 "keep_awake.status.indefinite" = "持续运行中（允许息屏）";
 "keep_awake.status.indefinite_display" = "持续保持亮屏中";
 "keep_awake.status.process_fmt" = "等待 %@ 结束（息屏不休眠）";
-"keep_awake.low_battery_blocked" = "当前未接电源且电量低于 %d%%，已禁用保持唤醒。";
+"keep_awake.low_battery_blocked" = "当前未接电源且电量低于或等于 %d%%，已禁用保持唤醒。";
 "feedback.keep_awake_timed_fmt" = "已开启防休眠（%@，允许息屏）。";
 "feedback.keep_awake_indefinite" = "已持续防休眠（允许息屏），直到手动关闭或低电保护。";
 "feedback.keep_awake_process_fmt" = "已保持系统唤醒，直到 %@ (%d) 结束。";
@@ -1081,7 +1081,7 @@
 "settings.hotkeys.toggle_shelf" = "展开 / 收起扩展菜单栏";
 "settings.hotkeys.toggle_timer" = "开始 / 暂停专注计时";
 "settings.hotkeys.toggle_collapsed_lyrics" = "显示 / 隐藏刘海单行歌词";
-"settings.hotkeys.capture_screenshot" = "框选截图并收进灵动半岛";
+"settings.hotkeys.capture_screenshot" = "框选截图 / 录屏 / 长截图";
 
 /* First-Run Onboarding */
 "settings.general.onboarding" = "首次使用引导";
@@ -1251,7 +1251,8 @@
 "clipboard.action.paste" = "粘贴";
 "clipboard.action.pin" = "固定";
 "clipboard.action.unpin" = "取消固定";
-"clipboard.action.send_to_shelf" = "发送到暂存架";
+"clipboard.action.send_to_shelf" = "发送到暂存托盘";
+"clipboard.action.paste_plain" = "粘贴为纯文本";
 "clipboard.action.delete" = "删除";
 "clipboard.action.clear_unpinned" = "清除未固定的记录";
 "clipboard.footer.hints" = "↑↓ 选择 · 回车复制 · Esc 关闭";
@@ -1259,8 +1260,8 @@
 "clipboard.count.items" = "%d 条记录";
 "clipboard.chars" = "%d 字符";
 "clipboard.files_count" = "%d 个文件";
-"screenshot.tool.eyedropper" = "取色器";
-"screenshot.action.ocr" = "识别文字";
+"screenshot.tool.eyedropper" = "取色器 (I)";
+"screenshot.action.ocr" = "识别文字 (O)";
 "screenshot.ocr.recognizing" = "正在识别文字…";
 "screenshot.ocr.copied" = "已识别并复制 %d 字";
 "screenshot.ocr.empty" = "未发现文字";
@@ -1287,6 +1288,10 @@
 "screenshot.recording.reveal" = "在访达中显示";
 "screenshot.recording.open" = "打开";
 "screenshot.recording.failed" = "录屏失败：%@";
+"screenshot.recording.error.display_unavailable" = "当前显示器不可用于录屏。";
+"screenshot.recording.error.no_frames" = "未捕获到视频画面。";
+"screenshot.recording.error.video_writer" = "无法初始化 H.264 视频编码器。";
+"screenshot.recording.error.audio_writer" = "无法初始化 AAC 音频编码器。";
 "screenshot.scroll.title" = "滚动长截图";
 "screenshot.scroll.frames" = "已拼接 %d 帧";
 "screenshot.scroll.hint.auto" = "正在自动滚动，也可随时手动慢速滚动";
