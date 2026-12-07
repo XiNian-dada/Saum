@@ -38,7 +38,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         }
         let target = panel ?? makePanel()
         panel = target
-        target.contentViewController = NSHostingController(
+        let hostingController = NSHostingController(
             rootView: ClipboardPanelView(
                 monitor: monitor,
                 appState: appState,
@@ -49,6 +49,9 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
                 onClose: { [weak self] in self?.close() }
             )
         )
+        hostingController.sizingOptions = []
+        target.contentViewController = hostingController
+        target.setContentSize(NSSize(width: 580, height: 440))
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
             let frame = target.frame
             let origin = CGPoint(
@@ -58,6 +61,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             target.setFrameOrigin(origin)
         }
         target.alphaValue = 0
+        target.orderFrontRegardless()
         target.makeKeyAndOrderFront(nil)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
@@ -70,7 +74,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func close() {
-        guard let panel else { return }
+        guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
         panel.orderOut(nil)
         panel.contentViewController = nil
         monitor.releaseThumbnailCache()
@@ -183,7 +187,9 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             defer: false
         )
         result.isFloatingPanel = true
+        result.becomesKeyOnlyIfNeeded = false
         result.level = .floating
+        result.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         result.backgroundColor = .clear
         result.isOpaque = false
         result.hasShadow = true

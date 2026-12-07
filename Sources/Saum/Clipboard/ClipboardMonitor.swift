@@ -234,18 +234,14 @@ final class ClipboardMonitor {
 
     private func startTimer() {
         guard timer == nil, !isPaused else { return }
-        let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        let source = DispatchSource.makeTimerSource(queue: .main)
         source.schedule(
             deadline: .now() + .milliseconds(750),
             repeating: .milliseconds(750),
             leeway: .milliseconds(250)
         )
         source.setEventHandler { [weak self] in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self?.checkPasteboard()
-                }
-            }
+            self?.checkPasteboard()
         }
         timer = source
         source.resume()
