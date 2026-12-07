@@ -1,0 +1,195 @@
+import CoreGraphics
+import Foundation
+import XCTest
+@testable import SaumCore
+
+final class ScrollingAndRecordingTests: XCTestCase {
+    func testRecordingRegionSizingBitrateDurationAndFilenames() {
+        let oddAtTwoX = ScreenRecordingRegion(
+            displayID: 1,
+            displayLocalPointRect: CGRect(x: 0, y: 0, width: 101, height: 51),
+            globalAppKitRect: .zero,
+            backingScale: 2
+        )
+        XCTAssertEqual(oddAtTwoX.evenPixelSize, CGSize(width: 202, height: 102))
+        let oddAtOneX = ScreenRecordingRegion(
+            displayID: 1,
+            displayLocalPointRect: CGRect(x: 0, y: 0, width: 101, height: 51),
+            globalAppKitRect: .zero,
+            backingScale: 1
+        )
+        XCTAssertEqual(oddAtOneX.evenPixelSize, CGSize(width: 102, height: 52))
+        XCTAssertEqual(ScreenRecordingConfiguration.evenPixelDimension(0), 2)
+        XCTAssertEqual(ScreenRecordingConfiguration.evenPixelDimension(3.1), 4)
+
+        XCTAssertEqual(ScreenRecordingConfiguration.recommendedVideoBitrate(pixelWidth: 1, pixelHeight: 1), 2_000_000)
+        XCTAssertEqual(ScreenRecordingConfiguration.recommendedVideoBitrate(pixelWidth: 20_000, pixelHeight: 20_000), 20_000_000)
+        XCTAssertTrue((2_000_000...20_000_000).contains(
+            ScreenRecordingConfiguration.recommendedVideoBitrate(pixelWidth: 1920, pixelHeight: 1080)
+        ))
+
+        XCTAssertEqual(ScreenRecordingConfiguration.formatElapsed(0), "00:00")
+        XCTAssertEqual(ScreenRecordingConfiguration.formatElapsed(65), "01:05")
+        XCTAssertEqual(ScreenRecordingConfiguration.formatElapsed(3661), "1:01:01")
+
+        let date = Date(timeIntervalSince1970: 0)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.defaultFilename(now: date, timeZone: utc),
+            "Saum_Recording_19700101_000000.mp4"
+        )
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.defaultScrollingScreenshotFilename(now: date, timeZone: utc),
+            "Saum_LongScreenshot_19700101_000000.png"
+        )
+    }
+
+    func testOverlappingFramesPreserveTopToBottomImageContinuity() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        XCTAssertEqual(stitcher.append(try patternFrame(startY: 0)), .initial(pixelWidth: 160, pixelHeight: 200))
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 60)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 140)),
+            .appended(deltaPixels: 80, totalWidth: 160, totalHeight: 340, frameCount: 3)
+        )
+
+        let stitched = try XCTUnwrap(stitcher.finalize())
+        XCTAssertEqual(stitched.height, 340)
+        for point in [(x: 40, y: 10), (x: 80, y: 170), (x: 120, y: 330)] {
+            let actual = try rgb(stitched, x: point.x, y: point.y)
+            let expected = try expectedRGB(x: point.x, y: point.y)
+            XCTAssertEqual([actual.0, actual.1, actual.2], [expected.0, expected.1, expected.2])
+        }
+    }
+
+    func testUnchangedFramesReachBottomWithoutGrowing() throws {
+        let frame = try patternFrame(startY: 0)
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(frame)
+        for count in 1...3 {
+            XCTAssertEqual(stitcher.append(frame), .unchanged(consecutiveUnchanged: count))
+            XCTAssertEqual(stitcher.totalPixelHeight, 200)
+        }
+        XCTAssertTrue(stitcher.hasReachedBottom)
+    }
+
+    func testScrollbarChangesDoNotBreakOverlapMatching() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(try patternFrame(startY: 0))
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 60, scrollbarVariant: 1)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+    }
+
+    func testStickyTopHeaderDoesNotBreakOverlapMatching() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(try patternFrame(startY: 0, stickyHeader: true))
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 60, stickyHeader: true)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+    }
+
+    func testHeightLimitClampsAndStopsFurtherFrames() throws {
+        var stitcher = ScrollingScreenshotStitcher(configuration: ScrollingStitchConfiguration(maxTotalHeightPixels: 280))
+        _ = stitcher.append(try patternFrame(startY: 0))
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 60)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 140)),
+            .appended(deltaPixels: 20, totalWidth: 160, totalHeight: 280, frameCount: 3)
+        )
+        XCTAssertTrue(stitcher.hasReachedHeightLimit)
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 220)),
+            .heightLimitReached(totalWidth: 160, totalHeight: 280)
+        )
+    }
+
+    func testUnrelatedPatternIsRejected() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(try patternFrame(startY: 0))
+        XCTAssertEqual(stitcher.append(try unrelatedFrame()), .rejectedOverlap)
+    }
+
+    private func patternFrame(startY: Int, scrollbarVariant: Int = 0, stickyHeader: Bool = false) throws -> CGImage {
+        try makeImage { x, y in
+            if stickyHeader, y < 24 {
+                return rgbValues(x: x, y: 7)
+            }
+            if scrollbarVariant > 0, x >= 136 {
+                let value = UInt8((x + y * scrollbarVariant) % 256)
+                return (value, 255 - value, value / 2)
+            }
+            return rgbValues(x: x, y: startY + y)
+        }
+    }
+
+    private func unrelatedFrame() throws -> CGImage {
+        try makeImage { x, y in
+            let value = UInt8((x * 17 + y * 29 + 113) % 256)
+            return (value, value &* 3, value ^ 0xA5)
+        }
+    }
+
+    private func makeImage(color: (Int, Int) -> (UInt8, UInt8, UInt8)) throws -> CGImage {
+        let width = 160
+        let height = 200
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let data = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height {
+            for x in 0..<width {
+                let (red, green, blue) = color(x, y)
+                let offset = (y * width + x) * 4
+                data[offset] = red
+                data[offset + 1] = green
+                data[offset + 2] = blue
+                data[offset + 3] = 255
+            }
+        }
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func rgbValues(x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
+        let red = UInt8((x * 11 + y * 3) % 256)
+        let green = UInt8((x * 5 + y * 13) % 256)
+        let blue = UInt8((x * 19 + y * 7) % 256)
+        return (red, green, blue)
+    }
+
+    private func expectedRGB(x: Int, y: Int) throws -> (UInt8, UInt8, UInt8) {
+        let (red, green, blue) = rgbValues(x: x, y: y)
+        return (red, green, blue)
+    }
+
+    private func rgb(_ image: CGImage, x: Int, y: Int) throws -> (UInt8, UInt8, UInt8) {
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: image.width * 4,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let data = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let offset = (y * image.width + x) * 4
+        return (data[offset], data[offset + 1], data[offset + 2])
+    }
+}

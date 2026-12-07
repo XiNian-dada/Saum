@@ -5,6 +5,8 @@ import SaumCore
 @MainActor
 final class ScreenshotCoordinator {
     private var activeOverlay: ScreenshotOverlayWindowController?
+    private var activeRecordingHUD: ScreenRecordingHUDController?
+    private var activeScrollingHUD: ScrollingCaptureHUDController?
     private var isCapturing = false
 
     func startCapture(
@@ -14,6 +16,14 @@ final class ScreenshotCoordinator {
         onColorPicked: ((String, PickedPixelColor) -> Void)? = nil,
         onOCRRecognized: ((String) -> Void)? = nil
     ) {
+        if let recorder = activeRecordingHUD, recorder.isActive {
+            recorder.stopRecording()
+            return
+        }
+        if let scroller = activeScrollingHUD, scroller.isActive {
+            scroller.finishAndCopy()
+            return
+        }
         guard !isCapturing else {
             return
         }
@@ -78,6 +88,45 @@ final class ScreenshotCoordinator {
                 overlay.onOCRRecognized = { [weak self] text in
                     self?.activeOverlay = nil
                     onOCRRecognized?(text)
+                }
+                overlay.onStartRecording = { [weak self, weak notchController] region in
+                    guard let self else { return }
+                    self.activeOverlay = nil
+                    let hud = ScreenRecordingHUDController()
+                    hud.onRecordingSaved = { [weak notchController] url in
+                        notchController?.handleDroppedFiles([url], fromDragDrop: false)
+                    }
+                    hud.onFinished = { [weak self] in
+                        if self?.activeRecordingHUD === hud {
+                            self?.activeRecordingHUD = nil
+                        }
+                    }
+                    self.activeRecordingHUD = hud
+                    hud.start(region: region, language: language)
+                }
+                overlay.onStartScrollingCapture = { [weak self, weak notchController] region in
+                    guard let self else { return }
+                    self.activeOverlay = nil
+                    let hud = ScrollingCaptureHUDController()
+                    hud.onCompleteStow = { [weak notchController] pngData, image, sourceRect in
+                        if let notchController {
+                            let targetRect = notchController.screenshotFlyInTargetRect(forScreen: capture.screen)
+                            ScreenshotFlyInAnimator.animateFlyIn(
+                                image: image,
+                                from: sourceRect,
+                                to: targetRect
+                            ) { [weak notchController] in
+                                notchController?.ingestScreenshotData(pngData, image: image)
+                            }
+                        }
+                    }
+                    hud.onFinished = { [weak self] in
+                        if self?.activeScrollingHUD === hud {
+                            self?.activeScrollingHUD = nil
+                        }
+                    }
+                    self.activeScrollingHUD = hud
+                    hud.start(region: region, language: language)
                 }
 
                 overlay.present(capture: capture, language: language)

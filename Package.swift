@@ -43,6 +43,9 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreVideo"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("EventKit"),
                 .linkedFramework("CoreLocation"),

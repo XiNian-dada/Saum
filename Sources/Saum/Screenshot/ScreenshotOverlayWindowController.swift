@@ -14,6 +14,8 @@ final class ScreenshotOverlayWindowController: NSObject {
     var onCancel: (() -> Void)?
     var onColorPicked: ((_ formatted: String, _ color: PickedPixelColor) -> Void)?
     var onOCRRecognized: ((_ text: String) -> Void)?
+    var onStartRecording: ((_ region: ScreenRecordingRegion) -> Void)?
+    var onStartScrollingCapture: ((_ region: ScreenRecordingRegion) -> Void)?
 
     private(set) var isSaving = false
     private var ocrTask: Task<Void, Never>?
@@ -69,6 +71,8 @@ final class ScreenshotOverlayWindowController: NSObject {
         canvas.onCancel = { [weak self] in self?.cancelOverlay() }
         canvas.onPickColor = { [weak self] color, format in self?.handlePickedColor(color, format: format) }
         canvas.onOCR = { [weak self] in self?.recognizeSelectionText() }
+        canvas.onScrollCapture = { [weak self] in self?.startScrollingCapture() }
+        canvas.onRecord = { [weak self] in self?.startRegionRecording() }
 
         window.keyHandler = { [weak canvas] event in
             canvas?.handleWindowKeyEquivalent(event) ?? false
@@ -165,6 +169,42 @@ final class ScreenshotOverlayWindowController: NSObject {
         let callback = onCancel
         dismiss()
         callback?()
+    }
+
+    func startRegionRecording() {
+        canvasView?.commitActiveTextField()
+        guard let region = selectedRecordingRegion() else { return }
+        let callback = onStartRecording
+        dismiss()
+        callback?(region)
+    }
+
+    func startScrollingCapture() {
+        canvasView?.commitActiveTextField()
+        guard let region = selectedRecordingRegion() else { return }
+        let callback = onStartScrollingCapture
+        dismiss()
+        callback?(region)
+    }
+
+    private func selectedRecordingRegion() -> ScreenRecordingRegion? {
+        guard let capture, let canvasView,
+              let displayID = capturedDisplayID,
+              let selection = canvasView.selectionRect,
+              selection.width >= 16,
+              selection.height >= 16 else {
+            return nil
+        }
+        let globalRect = ScreenshotSelectionGeometry.globalAppKitRect(
+            fromFlippedViewRect: selection,
+            in: capture.screen.frame
+        )
+        return ScreenRecordingRegion(
+            displayID: displayID,
+            displayLocalPointRect: selection.integral,
+            globalAppKitRect: globalRect,
+            backingScale: max(1.0, capture.screen.backingScaleFactor)
+        )
     }
 
     func handlePickedColor(_ color: PickedPixelColor, format: PickedColorFormat) {

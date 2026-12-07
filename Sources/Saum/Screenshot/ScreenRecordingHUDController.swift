@@ -1,0 +1,574 @@
+import AppKit
+import SaumCore
+import UniformTypeIdentifiers
+
+/// Reusable click-through translucent border drawn strictly outside a live capture region.
+@MainActor
+final class CaptureRegionFrameWindow {
+    private var window: NSWindow?
+
+    func show(around globalAppKitRect: NSRect, accentColor: NSColor) {
+        close()
+        let borderThickness: CGFloat = 2
+        let padding: CGFloat = 3
+        let outerRect = globalAppKitRect.insetBy(dx: -(borderThickness + padding), dy: -(borderThickness + padding))
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(globalAppKitRect) }) ?? NSScreen.main
+
+        let frameWindow = NSWindow(
+            contentRect: outerRect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false,
+            screen: screen
+        )
+        frameWindow.level = .floating
+        frameWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        frameWindow.backgroundColor = .clear
+        frameWindow.isOpaque = false
+        frameWindow.hasShadow = false
+        frameWindow.ignoresMouseEvents = true
+        frameWindow.isReleasedWhenClosed = false
+        frameWindow.setFrame(outerRect, display: true)
+
+        let borderView = CaptureRegionBorderView(
+            frame: NSRect(origin: .zero, size: outerRect.size),
+            borderThickness: borderThickness,
+            accentColor: accentColor
+        )
+        frameWindow.contentView = borderView
+        frameWindow.orderFrontRegardless()
+        window = frameWindow
+    }
+
+    func close() {
+        window?.orderOut(nil)
+        window?.close()
+        window = nil
+    }
+}
+
+@MainActor
+private final class CaptureRegionBorderView: NSView {
+    private let borderThickness: CGFloat
+    private let accentColor: NSColor
+
+    init(frame: NSRect, borderThickness: CGFloat, accentColor: NSColor) {
+        self.borderThickness = borderThickness
+        self.accentColor = accentColor
+        super.init(frame: frame)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let inset = borderThickness * 0.5 + 0.5
+        let rect = bounds.insetBy(dx: inset, dy: inset)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        path.lineWidth = borderThickness
+        accentColor.withAlphaComponent(0.92).setStroke()
+        path.stroke()
+    }
+}
+
+/// Manages the live region recording session, click-through frame, compact floating HUD, and completion toast.
+@MainActor
+final class ScreenRecordingHUDController {
+    var onRecordingSaved: ((URL) -> Void)?
+    var onFinished: (() -> Void)?
+
+    var isActive: Bool {
+        session.status == .recording || session.status == .paused || session.status == .finalizing
+    }
+
+    private let session = ScreenRecordingSession()
+    private let regionFrame = CaptureRegionFrameWindow()
+    private var hudPanel: NSPanel?
+    private var toastPanel: NSPanel?
+    private var toastDismissTask: Task<Void, Never>?
+    private var timer: DispatchSourceTimer?
+
+    private var activeRegion: ScreenRecordingRegion?
+    private var language: AppLanguage = .system
+    private var captureAudio = true
+    private var elapsedSeconds: TimeInterval = 0
+    private var lastTickDate: Date?
+
+    private var statusDotView: NSView?
+    private var timerLabel: NSTextField?
+    private var pauseButton: NSButton?
+
+    func start(region: ScreenRecordingRegion, language: AppLanguage, captureAudio: Bool = true) {
+        dismissToast()
+        self.activeRegion = region
+        self.language = language
+        self.captureAudio = captureAudio
+        self.elapsedSeconds = 0
+        self.lastTickDate = Date()
+
+        session.onStatusChange = { [weak self] status in
+            self?.refreshHUDState(status)
+        }
+        session.onError = { [weak self] detail in
+            guard let self else { return }
+            let message = String(format: L10n.string("screenshot.recording.failed", language: self.language), detail)
+            self.tearDownLiveUI()
+            self.showErrorToast(message)
+        }
+
+        regionFrame.show(around: region.globalAppKitRect, accentColor: .systemRed)
+        presentHUD(for: region)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.session.start(region: region, captureAudio: captureAudio)
+                self.startElapsedTimer()
+            } catch {
+                let message = String(
+                    format: L10n.string("screenshot.recording.failed", language: self.language),
+                    error.localizedDescription
+                )
+                self.tearDownLiveUI()
+                self.showErrorToast(message)
+            }
+        }
+    }
+
+    func stopRecording() {
+        guard session.status == .recording || session.status == .paused else { return }
+        stopElapsedTimer()
+        let savedRegion = activeRegion
+        let savedDuration = ScreenRecordingConfiguration.formatElapsed(elapsedSeconds)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await self.session.stop()
+                self.tearDownLiveUI()
+                self.writeFileURLToPasteboard(url)
+                self.onRecordingSaved?(url)
+                if let savedRegion {
+                    self.showCompletionToast(url: url, durationText: savedDuration, anchorRect: savedRegion.globalAppKitRect)
+                } else {
+                    self.onFinished?()
+                }
+            } catch {
+                let message = String(
+                    format: L10n.string("screenshot.recording.failed", language: self.language),
+                    error.localizedDescription
+                )
+                self.tearDownLiveUI()
+                self.showErrorToast(message)
+            }
+        }
+    }
+
+    func cancelRecording() {
+        stopElapsedTimer()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.session.cancel()
+            self.tearDownLiveUI()
+            self.onFinished?()
+        }
+    }
+
+    private func presentHUD(for region: ScreenRecordingRegion) {
+        let container = makeDarkHUDContainer()
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let dot = NSView(frame: .zero)
+        dot.wantsLayer = true
+        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+        dot.layer?.cornerRadius = 4.5
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: 9),
+            dot.heightAnchor.constraint(equalToConstant: 9)
+        ])
+        statusDotView = dot
+        stack.addArrangedSubview(dot)
+
+        let timerText = NSTextField(labelWithString: "00:00")
+        timerText.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        timerText.textColor = .white
+        timerLabel = timerText
+        stack.addArrangedSubview(timerText)
+
+        let pixelSize = region.evenPixelSize
+        let resLabel = NSTextField(labelWithString: "\(Int(pixelSize.width))×\(Int(pixelSize.height))")
+        resLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        resLabel.textColor = NSColor.white.withAlphaComponent(0.62)
+        stack.addArrangedSubview(resLabel)
+
+        let audioIcon = NSImageView()
+        let symbol = captureAudio ? "speaker.wave.2.fill" : "speaker.slash.fill"
+        audioIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        audioIcon.contentTintColor = NSColor.white.withAlphaComponent(captureAudio ? 0.8 : 0.4)
+        audioIcon.toolTip = L10n.string(
+            captureAudio ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
+            language: language
+        )
+        stack.addArrangedSubview(audioIcon)
+
+        let pauseBtn = makeIconButton(
+            symbol: "pause.fill",
+            tooltip: L10n.string("screenshot.recording.pause", language: language),
+            action: #selector(handleTogglePause)
+        )
+        pauseButton = pauseBtn
+        stack.addArrangedSubview(pauseBtn)
+
+        let stopBtn = makeStopButton(title: L10n.string("screenshot.recording.stop", language: language))
+        stack.addArrangedSubview(stopBtn)
+
+        let cancelBtn = makeIconButton(
+            symbol: "xmark",
+            tooltip: L10n.string("screenshot.recording.cancel", language: language),
+            action: #selector(handleCancel)
+        )
+        stack.addArrangedSubview(cancelBtn)
+
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: container.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+
+        container.layoutSubtreeIfNeeded()
+        let size = container.fittingSize
+        let panel = makeFloatingPanel(size: size, anchorRect: region.globalAppKitRect)
+        panel.contentView = container
+        panel.orderFrontRegardless()
+        hudPanel = panel
+    }
+
+    private func showCompletionToast(url: URL, durationText: String, anchorRect: NSRect) {
+        dismissToast()
+        let container = makeDarkHUDContainer()
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 10)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let check = NSImageView()
+        check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
+        check.contentTintColor = .systemGreen
+        stack.addArrangedSubview(check)
+
+        let title = String(format: L10n.string("screenshot.recording.saved", language: language), durationText)
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        label.textColor = .white
+        stack.addArrangedSubview(label)
+
+        stack.addArrangedSubview(makeTextButton(
+            title: L10n.string("screenshot.recording.save_as", language: language),
+            action: #selector(handleSaveAs(_:)),
+            representedURL: url
+        ))
+        stack.addArrangedSubview(makeTextButton(
+            title: L10n.string("screenshot.recording.reveal", language: language),
+            action: #selector(handleRevealInFinder(_:)),
+            representedURL: url
+        ))
+        stack.addArrangedSubview(makeTextButton(
+            title: L10n.string("screenshot.recording.open", language: language),
+            action: #selector(handleOpenRecording(_:)),
+            representedURL: url
+        ))
+
+        let dismissBtn = makeIconButton(
+            symbol: "xmark",
+            tooltip: L10n.string("screenshot.recording.cancel", language: language),
+            action: #selector(handleDismissToast)
+        )
+        stack.addArrangedSubview(dismissBtn)
+
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: container.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+
+        container.layoutSubtreeIfNeeded()
+        let panel = makeFloatingPanel(size: container.fittingSize, anchorRect: anchorRect)
+        panel.contentView = container
+        panel.orderFrontRegardless()
+        toastPanel = panel
+
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.dismissToast(notifyFinished: true)
+        }
+    }
+
+    private func showErrorToast(_ message: String) {
+        dismissToast()
+        let anchor = activeRegion?.globalAppKitRect ?? NSScreen.main?.visibleFrame ?? .zero
+        let container = makeDarkHUDContainer()
+        let label = NSTextField(labelWithString: message)
+        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        label.textColor = .white
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 9),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -9)
+        ])
+        container.layoutSubtreeIfNeeded()
+        let panel = makeFloatingPanel(size: container.fittingSize, anchorRect: anchor)
+        panel.contentView = container
+        panel.orderFrontRegardless()
+        toastPanel = panel
+
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.dismissToast(notifyFinished: true)
+        }
+    }
+
+    private func startElapsedTimer() {
+        stopElapsedTimer()
+        lastTickDate = Date()
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250), leeway: .milliseconds(50))
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = Date()
+            if self.session.status == .recording, let previous = self.lastTickDate {
+                self.elapsedSeconds += now.timeIntervalSince(previous)
+            }
+            self.lastTickDate = now
+            self.timerLabel?.stringValue = ScreenRecordingConfiguration.formatElapsed(self.elapsedSeconds)
+            if self.session.status == .recording {
+                let pulse = Int(self.elapsedSeconds * 2).isMultiple(of: 2)
+                self.statusDotView?.alphaValue = pulse ? 1.0 : 0.35
+            }
+        }
+        timer = source
+        source.resume()
+    }
+
+    private func stopElapsedTimer() {
+        timer?.cancel()
+        timer = nil
+        lastTickDate = nil
+    }
+
+    private func refreshHUDState(_ status: ScreenRecordingStatus) {
+        let isPaused = status == .paused
+        statusDotView?.layer?.backgroundColor = (isPaused ? NSColor.systemOrange : NSColor.systemRed).cgColor
+        statusDotView?.alphaValue = 1.0
+        pauseButton?.image = NSImage(
+            systemSymbolName: isPaused ? "play.fill" : "pause.fill",
+            accessibilityDescription: nil
+        )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        pauseButton?.toolTip = L10n.string(
+            isPaused ? "screenshot.recording.resume" : "screenshot.recording.pause",
+            language: language
+        )
+    }
+
+    private func tearDownLiveUI() {
+        stopElapsedTimer()
+        regionFrame.close()
+        hudPanel?.orderOut(nil)
+        hudPanel?.close()
+        hudPanel = nil
+        statusDotView = nil
+        timerLabel = nil
+        pauseButton = nil
+    }
+
+    private func dismissToast(notifyFinished: Bool = false) {
+        toastDismissTask?.cancel()
+        toastDismissTask = nil
+        toastPanel?.orderOut(nil)
+        toastPanel?.close()
+        toastPanel = nil
+        if notifyFinished && !isActive {
+            onFinished?()
+        }
+    }
+
+    private func writeFileURLToPasteboard(_ url: URL) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+    }
+
+    @objc private func handleTogglePause() { session.togglePause() }
+    @objc private func handleStop() { stopRecording() }
+    @objc private func handleCancel() { cancelRecording() }
+    @objc private func handleDismissToast() { dismissToast(notifyFinished: true) }
+
+    @objc private func handleRevealInFinder(_ sender: NSButton) {
+        guard let url = sender.cell?.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        dismissToast(notifyFinished: true)
+    }
+
+    @objc private func handleOpenRecording(_ sender: NSButton) {
+        guard let url = sender.cell?.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
+        dismissToast(notifyFinished: true)
+    }
+
+    @objc private func handleSaveAs(_ sender: NSButton) {
+        guard let sourceURL = sender.cell?.representedObject as? URL else { return }
+        dismissToast(notifyFinished: false)
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = sourceURL.lastPathComponent
+        NSApp.activate()
+        if panel.runModal() == .OK, let destination = panel.url {
+            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.copyItem(at: sourceURL, to: destination)
+        }
+        if !isActive {
+            onFinished?()
+        }
+    }
+
+    private func makeDarkHUDContainer() -> NSVisualEffectView {
+        let view = NSVisualEffectView(frame: .zero)
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 13
+        view.layer?.cornerCurve = .continuous
+        view.layer?.borderWidth = 1
+        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        return view
+    }
+
+    private func makeFloatingPanel(size: NSSize, anchorRect: NSRect) -> NSPanel {
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchorRect) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = min(max(visible.minX + 12, anchorRect.midX - size.width * 0.5), visible.maxX - size.width - 12)
+        let belowY = anchorRect.minY - size.height - 14
+        let aboveY = anchorRect.maxY + 14
+        let y: CGFloat
+        if belowY >= visible.minY + 12 {
+            y = belowY
+        } else if aboveY + size.height <= visible.maxY - 12 {
+            y = aboveY
+        } else {
+            y = visible.minY + 24
+        }
+        let panel = NSPanel(
+            contentRect: NSRect(origin: CGPoint(x: x, y: y), size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        return panel
+    }
+
+    private func makeIconButton(symbol: String, tooltip: String, action: Selector) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.setButtonType(.momentaryChange)
+        button.toolTip = tooltip
+        button.target = self
+        button.action = action
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 7
+        button.layer?.cornerCurve = .continuous
+        button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        image?.isTemplate = true
+        button.image = image
+        button.contentTintColor = .white
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 26),
+            button.heightAnchor.constraint(equalToConstant: 24)
+        ])
+        return button
+    }
+
+    private func makeStopButton(title: String) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.setButtonType(.momentaryChange)
+        button.target = self
+        button.action = #selector(handleStop)
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 7
+        button.layer?.cornerCurve = .continuous
+        button.layer?.backgroundColor = NSColor.systemRed.cgColor
+        let image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        image?.isTemplate = true
+        button.image = image
+        button.imagePosition = .imageLeading
+        button.contentTintColor = .white
+        button.attributedTitle = NSAttributedString(
+            string: " \(title) ",
+            attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.white]
+        )
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.heightAnchor.constraint(equalToConstant: 24),
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 62)
+        ])
+        return button
+    }
+
+    private func makeTextButton(title: String, action: Selector, representedURL: URL) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.setButtonType(.momentaryChange)
+        button.target = self
+        button.action = action
+        button.cell?.representedObject = representedURL
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 7
+        button.layer?.cornerCurve = .continuous
+        button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        button.attributedTitle = NSAttributedString(
+            string: " \(title) ",
+            attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor.white]
+        )
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([button.heightAnchor.constraint(equalToConstant: 24)])
+        return button
+    }
+}

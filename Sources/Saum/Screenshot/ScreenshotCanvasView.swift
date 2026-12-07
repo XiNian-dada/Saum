@@ -13,6 +13,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var onCancel: (() -> Void)?
     var onPickColor: ((PickedPixelColor, PickedColorFormat) -> Void)?
     var onOCR: (() -> Void)?
+    var onScrollCapture: (() -> Void)?
+    var onRecord: (() -> Void)?
 
     let capture: ScreenshotCaptureSession.CapturedDisplay
     let language: AppLanguage
@@ -63,6 +65,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         view.onSave = { [weak self] in self?.onSave?() }
         view.onCopy = { [weak self] in self?.onCopyOnly?() }
         view.onOCR = { [weak self] in self?.onOCR?() }
+        view.onScrollCapture = { [weak self] in self?.onScrollCapture?() }
+        view.onRecord = { [weak self] in self?.onRecord?() }
         view.onCancel = { [weak self] in self?.onCancel?() }
         view.onDone = { [weak self] in self?.onConfirmStow?() }
         return view
@@ -514,9 +518,19 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if handleColorPickerKey(event) { return true }
         let key = event.charactersIgnoringModifiers?.lowercased()
-        if activeTextField == nil, flags.isEmpty, key == "o" {
-            onOCR?()
-            return true
+        if activeTextField == nil, flags.isEmpty, selectionRect != nil {
+            if key == "o" {
+                onOCR?()
+                return true
+            }
+            if key == "l" {
+                onScrollCapture?()
+                return true
+            }
+            if key == "r" {
+                onRecord?()
+                return true
+            }
         }
         let keyCode = event.keyCode
 

@@ -1,0 +1,83 @@
+import CoreGraphics
+import Foundation
+
+public enum ScreenRecordingStatus: String, Sendable, Equatable {
+    case idle
+    case recording
+    case paused
+    case finalizing
+}
+
+public struct ScreenRecordingRegion: Sendable, Equatable {
+    public let displayID: CGDirectDisplayID
+    public let displayLocalPointRect: CGRect
+    public let globalAppKitRect: CGRect
+    public let backingScale: CGFloat
+
+    public init(
+        displayID: CGDirectDisplayID,
+        displayLocalPointRect: CGRect,
+        globalAppKitRect: CGRect,
+        backingScale: CGFloat
+    ) {
+        self.displayID = displayID
+        self.displayLocalPointRect = displayLocalPointRect
+        self.globalAppKitRect = globalAppKitRect
+        self.backingScale = backingScale
+    }
+
+    public var evenPixelSize: CGSize {
+        CGSize(
+            width: CGFloat(ScreenRecordingConfiguration.evenPixelDimension(displayLocalPointRect.width * backingScale)),
+            height: CGFloat(ScreenRecordingConfiguration.evenPixelDimension(displayLocalPointRect.height * backingScale))
+        )
+    }
+}
+
+public enum ScreenRecordingConfiguration: Sendable {
+    public static func evenPixelDimension(_ value: CGFloat) -> Int {
+        guard value.isFinite else { return 2 }
+        let rounded = value.rounded()
+        let bounded = min(max(rounded, 2), CGFloat(Int.max - 1))
+        let integer = Int(bounded)
+        return integer.isMultiple(of: 2) ? integer : integer + 1
+    }
+
+    public static func recommendedVideoBitrate(pixelWidth: Int, pixelHeight: Int, fps: Int = 60) -> Int {
+        let pixelRate = Double(max(pixelWidth, 1)) * Double(max(pixelHeight, 1)) * Double(max(fps, 1))
+        return Int(min(max(pixelRate * 0.12, 2_000_000), 20_000_000))
+    }
+
+    public static func formatElapsed(_ seconds: TimeInterval) -> String {
+        let elapsed = seconds.isFinite ? max(Int(min(seconds, Double(Int.max))), 0) : 0
+        let hours = elapsed / 3_600
+        let minutes = (elapsed % 3_600) / 60
+        let remainingSeconds = elapsed % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
+        }
+        return String(format: "%02d:%02d", minutes, remainingSeconds)
+    }
+
+    public static func defaultFilename(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        formattedFilename(prefix: "Saum_Recording", extension: "mp4", now: now, timeZone: timeZone)
+    }
+
+    public static func defaultScrollingScreenshotFilename(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        formattedFilename(prefix: "Saum_LongScreenshot", extension: "png", now: now, timeZone: timeZone)
+    }
+
+    private static func formattedFilename(
+        prefix: String,
+        extension fileExtension: String,
+        now: Date,
+        timeZone: TimeZone
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        return "\(prefix)_\(formatter.string(from: now)).\(fileExtension)"
+    }
+}

@@ -17,6 +17,8 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     var onCancel: (() -> Void)?
     var onDone: (() -> Void)?
     var onOCR: (() -> Void)?
+    var onScrollCapture: (() -> Void)?
+    var onRecord: (() -> Void)?
 
     var toolButtons: [(ScreenshotToolKind, NSButton)] = []
     var colorButtons: [(ScreenshotColorPreset, ScreenshotSwatchButton)] = []
@@ -129,6 +131,23 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         ocrButton.target = self
         ocrButton.action = #selector(handleOCR)
         stack.addArrangedSubview(ocrButton)
+
+        let scrollCaptureButton = makeIconButton(
+            symbolName: "scroll",
+            tooltip: L10n.string("screenshot.action.scroll_capture", language: language)
+        )
+        scrollCaptureButton.target = self
+        scrollCaptureButton.action = #selector(handleScrollCapture)
+        stack.addArrangedSubview(scrollCaptureButton)
+
+        let recordButton = makeIconButton(
+            symbolName: "record.circle",
+            tooltip: L10n.string("screenshot.action.record", language: language)
+        )
+        recordButton.contentTintColor = NSColor.systemRed.withAlphaComponent(0.92)
+        recordButton.target = self
+        recordButton.action = #selector(handleRecord)
+        stack.addArrangedSubview(recordButton)
 
         let cancelButton = makeIconButton(
             symbolName: "xmark",
@@ -279,6 +298,8 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     @objc func handleSave() { onSave?() }
     @objc func handleCopy() { onCopy?() }
     @objc func handleOCR() { onOCR?() }
+    @objc func handleScrollCapture() { onScrollCapture?() }
+    @objc func handleRecord() { onRecord?() }
     @objc func handleCancel() { onCancel?() }
     @objc func handleDone() { onDone?() }
 }
