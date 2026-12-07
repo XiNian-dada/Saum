@@ -1255,6 +1255,7 @@
 "clipboard.action.delete" = "Delete";
 "clipboard.action.clear_unpinned" = "Clear Unpinned Items";
 "clipboard.footer.hints" = "↑↓ Navigate · Return Copy · Esc Close";
+"clipboard.footer.hints.paste" = "↑↓ Navigate · Return Paste · Esc Close";
 "clipboard.count.items" = "%d items";
 "clipboard.chars" = "%d chars";
 "clipboard.files_count" = "%d files";

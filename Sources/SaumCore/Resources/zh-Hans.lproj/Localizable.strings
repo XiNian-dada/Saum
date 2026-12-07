@@ -1255,6 +1255,7 @@
 "clipboard.action.delete" = "删除";
 "clipboard.action.clear_unpinned" = "清除未固定的记录";
 "clipboard.footer.hints" = "↑↓ 选择 · 回车复制 · Esc 关闭";
+"clipboard.footer.hints.paste" = "↑↓ 选择 · 回车粘贴 · Esc 关闭";
 "clipboard.count.items" = "%d 条记录";
 "clipboard.chars" = "%d 字符";
 "clipboard.files_count" = "%d 个文件";

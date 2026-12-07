@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import SaumCore
 import SwiftUI
 
@@ -23,6 +24,10 @@ struct ClipboardPanelView: View {
 
     private var selected: ClipboardItem? {
         results.first(where: { $0.id == selectedID }) ?? results.first
+    }
+
+    private var willAutoPaste: Bool {
+        appState.prefs.clipboardAutoPaste && AXIsProcessTrusted()
     }
 
     var body: some View {
@@ -279,7 +284,7 @@ struct ClipboardPanelView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 action(
-                    appState.prefs.clipboardAutoPaste ? "clipboard.action.paste" : "clipboard.action.copy",
+                    willAutoPaste ? "clipboard.action.paste" : "clipboard.action.copy",
                     icon: "doc.on.doc"
                 ) {
                     onSelect(item, false)
@@ -321,7 +326,7 @@ struct ClipboardPanelView: View {
             Text(appState.f("clipboard.count.items", results.count))
                 .monospacedDigit()
             Spacer()
-            Text(appState.t("clipboard.footer.hints"))
+            Text(appState.t(willAutoPaste ? "clipboard.footer.hints.paste" : "clipboard.footer.hints"))
                 .lineLimit(1)
             Button(appState.t("clipboard.action.clear_unpinned")) {
                 monitor.clearUnpinned()

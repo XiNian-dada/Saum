@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import ImageIO
 import SaumCore
 import SwiftUI
@@ -15,6 +16,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     private let appState: AppState
     private var panel: ClipboardFloatingPanel?
     private weak var previousApp: NSRunningApplication?
+    private var isSelecting = false
 
     init(monitor: ClipboardMonitor, appState: AppState) {
         self.monitor = monitor
@@ -106,26 +108,41 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func selectItem(_ item: ClipboardItem, plainTextOnly: Bool) {
+        guard !isSelecting else { return }
+        isSelecting = true
+        let targetApp = previousApp
         Task { [weak self] in
             guard let self else { return }
+            defer { self.isSelecting = false }
             let copied = await monitor.copyItem(item, plainTextOnly: plainTextOnly)
             close()
             guard copied,
                   appState.prefs.clipboardAutoPaste,
                   AXIsProcessTrusted(),
-                  let previousApp else {
+                  let targetApp else {
                 return
             }
-            previousApp.activate()
-            try? await Task.sleep(for: .milliseconds(90))
-            let source = CGEventSource(stateID: .hidSystemState)
-            let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
-            let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
-            down?.flags = .maskCommand
-            up?.flags = .maskCommand
-            down?.post(tap: .cghidEventTap)
-            up?.post(tap: .cghidEventTap)
+            if !targetApp.isActive {
+                targetApp.activate()
+                for _ in 0..<8 {
+                    if targetApp.isActive { break }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(55))
+            await Self.postPasteKeystroke()
         }
+    }
+
+    private static func postPasteKeystroke() async {
+        let source = CGEventSource(stateID: .privateState)
+        let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
+        let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+        down?.flags = .maskCommand
+        up?.flags = .maskCommand
+        down?.post(tap: .cgSessionEventTap)
+        try? await Task.sleep(for: .milliseconds(12))
+        up?.post(tap: .cgSessionEventTap)
     }
 
     func sendToDropShelf(_ item: ClipboardItem) {

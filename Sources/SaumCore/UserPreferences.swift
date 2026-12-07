@@ -117,7 +117,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var clipboardHistoryEnabled: Bool = false
     public var clipboardMaxItems: Int = 200
     public var clipboardStoreImages: Bool = true
-    public var clipboardAutoPaste: Bool = false
+    public var clipboardAutoPaste: Bool = true
     public var clipboardIgnoreConcealed: Bool = true
     public var clipboardExcludedBundleIDs: [String] = []
 

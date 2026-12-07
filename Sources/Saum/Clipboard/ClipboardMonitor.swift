@@ -104,11 +104,12 @@ final class ClipboardMonitor {
 
     func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
         let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
         if let text = item.textContent {
+            pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
         } else if !plainTextOnly, !item.filePaths.isEmpty {
             let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
+            pasteboard.clearContents()
             pasteboard.writeObjects(urls)
         } else if !plainTextOnly,
                   let filename = item.imageBlobFilename,
@@ -117,6 +118,7 @@ final class ClipboardMonitor {
             let pasteboardType: NSPasteboard.PasteboardType = (lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg"))
                 ? NSPasteboard.PasteboardType("public.jpeg")
                 : .png
+            pasteboard.clearContents()
             pasteboard.setData(data, forType: pasteboardType)
         } else {
             return false
@@ -126,8 +128,12 @@ final class ClipboardMonitor {
             forType: NSPasteboard.PasteboardType(ClipboardPrivacyPolicy.internalMarkerType)
         )
         lastChangeCount = pasteboard.changeCount
-        try? await store.touchUsed(id: item.id, at: Date())
-        await refreshFromStore()
+        let itemID = item.id
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.store.touchUsed(id: itemID, at: Date())
+            await self.refreshFromStore()
+        }
         return true
     }
 
