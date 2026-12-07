@@ -1,0 +1,485 @@
+import AppKit
+import SaumCore
+import SwiftUI
+
+@MainActor
+struct ClipboardPanelView: View {
+    let monitor: ClipboardMonitor
+    let appState: AppState
+    let onSelect: (ClipboardItem, Bool) -> Void
+    let onSendToDropShelf: (ClipboardItem) -> Void
+    let onEnable: () -> Void
+    let onSettings: () -> Void
+    let onClose: () -> Void
+
+    @State private var query = ""
+    @State private var category: ClipboardFilterCategory = .all
+    @State private var selectedID: UUID?
+    @FocusState private var searchFocused: Bool
+
+    private var results: [ClipboardItem] {
+        ClipboardSearchEngine.filter(monitor.items, query: query, category: category)
+    }
+
+    private var selected: ClipboardItem? {
+        results.first(where: { $0.id == selectedID }) ?? results.first
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            header
+            if !appState.prefs.clipboardHistoryEnabled {
+                disabledView
+            } else {
+                searchField
+                filters
+                HStack(spacing: 12) {
+                    itemList
+                    preview
+                }
+                footer
+            }
+        }
+        .padding(16)
+        .frame(width: 580, height: 440)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(.primary.opacity(0.1), lineWidth: 1)
+        )
+        .task { searchFocused = true }
+        .onChange(of: results.map(\.id)) { _, ids in
+            if let current = selectedID, ids.contains(current) {
+                return
+            }
+            selectedID = ids.first
+        }
+        .onKeyPress(.upArrow) { moveSelection(-1) }
+        .onKeyPress(.downArrow) { moveSelection(1) }
+        .onKeyPress(keys: [.return], phases: .down) { press in
+            choose(plain: press.modifiers.contains(.shift))
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            onClose()
+            return .handled
+        }
+        .onKeyPress(keys: [.delete], phases: .down) { press in
+            guard press.modifiers.contains(.command), let selected else { return .ignored }
+            monitor.delete(id: selected.id)
+            return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "123456789"), phases: .down) { press in
+            guard press.modifiers.contains(.command),
+                  let digit = press.characters.first?.wholeNumberValue else {
+                return .ignored
+            }
+            guard results.indices.contains(digit - 1) else { return .handled }
+            selectedID = results[digit - 1].id
+            choose(plain: false)
+            return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "pP"), phases: .down) { press in
+            guard press.modifiers.contains(.command), let selected else { return .ignored }
+            monitor.togglePin(id: selected.id)
+            return .handled
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Label(appState.t("clipboard.panel.title"), systemImage: "doc.on.clipboard")
+                .font(.system(size: 15, weight: .semibold))
+            Spacer()
+            Button(action: onSettings) {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.plain)
+            .help(appState.t("settings.title"))
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField(appState.t("clipboard.search.placeholder"), text: $query)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(9)
+        .liquidGlassSurface(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+    }
+
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(ClipboardFilterCategory.allCases, id: \.self) { filter in
+                    Button {
+                        category = filter
+                    } label: {
+                        Text(appState.t(filterLocalizationKey(filter)))
+                            .font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                category == filter ? Color.accentColor.opacity(0.18) : .clear,
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(height: 28)
+    }
+
+    private var itemList: some View {
+        Group {
+            if results.isEmpty {
+                VStack(spacing: 6) {
+                    Text(
+                        monitor.items.isEmpty
+                            ? appState.t("clipboard.empty.title")
+                            : appState.t("clipboard.empty.no_results")
+                    )
+                    .font(.system(size: 13, weight: .medium))
+                    if monitor.items.isEmpty {
+                        Text(appState.t("clipboard.empty.subtitle"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(Array(results.enumerated()), id: \.element.id) { index, item in
+                    itemRow(item, index: index)
+                        .listRowInsets(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(selected?.id == item.id ? Color.accentColor.opacity(0.14) : .clear)
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            selectedID = item.id
+                            onSelect(item, false)
+                        }
+                        .onTapGesture {
+                            selectedID = item.id
+                        }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .frame(width: 264)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func itemRow(_ item: ClipboardItem, index: Int) -> some View {
+        HStack(spacing: 9) {
+            if item.kind == .image {
+                ClipboardThumbnail(monitor: monitor, item: item, isLargePreview: false)
+            } else if item.kind == .color, let hex = item.colorHex {
+                Circle()
+                    .fill(swatchColor(fromHex: hex))
+                    .overlay(Circle().stroke(.primary.opacity(0.2), lineWidth: 0.75))
+                    .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: symbol(for: item))
+                    .frame(width: 20)
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(rowTitle(for: item))
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+                Text(rowSubtitle(for: item))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if item.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+            }
+            if index < 9 {
+                Text("⌘\(index + 1)")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 4)
+    }
+
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let selected {
+                HStack(spacing: 6) {
+                    if selected.kind == .color, let hex = selected.colorHex {
+                        Circle()
+                            .fill(swatchColor(fromHex: hex))
+                            .overlay(Circle().stroke(.primary.opacity(0.2), lineWidth: 0.75))
+                            .frame(width: 12, height: 12)
+                    }
+                    Text(selected.sourceAppName ?? appState.t(kindLocalizationKey(selected.kind)))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(metaSummary(for: selected))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                }
+                ScrollView {
+                    if selected.kind == .image {
+                        ClipboardThumbnail(monitor: monitor, item: selected, isLargePreview: true)
+                    } else {
+                        Text(previewBody(for: selected))
+                            .font(.system(size: 12, design: selected.kind == .color ? .monospaced : .default))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                }
+                Spacer(minLength: 0)
+                actionButtons(selected)
+            } else {
+                Text(appState.t("clipboard.empty.no_results"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func actionButtons(_ item: ClipboardItem) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                action(
+                    appState.prefs.clipboardAutoPaste ? "clipboard.action.paste" : "clipboard.action.copy",
+                    icon: "doc.on.doc"
+                ) {
+                    onSelect(item, false)
+                }
+                if item.textContent != nil {
+                    action("clipboard.action.copy_plain", icon: "text.alignleft") {
+                        onSelect(item, true)
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                action(item.isPinned ? "clipboard.action.unpin" : "clipboard.action.pin", icon: "pin") {
+                    monitor.togglePin(id: item.id)
+                }
+                if item.kind == .file || item.kind == .image {
+                    action("clipboard.action.send_to_shelf", icon: "tray.and.arrow.down") {
+                        onSendToDropShelf(item)
+                    }
+                }
+                action("clipboard.action.delete", icon: "trash") {
+                    monitor.delete(id: item.id)
+                }
+            }
+        }
+        .font(.system(size: 10))
+    }
+
+    private func action(_ key: String, icon: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Label(appState.t(key), systemImage: icon)
+                .labelStyle(.titleAndIcon)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    private var footer: some View {
+        HStack {
+            Text(appState.f("clipboard.count.items", results.count))
+                .monospacedDigit()
+            Spacer()
+            Text(appState.t("clipboard.footer.hints"))
+                .lineLimit(1)
+            Button(appState.t("clipboard.action.clear_unpinned")) {
+                monitor.clearUnpinned()
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 10))
+        .foregroundStyle(.secondary)
+    }
+
+    private var disabledView: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Image(systemName: "doc.on.clipboard")
+                .font(.system(size: 30))
+                .foregroundStyle(.secondary)
+            Text(appState.t("clipboard.disabled.title"))
+                .font(.system(size: 14, weight: .semibold))
+            Text(appState.t("clipboard.disabled.subtitle"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Button(appState.t("clipboard.disabled.enable_now"), action: onEnable)
+                .buttonStyle(.borderedProminent)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func rowTitle(for item: ClipboardItem) -> String {
+        if !item.previewText.isEmpty {
+            return item.previewText
+        }
+        if item.kind == .image, let w = item.imageWidth, let h = item.imageHeight {
+            return "\(w)×\(h)"
+        }
+        return item.sourceAppName ?? appState.t(kindLocalizationKey(item.kind))
+    }
+
+    private func rowSubtitle(for item: ClipboardItem) -> String {
+        let timeText = item.lastUsedAt.formatted(date: .omitted, time: .shortened)
+        if let app = item.sourceAppName, !app.isEmpty {
+            return "\(app) · \(timeText)"
+        }
+        return timeText
+    }
+
+    private func previewBody(for item: ClipboardItem) -> String {
+        if let text = item.textContent, !text.isEmpty {
+            return text
+        }
+        if !item.filePaths.isEmpty {
+            return item.filePaths.joined(separator: "\n")
+        }
+        return item.previewText
+    }
+
+    private func metaSummary(for item: ClipboardItem) -> String {
+        switch item.kind {
+        case .image:
+            if let w = item.imageWidth, let h = item.imageHeight {
+                return "\(w)×\(h)"
+            }
+            return ""
+        case .file:
+            return appState.f("clipboard.files_count", item.filePaths.count)
+        case .text, .link, .color:
+            return appState.f("clipboard.chars", item.characterCount)
+        }
+    }
+
+    private func symbol(for item: ClipboardItem) -> String {
+        switch item.kind {
+        case .link: return "link"
+        case .file: return "doc"
+        case .image: return "photo"
+        case .color: return "circle.lefthalf.filled"
+        case .text: return "text.alignleft"
+        }
+    }
+
+    private func kindLocalizationKey(_ kind: ClipboardItemKind) -> String {
+        switch kind {
+        case .text: return "clipboard.filter.text"
+        case .image: return "clipboard.filter.image"
+        case .link: return "clipboard.filter.link"
+        case .color: return "clipboard.filter.color"
+        case .file: return "clipboard.filter.file"
+        }
+    }
+
+    private func filterLocalizationKey(_ filter: ClipboardFilterCategory) -> String {
+        switch filter {
+        case .all: return "clipboard.filter.all"
+        case .pinned: return "clipboard.filter.pinned"
+        case .text: return "clipboard.filter.text"
+        case .image: return "clipboard.filter.image"
+        case .link: return "clipboard.filter.link"
+        case .color: return "clipboard.filter.color"
+        case .file: return "clipboard.filter.file"
+        }
+    }
+
+    private func swatchColor(fromHex hex: String) -> Color {
+        guard let rgb = ClipboardColorParser.rgbComponents(fromHex: hex) else { return .clear }
+        return Color(
+            .sRGB,
+            red: Double(rgb.r) / 255,
+            green: Double(rgb.g) / 255,
+            blue: Double(rgb.b) / 255,
+            opacity: 1
+        )
+    }
+
+    private func moveSelection(_ offset: Int) -> KeyPress.Result {
+        guard !results.isEmpty else { return .handled }
+        let index = results.firstIndex(where: { $0.id == selected?.id }) ?? 0
+        let next = min(max(index + offset, 0), results.count - 1)
+        selectedID = results[next].id
+        return .handled
+    }
+
+    private func choose(plain: Bool) {
+        if let selected {
+            onSelect(selected, plain)
+        }
+    }
+}
+
+private struct ClipboardThumbnail: View {
+    let monitor: ClipboardMonitor
+    let item: ClipboardItem
+    let isLargePreview: Bool
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                if isLargePreview {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 200)
+                } else {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 40, height: 40)
+                }
+            } else {
+                Image(systemName: "photo")
+                    .foregroundStyle(.secondary)
+                    .frame(width: isLargePreview ? 120 : 40, height: isLargePreview ? 80 : 40)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: isLargePreview ? 10 : 7, style: .continuous))
+        .task(id: "\(item.imageBlobFilename ?? "")-\(isLargePreview)") {
+            image = await monitor.thumbnail(for: item, maxPixelSize: isLargePreview ? 560 : 120)
+        }
+    }
+}

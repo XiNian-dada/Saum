@@ -1,0 +1,165 @@
+import SwiftUI
+import SaumCore
+
+struct SettingsClipboardSection: View {
+    @Bindable var state: AppState
+    @State private var bundleID = ""
+    @State private var confirmsClearAll = false
+
+    var body: some View {
+        generalSection
+        privacySection
+        storageSection
+            .confirmationDialog(
+                state.t("settings.clipboard.clear_confirm.title"),
+                isPresented: $confirmsClearAll,
+                titleVisibility: .visible
+            ) {
+                Button(state.t("settings.clipboard.clear_confirm.confirm"), role: .destructive) {
+                    AppDelegate.sharedDelegate.clipboardMonitor?.clearAll()
+                }
+                Button(state.t("settings.clipboard.clear_confirm.cancel"), role: .cancel) {}
+            } message: {
+                Text(state.t("settings.clipboard.clear_confirm.message"))
+            }
+    }
+
+    private var generalSection: some View {
+        Section(state.t("settings.clipboard.section.general")) {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(state.t("settings.clipboard.enable"), isOn: setting(\.clipboardHistoryEnabled))
+                Text(state.t("settings.clipboard.enable.subtitle"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Picker(state.t("settings.clipboard.max_items"), selection: setting(\.clipboardMaxItems)) {
+                ForEach(ClipboardCaptureLimits.allowedHistoryCounts, id: \.self) { count in
+                    Text("\(count)")
+                        .monospacedDigit()
+                        .tag(count)
+                }
+            }
+            .pickerStyle(.menu)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(state.t("settings.clipboard.store_images"), isOn: setting(\.clipboardStoreImages))
+                Text(state.t("settings.clipboard.store_images.subtitle"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(state.t("settings.clipboard.auto_paste"), isOn: setting(\.clipboardAutoPaste))
+                Text(state.t("settings.clipboard.auto_paste.subtitle"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if state.prefs.clipboardAutoPaste && !state.hasAccessibilityPermission {
+                    HStack(spacing: 8) {
+                        Label(
+                            state.t("settings.clipboard.auto_paste.needs_ax"),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(SaumPalette.warning)
+                        Spacer(minLength: 8)
+                        Button(state.t("settings.shelf.perm.authorize")) {
+                            state.onRequestAccessibilityPermission?()
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    private var privacySection: some View {
+        Section(state.t("settings.clipboard.section.privacy")) {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(state.t("settings.clipboard.ignore_concealed"), isOn: setting(\.clipboardIgnoreConcealed))
+                Text(state.t("settings.clipboard.ignore_concealed.subtitle"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(state.t("settings.clipboard.excluded_apps"))
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 8) {
+                    TextField(state.t("settings.clipboard.excluded_apps.placeholder"), text: $bundleID)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addBundleID)
+                    Button(state.t("settings.clipboard.excluded_apps.add"), action: addBundleID)
+                        .disabled(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ForEach(state.prefs.clipboardExcludedBundleIDs, id: \.self) { identifier in
+                    HStack {
+                        Text(identifier)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button {
+                            state.prefs.clipboardExcludedBundleIDs.removeAll { $0 == identifier }
+                            sync()
+                        } label: {
+                            Image(systemName: "minus.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(state.t("clipboard.action.delete"))
+                    }
+                }
+            }
+        }
+    }
+
+    private var storageSection: some View {
+        Section(state.t("settings.clipboard.section.storage")) {
+            Button {
+                AppDelegate.sharedDelegate.clipboardPanelController?.show()
+            } label: {
+                HStack {
+                    Text(state.t("settings.clipboard.open_panel"))
+                    Spacer()
+                    Text(GlobalHotkeyAction.toggleClipboardHistory.shortcutBadge)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Button(state.t("settings.clipboard.clear_unpinned"), role: .destructive) {
+                AppDelegate.sharedDelegate.clipboardMonitor?.clearUnpinned()
+            }
+
+            Button(state.t("settings.clipboard.clear_all"), role: .destructive) {
+                confirmsClearAll = true
+            }
+        }
+    }
+
+    private func setting<Value>(_ keyPath: WritableKeyPath<UserPreferences, Value>) -> Binding<Value> {
+        Binding(
+            get: { state.prefs[keyPath: keyPath] },
+            set: {
+                state.prefs[keyPath: keyPath] = $0
+                sync()
+            }
+        )
+    }
+
+    private func addBundleID() {
+        let identifier = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identifier.isEmpty,
+              !state.prefs.clipboardExcludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame }) else {
+            return
+        }
+        state.prefs.clipboardExcludedBundleIDs.append(identifier)
+        bundleID = ""
+        sync()
+    }
+
+    private func sync() {
+        AppDelegate.sharedDelegate.syncClipboardState()
+    }
+}

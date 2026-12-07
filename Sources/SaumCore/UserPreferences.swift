@@ -112,6 +112,14 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var hotkeyToggleFocusTimer: Bool = true
     public var hotkeyToggleCollapsedLyrics: Bool = true
     public var hotkeyCaptureScreenshot: Bool = true
+    public var hotkeyToggleClipboard: Bool = true
+
+    public var clipboardHistoryEnabled: Bool = false
+    public var clipboardMaxItems: Int = 200
+    public var clipboardStoreImages: Bool = true
+    public var clipboardAutoPaste: Bool = false
+    public var clipboardIgnoreConcealed: Bool = true
+    public var clipboardExcludedBundleIDs: [String] = []
 
     // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
     public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
@@ -247,6 +255,14 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&hotkeyToggleFocusTimer, forKey: .hotkeyToggleFocusTimer, diagnostics: diagnostics)
         c.decodeLossy(&hotkeyToggleCollapsedLyrics, forKey: .hotkeyToggleCollapsedLyrics, diagnostics: diagnostics)
         c.decodeLossy(&hotkeyCaptureScreenshot, forKey: .hotkeyCaptureScreenshot, diagnostics: diagnostics)
+        c.decodeLossy(&hotkeyToggleClipboard, forKey: .hotkeyToggleClipboard, diagnostics: diagnostics)
+
+        c.decodeLossy(&clipboardHistoryEnabled, forKey: .clipboardHistoryEnabled, diagnostics: diagnostics)
+        c.decodeLossy(&clipboardMaxItems, forKey: .clipboardMaxItems, diagnostics: diagnostics)
+        c.decodeLossy(&clipboardStoreImages, forKey: .clipboardStoreImages, diagnostics: diagnostics)
+        c.decodeLossy(&clipboardAutoPaste, forKey: .clipboardAutoPaste, diagnostics: diagnostics)
+        c.decodeLossy(&clipboardIgnoreConcealed, forKey: .clipboardIgnoreConcealed, diagnostics: diagnostics)
+        c.decodeLossy(&clipboardExcludedBundleIDs, forKey: .clipboardExcludedBundleIDs, diagnostics: diagnostics)
 
         c.decodeLossy(&menuBarShelfMode, forKey: .menuBarShelfMode, diagnostics: diagnostics)
         c.decodeLossy(&menuBarLayoutStyle, forKey: .menuBarLayoutStyle, diagnostics: diagnostics)

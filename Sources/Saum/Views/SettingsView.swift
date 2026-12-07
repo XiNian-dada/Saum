@@ -25,6 +25,8 @@ struct SettingsView: View {
                 MenuBarAppearanceView(state: state)
             case .notch:
                 notchFormSections
+            case .clipboard:
+                SettingsClipboardSection(state: state)
             }
         }
         .formStyle(.grouped)
@@ -119,6 +121,10 @@ struct SettingsView: View {
                 hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
                 hotkeyRow(.toggleCollapsedLyrics, isOn: $state.prefs.hotkeyToggleCollapsedLyrics)
                 hotkeyRow(.captureScreenshot, isOn: $state.prefs.hotkeyCaptureScreenshot)
+                hotkeyRow(.toggleClipboardHistory, isOn: $state.prefs.hotkeyToggleClipboard)
+                    .onChange(of: state.prefs.hotkeyToggleClipboard) { _, _ in
+                        AppDelegate.sharedDelegate.syncClipboardState()
+                    }
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.globalHotkeysEnabled)

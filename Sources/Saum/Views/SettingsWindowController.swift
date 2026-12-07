@@ -11,7 +11,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         .monitoring: NSToolbarItem.Identifier("settings.monitoring"),
         .menuBar: NSToolbarItem.Identifier("settings.menuBar"),
         .appearance: NSToolbarItem.Identifier("settings.appearance"),
-        .notch: NSToolbarItem.Identifier("settings.notch")
+        .notch: NSToolbarItem.Identifier("settings.notch"),
+        .clipboard: NSToolbarItem.Identifier("settings.clipboard")
     ]
 
     private let appState: AppState
@@ -171,7 +172,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     // MARK: - Section Mapping
 
     private static let orderedSections: [AppState.SettingsSection] = [
-        .general, .monitoring, .menuBar, .appearance, .notch
+        .general, .monitoring, .menuBar, .appearance, .notch, .clipboard
     ]
 
     private static var orderedIdentifiers: [NSToolbarItem.Identifier] {
@@ -193,6 +194,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         case .menuBar: return "settings.group.menubar"
         case .appearance: return "settings.group.appearance"
         case .notch: return "settings.group.notch"
+        case .clipboard: return "settings.tab.clipboard"
         }
     }
 
@@ -203,6 +205,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         case .menuBar: return "menubar.rectangle"
         case .appearance: return "paintbrush"
         case .notch: return "rectangle.topthird.inset.filled"
+        case .clipboard: return "doc.on.clipboard"
         }
     }
 }

@@ -1,0 +1,422 @@
+import AppKit
+import ImageIO
+import Observation
+import SaumCore
+import UniformTypeIdentifiers
+
+@MainActor
+@Observable
+final class ClipboardMonitor {
+    private(set) var items: [ClipboardItem] = []
+    private(set) var isMonitoring = false
+    private(set) var diskUsageBytes: Int64 = 0
+
+    private var currentPrefs = UserPreferences()
+    private let store: ClipboardHistoryStore
+    private let thumbnailCache = LRUCache<String, NSImage>(capacity: 24)
+    private let previewCache = LRUCache<String, NSImage>(capacity: 6)
+    private var timer: DispatchSourceTimer?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var startTask: Task<Void, Never>?
+    private var ingestTask: Task<Void, Never>?
+    private var monitorGeneration: UInt64 = 0
+    private var storeOpened = false
+    private var lastChangeCount = 0
+    private var isPaused = false
+
+    init(store: ClipboardHistoryStore = ClipboardHistoryStore()) {
+        self.store = store
+    }
+
+    func sync(prefs: UserPreferences, isBenchMode: Bool) {
+        let previousMaxItems = currentPrefs.clipboardMaxItems
+        currentPrefs = prefs
+        guard prefs.clipboardHistoryEnabled, !isBenchMode else {
+            stop()
+            releaseThumbnailCache()
+            return
+        }
+        guard !isMonitoring else {
+            if prefs.clipboardMaxItems < previousMaxItems, storeOpened {
+                Task { [weak self] in
+                    guard let self else { return }
+                    try? await store.pruneToLimits(maxUnpinnedCount: prefs.clipboardMaxItems)
+                    await refreshFromStore()
+                }
+            } else {
+                reload()
+            }
+            return
+        }
+        isMonitoring = true
+        monitorGeneration &+= 1
+        let generation = monitorGeneration
+        startTask?.cancel()
+        startTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await store.openIfNeeded()
+                guard !Task.isCancelled, self.isMonitoring, self.monitorGeneration == generation else { return }
+                storeOpened = true
+                await refreshFromStore()
+                guard !Task.isCancelled, self.isMonitoring, self.monitorGeneration == generation else { return }
+                lastChangeCount = NSPasteboard.general.changeCount
+                installObservers()
+                startTimer()
+                startTask = nil
+            } catch {
+                if self.monitorGeneration == generation {
+                    stop()
+                }
+            }
+        }
+    }
+
+    func stop() {
+        monitorGeneration &+= 1
+        startTask?.cancel()
+        startTask = nil
+        timer?.cancel()
+        timer = nil
+        observers.forEach { $0.0.removeObserver($0.1) }
+        observers.removeAll()
+        ingestTask?.cancel()
+        ingestTask = nil
+        isPaused = false
+        isMonitoring = false
+    }
+
+    func recordExternalCopy(
+        text: String,
+        sourceAppName: String? = "Saum",
+        sourceBundleID: String? = Bundle.main.bundleIdentifier
+    ) {
+        guard isMonitoring,
+              let item = ClipboardItem.makeText(
+                  text,
+                  sourceAppName: sourceAppName,
+                  sourceAppBundleID: sourceBundleID
+              ) else {
+            return
+        }
+        persist(item, imageData: nil)
+    }
+
+    func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if let text = item.textContent {
+            pasteboard.setString(text, forType: .string)
+        } else if !plainTextOnly, !item.filePaths.isEmpty {
+            let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
+            pasteboard.writeObjects(urls)
+        } else if !plainTextOnly,
+                  let filename = item.imageBlobFilename,
+                  let data = await store.loadImageData(blobFilename: filename) {
+            let lower = filename.lowercased()
+            let pasteboardType: NSPasteboard.PasteboardType = (lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg"))
+                ? NSPasteboard.PasteboardType("public.jpeg")
+                : .png
+            pasteboard.setData(data, forType: pasteboardType)
+        } else {
+            return false
+        }
+        pasteboard.setData(
+            Data(),
+            forType: NSPasteboard.PasteboardType(ClipboardPrivacyPolicy.internalMarkerType)
+        )
+        lastChangeCount = pasteboard.changeCount
+        try? await store.touchUsed(id: item.id, at: Date())
+        await refreshFromStore()
+        return true
+    }
+
+    func togglePin(id: UUID) {
+        Task { [weak self] in
+            guard let self else { return }
+            _ = try? await store.togglePin(id: id)
+            await refreshFromStore()
+        }
+    }
+
+    func delete(id: UUID) {
+        Task { [weak self] in
+            guard let self else { return }
+            try? await store.delete(id: id)
+            await refreshFromStore()
+        }
+    }
+
+    func clearUnpinned() {
+        Task { [weak self] in
+            guard let self else { return }
+            try? await store.clearUnpinned()
+            releaseThumbnailCache()
+            await refreshFromStore()
+        }
+    }
+
+    func clearAll() {
+        Task { [weak self] in
+            guard let self else { return }
+            try? await store.clearAll()
+            releaseThumbnailCache()
+            await refreshFromStore()
+        }
+    }
+
+    func reload() {
+        Task { [weak self] in
+            await self?.refreshFromStore()
+        }
+    }
+
+    func refreshFromStore() async {
+        guard storeOpened else { return }
+        do {
+            let fetchLimit = max(500, currentPrefs.clipboardMaxItems + 200)
+            items = try await store.loadRecent(limit: fetchLimit)
+            diskUsageBytes = await store.diskUsageBytes()
+        } catch {
+            items = []
+        }
+    }
+
+    func imageData(filename: String) async -> Data? {
+        await store.loadImageData(blobFilename: filename)
+    }
+
+    func thumbnail(for item: ClipboardItem, maxPixelSize: Int = 120) async -> NSImage? {
+        guard let filename = item.imageBlobFilename else { return nil }
+        let isLarge = maxPixelSize > 160
+        let cache = isLarge ? previewCache : thumbnailCache
+        if let cached = cache.get(filename) {
+            return cached
+        }
+        guard let data = await store.loadImageData(blobFilename: filename) else { return nil }
+        let cgImage = await Task.detached(priority: .utility) { () -> CGImage? in
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceCreateThumbnailWithTransform: true
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }.value
+        guard let cgImage else { return nil }
+        let result = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        cache.set(filename, value: result)
+        return result
+    }
+
+    func releaseThumbnailCache() {
+        thumbnailCache.removeAll()
+        previewCache.removeAll()
+    }
+
+    private func persist(_ item: ClipboardItem, imageData: Data?) {
+        ingestTask?.cancel()
+        ingestTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await store.upsert(
+                    item,
+                    imageData: imageData,
+                    maxUnpinnedCount: currentPrefs.clipboardMaxItems,
+                    maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
+                )
+                await refreshFromStore()
+            } catch {
+                // Ignore transient store errors without disrupting foreground work.
+            }
+        }
+    }
+
+    private func startTimer() {
+        guard timer == nil, !isPaused else { return }
+        let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        source.schedule(
+            deadline: .now() + .milliseconds(750),
+            repeating: .milliseconds(750),
+            leeway: .milliseconds(250)
+        )
+        source.setEventHandler { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.checkPasteboard()
+                }
+            }
+        }
+        timer = source
+        source.resume()
+    }
+
+    private func checkPasteboard() {
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.changeCount != lastChangeCount else { return }
+        lastChangeCount = pasteboard.changeCount
+        let app = NSWorkspace.shared.frontmostApplication
+        let types = Set((pasteboard.types ?? []).map(\.rawValue))
+        guard !ClipboardPrivacyPolicy.shouldIgnore(
+            pasteboardTypes: types,
+            sourceBundleID: app?.bundleIdentifier,
+            excludedBundleIDs: Set(currentPrefs.clipboardExcludedBundleIDs),
+            ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
+        ) else {
+            return
+        }
+
+        if pasteboard.types?.contains(.fileURL) == true,
+           let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] {
+            let paths = urls.filter(\.isFileURL).map(\.path)
+            if !paths.isEmpty,
+               let item = ClipboardItem.makeFiles(
+                   paths,
+                   sourceAppName: app?.localizedName,
+                   sourceAppBundleID: app?.bundleIdentifier
+               ) {
+                persist(item, imageData: nil)
+                return
+            }
+        }
+
+        if currentPrefs.clipboardStoreImages {
+            if let png = pasteboard.data(forType: .png) {
+                captureImage(png, isPNG: true, appName: app?.localizedName, bundleID: app?.bundleIdentifier)
+                return
+            }
+            if let tiff = pasteboard.data(forType: .tiff) {
+                captureImage(tiff, isPNG: false, appName: app?.localizedName, bundleID: app?.bundleIdentifier)
+                return
+            }
+        }
+
+        if let text = pasteboard.string(forType: .string),
+           text.utf8.count <= ClipboardCaptureLimits.maxTextBytes,
+           let item = ClipboardItem.makeText(
+               text,
+               sourceAppName: app?.localizedName,
+               sourceAppBundleID: app?.bundleIdentifier
+           ) {
+            persist(item, imageData: nil)
+        }
+    }
+
+    private func captureImage(_ data: Data, isPNG: Bool, appName: String?, bundleID: String?) {
+        Task.detached(priority: .utility) { [weak self] in
+            guard let prepared = Self.prepareImagePayload(data, isPNG: isPNG),
+                  let item = ClipboardItem.makeImage(
+                      pngOrCompressedData: prepared.data,
+                      width: prepared.width,
+                      height: prepared.height,
+                      blobExtension: prepared.ext,
+                      sourceAppName: appName,
+                      sourceAppBundleID: bundleID
+                  ) else {
+                return
+            }
+            await MainActor.run {
+                guard let self, self.isMonitoring else { return }
+                self.persist(item, imageData: prepared.data)
+            }
+        }
+    }
+
+    private nonisolated static func prepareImagePayload(
+        _ data: Data,
+        isPNG: Bool
+    ) -> (data: Data, width: Int, height: Int, ext: String)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        if isPNG, data.count <= ClipboardCaptureLimits.maxImageBytes,
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int,
+           let height = props[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0 {
+            return (data, width, height, "png")
+        }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        if let png = encodeImage(image, utType: UTType.png.identifier, quality: nil),
+           png.count <= ClipboardCaptureLimits.maxImageBytes {
+            return (png, image.width, image.height, "png")
+        }
+        for maximumSide in [2048, 1600, 1200, 800] {
+            let scale = min(1, CGFloat(maximumSide) / CGFloat(max(image.width, image.height)))
+            let width = max(1, Int(CGFloat(image.width) * scale))
+            let height = max(1, Int(CGFloat(image.height) * scale))
+            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(
+                      data: nil,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: 0,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+                  ) else {
+                continue
+            }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let scaled = context.makeImage() else { continue }
+            for quality in [0.82, 0.68, 0.54, 0.4] {
+                if let jpeg = encodeImage(scaled, utType: UTType.jpeg.identifier, quality: quality),
+                   jpeg.count <= ClipboardCaptureLimits.maxImageBytes {
+                    return (jpeg, width, height, "jpg")
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func encodeImage(
+        _ image: CGImage,
+        utType: String,
+        quality: Double?
+    ) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, utType as CFString, 1, nil) else {
+            return nil
+        }
+        let options: CFDictionary? = quality.map {
+            [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary
+        }
+        CGImageDestinationAddImage(destination, image, options)
+        return CGImageDestinationFinalize(destination) ? (output as Data) : nil
+    }
+
+    private func installObservers() {
+        let center = NSWorkspace.shared.notificationCenter
+        addObserver(center, NSWorkspace.didActivateApplicationNotification) { $0.checkPasteboard() }
+        addObserver(center, NSWorkspace.willSleepNotification) { $0.pause() }
+        addObserver(center, NSWorkspace.didWakeNotification) { $0.resume() }
+        let distributed = DistributedNotificationCenter.default()
+        addObserver(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.pause() }
+        addObserver(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.resume() }
+    }
+
+    private func addObserver(
+        _ center: NotificationCenter,
+        _ name: Notification.Name,
+        action: @escaping @MainActor (ClipboardMonitor) -> Void
+    ) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let self {
+                    action(self)
+                }
+            }
+        }
+        observers.append((center, token))
+    }
+
+    private func pause() {
+        isPaused = true
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func resume() {
+        isPaused = false
+        startTimer()
+    }
+}

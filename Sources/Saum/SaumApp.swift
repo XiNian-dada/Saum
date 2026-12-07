@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var mainStatusMoveObserver: NSObjectProtocol?
     var overflowController: MenuBarOverflowController?
     var notchIslandController: NotchIslandController?
+    var clipboardMonitor: ClipboardMonitor?
+    var clipboardPanelController: ClipboardPanelController?
     var settingsWindowController: SettingsWindowController?
     var onboardingController: OnboardingWindowController?
     let hotkeyManager = GlobalHotkeyManager()
@@ -110,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         observeAppearance(for: item)
         setupGlobalHotkeys(state: state)
+        setupClipboard(state: state)
         startStatusBarObservation()
 
         if let benchArg {
@@ -260,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             case .toggleOverflowShelf: self.handleSecondaryStatusBarClick(takingKeyboardFocus: true)
             case .toggleFocusTimer: self.notchIslandController?.toggleDefaultFocusTimer()
             case .toggleCollapsedLyrics: self.notchIslandController?.toggleCollapsedLyrics()
+            case .toggleClipboardHistory: self.toggleClipboardPanel()
             case .captureScreenshot: self.triggerScreenshotCapture()
             }
         }
@@ -501,6 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         onboardingController?.dismiss(markCompleted: false, completedNormally: false)
         onboardingController = nil
         hotkeyManager.stop()
+        tearDownClipboard()
         // Remove both status items cleanly while preserving their `Preferred Position` defaults
         // so ControlCenter on macOS 26 does not retain orphaned proxy or barrier windows across restarts.
         removeHideBarrier()
@@ -532,12 +537,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         overflowController?.close()
         screenshotCoordinator.startCapture(
             language: state.language,
-            notchController: notchIslandController
-        ) { [weak self] in
-            guard let self, let state = self.appState else { return }
-            self.overflowController?.requestScreenRecordingPermission()
-            state.refreshConflictAppsStatus()
-        }
+            notchController: notchIslandController,
+            onPermissionDenied: { [weak self] in
+                guard let self, let state = self.appState else { return }
+                self.overflowController?.requestScreenRecordingPermission()
+                state.refreshConflictAppsStatus()
+            },
+            onColorPicked: { [weak self] formatted, _ in
+                self?.clipboardMonitor?.recordExternalCopy(text: formatted)
+            },
+            onOCRRecognized: { [weak self] text in
+                self?.clipboardMonitor?.recordExternalCopy(text: text)
+            }
+        )
     }
 
     func handlePrimaryStatusBarClick() {

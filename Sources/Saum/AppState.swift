@@ -198,7 +198,7 @@ public final class AppState {
     public var focusedPortID: String?
     public var selectedPortsSection: PortsSubSection = .ports
     public var hideExpectedSystemPorts = true
-    enum SettingsSection { case general, monitoring, menuBar, appearance, notch }
+    enum SettingsSection { case general, monitoring, menuBar, appearance, notch, clipboard }
     var selectedSettingsSection: SettingsSection = .general {
         didSet {
             guard selectedSettingsSection != oldValue else { return }

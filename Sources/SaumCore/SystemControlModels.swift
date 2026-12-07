@@ -9,6 +9,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
     case toggleFocusTimer
     case toggleCollapsedLyrics
     case captureScreenshot
+    case toggleClipboardHistory
 
     public var id: String { rawValue }
 
@@ -20,6 +21,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleFocusTimer: return 3
         case .toggleCollapsedLyrics: return 4
         case .captureScreenshot: return 5
+        case .toggleClipboardHistory: return 6
         }
     }
 
@@ -31,6 +33,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleFocusTimer: return 17 // T
         case .toggleCollapsedLyrics: return 37 // L
         case .captureScreenshot: return 0 // A
+        case .toggleClipboardHistory: return 9
         }
     }
 
@@ -47,6 +50,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleFocusTimer: return "⌥⌘T"
         case .toggleCollapsedLyrics: return "⌥⌘L"
         case .captureScreenshot: return "⌥⌘A"
+        case .toggleClipboardHistory: return "⌥⌘V"
         }
     }
 
@@ -57,6 +61,7 @@ public enum GlobalHotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleFocusTimer: return "settings.hotkeys.toggle_timer"
         case .toggleCollapsedLyrics: return "settings.hotkeys.toggle_collapsed_lyrics"
         case .captureScreenshot: return "settings.hotkeys.capture_screenshot"
+        case .toggleClipboardHistory: return "settings.hotkeys.toggle_clipboard"
         }
     }
 }
