@@ -104,7 +104,7 @@ struct PopoverHeaderBar: View {
             )
 
             Spacer()
-
+            PopoverPinButton(state: state)
             LiquidGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
@@ -482,7 +482,7 @@ struct PopoverBannersView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button {
-                    state.actionFeedback = nil
+                    state.clearTransientActionFeedback()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))
@@ -791,7 +791,7 @@ struct DiagnosticReportView: View {
             summary = state.diagnosticReport(redacted: true)
             full = state.diagnosticReport(redacted: false)
         }
-        .onChange(of: redacted) { _, _ in copied = false }
+        .onChange(of: redacted) { _, _ in copied = false }.modifier(DiagnosticCopyFeedbackReset(copied: $copied))
     }
 }
 

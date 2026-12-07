@@ -69,11 +69,27 @@ private struct OverviewPrimaryVitalsSection: View {
     private func primaryCardView(for kind: PrimaryVitalKind) -> some View {
         switch kind {
         case .cpu:
-            cpuCard
+            Button {
+                state.prefs.showProcessesTab = true
+                state.processSortMode = .cpu
+                state.selectedTab = .processes
+            } label: {
+                cpuCard.interactiveRow(cornerRadius: SaumRadius.card)
+            }.buttonStyle(.plain)
         case .memory:
-            memoryCard
+            Button {
+                state.inspectMemoryConsumers()
+            } label: {
+                memoryCard.interactiveRow(cornerRadius: SaumRadius.card)
+            }.buttonStyle(.plain)
         case .disk:
-            diskCard
+            Button {
+                state.prefs.showPortsTab = true
+                state.selectedPortsSection = .logs
+                state.selectedTab = .ports
+            } label: {
+                diskCard.interactiveRow(cornerRadius: SaumRadius.card)
+            }.buttonStyle(.plain)
         case .battery:
             if let bat = state.battery {
                 batteryCard(bat)

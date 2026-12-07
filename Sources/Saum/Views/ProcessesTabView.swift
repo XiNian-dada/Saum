@@ -27,6 +27,17 @@ struct ProcessesTabView: View {
             state.consumeFocusedProcessPID()
         }
         .processTerminationDialog($processPendingTermination, state: state)
+        .background {
+            Button(state.t("processes.search_placeholder")) { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command).hidden()
+        }
+        .onExitCommand {
+            if !state.processSearchQuery.isEmpty {
+                state.processSearchQuery = ""
+            } else {
+                AppDelegate.sharedDelegate.popover?.performClose(nil)
+            }
+        }
     }
 
     private func controlsCard(display: DerivedProcessDisplay) -> some View {
@@ -196,6 +207,9 @@ struct ProcessesTabView: View {
                         )
                         .equatable()
                         .contextMenu {
+                            Button(state.t("processes.copy_pid")) {
+                                SystemActions.copyToClipboard(String(row.id))
+                            }
                             if !row.executablePath.isEmpty && row.executablePath.hasPrefix("/") {
                                 Button(state.t("processes.reveal_finder")) {
                                     SystemActions.revealInFinder(path: row.executablePath)
@@ -204,8 +218,7 @@ struct ProcessesTabView: View {
                             if let entry = state.ancestorChainByPID[row.id]?.last {
                                 Button(state.t("processes.copy_cmd")) {
                                     SystemActions.copyToClipboard(entry.commandLine)
-                                    state.actionFeedback = state.t("feedback.cmd_copied")
-                                    state.actionFeedbackIsError = false
+                                    state.setActionFeedback(state.t("feedback.cmd_copied"), isError: false)
                                 }
                                 if entry.isOwnedByCurrentUser {
                                     Divider()
@@ -475,8 +488,7 @@ private struct ProcessInspectorDrawer: View {
                 HStack(spacing: 6) {
                     Button(state.t("processes.copy_cmd")) {
                         SystemActions.copyToClipboard(entry.commandLine)
-                        state.actionFeedback = state.t("feedback.cmd_copied")
-                        state.actionFeedbackIsError = false
+                        state.setActionFeedback(state.t("feedback.cmd_copied"), isError: false)
                     }
                     .compactPillButton(.neutral)
 
@@ -501,6 +513,19 @@ private struct ProcessInspectorDrawer: View {
                         .compactPillButton(isWatching ? .prominent : .neutral)
                         .help(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
                         .accessibilityLabel(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
+
+                        let isAwake = state.isKeepingAwakeForProcess(pid: entry.pid)
+                        Button {
+                            if isAwake {
+                                state.stopKeepAwake()
+                            } else {
+                                state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name)
+                            }
+                        } label: {
+                            Image(systemName: isAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
+                        }
+                        .compactPillButton(isAwake ? .prominent : .neutral)
+                        .help(state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"))
 
                         Spacer(minLength: 0)
 

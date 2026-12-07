@@ -5,6 +5,11 @@ import os
 import ServiceManagement
 import SaumCore
 
+@MainActor
+private enum ActionFeedbackDismissal {
+    static var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+}
+
 extension AppState {
     func recomputeHighEnergyApps() {
         let snap: RunningAppsSnapshot
@@ -249,8 +254,21 @@ extension AppState {
     }
 
     func setActionFeedback(_ message: String, isError: Bool) {
+        clearTransientActionFeedback()
         actionFeedback = message
         actionFeedbackIsError = isError
+        let identifier = ObjectIdentifier(self)
+        ActionFeedbackDismissal.tasks[identifier] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(isError ? 6 : 3)) } catch { return }
+            self?.clearTransientActionFeedback()
+            ActionFeedbackDismissal.tasks[identifier] = nil
+        }
+    }
+
+    func clearTransientActionFeedback() {
+        ActionFeedbackDismissal.tasks.removeValue(forKey: ObjectIdentifier(self))?.cancel()
+        actionFeedback = nil
+        actionFeedbackIsError = false
     }
 
     static func readLaunchAtLoginStatus() -> Bool {

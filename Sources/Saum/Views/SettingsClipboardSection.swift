@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import SaumCore
 
 struct SettingsClipboardSection: View {
@@ -92,9 +93,16 @@ struct SettingsClipboardSection: View {
                         .onSubmit(addBundleID)
                     Button(state.t("settings.clipboard.excluded_apps.add"), action: addBundleID)
                         .disabled(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(state.t("settings.clipboard.choose_app"), action: chooseApp)
                 }
                 ForEach(state.prefs.clipboardExcludedBundleIDs, id: \.self) { identifier in
                     HStack {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                                .resizable().frame(width: 20, height: 20)
+                            Text(FileManager.default.displayName(atPath: url.path))
+                                .lineLimit(1)
+                        }
                         Text(identifier)
                             .font(.callout.monospaced())
                             .textSelection(.enabled)
@@ -122,7 +130,7 @@ struct SettingsClipboardSection: View {
                 HStack {
                     Text(state.t("settings.clipboard.open_panel"))
                     Spacer()
-                    Text(GlobalHotkeyAction.toggleClipboardHistory.shortcutBadge)
+                    Text(state.prefs.effectiveHotkeyBinding(for: .toggleClipboardHistory).shortcutBadge)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                 }
@@ -157,6 +165,19 @@ struct SettingsClipboardSection: View {
         state.prefs.clipboardExcludedBundleIDs.append(identifier)
         bundleID = ""
         sync()
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.begin { response in
+            guard response == .OK, let url = panel.url, let identifier = Bundle(url: url)?.bundleIdentifier else { return }
+            bundleID = identifier
+            addBundleID()
+        }
     }
 
     private func sync() {

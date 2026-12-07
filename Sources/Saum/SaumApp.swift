@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             state.keepAwakeAssertionsEnabled = false
         }
         self.appState = state
+        installMainMenu()
 
         scheduleInitialCleanMinimalAlignmentIfNeeded(state: state)
 

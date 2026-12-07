@@ -6,6 +6,8 @@ struct PortsLogsTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var portPendingTermination: PendingProcessTermination?
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         let activeSection: AppState.PortsSubSection = (!state.prefs.showCacheScannerInPorts && state.selectedPortsSection == .caches)
@@ -13,6 +15,9 @@ struct PortsLogsTabView: View {
             : state.selectedPortsSection
 
         VStack(spacing: 12) {
+            TextField(state.t("common.filter"), text: $search)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
             Picker(state.t("tab.ports"), selection: Binding(
                 get: { activeSection },
                 set: { next in
@@ -60,6 +65,13 @@ struct PortsLogsTabView: View {
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.hideExpectedSystemPorts)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.devCaches.count)
         .processTerminationDialog($portPendingTermination, state: state)
+        .background {
+            Button(state.t("common.filter")) { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command).hidden()
+        }
+        .onExitCommand {
+            if !search.isEmpty { search = "" } else { AppDelegate.sharedDelegate.popover?.performClose(nil) }
+        }
     }
 
     private func auditBanner(incomplete: Bool) -> some View {
@@ -69,7 +81,9 @@ struct PortsLogsTabView: View {
     }
 
     private var portsSection: some View {
-        let ports = state.filteredListeningPorts
+        let ports = state.filteredListeningPorts.filter {
+            search.isEmpty || "\($0.pid) \($0.displayName(language: state.language)) \($0.address) \($0.port)".localizedCaseInsensitiveContains(search)
+        }
         let currentUser = NSUserName()
 
         return SurfaceCard(padding: 14) {
@@ -160,8 +174,7 @@ struct PortsLogsTabView: View {
                                 Menu {
                                     Button(state.t("ports.copy_tooltip")) {
                                         SystemActions.copyToClipboard(endpoint)
-                                        state.actionFeedback = state.f("ports.copied_fmt", endpoint)
-                                        state.actionFeedbackIsError = false
+                                        state.setActionFeedback(state.f("ports.copied_fmt", endpoint), isError: false)
                                     }
                                     Button(state.t("ports.inspect_process")) {
                                         state.inspectProcessTree(pid: port.pid)
@@ -228,8 +241,7 @@ struct PortsLogsTabView: View {
                             .contextMenu {
                                 Button(state.t("ports.copy_tooltip")) {
                                     SystemActions.copyToClipboard(endpoint)
-                                    state.actionFeedback = state.f("ports.copied_fmt", endpoint)
-                                    state.actionFeedbackIsError = false
+                                    state.setActionFeedback(state.f("ports.copied_fmt", endpoint), isError: false)
                                 }
                                 Button(state.t("ports.inspect_process")) {
                                     state.inspectProcessTree(pid: port.pid)
@@ -278,14 +290,15 @@ struct PortsLogsTabView: View {
     }
 
     private var logsSection: some View {
-        SurfaceCard(padding: 14) {
+        let logs = state.largeLogs.filter { search.isEmpty || $0.path.localizedCaseInsensitiveContains(search) }
+        return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("logs.title"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Text(verbatim: "\(state.largeLogs.count)")
+                    Text(verbatim: "\(logs.count)")
                         .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
@@ -294,13 +307,13 @@ struct PortsLogsTabView: View {
                 if state.lastLogsAuditAt == nil || state.logsAuditIncomplete {
                     auditBanner(incomplete: state.logsAuditIncomplete)
                 }
-                if state.largeLogs.isEmpty, state.lastLogsAuditAt != nil, !state.logsAuditIncomplete {
-                    ContentUnavailableView(state.t("logs.empty"), systemImage: "checkmark.circle")
+                if logs.isEmpty, state.lastLogsAuditAt != nil, !state.logsAuditIncomplete {
+                    ContentUnavailableView(state.t(search.isEmpty ? "logs.empty" : "common.no_results"), systemImage: "doc.text.magnifyingglass")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
-                } else if !state.largeLogs.isEmpty {
+                } else if !logs.isEmpty {
                     LazyVStack(spacing: 2) {
-                        ForEach(state.largeLogs) { log in
+                        ForEach(logs) { log in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(log.name)
@@ -329,12 +342,13 @@ struct PortsLogsTabView: View {
                             .padding(.horizontal, 6)
                             .interactiveRow(cornerRadius: SaumRadius.row)
                             .contextMenu {
+                                Button(state.t("common.copy_path")) { SystemActions.copyToClipboard(log.path) }
                                 Button(state.t("logs.reveal")) {
                                     SystemActions.revealInFinder(path: log.path)
                                 }
                             }
 
-                            if log.id != state.largeLogs.last?.id {
+                            if log.id != logs.last?.id {
                                 SaumHairlineDivider(horizontalInset: 6)
                             }
                         }
@@ -345,7 +359,8 @@ struct PortsLogsTabView: View {
     }
 
     private var cachesSection: some View {
-        SurfaceCard(padding: 14) {
+        let caches = state.devCaches.filter { search.isEmpty || $0.path.localizedCaseInsensitiveContains(search) }
+        return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("caches.title"))
@@ -377,14 +392,14 @@ struct PortsLogsTabView: View {
                     Text(state.t("caches.hint"))
                         .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
-                } else if state.devCaches.isEmpty {
-                    ContentUnavailableView(state.t("caches.empty"), systemImage: "internaldrive")
+                } else if caches.isEmpty {
+                    ContentUnavailableView(state.t(search.isEmpty ? "caches.empty" : "common.no_results"), systemImage: "internaldrive")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 } else {
                     LazyVStack(spacing: 2) {
-                        ForEach(state.devCaches) { item in
+                        ForEach(caches) { item in
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name)
@@ -410,12 +425,13 @@ struct PortsLogsTabView: View {
                             .padding(.horizontal, 6)
                             .interactiveRow(cornerRadius: SaumRadius.row)
                             .contextMenu {
+                                Button(state.t("common.copy_path")) { SystemActions.copyToClipboard(item.path) }
                                 Button(state.t("caches.reveal")) {
                                     SystemActions.revealInFinder(path: item.path)
                                 }
                             }
 
-                            if item.id != state.devCaches.last?.id {
+                            if item.id != caches.last?.id {
                                 SaumHairlineDivider(horizontalInset: 6)
                             }
                         }

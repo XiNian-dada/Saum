@@ -96,6 +96,8 @@ final class MenuBarOverflowController {
 
     var requiresVisibleIcon: Set<UInt32> = []
     var panel: NSPanel?
+    var dismissalLocalMonitor: Any?
+    var dismissalGlobalMonitor: Any?
     var idleTask: Task<Void, Never>?
     var yieldVisibilityTask: Task<Void, Never>?
     var nativeInterfaceIsOpen: (() -> Bool)?
@@ -356,6 +358,7 @@ final class MenuBarOverflowController {
     }
 
     func close(animated: Bool = true) {
+        removeDismissalMonitors()
         guard let panel, !animated || dismissalID == nil else { return }
         let id = UUID()
         dismissalID = id
@@ -381,6 +384,7 @@ final class MenuBarOverflowController {
     }
 
     func removePanel(_ panel: NSPanel) {
+        removeDismissalMonitors()
         panel.orderOut(nil)
         panel.contentViewController = nil
         self.panel = nil
@@ -454,6 +458,7 @@ final class MenuBarOverflowController {
             animatePanel(panel, layer: layer, showing: true, firstShow: firstShow)
         }
         panel.orderFrontRegardless()
+        installDismissalMonitors()
     }
 
     /// Transform the same live surface in both directions. Keep the NSPanel frame still

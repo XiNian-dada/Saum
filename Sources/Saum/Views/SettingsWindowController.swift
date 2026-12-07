@@ -2,6 +2,23 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+@MainActor
+private final class SettingsShortcutWindow: NSWindow {
+    var selectSection: ((Int) -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let recorder = firstResponder as? ShortcutRecorderButton, recorder.recording {
+            return recorder.performKeyEquivalent(with: event)
+        }
+        if event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+           let characters = event.charactersIgnoringModifiers, let index = Int(characters), (1...6).contains(index) {
+            selectSection?(index - 1)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 /// Standalone native macOS Preferences window controller (`NSToolbarPreference` + `Form(.grouped)`),
 /// keeping all Settings views lazily mounted and completely tearing down on close.
 @MainActor
@@ -46,7 +63,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
 
         let contentSize = NSSize(width: 560, height: 600)
-        let win = NSWindow(
+        let win = SettingsShortcutWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
@@ -56,6 +73,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         win.isReleasedWhenClosed = false
         win.setAccessibilityIdentifier("SaumSettingsWindow")
         win.delegate = self
+        win.selectSection = { [weak self] index in
+            guard let self else { return }
+            let section = Self.orderedSections[index]
+            self.appState.selectedSettingsSection = section
+            self.syncSelectedSection(section)
+        }
 
         let tb = NSToolbar(identifier: NSToolbar.Identifier("SaumSettingsToolbar"))
         tb.delegate = self

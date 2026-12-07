@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import Foundation
+import Observation
 import os
 import SaumCore
 
@@ -66,8 +67,10 @@ private enum CarbonHotKeyBridge {
 /// Zero-permission global keyboard shortcut manager backed by Carbon `RegisterEventHotKey`.
 /// Never requires Accessibility or Input Monitoring permissions and incurs zero background polling.
 @MainActor
+@Observable
 final class GlobalHotkeyManager {
     var onAction: ((GlobalHotkeyAction) -> Void)?
+    private(set) var conflictedActions: Set<GlobalHotkeyAction> = []
 
     private static let signature: OSType = 0x5359_5350 // 'SYSP'
 
@@ -75,6 +78,7 @@ final class GlobalHotkeyManager {
     private var hotKeyRefs: [GlobalHotkeyAction: EventHotKeyRef] = [:]
     private var registeredActions: Set<GlobalHotkeyAction> = []
     private var lastSyncedDesired: Set<GlobalHotkeyAction> = []
+    private var lastBindings: [GlobalHotkeyAction: CustomHotkeyBinding] = [:]
     private let resources = CarbonHotKeyResources()
 
     deinit { resources.tearDown() }
@@ -93,8 +97,11 @@ final class GlobalHotkeyManager {
         if prefs.hotkeyToggleClipboard { desired.insert(.toggleClipboardHistory) }
         if prefs.hotkeyCaptureScreenshot { desired.insert(.captureScreenshot) }
 
-        guard desired != lastSyncedDesired else { return }
+        let bindings = Dictionary(uniqueKeysWithValues: desired.map { ($0, prefs.effectiveHotkeyBinding(for: $0)) })
+        guard desired != lastSyncedDesired || bindings != lastBindings else { return }
+        stop()
         lastSyncedDesired = desired
+        lastBindings = bindings
 
         if desired.isEmpty {
             stop()
@@ -115,8 +122,8 @@ final class GlobalHotkeyManager {
             var ref: EventHotKeyRef?
             let hkID = EventHotKeyID(signature: Self.signature, id: added.hotkeyID)
             let status = RegisterEventHotKey(
-                added.virtualKeyCode,
-                added.carbonModifiers,
+                prefs.effectiveHotkeyBinding(for: added).keyCode,
+                prefs.effectiveHotkeyBinding(for: added).carbonModifiers,
                 hkID,
                 GetApplicationEventTarget(),
                 0,
@@ -124,6 +131,8 @@ final class GlobalHotkeyManager {
             )
             if status == noErr, let ref {
                 hotKeyRefs[added] = ref
+            } else {
+                conflictedActions.insert(added)
             }
         }
         registeredActions = Set(hotKeyRefs.keys)
@@ -135,6 +144,8 @@ final class GlobalHotkeyManager {
     }
 
     func stop() {
+        conflictedActions.removeAll()
+        lastBindings.removeAll()
         lastSyncedDesired.removeAll()
         resources.tearDown()
         hotKeyRefs.removeAll()

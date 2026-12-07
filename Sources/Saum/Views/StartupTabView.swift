@@ -6,13 +6,20 @@ struct StartupTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var itemPendingToggle: StartupItem?
     @State private var expandedItemIDs: Set<String> = []
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let items = state.filteredStartupItems
+        let items = state.filteredStartupItems.filter {
+            search.isEmpty || "\($0.label) \($0.plistPath) \($0.executablePath ?? "")".localizedCaseInsensitiveContains(search)
+        }
         let issueCount = items.filter(\.issue.hasProblem).count
         let identities = StartupItem.resolvedDisplayIdentities(for: items)
 
         VStack(spacing: 14) {
+            TextField(state.t("common.filter"), text: $search)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
             SurfaceCard(padding: 12) {
                 HStack {
                     Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues)
@@ -38,7 +45,7 @@ struct StartupTabView: View {
             if items.isEmpty, state.lastStartupAuditAt != nil, !state.startupAuditIncomplete {
                 SurfaceCard(padding: 16) {
                     ContentUnavailableView(
-                        state.showOnlyStartupIssues ? state.t("startup.empty_issues") : state.t("startup.empty_all"),
+                        !search.isEmpty ? state.t("common.no_results") : state.t(state.showOnlyStartupIssues ? "startup.empty_issues" : "startup.empty_all"),
                         systemImage: "checkmark.seal.fill"
                     )
                     .frame(maxWidth: .infinity)
@@ -62,6 +69,13 @@ struct StartupTabView: View {
         }
         .onChange(of: state.focusedStartupItemID) { _, _ in
             consumeFocusedItemIfNeeded()
+        }
+        .background {
+            Button(state.t("common.filter")) { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command).hidden()
+        }
+        .onExitCommand {
+            if !search.isEmpty { search = "" } else { AppDelegate.sharedDelegate.popover?.performClose(nil) }
         }
         .confirmationDialog(
             itemPendingToggle?.isDisabled == true ? state.t("startup.confirm.enable_title") : state.t("startup.confirm.disable_title"),
@@ -285,6 +299,7 @@ struct StartupTabView: View {
         .padding(.horizontal, 6)
         .interactiveRow(cornerRadius: SaumRadius.row)
         .contextMenu {
+            Button(state.t("common.copy_path")) { SystemActions.copyToClipboard(item.plistPath) }
             Button(state.t("startup.reveal_plist")) {
                 SystemActions.revealInFinder(path: item.plistPath)
             }

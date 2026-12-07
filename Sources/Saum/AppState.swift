@@ -482,7 +482,7 @@ public final class AppState {
     public func setPopoverOpen(_ open: Bool, preservingSettings: Bool = false) {
         guard isPopoverOpen != open else { return }
         isPopoverOpen = open
-
+        if !open { clearTransientActionFeedback() }
         if open {
             // Flush latest buffered vitals, battery, fans & sparklines accumulated while popover was closed.
             if let latestSampledVitals, self.vitals != latestSampledVitals {

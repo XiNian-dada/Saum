@@ -52,12 +52,16 @@ final class StatusBarForceTouchOverlayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.option) {
+            AppDelegate.sharedDelegate.showStatusQuickMenu()
+            return
+        }
         if event.modifierFlags.contains(.command) {
             super.mouseDown(with: event)
             return
         }
-        if event.modifierFlags.contains(.control) && isSecondaryActionEnabled {
-            onForceOrSecondaryClick?()
+        if event.modifierFlags.contains(.control) {
+            performSecondaryClick()
             return
         }
         guard isSecondaryActionEnabled else {
@@ -86,10 +90,14 @@ final class StatusBarForceTouchOverlayView: NSView {
         didTriggerDeepPress = false
         hostButton?.highlight(false)
 
-        if isSecondaryActionEnabled {
-            onForceOrSecondaryClick?()
+        performSecondaryClick()
+    }
+
+    private func performSecondaryClick() {
+        if AppDelegate.sharedDelegate.appState?.prefs.menuBarShelfMode == .off {
+            AppDelegate.sharedDelegate.showStatusQuickMenu()
         } else {
-            onPrimaryClick?()
+            onForceOrSecondaryClick?()
         }
     }
 

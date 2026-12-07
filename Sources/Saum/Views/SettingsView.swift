@@ -37,6 +37,7 @@ struct SettingsView: View {
         }
         .onChange(of: state.language) { _, _ in
             state.onSettingsSectionChanged?(state.selectedSettingsSection)
+            AppDelegate.sharedDelegate.installMainMenu()
         }
         .task { await state.refreshNotificationAuthorization() }
     }
@@ -292,12 +293,7 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 Text(state.t(action.titleKey))
                 Spacer(minLength: 8)
-                Text(verbatim: action.shortcutBadge)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
+                SettingsHotkeyRecorderView(state: state, action: action)
             }
         }
     }
