@@ -1168,7 +1168,7 @@
 "screenshot.tool.text" = "文字";
 "screenshot.action.undo" = "撤销";
 "screenshot.action.redo" = "重做";
-"screenshot.action.copy" = "仅复制";
+"screenshot.action.copy" = "复制";
 "screenshot.action.save" = "保存";
 "screenshot.action.stow" = "收进半岛";
 "screenshot.action.cancel" = "取消";

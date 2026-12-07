@@ -68,13 +68,21 @@ final class ScrollingCaptureSession {
         }
 
         let bundleID = Bundle.main.bundleIdentifier
+        let saumApps = content.applications.filter { application in
+            guard let bundleID else { return false }
+            return application.bundleIdentifier == bundleID
+        }
         let excludedWindows = content.windows.filter { window in
             guard let bundleID else { return false }
             return window.owningApplication?.bundleIdentifier == bundleID
         }
 
-        let pixelWidth = max(2, Int((region.displayLocalPointRect.width * region.backingScale).rounded()))
-        let pixelHeight = max(2, Int((region.displayLocalPointRect.height * region.backingScale).rounded()))
+        let sourceRect = ScreenRecordingConfiguration.clampedSourceRect(
+            region.displayLocalPointRect,
+            displaySize: CGSize(width: display.width, height: display.height)
+        )
+        let pixelWidth = max(2, Int((sourceRect.width * region.backingScale).rounded()))
+        let pixelHeight = max(2, Int((sourceRect.height * region.backingScale).rounded()))
 
         let pipeline = ScrollingStitchPipeline(
             backingScale: region.backingScale,
@@ -101,7 +109,7 @@ final class ScrollingCaptureSession {
         )
 
         let config = SCStreamConfiguration()
-        config.sourceRect = region.displayLocalPointRect
+        config.sourceRect = sourceRect
         config.width = pixelWidth
         config.height = pixelHeight
         config.minimumFrameInterval = CMTime(value: 1, timescale: 6)
@@ -111,7 +119,9 @@ final class ScrollingCaptureSession {
         config.scalesToFit = true
         config.capturesAudio = false
 
-        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+        let filter = saumApps.isEmpty
+            ? SCContentFilter(display: display, excludingWindows: excludedWindows)
+            : SCContentFilter(display: display, excludingApplications: saumApps, exceptingWindows: [])
         let stream = SCStream(filter: filter, configuration: config, delegate: pipeline)
 
         do {

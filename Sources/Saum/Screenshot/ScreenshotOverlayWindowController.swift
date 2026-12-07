@@ -18,6 +18,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     var onStartScrollingCapture: ((_ region: ScreenRecordingRegion) -> Void)?
 
     private(set) var isSaving = false
+    private var isColorPickDismissing = false
     private var ocrTask: Task<Void, Never>?
     private var ocrGeneration: UInt64 = 0
     private var feedbackTask: Task<Void, Never>?
@@ -89,6 +90,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     func dismiss() {
+        isColorPickDismissing = false
         ocrGeneration &+= 1
         ocrTask?.cancel()
         ocrTask = nil
@@ -208,6 +210,8 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     func handlePickedColor(_ color: PickedPixelColor, format: PickedColorFormat) {
+        guard !isColorPickDismissing else { return }
+        isColorPickDismissing = true
         let formatted = color.formatted(as: format)
         writeStringToPasteboard(formatted)
         let message = String(
@@ -341,10 +345,11 @@ final class ScreenshotOverlayWindowController: NSObject {
         let size = banner.fittingSize
         let anchorMidX = canvasView.selectionRect?.midX ?? canvasView.bounds.midX
         let anchorY: CGFloat
+        let safeTop = max(56, (capture?.screen.safeAreaInsets.top ?? 0) + 18)
         if let selection = canvasView.selectionRect {
-            anchorY = max(24, selection.minY - size.height - 14)
+            anchorY = max(safeTop, selection.minY - size.height - 14)
         } else {
-            anchorY = 36
+            anchorY = safeTop
         }
         let x = min(
             max(16, floor(anchorMidX - size.width * 0.5)),

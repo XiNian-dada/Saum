@@ -80,7 +80,7 @@ final class ScreenRecordingHUDController {
     var onFinished: (() -> Void)?
 
     var isActive: Bool {
-        session.status == .recording || session.status == .paused || session.status == .finalizing
+        hudPanel != nil || session.status == .recording || session.status == .paused || session.status == .finalizing
     }
 
     private let session = ScreenRecordingSession()
@@ -99,6 +99,7 @@ final class ScreenRecordingHUDController {
 
     private var statusDotView: NSView?
     private var timerLabel: NSTextField?
+    private var audioButton: NSButton?
     private var pauseButton: NSButton?
 
     func start(region: ScreenRecordingRegion, language: AppLanguage, captureAudio: Bool = true) {
@@ -128,6 +129,7 @@ final class ScreenRecordingHUDController {
             do {
                 try await self.session.start(region: region, captureAudio: captureAudio)
                 guard !Task.isCancelled, self.session.status == .recording else { return }
+                self.refreshAudioButton()
                 self.startElapsedTimer()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -142,6 +144,10 @@ final class ScreenRecordingHUDController {
     }
 
     func stopRecording() {
+        if session.status == .idle {
+            cancelRecording()
+            return
+        }
         guard session.status == .recording || session.status == .paused else { return }
         stopElapsedTimer()
         let savedRegion = activeRegion
@@ -215,16 +221,16 @@ final class ScreenRecordingHUDController {
         resLabel.textColor = NSColor.white.withAlphaComponent(0.62)
         stack.addArrangedSubview(resLabel)
 
-        let audioIcon = NSImageView()
-        let symbol = captureAudio ? "speaker.wave.2.fill" : "speaker.slash.fill"
-        audioIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-        audioIcon.contentTintColor = NSColor.white.withAlphaComponent(captureAudio ? 0.8 : 0.4)
-        audioIcon.toolTip = L10n.string(
-            captureAudio ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
-            language: language
+        let audioBtn = makeIconButton(
+            symbol: captureAudio ? "speaker.wave.2.fill" : "speaker.slash.fill",
+            tooltip: L10n.string(
+                captureAudio ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
+                language: language
+            ),
+            action: #selector(handleToggleAudio)
         )
-        stack.addArrangedSubview(audioIcon)
+        audioButton = audioBtn
+        stack.addArrangedSubview(audioBtn)
 
         let pauseBtn = makeIconButton(
             symbol: "pause.fill",
@@ -404,6 +410,7 @@ final class ScreenRecordingHUDController {
         hudPanel = nil
         statusDotView = nil
         timerLabel = nil
+        audioButton = nil
         pauseButton = nil
     }
 
@@ -422,6 +429,30 @@ final class ScreenRecordingHUDController {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects([url as NSURL])
+    }
+
+    private func refreshAudioButton() {
+        guard let audioBtn = audioButton else { return }
+        let available = session.isAudioAvailable
+        let active = available && !session.isAudioMuted
+        audioBtn.isEnabled = available
+        audioBtn.alphaValue = available ? 1.0 : 0.45
+        let symbol = active ? "speaker.wave.2.fill" : "speaker.slash.fill"
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
+        image?.isTemplate = true
+        audioBtn.image = image
+        audioBtn.contentTintColor = NSColor.white.withAlphaComponent(active ? 0.92 : 0.55)
+        audioBtn.toolTip = L10n.string(
+            active ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
+            language: language
+        )
+    }
+
+    @objc private func handleToggleAudio() {
+        guard session.isAudioAvailable else { return }
+        session.setAudioMuted(!session.isAudioMuted)
+        refreshAudioButton()
     }
 
     @objc private func handleTogglePause() { session.togglePause() }
@@ -493,7 +524,7 @@ final class ScreenRecordingHUDController {
             defer: false
         )
         panel.isFloatingPanel = true
-        panel.level = .floating
+        panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -529,52 +560,35 @@ final class ScreenRecordingHUDController {
     }
 
     private func makeStopButton(title: String) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.setButtonType(.momentaryChange)
+        let button = ScreenshotPillButton(
+            title: title,
+            symbolName: "stop.fill",
+            symbolPointSize: 10,
+            symbolWeight: .semibold,
+            font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            backgroundColor: .systemRed,
+            cornerRadius: 7,
+            horizontalPadding: 10,
+            fixedHeight: 24,
+            iconTitleSpacing: 5
+        )
         button.target = self
         button.action = #selector(handleStop)
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 7
-        button.layer?.cornerCurve = .continuous
-        button.layer?.backgroundColor = NSColor.systemRed.cgColor
-        let image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-        image?.isTemplate = true
-        button.image = image
-        button.imagePosition = .imageLeading
-        button.contentTintColor = .white
-        button.attributedTitle = NSAttributedString(
-            string: " \(title) ",
-            attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.white]
-        )
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(equalToConstant: 24),
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 62)
-        ])
         return button
     }
 
     private func makeTextButton(title: String, action: Selector, representedURL: URL) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.setButtonType(.momentaryChange)
+        let button = ScreenshotPillButton(
+            title: title,
+            font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
+            backgroundColor: NSColor.white.withAlphaComponent(0.14),
+            cornerRadius: 7,
+            horizontalPadding: 10,
+            fixedHeight: 24
+        )
         button.target = self
         button.action = action
         button.cell?.representedObject = representedURL
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 7
-        button.layer?.cornerCurve = .continuous
-        button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        button.attributedTitle = NSAttributedString(
-            string: " \(title) ",
-            attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor.white]
-        )
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([button.heightAnchor.constraint(equalToConstant: 24)])
         return button
     }
 }

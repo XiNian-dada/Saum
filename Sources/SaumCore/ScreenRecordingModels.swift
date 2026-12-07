@@ -35,6 +35,32 @@ public struct ScreenRecordingRegion: Sendable, Equatable {
 }
 
 public enum ScreenRecordingConfiguration: Sendable {
+    public static func clampedSourceRect(_ rect: CGRect, displaySize: CGSize) -> CGRect {
+        let validDisplay = displaySize.width.isFinite && displaySize.height.isFinite
+            && displaySize.width > 0 && displaySize.height > 0
+        let horizontal = clampedAxis(
+            origin: rect.origin.x,
+            length: rect.size.width,
+            limit: validDisplay ? displaySize.width : .greatestFiniteMagnitude
+        )
+        let vertical = clampedAxis(
+            origin: rect.origin.y,
+            length: rect.size.height,
+            limit: validDisplay ? displaySize.height : .greatestFiniteMagnitude
+        )
+        return CGRect(x: horizontal.origin, y: vertical.origin, width: horizontal.length, height: vertical.length)
+    }
+
+    private static func clampedAxis(origin: CGFloat, length: CGFloat, limit: CGFloat) -> (origin: CGFloat, length: CGFloat) {
+        let minimum = min(2, limit)
+        let safeOrigin = origin.isFinite ? origin : 0
+        let safeLength = length.isFinite ? max(length, 0) : minimum
+        let lowerBound = min(max(safeOrigin, 0), limit)
+        let upperBound = min(max(safeOrigin + safeLength, 0), limit)
+        let clampedLength = min(max(upperBound - lowerBound, minimum), limit)
+        return (min(lowerBound, limit - clampedLength), clampedLength)
+    }
+
     public static func evenPixelDimension(_ value: CGFloat) -> Int {
         guard value.isFinite else { return 2 }
         let rounded = value.rounded()

@@ -8,7 +8,7 @@ final class ScrollingCaptureHUDController {
     var onCompleteStow: ((_ pngData: Data, _ image: NSImage, _ sourceScreenRect: NSRect) -> Void)?
     var onFinished: (() -> Void)?
 
-    var isActive: Bool { session?.isActive == true }
+    var isActive: Bool { session?.isActive == true || hudPanel != nil }
 
     private var session: ScrollingCaptureSession?
     private let regionFrame = CaptureRegionFrameWindow()
@@ -71,6 +71,10 @@ final class ScrollingCaptureHUDController {
 
     func finishAndCopy() {
         guard let captureSession = session, let savedRegion = activeRegion else { return }
+        guard captureSession.isActive else {
+            cancel()
+            return
+        }
         session = nil
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -325,7 +329,7 @@ final class ScrollingCaptureHUDController {
             defer: false
         )
         panel.isFloatingPanel = true
-        panel.level = .floating
+        panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -378,31 +382,20 @@ final class ScrollingCaptureHUDController {
     }
 
     private func makeDoneButton(title: String) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.setButtonType(.momentaryChange)
+        let button = ScreenshotPillButton(
+            title: title,
+            symbolName: "checkmark",
+            symbolPointSize: 11,
+            symbolWeight: .bold,
+            font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            backgroundColor: .controlAccentColor,
+            cornerRadius: 7,
+            horizontalPadding: 10,
+            fixedHeight: 24,
+            iconTitleSpacing: 5
+        )
         button.target = self
         button.action = #selector(handleDone)
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 7
-        button.layer?.cornerCurve = .continuous
-        button.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        let image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .bold))
-        image?.isTemplate = true
-        button.image = image
-        button.imagePosition = .imageLeading
-        button.contentTintColor = .white
-        button.attributedTitle = NSAttributedString(
-            string: " \(title) ",
-            attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.white]
-        )
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(equalToConstant: 24),
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 62)
-        ])
         return button
     }
 }

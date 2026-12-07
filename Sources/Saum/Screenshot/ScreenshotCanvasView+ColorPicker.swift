@@ -21,7 +21,7 @@ extension ScreenshotCanvasView {
             needsDisplay = true
             return true
         }
-        if event.keyCode == 36 || key == "c" {
+        if event.keyCode == 36 || event.keyCode == 76 || key == "c" {
             pickColor(at: currentMouseViewPoint())
             return true
         }
@@ -40,6 +40,7 @@ extension ScreenshotCanvasView {
     func drawColorPicker(in context: CGContext) {
         guard currentTool == .eyedropper else { return }
         let point = currentMouseViewPoint()
+        guard toolbarView.isHidden || !toolbarView.frame.contains(point) else { return }
         guard bounds.width > 0, bounds.height > 0,
               let color = PixelColorSampler.sample(
                   from: capture.image,
@@ -57,14 +58,19 @@ extension ScreenshotCanvasView {
 
         let cell: CGFloat = 10
         let diameter = cell * 11
-        let preferredX = point.x + 22
+        let capsuleGap: CGFloat = 8
+        let capsuleHeight: CGFloat = 46
+        let totalStackHeight = diameter + capsuleGap + capsuleHeight
+        let cursorOffset: CGFloat = 20
+
+        let preferredX = point.x + cursorOffset
         let loupeX = preferredX + diameter + 12 <= bounds.maxX
             ? preferredX
-            : max(12, point.x - diameter - 22)
-        let preferredY = point.y + 22
-        let loupeY = preferredY + diameter + 68 <= bounds.maxY
+            : max(12, point.x - diameter - cursorOffset)
+        let preferredY = point.y + cursorOffset
+        let loupeY = preferredY + totalStackHeight + 12 <= bounds.maxY
             ? preferredY
-            : max(12, point.y - diameter - 74)
+            : max(12, point.y - cursorOffset - totalStackHeight)
         let origin = CGPoint(x: loupeX, y: loupeY)
         let circle = CGRect(x: 0, y: 0, width: diameter, height: diameter)
 
@@ -88,9 +94,22 @@ extension ScreenshotCanvasView {
                 context.fill(CGRect(x: CGFloat(column) * cell, y: CGFloat(row) * cell, width: cell, height: cell))
             }
         }
+
+        // Subtle pixel-grid hairlines keep individual pixels crisp over flat surfaces.
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.10).cgColor)
+        context.setLineWidth(0.5)
+        for index in 1..<11 {
+            let offset = CGFloat(index) * cell
+            context.move(to: CGPoint(x: offset, y: 0))
+            context.addLine(to: CGPoint(x: offset, y: diameter))
+            context.move(to: CGPoint(x: 0, y: offset))
+            context.addLine(to: CGPoint(x: diameter, y: offset))
+        }
+        context.strokePath()
         context.restoreGState()
 
         let loupeRect = circle.offsetBy(dx: origin.x, dy: origin.y)
+        context.saveGState()
         context.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
         context.setLineWidth(3.5)
         context.strokeEllipse(in: loupeRect.insetBy(dx: 1.5, dy: 1.5))
@@ -110,6 +129,7 @@ extension ScreenshotCanvasView {
         context.setStrokeColor(NSColor.white.cgColor)
         context.setLineWidth(1.2)
         context.stroke(focusCell.insetBy(dx: 0.5, dy: 0.5))
+        context.restoreGState()
 
         drawColorReadoutCapsule(color: color, loupeRect: loupeRect, in: context)
     }
@@ -138,16 +158,17 @@ extension ScreenshotCanvasView {
 
         let labelSize = labelText.size()
         let hintSize = hintText.size()
-        let capsuleWidth = min(bounds.width - 24, max(labelSize.width, hintSize.width) + 46)
+        let capsuleWidth = min(bounds.width - 24, ceil(max(labelSize.width, hintSize.width)) + 48)
         let capsuleHeight: CGFloat = 46
         let capsuleX = min(
             max(12, loupeRect.midX - capsuleWidth * 0.5),
-            bounds.width - capsuleWidth - 12
+            max(12, bounds.width - capsuleWidth - 12)
         )
         let capsuleY = min(bounds.height - capsuleHeight - 12, loupeRect.maxY + 8)
         let capsuleRect = CGRect(x: capsuleX, y: capsuleY, width: capsuleWidth, height: capsuleHeight)
         let capsulePath = CGPath(roundedRect: capsuleRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
 
+        context.saveGState()
         context.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.92).cgColor)
         context.addPath(capsulePath)
         context.fillPath()
@@ -168,6 +189,7 @@ extension ScreenshotCanvasView {
         context.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
         context.setLineWidth(1)
         context.strokeEllipse(in: swatchRect)
+        context.restoreGState()
 
         // Flipped coordinates (+Y down): primary readout on top row, hint on bottom row.
         labelText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 7))

@@ -1170,7 +1170,7 @@
 "screenshot.action.redo" = "Redo";
 "screenshot.action.copy" = "Copy";
 "screenshot.action.save" = "Save";
-"screenshot.action.stow" = "Done";
+"screenshot.action.stow" = "Stow in Notch";
 "screenshot.action.cancel" = "Cancel";
 "screenshot.permission.required" = "Screen Recording permission is required to capture screenshots.";
 "notch.drop.screenshot_stowed" = "Screenshot copied & stowed";

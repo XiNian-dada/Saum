@@ -149,6 +149,8 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         recordButton.action = #selector(handleRecord)
         stack.addArrangedSubview(recordButton)
 
+        stack.addArrangedSubview(makeSeparator())
+
         let cancelButton = makeIconButton(
             symbolName: "xmark",
             tooltip: L10n.string("screenshot.action.cancel", language: language)
@@ -235,35 +237,17 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     }
 
     func makeDoneButton(title: String) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.setButtonType(.momentaryChange)
-        button.wantsLayer = true
-        button.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        button.layer?.cornerRadius = 8
-        button.layer?.cornerCurve = .continuous
-        button.title = " \(title)"
-        button.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let image = NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
-        image?.isTemplate = true
-        button.image = image
-        button.imagePosition = .imageLeading
-        button.contentTintColor = .white
-        button.attributedTitle = NSAttributedString(
-            string: " \(title) ",
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: NSColor.white
-            ]
+        ScreenshotPillButton(
+            title: title,
+            symbolName: "doc.on.doc.fill",
+            symbolPointSize: 11.5,
+            symbolWeight: .semibold,
+            font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            backgroundColor: .controlAccentColor,
+            cornerRadius: 8,
+            horizontalPadding: 11,
+            fixedHeight: 26
         )
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(equalToConstant: 26),
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 78)
-        ])
-        return button
     }
 
     func makeSeparator() -> NSView {
@@ -305,6 +289,111 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 }
 
 // MARK: - Toolbar Custom Controls
+
+/// Symmetrically padded pill button with exact optical centering for SF Symbol + label pairs.
+@MainActor
+final class ScreenshotPillButton: NSButton {
+    private let symbolImage: NSImage?
+    private let labelAttributed: NSAttributedString
+    private let horizontalPadding: CGFloat
+    private let fixedHeight: CGFloat
+    private let iconTitleSpacing: CGFloat
+    private let fillColor: NSColor
+
+    init(
+        title: String,
+        symbolName: String? = nil,
+        symbolPointSize: CGFloat = 11.5,
+        symbolWeight: NSFont.Weight = .semibold,
+        font: NSFont = NSFont.systemFont(ofSize: 12, weight: .semibold),
+        foregroundColor: NSColor = .white,
+        backgroundColor: NSColor,
+        cornerRadius: CGFloat = 7,
+        horizontalPadding: CGFloat = 10,
+        fixedHeight: CGFloat = 24,
+        iconTitleSpacing: CGFloat = 5
+    ) {
+        if let symbolName {
+            let config = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: symbolWeight)
+                .applying(.init(paletteColors: [foregroundColor]))
+            self.symbolImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
+                .withSymbolConfiguration(config)
+        } else {
+            self.symbolImage = nil
+        }
+        self.labelAttributed = NSAttributedString(
+            string: title,
+            attributes: [.font: font, .foregroundColor: foregroundColor]
+        )
+        self.horizontalPadding = horizontalPadding
+        self.fixedHeight = fixedHeight
+        self.iconTitleSpacing = iconTitleSpacing
+        self.fillColor = backgroundColor
+        super.init(frame: .zero)
+
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryChange)
+        self.title = title
+        setAccessibilityLabel(title)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = backgroundColor.cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: fixedHeight)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let textSize = labelAttributed.size()
+        let iconWidth = symbolImage?.size.width ?? 0
+        let contentWidth = (iconWidth > 0 ? iconWidth + iconTitleSpacing : 0) + ceil(textSize.width)
+        return NSSize(
+            width: ceil(contentWidth + horizontalPadding * 2),
+            height: fixedHeight
+        )
+    }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        layer?.backgroundColor = (flag ? fillColor.withAlphaComponent(0.78) : fillColor).cgColor
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let textSize = labelAttributed.size()
+        let iconSize = symbolImage?.size ?? .zero
+        let hasIcon = symbolImage != nil && iconSize.width > 0
+        let contentWidth = (hasIcon ? iconSize.width + iconTitleSpacing : 0) + textSize.width
+        var cursorX = floor((bounds.width - contentWidth) * 0.5)
+
+        if let symbolImage, hasIcon {
+            let iconRect = NSRect(
+                x: cursorX,
+                y: floor((bounds.height - iconSize.height) * 0.5),
+                width: iconSize.width,
+                height: iconSize.height
+            )
+            symbolImage.draw(in: iconRect)
+            cursorX += iconSize.width + iconTitleSpacing
+        }
+
+        let textPoint = NSPoint(
+            x: cursorX,
+            y: floor((bounds.height - textSize.height) * 0.5)
+        )
+        labelAttributed.draw(at: textPoint)
+    }
+}
 
 @MainActor
 final class ScreenshotSwatchButton: NSButton {

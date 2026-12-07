@@ -44,11 +44,12 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         let view = ScreenshotToolbarView(language: language)
         view.isHidden = true
         view.onSelectTool = { [weak self] tool in
-            self?.commitActiveTextField()
-            self?.currentTool = tool
-            self?.updateToolbarState()
-            self?.refreshCursor()
-            self?.needsDisplay = true
+            guard let self else { return }
+            self.commitActiveTextField()
+            self.currentTool = (tool == .eyedropper && self.currentTool == .eyedropper) ? .select : tool
+            self.updateToolbarState()
+            self.refreshCursor()
+            self.needsDisplay = true
         }
         view.onSelectColor = { [weak self] color in
             self?.currentColor = color
@@ -134,31 +135,35 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
         let activeCutout = selectionRect ?? hoveredWindowRect
 
-        // 2. Dimming overlay outside active cutout.
-        ctx.saveGState()
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.38).cgColor)
-        if let cutout = activeCutout, cutout.width >= 1, cutout.height >= 1 {
-            let path = CGMutablePath()
-            path.addRect(bounds)
-            path.addRect(cutout)
-            ctx.addPath(path)
-            ctx.fillPath(using: .evenOdd)
-        } else {
-            ctx.fill(bounds)
+        // 2. Dimming overlay outside active cutout (disabled while picking true screen colors).
+        if currentTool != .eyedropper {
+            ctx.saveGState()
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.38).cgColor)
+            if let cutout = activeCutout, cutout.width >= 1, cutout.height >= 1 {
+                let path = CGMutablePath()
+                path.addRect(bounds)
+                path.addRect(cutout)
+                ctx.addPath(path)
+                ctx.fillPath(using: .evenOdd)
+            } else {
+                ctx.fill(bounds)
+            }
+            ctx.restoreGState()
         }
-        ctx.restoreGState()
 
         // 3. Window hover highlight & guidance pill when waiting for selection.
         if selectionRect == nil {
-            if let hovered = hoveredWindowRect {
-                ctx.saveGState()
-                ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
-                ctx.setLineWidth(2.0)
-                ctx.stroke(hovered.insetBy(dx: 1, dy: 1))
-                ctx.restoreGState()
-            }
-            if !isCreatingSelection {
-                drawHintPill(in: ctx)
+            if currentTool != .eyedropper {
+                if let hovered = hoveredWindowRect {
+                    ctx.saveGState()
+                    ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+                    ctx.setLineWidth(2.0)
+                    ctx.stroke(hovered.insetBy(dx: 1, dy: 1))
+                    ctx.restoreGState()
+                }
+                if !isCreatingSelection {
+                    drawHintPill(in: ctx)
+                }
             }
             drawColorPicker(in: ctx)
             return
@@ -340,6 +345,9 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !toolbarView.isHidden && toolbarView.frame.contains(point) {
+            if currentTool == .eyedropper {
+                needsDisplay = true
+            }
             NSCursor.arrow.set()
             return
         }
@@ -411,6 +419,10 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if currentTool == .eyedropper {
+            needsDisplay = true
+            return
+        }
 
         if isCreatingSelection {
             let distance = hypot(point.x - dragOrigin.x, point.y - dragOrigin.y)

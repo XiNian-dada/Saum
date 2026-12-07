@@ -4,6 +4,75 @@ import XCTest
 @testable import SaumCore
 
 final class ScrollingAndRecordingTests: XCTestCase {
+    func testRecordingSourceRectPreservesInteriorSelection() {
+        let rect = CGRect(x: 12.5, y: 20, width: 300, height: 150)
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.clampedSourceRect(rect, displaySize: CGSize(width: 1440, height: 900)),
+            rect
+        )
+    }
+
+    func testRecordingSourceRectIntersectsRoundedEdgeOverflow() {
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.clampedSourceRect(
+                CGRect(x: 100, y: 200, width: 1341, height: 701),
+                displaySize: CGSize(width: 1440, height: 900)
+            ),
+            CGRect(x: 100, y: 200, width: 1340, height: 700)
+        )
+    }
+
+    func testRecordingSourceRectClampsNegativeAndOutsideOrigins() {
+        let displaySize = CGSize(width: 1440, height: 900)
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.clampedSourceRect(CGRect(x: -10, y: -20, width: 100, height: 80), displaySize: displaySize),
+            CGRect(x: 0, y: 0, width: 90, height: 60)
+        )
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.clampedSourceRect(CGRect(x: 1500, y: 950, width: 100, height: 80), displaySize: displaySize),
+            CGRect(x: 1438, y: 898, width: 2, height: 2)
+        )
+    }
+
+    func testRecordingSourceRectSanitizesNonFiniteInputsAndInvalidDisplaySize() {
+        let displaySize = CGSize(width: 1440, height: 900)
+        for invalid in [CGFloat.nan, .infinity, -.infinity] {
+            let rect = CGRect(x: invalid, y: invalid, width: invalid, height: invalid)
+            XCTAssertEqual(
+                ScreenRecordingConfiguration.clampedSourceRect(rect, displaySize: displaySize),
+                CGRect(x: 0, y: 0, width: 2, height: 2)
+            )
+            XCTAssertEqual(
+                ScreenRecordingConfiguration.clampedSourceRect(rect, displaySize: CGSize(width: invalid, height: invalid)),
+                CGRect(x: 0, y: 0, width: 2, height: 2)
+            )
+        }
+        for invalidSize in [CGSize.zero, CGSize(width: -1, height: 900), CGSize(width: 1440, height: CGFloat.nan)] {
+            XCTAssertEqual(
+                ScreenRecordingConfiguration.clampedSourceRect(CGRect(x: 10, y: 20, width: 30, height: 40), displaySize: invalidSize),
+                CGRect(x: 10, y: 20, width: 30, height: 40)
+            )
+        }
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.clampedSourceRect(.null, displaySize: displaySize),
+            CGRect(x: 0, y: 0, width: 2, height: 2)
+        )
+        XCTAssertEqual(ScreenRecordingConfiguration.clampedSourceRect(.infinite, displaySize: displaySize), CGRect(origin: .zero, size: displaySize))
+    }
+
+    func testRecordingSourceRectExpandsTinyAndEmptySelectionsWithinDisplay() {
+        let displaySize = CGSize(width: 1440, height: 900)
+        for rect in [.zero, CGRect(x: 1439, y: 899, width: 0.25, height: 0.5), CGRect(x: 1439, y: 899, width: -10, height: -20)] {
+            let clamped = ScreenRecordingConfiguration.clampedSourceRect(rect, displaySize: displaySize)
+            XCTAssertEqual(clamped.size, CGSize(width: 2, height: 2))
+            XCTAssertTrue(CGRect(origin: .zero, size: displaySize).contains(clamped))
+        }
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.clampedSourceRect(.zero, displaySize: CGSize(width: 1, height: 0.5)),
+            CGRect(x: 0, y: 0, width: 1, height: 0.5)
+        )
+    }
+
     func testRecordingRegionSizingBitrateDurationAndFilenames() {
         let oddAtTwoX = ScreenRecordingRegion(
             displayID: 1,
