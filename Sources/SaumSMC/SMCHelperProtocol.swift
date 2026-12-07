@@ -10,7 +10,7 @@ public enum SMCHelperProtocol {
     public static let legacySocketPath = "/var/run/com.leeinx.saum.smc.sock"
     public static let helperSocketPath = "/Library/PrivilegedHelperTools/com.leeinx.saum.smc.sock"
     /// Expected reply to an authenticated `PING`.
-    public static let currentProtocolVersion = "PONG v4"
+    public static let currentProtocolVersion = "PONG v5"
 
     public static func needsUpgrade(installedVersion: String?) -> Bool {
         installedVersion != currentProtocolVersion
@@ -128,10 +128,24 @@ public enum SMCHelperProtocol {
         return nil
     }
 
-    /// Generates the fixed service definition used by the authorized installer.
+    /// Generates the fixed service definition pinned to the enrolled leaf signing certificate.
+    public static func generateLaunchDaemonPlist(allowedUID: UInt32, publisherDigest: String) -> String? {
+        guard allowedUID != 0, SMCHelperIdentity.isPublisherDigest(publisherDigest) else { return nil }
+        return generateLaunchDaemonPlist(allowedUID: allowedUID, identityFlag: "--publisher-sha256", identityValue: publisherDigest)
+    }
+
+    /// Generates a strict single-build service definition pinned to one app cdhash.
     public static func generateLaunchDaemonPlist(allowedUID: UInt32, codeHash: String) -> String? {
         guard allowedUID != 0, SMCHelperIdentity.isCodeHash(codeHash) else { return nil }
-        return """
+        return generateLaunchDaemonPlist(allowedUID: allowedUID, identityFlag: "--app-cdhash", identityValue: codeHash)
+    }
+
+    private static func generateLaunchDaemonPlist(
+        allowedUID: UInt32,
+        identityFlag: String,
+        identityValue: String
+    ) -> String {
+        """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0">
@@ -144,8 +158,8 @@ public enum SMCHelperProtocol {
                 <string>daemon</string>
                 <string>--allowed-uid</string>
                 <string>\(allowedUID)</string>
-                <string>--app-cdhash</string>
-                <string>\(codeHash)</string>
+                <string>\(identityFlag)</string>
+                <string>\(identityValue)</string>
             </array>
             <key>Sockets</key>
             <dict>

@@ -58,10 +58,12 @@ import Foundation
 
 if CommandLine.arguments.contains("--expect-rejection") {
     precondition(SMCHelperIdentity.currentAppCodeHash() == nil)
+    precondition(SMCHelperIdentity.currentAppPublisherDigest() == nil)
     exit(0)
 }
 
 let hash = SMCHelperIdentity.currentAppCodeHash()!
+let publisher = SMCHelperIdentity.currentAppPublisherDigest()!
 var sockets: [Int32] = [-1, -1]
 precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0)
 let trust = SMCHelperIdentity(allowedUID: getuid(), codeHash: hash)!
@@ -71,7 +73,14 @@ let wrongHash = SMCHelperIdentity(allowedUID: getuid(), codeHash: String(repeati
 precondition(!wrongHash.allowsConnection(sockets[0]))
 let wrongUID = SMCHelperIdentity(allowedUID: getuid() == 501 ? 502 : 501, codeHash: hash)!
 precondition(!wrongUID.allowsConnection(sockets[0]))
-print(hash)
+
+let publisherTrust = SMCHelperIdentity(allowedUID: getuid(), publisherDigest: publisher)!
+precondition(publisherTrust.allowsConnection(sockets[0]))
+let wrongPublisher = SMCHelperIdentity(allowedUID: getuid(), publisherDigest: String(repeating: "f", count: 64))!
+precondition(!wrongPublisher.allowsConnection(sockets[0]))
+let wrongPublisherUID = SMCHelperIdentity(allowedUID: getuid() == 501 ? 502 : 501, publisherDigest: publisher)!
+precondition(!wrongPublisherUID.allowsConnection(sockets[0]))
+print("\\(hash) \\(publisher)")
 """)
     fixture.write_text('print("benign offline test fixture")')
     run("/usr/bin/swiftc", *sources, main, "-o", executable)
@@ -105,13 +114,37 @@ print(hash)
     sign(app, "com.leeinx.saum", "--entitlements", shipped_entitlements)
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
 
-    code_hash = run(executable, capture_output=True).stdout.strip()
+    code_hash, reported_publisher = run(executable, capture_output=True).stdout.strip().split()
     assert re.fullmatch("[0-9a-f]{40}", code_hash)
-    print("PASS  hardened live identity (with shipped privacy entitlements), kernel peer token, wrong UID and hash, missing token, ad hoc, unsafe entitlements")
+    assert re.fullmatch("[0-9a-f]{64}", reported_publisher)
+
+    # Verify a second distinct build (different cdhash) signed by the same publisher still passes publisher trust.
+    v2_dir = directory / "v2"
+    v2_dir.mkdir()
+    main_v2 = v2_dir / "main.swift"
+    main_v2.write_text(f"""
+import Darwin
+import Foundation
+
+let v2Hash = SMCHelperIdentity.currentAppCodeHash()!
+precondition(v2Hash != "{code_hash}")
+var sockets: [Int32] = [-1, -1]
+precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0)
+let publisherTrust = SMCHelperIdentity(allowedUID: getuid(), publisherDigest: "{reported_publisher}")!
+precondition(publisherTrust.allowsConnection(sockets[0]))
+let staleBuildTrust = SMCHelperIdentity(allowedUID: getuid(), codeHash: "{code_hash}")!
+precondition(!staleBuildTrust.allowsConnection(sockets[0]))
+""")
+    executable_v2 = directory / "SaumV2"
+    run("/usr/bin/swiftc", *sources, main_v2, "-o", executable_v2)
+    sign(executable_v2, "com.leeinx.saum", "--entitlements", shipped_entitlements)
+    run(executable_v2)
+    print("PASS  hardened live identity (publisher-pinned across rebuilds + shipped privacy entitlements), kernel peer token, wrong UID/publisher/hash, ad hoc, unsafe entitlements")
 
     run("/usr/bin/codesign", "--display", "--extract-certificates=leaf", app,
         cwd=directory, capture_output=True)
     publisher = sha256(directory / "leaf0")
+    assert publisher == reported_publisher, f"Leaf mismatch: {publisher} != {reported_publisher}"
     helper_dir = directory / "tools"
     service_dir = directory / "services"
     helper_dir.mkdir()

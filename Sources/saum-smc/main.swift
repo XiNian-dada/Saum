@@ -18,6 +18,7 @@ private func printUsage() {
       saum-smc batch <fanIndex:rpm>...
       saum-smc charge <allow|pause>
       saum-smc discharge <on|off>
+      saum-smc daemon --allowed-uid <uid> --publisher-sha256 <sha256>
       saum-smc daemon --allowed-uid <uid> --app-cdhash <cdhash>
     """
     print(usage)
@@ -290,9 +291,21 @@ do {
         exit(0)
 
     case "daemon":
-        guard args.count == 5, args[1] == "--allowed-uid", args[3] == "--app-cdhash",
-              let uid = UInt32(args[2]), let identity = SMCHelperIdentity(allowedUID: uid, codeHash: args[4]) else {
-            printError("Usage: saum-smc daemon --allowed-uid <uid> --app-cdhash <cdhash>")
+        guard args.count == 5, args[1] == "--allowed-uid", let uid = UInt32(args[2]) else {
+            printError("Usage: saum-smc daemon --allowed-uid <uid> --publisher-sha256 <sha256>")
+            exit(1)
+        }
+        let identity: SMCHelperIdentity?
+        switch args[3] {
+        case "--publisher-sha256":
+            identity = SMCHelperIdentity(allowedUID: uid, publisherDigest: args[4])
+        case "--app-cdhash":
+            identity = SMCHelperIdentity(allowedUID: uid, codeHash: args[4])
+        default:
+            identity = nil
+        }
+        guard let identity else {
+            printError("Usage: saum-smc daemon --allowed-uid <uid> --publisher-sha256 <sha256>")
             exit(1)
         }
         exit(runDaemon(identity: identity, client: client))

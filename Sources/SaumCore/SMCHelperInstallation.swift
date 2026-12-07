@@ -158,11 +158,11 @@ enum SMCHelperInstallation {
     // finalizes both payloads before the first potential call to bootstrap.
     static let install: String = {
         // Only the two validated fields are expanded by the protected shell.
-        let tokenHash = String(repeating: "a", count: 40)
+        let tokenPublisher = String(repeating: "b", count: 64)
         let tokenUID: UInt32 = 4294967294
-        let plist = SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: tokenUID, codeHash: tokenHash)!
+        let plist = SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: tokenUID, publisherDigest: tokenPublisher)!
             .replacingOccurrences(of: "<string>\(tokenUID)</string>", with: "<string>$install_uid</string>")
-            .replacingOccurrences(of: "<string>\(tokenHash)</string>", with: "<string>$app_hash</string>")
+            .replacingOccurrences(of: "<string>\(tokenPublisher)</string>", with: "<string>$publisher</string>")
         return prepareVerifiedHelper + "\n" + serviceLifecycle + "\n" + """
         install_uid="$3"
         case "$install_uid" in ''|0*|*[!0-9]*) fail SAUM_HELPER_STAGE ;; esac

@@ -47,8 +47,8 @@ final class SMCHelperProtocolTests: XCTestCase {
     }
 
     func testGeneratedLaunchDaemonPlistIsValid() throws {
-        let hash = String(repeating: "a", count: 40)
-        let xml = try XCTUnwrap(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, codeHash: hash))
+        let publisher = String(repeating: "b", count: 64)
+        let xml = try XCTUnwrap(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, publisherDigest: publisher))
         let data = Data(xml.utf8)
         let raw = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         let dict = try XCTUnwrap(raw as? [String: Any])
@@ -56,12 +56,22 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertEqual(dict["Label"] as? String, SMCHelperProtocol.helperLabel)
         XCTAssertEqual(
             dict["ProgramArguments"] as? [String],
-            [SMCHelperProtocol.helperBinaryPath, "daemon", "--allowed-uid", "501", "--app-cdhash", hash]
+            [SMCHelperProtocol.helperBinaryPath, "daemon", "--allowed-uid", "501", "--publisher-sha256", publisher]
         )
         let sockets = try XCTUnwrap(dict["Sockets"] as? [String: Any])
         let listeners = try XCTUnwrap(sockets["Listeners"] as? [String: Any])
         XCTAssertEqual(listeners["SockPathName"] as? String, SMCHelperProtocol.helperSocketPath)
         XCTAssertEqual(listeners["SockPathMode"] as? Int, 438)
+
+        let hash = String(repeating: "a", count: 40)
+        let hashXML = try XCTUnwrap(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, codeHash: hash))
+        let hashDict = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: Data(hashXML.utf8), options: [], format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(
+            hashDict["ProgramArguments"] as? [String],
+            [SMCHelperProtocol.helperBinaryPath, "daemon", "--allowed-uid", "501", "--app-cdhash", hash]
+        )
     }
 
     func testCommandRunnerEnforcesTimeoutAndDrainsGrandchildFD() async {
@@ -245,9 +255,9 @@ final class SMCHelperProtocolTests: XCTestCase {
 
     func testHelperUpgradeDetectionRejectsAllLegacyVersions() async {
         let currentVersion = SMCHelperProtocol.currentProtocolVersion
-        XCTAssertEqual(currentVersion, "PONG v4")
+        XCTAssertEqual(currentVersion, "PONG v5")
         XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: nil))
-        for legacy in ["PONG", "PONG v2", "PONG v3"] {
+        for legacy in ["PONG", "PONG v2", "PONG v3", "PONG v4"] {
             XCTAssertTrue(SMCHelperProtocol.needsUpgrade(installedVersion: legacy))
             let result = await SMCHelperInstallation.verifyVersion(ping: { .success(legacy) }, language: .en)
             if case .success = result { XCTFail("Accepted legacy health reply \(legacy)") }
@@ -259,10 +269,16 @@ final class SMCHelperProtocolTests: XCTestCase {
 
     func testLaunchConfigRejectsInvalidIdentityFields() {
         let hash = String(repeating: "a", count: 40)
+        let publisher = String(repeating: "b", count: 64)
         XCTAssertNil(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 0, codeHash: hash))
         XCTAssertNil(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, codeHash: hash + "\n"))
+        XCTAssertNil(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 0, publisherDigest: publisher))
+        XCTAssertNil(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, publisherDigest: publisher + "\n"))
+        XCTAssertNil(SMCHelperProtocol.generateLaunchDaemonPlist(allowedUID: 501, publisherDigest: hash))
         XCTAssertNil(SMCHelperIdentity(allowedUID: 501, codeHash: "invalid"))
         XCTAssertNotNil(SMCHelperIdentity(allowedUID: 501, codeHash: hash))
+        XCTAssertNil(SMCHelperIdentity(allowedUID: 501, publisherDigest: "invalid"))
+        XCTAssertNotNil(SMCHelperIdentity(allowedUID: 501, publisherDigest: publisher))
     }
 
     func testPeerWithoutAuthorizedCodeFailsClosed() throws {
@@ -271,11 +287,14 @@ final class SMCHelperProtocolTests: XCTestCase {
         defer { for socket in sockets { close(socket) } }
 
         let hash = String(repeating: "a", count: 40)
+        let publisher = String(repeating: "b", count: 64)
         let sameUID = try XCTUnwrap(SMCHelperIdentity(allowedUID: getuid(), codeHash: hash))
-        let otherUID = try XCTUnwrap(SMCHelperIdentity(allowedUID: getuid() == 501 ? 502 : 501, codeHash: hash))
+        let sameUIDPublisher = try XCTUnwrap(SMCHelperIdentity(allowedUID: getuid(), publisherDigest: publisher))
+        let otherUID = try XCTUnwrap(SMCHelperIdentity(allowedUID: getuid() == 501 ? 502 : 501, publisherDigest: publisher))
         XCTAssertFalse(sameUID.allowsConnection(sockets[0]))
+        XCTAssertFalse(sameUIDPublisher.allowsConnection(sockets[0]))
         XCTAssertFalse(otherUID.allowsConnection(sockets[0]))
-        XCTAssertFalse(sameUID.allowsConnection(-1))
+        XCTAssertFalse(sameUIDPublisher.allowsConnection(-1))
     }
 
     func testEntitlementAllowlistAcceptsShippedPrivacyKeysAndRejectsUnsafeKeys() throws {
@@ -344,6 +363,7 @@ final class SMCHelperProtocolTests: XCTestCase {
         is_protected() { return 0; }
         stage="$1"
         app_hash="$2"
+        publisher='\(String(repeating: "b", count: 64))'
         """
         let safeTail = tail
             .replacingOccurrences(of: SMCHelperProtocol.helperPlistPath, with: stagePath + "/installed.plist")

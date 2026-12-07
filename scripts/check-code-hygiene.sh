@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(sys.argv[1])
 BASELINE_PATH = ROOT / "scripts/code-hygiene-baseline.json"
 
-SAUM_SMC_ALLOWED_IMPORTS = {"Darwin", "Dispatch", "Foundation", "IOKit", "Security", "os"}
+SAUM_SMC_ALLOWED_IMPORTS = {"CryptoKit", "Darwin", "Dispatch", "Foundation", "IOKit", "Security", "os"}
 SAUM_CORE_FORBIDDEN_IMPORTS = {"SwiftUI", "ServiceManagement"}
 SAUM_CORE_APPKIT_ALLOWLIST = {"Sources/SaumCore/SystemActions.swift"}
 PRINT_ALLOWLIST = {
