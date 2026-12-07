@@ -117,7 +117,7 @@ extension UIBenchmarkRunner {
                     }
                 }
                 let lruVerified = deckObservations == tabs.count && maxCachedTabs == 2
-                if !lruVerified { exitStatus = 2 }
+                if !lruVerified { recordAssertionFailure("tab_switch exceeded two-tab cache limit") }
                 return "tabs=\(tabs.count) switches=\(switches) maxCachedTabs=\(maxCachedTabs) lruVerified=\(lruVerified)"
             }
 
@@ -270,7 +270,7 @@ extension UIBenchmarkRunner {
                 let visiblePIDs = Set(appState.derivedProcessDisplay.rows.map(\.id))
                 guard let target = appState.processTreeRoots.reversed()
                     .first(where: { !visiblePIDs.contains($0.entry.pid) })?.entry.pid else {
-                    exitStatus = 2
+                    recordAssertionFailure("process locate target missing")
                     return "verified=false reason=no_hidden_process"
                 }
                 appState.processSearchQuery = "saum-bench-no-match"
@@ -292,7 +292,7 @@ extension UIBenchmarkRunner {
                     if verified { break }
                     try? await Task.sleep(for: .milliseconds(10))
                 }
-                if !verified || !staleSearchCommitted { exitStatus = 2 }
+                if !verified || !staleSearchCommitted { recordAssertionFailure("stale search locate did not commit target") }
                 await capturePopoverSnapshot(filename: "03_process_location.png")
                 appState.processSearchQuery = ""
                 return "verified=\(verified) staleSearchCommitted=\(staleSearchCommitted) target=\(target)"
@@ -317,6 +317,7 @@ extension UIBenchmarkRunner {
 
         // 7. Realistic warm menu-bar user check: separately records wall time, self CPU, and child CPU
         if shouldRun(filter: filter, "self_tree_check") {
+            let failuresBefore = assertionFailureCount
             closeAction()
             try? await Task.sleep(for: .seconds(4))
             await appState.refreshAllNowForBench()
@@ -368,7 +369,10 @@ extension UIBenchmarkRunner {
                 ))
             } else {
                 log("SELF_TREE_CHECK not_found")
+                recordAssertionFailure("self_tree_check could not find its process tree node")
             }
+            let passed = assertionFailureCount == failuresBefore
+            scenarioResults.append(.init(name: "self_tree_check", status: passed ? .passed : .failed, reason: passed ? nil : "assertion_failed"))
         }
 
         // 9. Alerts & Settings UI (alert mute/snooze/restore + language hot-switch + settings cards)
@@ -408,7 +412,7 @@ extension UIBenchmarkRunner {
 
                 let settingsWindow = featureHooks?.settingsWindowProvider()
                 let settingsVerified = settingsWindow?.isVisible == true && appState.showSettings
-                if !settingsVerified { exitStatus = 2 }
+                if !settingsVerified { recordAssertionFailure("settings window did not open") }
                 if let settingsWindow {
                     await captureWindowSnapshot(settingsWindow, filename: "02_settings_shelf_notch.png")
                 }
@@ -444,13 +448,11 @@ extension UIBenchmarkRunner {
                             try? await Task.sleep(for: .milliseconds(12))
                         }
                         if hooks.settingsPreviewPhase() != expected || !appState.showSettings || hooks.settingsWindowProvider()?.isVisible != true {
-                            log("UI_BENCH_ASSERT_FAIL preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) settingsWinVisible=\(hooks.settingsWindowProvider()?.isVisible == true)")
-                            exitStatus = 2
+                            recordAssertionFailure("preview=\(effect) phase=\(String(describing: hooks.settingsPreviewPhase())) settings=\(appState.showSettings) settingsWinVisible=\(hooks.settingsWindowProvider()?.isVisible == true)")
                         }
                         if [.weatherSunny, .weatherRainCold].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.weatherWingWidth == nil {
-                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
-                                exitStatus = 2
+                                recordAssertionFailure("preview=\(effect) collapsed into crowded below-notch layout")
                             }
                             try? await Task.sleep(for: .milliseconds(360))
                             if let view = preview.panelContentViewForBench {
@@ -465,8 +467,7 @@ extension UIBenchmarkRunner {
                         }
                         if [.batteryLimitReached, .batteryLow, .keepAwakeLowBattery, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline, .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .processExited, .airPodsListeningMode].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.systemEventWingWidth == nil {
-                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
-                                exitStatus = 2
+                                recordAssertionFailure("preview=\(effect) collapsed into crowded below-notch layout")
                             }
                             try? await Task.sleep(for: .milliseconds(380))
                             if let view = preview.panelContentViewForBench {
@@ -476,8 +477,7 @@ extension UIBenchmarkRunner {
                                 preview.collapse()
                                 try? await Task.sleep(for: .milliseconds(220))
                                 if !preview.model.showsPrivacyDotOnRightEar || !preview.model.privacySensorSnapshot.screenRecordingActive {
-                                    log("UI_BENCH_ASSERT_FAIL privacyScreenRecording collapsed resting red dot inactive")
-                                    exitStatus = 2
+                                    recordAssertionFailure("privacyScreenRecording collapsed resting red dot inactive")
                                 }
                                 if let view = preview.panelContentViewForBench {
                                     captureViewSnapshot(view, filename: "02_privacy_red_dot.png")
@@ -485,8 +485,7 @@ extension UIBenchmarkRunner {
                                 preview.previewExpand()
                                 try? await Task.sleep(for: .milliseconds(280))
                                 if preview.model.phase != .expanded || !preview.model.privacySensorSnapshot.screenRecordingActive {
-                                    log("UI_BENCH_ASSERT_FAIL privacyScreenRecording expanded pill state invalid")
-                                    exitStatus = 2
+                                    recordAssertionFailure("privacyScreenRecording expanded pill state invalid")
                                 }
                                 if let view = preview.panelContentViewForBench {
                                     captureViewSnapshot(view, filename: "02_privacy_expanded_recording.png")
@@ -532,8 +531,7 @@ extension UIBenchmarkRunner {
                             let stagedExists = pastedItem.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
                             let hasThumb = pastedItem.map { preview.model.dropShelfThumbnailIDs.contains($0.id) } ?? false
                             if !dedupOK || !stagedExists || !hasThumb {
-                                log("UI_BENCH_ASSERT_FAIL dropShelf clipboard paste failed (dedupOK=\(dedupOK) stagedExists=\(stagedExists) hasThumb=\(hasThumb))")
-                                exitStatus = 2
+                                recordAssertionFailure("dropShelf clipboard paste failed (dedupOK=\(dedupOK) stagedExists=\(stagedExists) hasThumb=\(hasThumb))")
                             }
                             try? await Task.sleep(for: .milliseconds(360))
                             if let view = preview.panelContentViewForBench {
@@ -542,16 +540,14 @@ extension UIBenchmarkRunner {
                             if let pastedItem {
                                 preview.removeDropShelfItem(id: pastedItem.id)
                                 if FileManager.default.fileExists(atPath: pastedItem.url.path) {
-                                    log("UI_BENCH_ASSERT_FAIL dropShelf managed temp clipboard file was not cleaned on remove")
-                                    exitStatus = 2
+                                    recordAssertionFailure("dropShelf managed temp clipboard file was not cleaned on remove")
                                 }
                             }
                             pb.releaseGlobally()
                         }
                         if effect == .nowPlaying, let preview = hooks.settingsPreviewController() {
                             if !preview.model.showLyrics {
-                                log("UI_BENCH_ASSERT_FAIL now playing preview did not enable lyrics")
-                                exitStatus = 2
+                                recordAssertionFailure("now playing preview did not enable lyrics")
                             }
                             try? await Task.sleep(for: .milliseconds(360))
                             if let view = preview.panelContentViewForBench {
@@ -560,17 +556,22 @@ extension UIBenchmarkRunner {
                         }
                         if [.usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.usbLayout?.usesWings != true {
-                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
-                                exitStatus = 2
+                                recordAssertionFailure("preview=\(effect) collapsed into crowded below-notch layout")
                             }
                             if effect == .usbDrive {
-                                guard preview.model.usbNotice?.kind == .storageConnected else { exitStatus = 2; continue }
+                                guard preview.model.usbNotice?.kind == .storageConnected else {
+                                    recordAssertionFailure("USB storage preview notice kind mismatch")
+                                    continue
+                                }
                                 let readyDeadline = ContinuousClock.now.advanced(by: .seconds(2))
                                 while preview.model.usbNotice?.isVolume != true, ContinuousClock.now < readyDeadline {
                                     try? await Task.sleep(for: .milliseconds(25))
                                 }
                             }
-                            guard preview.model.usbNotice?.isVolume == (effect == .usbDrive) else { exitStatus = 2; continue }
+                            guard preview.model.usbNotice?.isVolume == (effect == .usbDrive) else {
+                                recordAssertionFailure("USB preview volume state mismatch")
+                                continue
+                            }
                             if effect == .displayConnect, let view = preview.panelContentViewForBench {
                                 let t0 = ContinuousClock.now
                                 for ms in [40, 130, 220, 340] {
@@ -627,8 +628,7 @@ extension UIBenchmarkRunner {
                                 try? await Task.sleep(for: .milliseconds(40))
                             }
                             if preview.model.phase != .audioConnection {
-                                log("UI_BENCH_ASSERT_FAIL airPodsCaseOpen failed to hand off to audioConnection (phase=\(preview.model.phase))")
-                                exitStatus = 2
+                                recordAssertionFailure("airPodsCaseOpen failed to hand off to audioConnection (phase=\(preview.model.phase))")
                             } else {
                                 try? await Task.sleep(for: .milliseconds(260))
                                 if let view = preview.panelContentViewForBench {
@@ -647,8 +647,7 @@ extension UIBenchmarkRunner {
                                 try? await Task.sleep(for: .milliseconds(40))
                             }
                             if preview.model.phase != .audioConnection {
-                                log("UI_BENCH_ASSERT_FAIL \(effect.rawValue) failed to hand off to audioConnection (phase=\(preview.model.phase))")
-                                exitStatus = 2
+                                recordAssertionFailure("\(effect.rawValue) failed to hand off to audioConnection (phase=\(preview.model.phase))")
                             } else {
                                 try? await Task.sleep(for: .milliseconds(260))
                                 if let view = preview.panelContentViewForBench {
@@ -670,8 +669,7 @@ extension UIBenchmarkRunner {
                         }
                         if [.airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.audioWingWidth == nil {
-                                log("UI_BENCH_ASSERT_FAIL preview=\(effect) collapsed into crowded below-notch layout")
-                                exitStatus = 2
+                                recordAssertionFailure("preview=\(effect) collapsed into crowded below-notch layout")
                             }
                             try? await Task.sleep(for: .milliseconds(640))
                             if let view = preview.panelContentViewForBench {
@@ -695,15 +693,14 @@ extension UIBenchmarkRunner {
                     let usbDismissed = hooks.settingsPreviewPhase() == nil || hooks.settingsPreviewPhase() == .collapsed
                     let settingsOpen = appState.showSettings && hooks.settingsWindowProvider()?.isVisible == true
                     log("USB_PREVIEW dismissed=\(usbDismissed) settingsOpen=\(settingsOpen)")
-                    if !usbDismissed || !settingsOpen { exitStatus = 2 }
+                    if !usbDismissed || !settingsOpen { recordAssertionFailure("USB preview failed to dismiss or closed settings") }
                 }
                 appState.selectedSettingsSection = savedSection
                 appState.onPreviewOverflowBar?()
                 appState.onToggleYieldSpace?()
                 try? await Task.sleep(for: .milliseconds(200))
                 if featureHooks?.settingsWindowProvider()?.isVisible != true || !appState.showSettings || !appState.isYieldingMenuBarSpace {
-                    log("UI_BENCH_ASSERT_FAIL menu bar previews closed settings or failed to yield")
-                    exitStatus = 2
+                    recordAssertionFailure("menu bar previews closed settings or failed to yield")
                 }
                 appState.onToggleYieldSpace?()
 
@@ -723,7 +720,7 @@ extension UIBenchmarkRunner {
                 featureHooks?.syncNotchState()
                 try? await Task.sleep(for: .milliseconds(200))
                 let settingsClosed = !(featureHooks?.isSettingsWindowAlive() ?? false)
-                if !settingsClosed { exitStatus = 2 }
+                if !settingsClosed { recordAssertionFailure("UIBenchmarkRunner+PopoverScenarios check failed at checkpoint 720") }
                 return "alertOps=\(alertOps) langSwitch=ok settingsVerified=\(settingsVerified) settingsClosed=\(settingsClosed)"
             }
         }
@@ -802,7 +799,7 @@ extension UIBenchmarkRunner {
             await measure("13_cache_scan_cancel_restart") {
                 appState.selectedTab = .ports
                 let verified = await appState.verifyDevCacheScanRestart()
-                if !verified { exitStatus = 2 }
+                if !verified { recordAssertionFailure("dev cache scan restart verification failed") }
                 return "verified=\(verified) entries=\(appState.devCaches.count) finished=\(appState.lastCacheAuditAt != nil)"
             }
         }
@@ -848,24 +845,29 @@ extension UIBenchmarkRunner {
                 appState.language = savedLang
 
                 if !aliveOnOpen || aliveAfterClose {
-                    exitStatus = 2
+                    recordAssertionFailure("onboarding window lifecycle failed")
                 }
                 return "aliveOnOpen=\(aliveOnOpen) aliveAfterClose=\(aliveAfterClose)"
             }
         }
 
         if filter == "visual_audit" {
+            let failuresBefore = assertionFailureCount
             await runVisualAudit()
+            scenarioResults.append(.init(name: "visual_audit", status: assertionFailureCount == failuresBefore ? .passed : .failed))
         } else if filter == "gif_showcase" {
+            let failuresBefore = assertionFailureCount
             await runGifShowcase()
+            scenarioResults.append(.init(name: "gif_showcase", status: assertionFailureCount == failuresBefore ? .passed : .failed))
         } else if filter == "gif_music_airpods" {
+            let failuresBefore = assertionFailureCount
             await runGifMusicAndAirPods()
+            scenarioResults.append(.init(name: "gif_music_airpods", status: assertionFailureCount == failuresBefore ? .passed : .failed))
         } else if filter == "natural_reclaim" {
             for tab in appState.visibleTabs {
                 appState.selectedTab = tab
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            var reclaimReport: NaturalReclaimReport?
             await measure("8_natural_reclaim") {
                 let preCloseMB = currentFootprintMB()
                 let preCloseRoots = appState.processTreeRoots.count
@@ -911,16 +913,13 @@ extension UIBenchmarkRunner {
                     lifecycleVerified: reclaim.lifecyclePassed,
                     minReclaimMB: reclaim.minReclaimMB
                 )
-                reclaimReport = report
+                if !verified { recordAssertionFailure("natural_reclaim lifecycle or footprint verification failed") }
                 log(String(format: "NATURAL_RECLAIM preClose=%.1fMB(roots=%d) %@ verified=%@", preCloseMB, preCloseRoots, textSamples.joined(separator: " "), verified ? "PASS" : "FAIL"))
                 if let jsonData = try? JSONEncoder().encode(report),
                    let jsonStr = String(data: jsonData, encoding: .utf8) {
                     log("NATURAL_RECLAIM_JSON \(jsonStr)")
                 }
                 return String(format: "preClose=%.1fMB(roots=%d) verified=%@", preCloseMB, preCloseRoots, verified ? "true" : "false")
-            }
-            if reclaimReport?.reclaimVerified != true {
-                exitStatus = 2
             }
         } else {
             closeAction()

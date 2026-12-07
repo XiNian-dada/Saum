@@ -78,6 +78,7 @@ final class BenchmarkGateTests: XCTestCase {
 
         let relaxed = BenchmarkGate.budget(for: "01_open_idle", environment: ["SAUM_BENCH_BUDGET_MULTIPLIER": "2.0"])
         XCTAssertEqual(relaxed.maxCPUPercent, idle.maxCPUPercent * 2.0)
+        XCTAssertEqual(relaxed.maxChildCPUPercent, idle.maxChildCPUPercent * 2.0)
 
         XCTAssertTrue(BenchmarkGate.withinBudget(
             wallSeconds: 999,
@@ -86,5 +87,30 @@ final class BenchmarkGateTests: XCTestCase {
             budget: idle,
             environment: ["SAUM_BENCH_DISABLE_BUDGET": "1"]
         ))
+    }
+
+    func testSteadyAndCursorTiersGateChildCPU() {
+        for name in ["overview_steady", "01_overview_steady"] {
+            XCTAssertEqual(BenchmarkGate.budget(for: name, environment: [:]).tier, "idle")
+        }
+        for name in ["cursor_sweep", "02_cursor_sweep", "mouseMoved", "03_mouseMoved"] {
+            XCTAssertEqual(BenchmarkGate.budget(for: name, environment: [:]).tier, "interactive")
+        }
+        for name in ["overview_steady", "8_natural_reclaim", "cursor_sweep", "processes_stress"] {
+            let budget = BenchmarkGate.budget(for: name, environment: [:])
+            XCTAssertEqual(budget.maxChildCPUPercent, budget.tier == "idle" || budget.tier == "reclaim" ? 25 : 80)
+            XCTAssertTrue(BenchmarkGate.withinBudget(
+                wallSeconds: 1, cpuPercent: 1, footprintMB: 1, budget: budget,
+                childCPUPercent: budget.maxChildCPUPercent, environment: [:]
+            ))
+            XCTAssertFalse(BenchmarkGate.withinBudget(
+                wallSeconds: 1, cpuPercent: 1, footprintMB: 1, budget: budget,
+                childCPUPercent: budget.maxChildCPUPercent + 0.1, environment: [:]
+            ))
+            XCTAssertTrue(BenchmarkGate.withinBudget(
+                wallSeconds: 1, cpuPercent: 1, footprintMB: 1, budget: budget,
+                childCPUPercent: budget.maxChildCPUPercent + 0.1, environment: ["SAUM_BENCH_DISABLE_BUDGET": "1"]
+            ))
+        }
     }
 }

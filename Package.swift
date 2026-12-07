@@ -31,8 +31,7 @@ let package = Package(
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
                 .linkedFramework("IOKit"),
-                .linkedFramework("AppKit"),
-                .linkedFramework("ServiceManagement")
+                .linkedFramework("AppKit")
             ]
         ),
         .executableTarget(
@@ -52,6 +51,7 @@ let package = Package(
                 .linkedFramework("Network"),
                 .linkedFramework("QuickLookThumbnailing"),
                 .linkedFramework("Vision"),
+                .linkedFramework("ServiceManagement"),
                 .linkedLibrary("sqlite3")
             ]
         ),

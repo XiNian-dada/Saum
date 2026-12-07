@@ -99,6 +99,13 @@ final class UIBenchmarkRunner {
     var scenarioResults: [BenchmarkGate.ScenarioResult] = []
 
     var exitStatus: Int32 = 0
+    private(set) var assertionFailureCount: Int = 0
+
+    func recordAssertionFailure(_ message: String) {
+        log("UI_BENCH_ASSERT_FAIL \(message)")
+        assertionFailureCount += 1
+        exitStatus = 2
+    }
 
     init(
         appState: AppState,
@@ -152,11 +159,10 @@ final class UIBenchmarkRunner {
         let skippedNames = Set(scenarioResults.map(\.name))
         if !BenchmarkGate.hasExecutedNonSkippedScenario(scenarioResults) {
             if skippedNames.isEmpty {
-                log("UI_BENCH_ASSERT_FAIL zero_scenarios_executed filter=\(filter ?? "all")")
+                recordAssertionFailure("zero_scenarios_executed filter=\(filter ?? "all")")
             } else {
-                log("UI_BENCH_ASSERT_FAIL all_target_scenarios_skipped filter=\(filter ?? "all") skipped=\(skippedNames.sorted().joined(separator: ","))")
+                recordAssertionFailure("all_target_scenarios_skipped filter=\(filter ?? "all") skipped=\(skippedNames.sorted().joined(separator: ","))")
             }
-            exitStatus = max(exitStatus, 2)
         }
         let passed = scenarioResults.filter { $0.status == .passed }.count
         let failed = scenarioResults.filter { $0.status == .failed }.count
@@ -182,6 +188,8 @@ final class UIBenchmarkRunner {
                     "budgetTier": b.tier,
                     "maxWallSeconds": b.maxWallSeconds,
                     "maxCPUPercent": b.maxCPUPercent,
+                    "childCPUPercent": m.childCPUPercent,
+                    "maxChildCPUPercent": b.maxChildCPUPercent,
                     "maxFootprintMB": b.maxFootprintMB,
                 ]
             },
@@ -222,11 +230,11 @@ final class UIBenchmarkRunner {
             }
         }
 
-        let exitBefore = exitStatus
+        let failuresBefore = assertionFailureCount
         log("PHASE_BEGIN \(name)")
         let note = await work()
         peakTask.cancel()
-        let phaseLogicFailed = exitStatus != exitBefore && exitStatus != 0
+        let phaseLogicFailed = assertionFailureCount != failuresBefore
 
         let wall = max(0.001, monotonicSeconds() - t0)
         let ruAfter = currentRUsage()
@@ -242,12 +250,18 @@ final class UIBenchmarkRunner {
         let childCPUPct = ((childUserMs + childSysMs) / (wall * 1000.0)) * 100.0
 
         let budget = BenchmarkGate.budget(for: name)
-        let budgetPassed = BenchmarkGate.withinBudget(wallSeconds: wall, cpuPercent: selfCPUPct, footprintMB: fpPeak, budget: budget)
+        let budgetPassed = BenchmarkGate.withinBudget(
+            wallSeconds: wall,
+            cpuPercent: selfCPUPct,
+            footprintMB: fpPeak,
+            budget: budget,
+            childCPUPercent: childCPUPct
+        )
         let phasePassed = !phaseLogicFailed && budgetPassed
         let failReason: String? = !budgetPassed ? "performance_budget_exceeded" : (phaseLogicFailed ? "assertion_failed" : nil)
         scenarioResults.append(.init(name: name, status: phasePassed ? .passed : .failed, reason: failReason))
         if !budgetPassed {
-            exitStatus = 2
+            recordAssertionFailure("performance budget exceeded for \(name)")
             let wallStr = String(format: "%.2f", wall)
             let cpuStr = String(format: "%.1f", selfCPUPct)
             let fpStr = String(format: "%.1f", fpPeak)
@@ -255,6 +269,7 @@ final class UIBenchmarkRunner {
                 "UI_BENCH_BUDGET_FAIL scenario=\(name) tier=\(budget.tier) "
                     + "wall=\(wallStr)/\(budget.maxWallSeconds)s "
                     + "cpu=\(cpuStr)/\(budget.maxCPUPercent)% "
+                    + "childCPU=\(childCPUPct)/\(budget.maxChildCPUPercent)% "
                     + "footprint=\(fpStr)/\(budget.maxFootprintMB)MB"
             )
         }

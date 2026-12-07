@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import SaumCore
 
 final class ProcessTreeTests: XCTestCase {
@@ -424,18 +425,18 @@ final class ProcessTreeTests: XCTestCase {
         let myUID = getuid()
         let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 30.0, enableNativeHotPath: true)
 
-        final class Counter: @unchecked Sendable {
+        struct Counter: Sendable {
             var psCalls = 0
             var argsQueriedPIDs: [Int32] = []
         }
-        let counter = Counter()
+        let counter = OSAllocatedUnfairLock(initialState: Counter())
 
         let seedPS = """
           \(myPID)     1   \(myUID)   1.5  50000 00:10 /Applications/Saum.app/Contents/MacOS/Saum
              415     1      88  12.0 200000 10:00 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
         """
         let runner: @Sendable ([String], TimeInterval) async -> CommandResult = { args, _ in
-            counter.psCalls += 1
+            counter.withLock { $0.psCalls += 1 }
             if args.contains("-p") {
                 return CommandResult(exitCode: 0, stdout: "", stderr: "", timedOut: false)
             }
@@ -472,7 +473,7 @@ final class ProcessTreeTests: XCTestCase {
         )
         guard case .complete(let seeded) = seedOutcome else { return XCTFail("Expected .complete on seed") }
         XCTAssertEqual(seeded.count, 2)
-        XCTAssertEqual(counter.psCalls, 1)
+        XCTAssertEqual(counter.withLock { $0.psCalls }, 1)
         let seedBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(seedBackend, .psSeed)
 
@@ -488,7 +489,7 @@ final class ProcessTreeTests: XCTestCase {
             nativeOverrides: nil,
             kinfoProvider: { warmKInfo },
             argsProvider: { pid in
-                counter.argsQueriedPIDs.append(pid)
+                counter.withLock { $0.argsQueriedPIDs.append(pid) }
                 return pid == 99001 ? "/opt/homebrew/bin/node script.mjs" : nil
             },
             pathProvider: { pid in
@@ -503,8 +504,8 @@ final class ProcessTreeTests: XCTestCase {
         guard case .complete(let warmEntries) = warmOutcome else { return XCTFail("Expected .complete on native hot path") }
         let warmBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(warmBackend, .nativeHotPath)
-        XCTAssertEqual(counter.psCalls, 1, "Warm native hot path must NOT fork /bin/ps")
-        XCTAssertEqual(counter.argsQueriedPIDs, [99001], "Should query KERN_PROCARGS2 ONLY for new/cache-miss user PIDs")
+        XCTAssertEqual(counter.withLock { $0.psCalls }, 1, "Warm native hot path must NOT fork /bin/ps")
+        XCTAssertEqual(counter.withLock { $0.argsQueriedPIDs }, [99001], "Should query KERN_PROCARGS2 ONLY for new/cache-miss user PIDs")
 
         let nodeRow = warmEntries.first(where: { $0.pid == 99001 })
         XCTAssertEqual(nodeRow?.name, "node")
@@ -528,7 +529,7 @@ final class ProcessTreeTests: XCTestCase {
         guard case .complete = fallbackOutcome else { return XCTFail("Expected .complete on fallback") }
         let fallbackBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(fallbackBackend, .psFallback)
-        XCTAssertEqual(counter.psCalls, 2)
+        XCTAssertEqual(counter.withLock { $0.psCalls }, 2)
 
         // 4. Past systemPSRefreshInterval (+45s), runs periodic compact `/bin/ps` refresh for system metrics.
         let periodicOutcome = await monitor.sampleFullProcessesOutcome(
@@ -542,7 +543,7 @@ final class ProcessTreeTests: XCTestCase {
         guard case .complete = periodicOutcome else { return XCTFail("Expected .complete on periodic refresh") }
         let periodicBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(periodicBackend, .psPeriodicSystemRefresh)
-        XCTAssertEqual(counter.psCalls, 3)
+        XCTAssertEqual(counter.withLock { $0.psCalls }, 3)
     }
 
     func testTruncatedOrCancelledPSSnapshotDegradesWithoutPoisoningSeed() async {
@@ -594,12 +595,11 @@ final class ProcessTreeTests: XCTestCase {
         }
 
         // 4. Subsequent clean seed must still request full `args=` because earlier truncated seed was rejected.
-        final class ArgCapture: @unchecked Sendable { var observedArgs: [String] = [] }
-        let cap = ArgCapture()
+        let cap = OSAllocatedUnfairLock(initialState: [String]())
         let validSeed = await monitor.sampleFullProcessesOutcome(
             now: t0.addingTimeInterval(3),
             psRunner: { args, _ in
-                cap.observedArgs = args
+                cap.withLock { $0 = args }
                 return CommandResult(exitCode: 0, stdout: samplePS, stderr: "", timedOut: false, truncated: false, cancelled: false)
             },
             nativeOverrides: nil,
@@ -609,7 +609,7 @@ final class ProcessTreeTests: XCTestCase {
             return XCTFail("Expected clean seed to succeed")
         }
         XCTAssertEqual(entries.count, 1)
-        XCTAssertTrue(cap.observedArgs.joined(separator: " ").contains("args="), "Truncated first run must not have marked seed complete")
+        XCTAssertTrue(cap.withLock { $0 }.joined(separator: " ").contains("args="), "Truncated first run must not have marked seed complete")
     }
 
     func testReadProcessCommandLineGrowsOnDarwinShortBufferAndRejectsTruncatedCeiling() {
@@ -716,10 +716,7 @@ final class ProcessTreeTests: XCTestCase {
         let myUID = getuid()
         let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 120.0, enableNativeHotPath: true)
 
-        final class StateBox: @unchecked Sendable {
-            var psCalls = 0
-        }
-        let state = StateBox()
+        let state = OSAllocatedUnfairLock(initialState: 0)
 
         let fullPS = """
           1001     1   \(myUID)  12.5  40000 05:00 /usr/local/bin/worker-a
@@ -734,7 +731,7 @@ final class ProcessTreeTests: XCTestCase {
            415     1      88   5.0 200000 10:04
         """
         let runner: @Sendable ([String], TimeInterval) async -> CommandResult = { args, _ in
-            state.psCalls += 1
+            state.withLock { $0 += 1 }
             let wantsArgs = args.joined(separator: " ").contains("args=")
             return CommandResult(exitCode: 0, stdout: wantsArgs ? fullPS : compactPS, stderr: "", timedOut: false)
         }
@@ -764,7 +761,7 @@ final class ProcessTreeTests: XCTestCase {
             pathProvider: { _ in "" },
             rusageProvider: { pid in (0, 0, makeRI(pid: pid, footprint: UInt64(pid) * 10_000, ticks: 100_000)) }
         )
-        XCTAssertEqual(state.psCalls, 1)
+        XCTAssertEqual(state.withLock { $0 }, 1)
 
         // 2. Partial live failure: 2 of 3 user PIDs succeed (67%), 1 fails with EPERM.
         //    Must fall back to `/bin/ps` rather than publishing worker-c as 0% CPU / 0 B RSS!
@@ -786,7 +783,7 @@ final class ProcessTreeTests: XCTestCase {
         }
         let partialBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(partialBackend, .psFallback)
-        XCTAssertEqual(state.psCalls, 2)
+        XCTAssertEqual(state.withLock { $0 }, 2)
         let workerC = fallbackEntries.first(where: { $0.pid == 1003 })
         XCTAssertEqual(workerC?.cpuPercent, 35.0, "Fallback /bin/ps must supply real CPU instead of 0%")
         XCTAssertEqual(workerC?.rssBytes, 120_000 * 1024, "Fallback /bin/ps must supply real RSS instead of 0 B")
@@ -810,7 +807,7 @@ final class ProcessTreeTests: XCTestCase {
         }
         let esrchBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(esrchBackend, .nativeHotPath)
-        XCTAssertEqual(state.psCalls, 2, "Transient ESRCH should not force /bin/ps fallback")
+        XCTAssertEqual(state.withLock { $0 }, 2, "Transient ESRCH should not force /bin/ps fallback")
         XCTAssertNil(esrchEntries.first(where: { $0.pid == 1003 }), "Exited ESRCH process must not be published with 0%/0B")
 
         // 4. Stale previousRusage delta window (dt > 60s while systemPSRefreshInterval is 120s) falls back to `/bin/ps`.
@@ -828,7 +825,7 @@ final class ProcessTreeTests: XCTestCase {
         }
         let staleBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(staleBackend, .psFallback)
-        XCTAssertGreaterThanOrEqual(state.psCalls, 3)
+        XCTAssertGreaterThanOrEqual(state.withLock { $0 }, 3)
     }
 
     func testCancellationDuringChunkedDeltaPSDoesNotMutateCachesOrRunawayTracker() async {
@@ -864,14 +861,13 @@ final class ProcessTreeTests: XCTestCase {
         }
         let compactPS = compactLines.joined(separator: "\n")
 
-        final class Counter: @unchecked Sendable { var deltaCalls = 0 }
-        let counter = Counter()
+        let counter = OSAllocatedUnfairLock(initialState: 0)
 
         let cancelledOutcome = await monitor.sampleFullProcessesOutcome(
             now: t0.addingTimeInterval(50),
             psRunner: { args, _ in
                 if args.contains("-p") {
-                    counter.deltaCalls += 1
+                    counter.withLock { $0 += 1 }
                     return CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: true)
                 }
                 return CommandResult(exitCode: 0, stdout: compactPS, stderr: "", timedOut: false)
@@ -882,7 +878,7 @@ final class ProcessTreeTests: XCTestCase {
         )
 
         XCTAssertEqual(cancelledOutcome, .degradedLightweight([]))
-        XCTAssertEqual(counter.deltaCalls, 1, "Cancellation on chunk 1 must stop before launching chunk 2")
+        XCTAssertEqual(counter.withLock { $0 }, 1, "Cancellation on chunk 1 must stop before launching chunk 2")
         let cacheCountAfterCancel = await monitor.cachedIdentityEntryCount()
         XCTAssertEqual(cacheCountAfterCancel, baselineCacheCount, "Cancelled delta ps must not overwrite identity cache")
 

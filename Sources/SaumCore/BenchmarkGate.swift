@@ -71,12 +71,20 @@ public enum BenchmarkGate {
         public let tier: String
         public let maxWallSeconds: Double
         public let maxCPUPercent: Double
+        public let maxChildCPUPercent: Double
         public let maxFootprintMB: Double
 
-        public init(tier: String, maxWallSeconds: Double, maxCPUPercent: Double, maxFootprintMB: Double) {
+        public init(
+            tier: String,
+            maxWallSeconds: Double,
+            maxCPUPercent: Double,
+            maxFootprintMB: Double,
+            maxChildCPUPercent: Double = 80
+        ) {
             self.tier = tier
             self.maxWallSeconds = maxWallSeconds
             self.maxCPUPercent = maxCPUPercent
+            self.maxChildCPUPercent = maxChildCPUPercent
             self.maxFootprintMB = maxFootprintMB
         }
     }
@@ -86,14 +94,15 @@ public enum BenchmarkGate {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Budget {
         let base: Budget
-        if phaseName.contains("idle") {
-            base = Budget(tier: "idle", maxWallSeconds: 20, maxCPUPercent: 80, maxFootprintMB: 512)
+        if phaseName.contains("idle") || phaseName.contains("overview_steady") {
+            base = Budget(tier: "idle", maxWallSeconds: 20, maxCPUPercent: 80, maxFootprintMB: 512, maxChildCPUPercent: 25)
         } else if phaseName.contains("natural_reclaim") {
-            base = Budget(tier: "reclaim", maxWallSeconds: 30, maxCPUPercent: 100, maxFootprintMB: 512)
-        } else if phaseName.contains("hover") || phaseName.contains("shelf") || phaseName.contains("menubar") {
-            base = Budget(tier: "interactive", maxWallSeconds: 40, maxCPUPercent: 250, maxFootprintMB: 640)
+            base = Budget(tier: "reclaim", maxWallSeconds: 30, maxCPUPercent: 100, maxFootprintMB: 512, maxChildCPUPercent: 25)
+        } else if phaseName.contains("hover") || phaseName.contains("shelf") || phaseName.contains("menubar")
+            || phaseName.contains("cursor_sweep") || phaseName.contains("mouseMoved") {
+            base = Budget(tier: "interactive", maxWallSeconds: 40, maxCPUPercent: 250, maxFootprintMB: 640, maxChildCPUPercent: 80)
         } else {
-            base = Budget(tier: "stress", maxWallSeconds: 60, maxCPUPercent: 350, maxFootprintMB: 768)
+            base = Budget(tier: "stress", maxWallSeconds: 60, maxCPUPercent: 350, maxFootprintMB: 768, maxChildCPUPercent: 80)
         }
         let mult = Double(environment["SAUM_BENCH_BUDGET_MULTIPLIER"] ?? "").flatMap { $0 > 0 ? $0 : nil } ?? 1.0
         guard mult != 1.0 else { return base }
@@ -101,7 +110,8 @@ public enum BenchmarkGate {
             tier: base.tier,
             maxWallSeconds: base.maxWallSeconds * mult,
             maxCPUPercent: base.maxCPUPercent * mult,
-            maxFootprintMB: base.maxFootprintMB * mult
+            maxFootprintMB: base.maxFootprintMB * mult,
+            maxChildCPUPercent: base.maxChildCPUPercent * mult
         )
     }
 
@@ -110,6 +120,7 @@ public enum BenchmarkGate {
         cpuPercent: Double,
         footprintMB: Double,
         budget: Budget,
+        childCPUPercent: Double = 0,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
         if environment["SAUM_BENCH_DISABLE_BUDGET"] == "1" {
@@ -117,6 +128,7 @@ public enum BenchmarkGate {
         }
         return wallSeconds <= budget.maxWallSeconds
             && cpuPercent <= budget.maxCPUPercent
+            && childCPUPercent <= budget.maxChildCPUPercent
             && footprintMB <= budget.maxFootprintMB
     }
 }

@@ -5,17 +5,17 @@
     "Sources/Saum/AppState+Telemetry.swift": 867,
     "Sources/Saum/AppState.swift": 880,
     "Sources/Saum/Benchmark/UIBenchmarkRunner+FeatureChecks.swift": 815,
-    "Sources/Saum/Benchmark/UIBenchmarkRunner+PopoverScenarios.swift": 936,
+    "Sources/Saum/Benchmark/UIBenchmarkRunner+PopoverScenarios.swift": 935,
     "Sources/Saum/Benchmark/UIBenchmarkRunner+VisualAudit.swift": 751,
-    "Sources/Saum/MenuBarOverflowController+Activation.swift": 773,
+    "Sources/Saum/MenuBarOverflowController+Activation.swift": 770,
     "Sources/Saum/Notch/AirPodsVectorGlyphs.swift": 811,
     "Sources/Saum/Notch/NotchIslandController+SystemEvents.swift": 757,
     "Sources/Saum/NotchNowPlayingMonitor.swift": 975,
     "Sources/Saum/NotchUSBConnectionGlyph.swift": 771,
     "Sources/Saum/NotchWeatherMonitor.swift": 849,
-    "Sources/Saum/SaumApp+StatusBar.swift": 860,
-    "Sources/Saum/Views/FansTabView.swift": 795,
-    "Sources/Saum/Views/PopoverRootView.swift": 829,
+    "Sources/Saum/SaumApp+StatusBar.swift": 858,
+    "Sources/Saum/Views/FansTabView.swift": 789,
+    "Sources/Saum/Views/PopoverRootView.swift": 826,
     "Sources/SaumCore/Models.swift": 918,
     "Sources/SaumCore/NotchWeatherModels.swift": 817,
     "Sources/SaumCore/ProcessMonitor+NativeAndParsing.swift": 857,
@@ -24,7 +24,7 @@
     "Sources/SaumSMC/SMCClient.swift": 863,
     "Tests/SaumCoreTests/BatteryAndCurveTests.swift": 795,
     "Tests/SaumCoreTests/NotchIslandTests.swift": 975,
-    "Tests/SaumCoreTests/ProcessTreeTests.swift": 906
+    "Tests/SaumCoreTests/ProcessTreeTests.swift": 902
   },
   "unchecked_sendable": {
     "Sources/Saum/AirPodsProximityMonitor.swift": 1,
@@ -35,7 +35,7 @@
     "Sources/SaumCore/ProcessExitWatcher.swift": 1,
     "Tests/SaumCoreTests/BoundedFetchAndWeatherTests.swift": 1,
     "Tests/SaumCoreTests/ProcessExitAndKeepAwakeTests.swift": 1,
-    "Tests/SaumCoreTests/ProcessTreeTests.swift": 4
+    "Tests/SaumCoreTests/ProcessTreeTests.swift": 0
   },
   "nonisolated_unsafe": {
     "Sources/Saum/NotchSystemMonitors.swift": 1,
@@ -43,8 +43,6 @@
     "Sources/SaumCore/CommandRunner.swift": 1
   },
   "semicolon_lines": {
-    "Sources/Saum/Benchmark/UIBenchmarkRunner+NotchScenarios.swift": 4,
-    "Sources/Saum/Benchmark/UIBenchmarkRunner+PopoverScenarios.swift": 2,
     "Sources/Saum/MenuBarOverflowController+Activation.swift": 2,
     "Sources/Saum/Notch/NotchIslandController+NotificationsAndSchedule.swift": 1,
     "Sources/Saum/Notch/NotchIslandController+NowPlaying.swift": 1,

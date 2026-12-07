@@ -14,6 +14,7 @@ python3 - "$ROOT" <<'PY'
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -37,7 +38,8 @@ MAX_LINE_LENGTH = 200
 TOKEN_START_RE = re.compile(r'//|/\*|#+"|"')
 MARKER_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 IMPORT_RE = re.compile(
-    r"^\s*(?:@testable\s+)?import\s+"
+    r"^\s*(?:(?:public|package|internal|fileprivate|private|"
+    r"@(?:testable|preconcurrency|_exported|_implementationOnly))\s+)*import\s+"
     r"(?:(?:class|struct|enum|protocol|func|var|typealias)\s+)?(\w+)"
 )
 DEBUG_CALL_RE = re.compile(r"\b(NSLog|debugPrint)\s*\(")
@@ -110,39 +112,53 @@ def scrub_swift_source(text: str) -> tuple[str, list[tuple[int, str]]]:
                 line_no = text.count("\n", 0, marker.start()) + 1
                 comment_hits.append((line_no, marker.group(1)))
         else:
-            hashes = len(token) - 1 if token.startswith("#") else 0
-            quote = start + hashes
-            width = 3 if text.startswith('"""', quote) else 1
-            closing = ('"' * width) + ("#" * hashes)
-            pos = quote + width
-            while pos < length:
-                candidate = text.find('"', pos)
-                if candidate < 0:
-                    pos = length
-                    break
-                if not text.startswith(closing, candidate):
-                    pos = candidate + 1
-                    continue
-                if hashes > 0:
-                    slash_end = candidate - 1
-                    escaped = (
-                        slash_end >= quote + width
-                        and text[slash_end] == "\\"
-                        and (slash_end - hashes < quote + width or text[slash_end - hashes : slash_end] == "#" * hashes)
-                    )
-                else:
-                    slash = candidate - 1
-                    slash_count = 0
-                    while slash >= quote + width and text[slash] == "\\":
-                        slash_count += 1
-                        slash -= 1
-                    escaped = (slash_count % 2) == 1
-                if escaped:
-                    pos = candidate + 1
-                    continue
-                pos = candidate + len(closing)
-                break
-            end = pos
+            def string_end(begin: int, opening: str) -> int:
+                hashes = len(opening) - 1
+                quote = begin + hashes
+                width = 3 if text.startswith('"""', quote) else 1
+                closing = ('"' * width) + ('#' * hashes)
+                escape = "\\" + ('#' * hashes)
+                pos = quote + width
+                while pos < length:
+                    if text.startswith(escape, pos):
+                        pos += len(escape)
+                        if pos < length and text[pos] == "(":
+                            depth = 1
+                            pos += 1
+                            while pos < length and depth:
+                                nested = TOKEN_START_RE.match(text, pos)
+                                if nested and nested.group() == "//":
+                                    newline = text.find("\n", pos)
+                                    pos = length if newline < 0 else newline
+                                elif nested and nested.group() == "/*":
+                                    comment_depth = 1
+                                    pos += 2
+                                    while pos < length and comment_depth:
+                                        if text.startswith("/*", pos):
+                                            comment_depth += 1
+                                            pos += 2
+                                        elif text.startswith("*/", pos):
+                                            comment_depth -= 1
+                                            pos += 2
+                                        else:
+                                            pos += 1
+                                elif nested:
+                                    pos = string_end(pos, nested.group())
+                                else:
+                                    if text[pos] == "(":
+                                        depth += 1
+                                    elif text[pos] == ")":
+                                        depth -= 1
+                                    pos += 1
+                        else:
+                            pos += 1
+                    elif text.startswith(closing, pos):
+                        return pos + len(closing)
+                    else:
+                        pos += 1
+                return length
+
+            end = string_end(start, token)
 
         if end <= start:
             end = start + 1
@@ -250,7 +266,12 @@ for path in swift_files:
         fail("placeholder", rel, marker_line, f"{marker} comment marker is forbidden")
 
     # 2. Module boundary checks
-    if rel.startswith("Sources/SaumSMC/"):
+    if rel.startswith("Sources/saum-smc/"):
+        for i, line in enumerate(clean_lines, 1):
+            m = IMPORT_RE.match(line)
+            if m and m.group(1) not in SAUM_SMC_ALLOWED_IMPORTS | {"SaumSMC"}:
+                fail("module-boundary", rel, i, f"import {m.group(1)} is forbidden in saum-smc")
+    elif rel.startswith("Sources/SaumSMC/"):
         for i, line in enumerate(clean_lines, 1):
             m = IMPORT_RE.match(line)
             if m and m.group(1) not in SAUM_SMC_ALLOWED_IMPORTS:
@@ -347,7 +368,7 @@ plist_files = set((ROOT / "Sources/SaumCore/Resources").glob("*.lproj/Localizabl
 for directory, subdirs, filenames in os.walk(ROOT):
     subdirs[:] = [d for d in subdirs if d not in {".build", "dist", ".claude", ".git"}]
     for filename in filenames:
-        if filename.endswith(".plist"):
+        if filename.endswith((".plist", ".entitlements")):
             plist_files.add(Path(directory) / filename)
 
 for path in sorted(plist_files):
@@ -364,6 +385,12 @@ for path in shell_scripts:
     if proc.returncode != 0:
         detail = proc.stderr.strip() or f"bash -n exited {proc.returncode}"
         fail("shell-syntax", rel, 1, detail)
+
+perl_helper = ROOT / "Sources/SaumMediaRemoteHelper/mediaremote-qq-helper.pl"
+if perl_helper.exists() and shutil.which("perl"):
+    proc = subprocess.run(["perl", "-c", str(perl_helper)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        fail("perl", perl_helper.relative_to(ROOT).as_posix(), 1, proc.stderr.strip() or proc.stdout.strip())
 
 workflows = sorted((ROOT / ".forgejo/workflows").glob("*.yml"))
 if workflows:
@@ -396,27 +423,36 @@ if dist_dir.exists():
                 "temporary .Saum*.stage.* directory remains in dist/",
             )
 
-git_proc = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True)
-if git_proc.returncode != 0:
-    fail(
-        "git-tracked-secrets",
-        "(repository)",
-        1,
-        "git ls-files failed: " + git_proc.stderr.decode(errors="replace").strip(),
-    )
-else:
-    for name in git_proc.stdout.decode(errors="surrogateescape").split("\0"):
-        if not name:
-            continue
-        base_name = Path(name).name
-        is_secret = (
-            base_name == ".env"
-            or base_name.startswith(".env.")
-            or bool(re.search(r"(?i)(\.p12|\.pem|\.p8|\.key)$", base_name))
-            or bool(re.match(r"(?i)^id_(rsa|dsa|ecdsa|ed25519)(?:\.|$)", base_name))
+if (ROOT / ".git").exists():
+    git_proc = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True)
+    if git_proc.returncode != 0:
+        fail(
+            "git-tracked-secrets",
+            "(repository)",
+            1,
+            "git ls-files failed: " + git_proc.stderr.decode(errors="replace").strip(),
         )
-        if is_secret:
-            fail("git-tracked-secrets", name, 1, "sensitive file is tracked in git")
+        sensitive_names = []
+    else:
+        sensitive_names = git_proc.stdout.decode(errors="surrogateescape").split("\0")
+else:
+    sensitive_names = []
+    for directory, subdirs, filenames in os.walk(ROOT):
+        subdirs[:] = [d for d in subdirs if d not in {".git", ".build", "dist", ".claude", ".vscode"}]
+        sensitive_names.extend((Path(directory) / name).relative_to(ROOT).as_posix() for name in filenames)
+
+for name in sensitive_names:
+    if not name:
+        continue
+    base_name = Path(name).name
+    is_secret = (
+        base_name == ".env"
+        or base_name.startswith(".env.")
+        or bool(re.search(r"(?i)(\.p12|\.pem|\.p8|\.key)$", base_name))
+        or bool(re.match(r"(?i)^id_(rsa|dsa|ecdsa|ed25519)(?:\.|$)", base_name))
+    )
+    if is_secret:
+        fail("git-tracked-secrets", name, 1, "sensitive file is tracked in git")
 
 for msg in hints:
     print(msg)

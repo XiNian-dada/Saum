@@ -83,7 +83,7 @@ final class LiveSamplerSmokeTests: XCTestCase {
         XCTAssertTrue(unreadable.entries.isEmpty)
     }
 
-    func testListAllPIDsMatchesReadableHostPIDCoverage() {
+    func testListAllPIDsMatchesReadableHostPIDCoverage() throws {
         let byteCapacity = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
         XCTAssertGreaterThan(byteCapacity, 0)
 
@@ -103,7 +103,9 @@ final class LiveSamplerSmokeTests: XCTestCase {
                 proc_pid_rusage(pid, RUSAGE_INFO_V6, UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)) == 0
             }
         }
-        guard !readableRef.isEmpty else { return }
+        guard !readableRef.isEmpty else {
+            throw XCTSkip("No readable process rusage samples in current sandbox")
+        }
 
         let covered = readableRef.intersection(listedPIDs).count
         let coverageRatio = Double(covered) / Double(readableRef.count)

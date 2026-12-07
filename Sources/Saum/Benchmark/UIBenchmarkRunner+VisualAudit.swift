@@ -259,7 +259,6 @@ extension UIBenchmarkRunner {
             log("AUDIT_SCROLL tab=ports scrolled=\(scrolled)")
         }
         await capturePopover("va_06_ports_bottom.png", bg: darkBg)
-
         // 7. Settings: Light ZH, Dark EN, and scrolled to absolute bottom
         appState.showSettings = true
         appState.prefs.notchIslandEnabled = true
@@ -279,15 +278,17 @@ extension UIBenchmarkRunner {
             settingsWin.appearance = darkApp
             await captureWindowSnapshot(settingsWin, filename: "va_07_settings_dark_en.png")
         }
-        appState.selectedSettingsSection = .monitoring
-        try? await Task.sleep(for: .milliseconds(280))
-        if let settingsWin = featureHooks?.settingsWindowProvider() {
-            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_monitoring_en.png")
-        }
-        appState.selectedSettingsSection = .menuBar
-        try? await Task.sleep(for: .milliseconds(280))
-        if let settingsWin = featureHooks?.settingsWindowProvider() {
-            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_menubar_en.png")
+        for (section, filename) in [
+            (AppState.SettingsSection.monitoring, "va_07_settings_monitoring_en.png"),
+            (.menuBar, "va_07_settings_menubar_en.png"),
+            (.appearance, "va_07_settings_appearance_en.png"),
+            (.clipboard, "va_07_settings_clipboard_en.png"),
+        ] {
+            appState.selectedSettingsSection = section
+            try? await Task.sleep(for: .milliseconds(280))
+            if let settingsWin = featureHooks?.settingsWindowProvider() {
+                await captureWindowSnapshot(settingsWin, filename: filename)
+            }
         }
         appState.selectedSettingsSection = .notch
         try? await Task.sleep(for: .milliseconds(280))
@@ -299,7 +300,6 @@ extension UIBenchmarkRunner {
             }
             await captureWindowSnapshot(settingsWin, filename: "va_07_settings_bottom.png")
         }
-
         // 8. Notch Island: 57m collapsed in ZH & EN + Expanded with long `>>` hierarchical location + Grayscale
         if let hooks = featureHooks {
             closeAction()

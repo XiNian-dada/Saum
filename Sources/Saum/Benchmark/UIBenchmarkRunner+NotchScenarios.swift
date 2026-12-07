@@ -8,7 +8,7 @@ import SaumCore
 
 extension UIBenchmarkRunner {
     func runMenuBarAndNotchScenarios(filter: String?) async {
-        let hooksOnlyScenarios = ["menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf", "notch_island"]
+        let hooksOnlyScenarios = ["menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf", "notch_island", "onboarding"]
         for name in hooksOnlyScenarios where shouldRun(filter: filter, name) && featureHooks == nil {
             scenarioResults.append(.init(name: name, status: .skipped, reason: "missing_feature_hooks"))
         }
@@ -19,7 +19,7 @@ extension UIBenchmarkRunner {
         if shouldRun(filter: filter, "menubar_readouts"), let hooks = featureHooks {
             await measure("9b_menubar_readouts_settings_position") {
                 let (passed, note) = await verifyMenuBarReadouts(hooks)
-                if !passed { exitStatus = 2 }
+                if !passed { recordAssertionFailure("menubar_readouts verification failed") }
                 return note
             }
         }
@@ -27,7 +27,7 @@ extension UIBenchmarkRunner {
         if shouldRun(filter: filter, "menubar_appearance"), let hooks = featureHooks {
             await measure("9c_menubar_appearance") {
                 let (passed, note) = await verifyMenuBarAppearance(hooks)
-                if !passed { exitStatus = 2 }
+                if !passed { recordAssertionFailure("menubar_appearance verification failed") }
                 return note
             }
         }
@@ -35,7 +35,7 @@ extension UIBenchmarkRunner {
         if shouldRun(filter: filter, "shelf_idle"), let hooks = featureHooks {
             await measure("9d_shelf_idle_collapse") {
                 let (passed, note) = await verifyShelfIdle(hooks)
-                if !passed { exitStatus = 2 }
+                if !passed { recordAssertionFailure("shelf_idle verification failed") }
                 return note
             }
         }
@@ -43,7 +43,7 @@ extension UIBenchmarkRunner {
         if shouldRun(filter: filter, "shelf_motion"), let hooks = featureHooks {
             await measure("9e_shelf_dismissal_motion") {
                 let (passed, note) = await verifyShelfMotion(hooks)
-                if !passed { exitStatus = 2 }
+                if !passed { recordAssertionFailure("shelf_motion verification failed") }
                 return note
             }
         }
@@ -108,6 +108,9 @@ extension UIBenchmarkRunner {
 
                 appState.prefs = savedPrefs
                 hooks.setYieldSpace(false)
+                if !yieldVerified { recordAssertionFailure("menubar_shelf yield width did not shrink as expected") }
+                if !toggleVerified { recordAssertionFailure("menubar_shelf secondary action did not toggle the shelf") }
+                if !fallbackVerified { recordAssertionFailure("menubar_shelf unavailable icon did not keep the shelf open with feedback") }
                 return String(
                     format: "normalW=%.0f yieldW=%.0f restoredW=%.0f yieldOK=%@ barOpen=%@ barReleased=%@ fallbackVerified=%@",
                     normalWidth, minYieldWidth, restoredWidth,
@@ -117,18 +120,6 @@ extension UIBenchmarkRunner {
                     fallbackVerified ? "true" : "false"
                 )
             }
-            if !yieldVerified {
-                log("UI_BENCH_ASSERT_FAIL menubar_shelf yield width did not shrink as expected")
-                exitStatus = 2
-            }
-            if !toggleVerified {
-                log("UI_BENCH_ASSERT_FAIL menubar_shelf secondary action did not toggle the shelf")
-                exitStatus = 2
-            }
-            if !fallbackVerified {
-                log("UI_BENCH_ASSERT_FAIL menubar_shelf unavailable icon did not keep the shelf open with feedback")
-                exitStatus = 2
-            }
         }
 
         if shouldRun(filter: filter, "usb_handoff"), let hooks = featureHooks, appState.hasHardwareNotchScreen {
@@ -137,7 +128,10 @@ extension UIBenchmarkRunner {
             appState.prefs.notchShowUSBConnections = true
             hooks.syncNotchState()
             await measure("10b_usb_notification_handoff") {
-                guard let controller = hooks.notchController() else { exitStatus = 2; return "missing_controller" }
+                guard let controller = hooks.notchController() else {
+                    recordAssertionFailure("usb_handoff missing notch controller")
+                    return "missing_controller"
+                }
                 controller.previewCollapse()
                 let id = UInt64.max - 1
                 let port: UInt32 = 0x2210000
@@ -201,7 +195,10 @@ extension UIBenchmarkRunner {
                 appState.onPreviewNotchEffect?(.usbDrive)
                 let firstPreviewID = hooks.settingsPreviewController()?.model.usbNotice?.id
                 appState.onPreviewNotchEffect?(.usbDrive)
-                guard let preview = hooks.settingsPreviewController() else { exitStatus = 2; return "missing_preview" }
+                guard let preview = hooks.settingsPreviewController() else {
+                    recordAssertionFailure("usb_handoff missing settings preview")
+                    return "missing_preview"
+                }
                 let previewConnected = preview.model.usbNotice
                 let replayed = previewConnected?.kind == .storageConnected && firstPreviewID != nil && previewConnected?.id != firstPreviewID
                 try? await Task.sleep(for: .milliseconds(320))
@@ -212,7 +209,7 @@ extension UIBenchmarkRunner {
                 controller.endSettingsPreview()
                 let checks = [reconnected, centered, held, mounted, readable, notificationShown, queued, introduced, handedOff,
                               ejectionShown, removed, serialShown, warningShown, cancelled, directMount, replayed, previewMounted]
-                if checks.contains(false) { exitStatus = 2 }
+                if checks.contains(false) { recordAssertionFailure("usb_handoff state checks failed") }
                 return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) ejected=\(ejectionShown) removed=\(removed) warning=\(warningShown) serial=\(serialShown) cancelled=\(cancelled) directMount=\(directMount) replayed=\(replayed) previewMounted=\(previewMounted)"
             }
             appState.prefs = savedPrefs
@@ -228,7 +225,10 @@ extension UIBenchmarkRunner {
             appState.prefs.notchShowCalendar = false
             hooks.syncNotchState()
             await measure("10c_audio_connection") {
-                guard let controller = hooks.notchController() else { exitStatus = 2; return "missing_controller" }
+                guard let controller = hooks.notchController() else {
+                    recordAssertionFailure("menubar_readouts verification failed2")
+                    return "missing_controller"
+                }
                 let wired = NotchAudioNotice(id: "bench-wired", kind: .headphones)
                 let wireless = NotchAudioNotice(id: "bench-airpods", kind: .airPods)
                 controller.previewCollapse()
@@ -307,7 +307,7 @@ extension UIBenchmarkRunner {
 
                 appState.prefs.notchShowAudioConnections = true
                 hooks.syncNotchState()
-                if !(await verifyResidentAudioConnection(controller)) { exitStatus = 2 }
+                if !(await verifyResidentAudioConnection(controller)) { recordAssertionFailure("menubar_appearance verification failed1") }
                 controller.receiveAudioEvent(wired)
                 controller.receiveAudioEvent(wireless)
                 let holdsFirst = controller.model.audioNotice == wired
@@ -340,7 +340,7 @@ extension UIBenchmarkRunner {
                     && hooks.settingsPreviewController() == nil
                 if [disabled, previewVerified, exclusiveVisibility, manualRestore, replayExclusive, naturalRestore,
                     holdsFirst, handedOff, readable, notificationShown, removed, cleared, stayedClear, stoppedExclusive].contains(false) {
-                    exitStatus = 2
+                    recordAssertionFailure("audio_connection handoff or preview state checks failed")
                 }
                 return "disabled=\(disabled) previews=\(previewVerified) exclusive=\(exclusiveVisibility) manualRestore=\(manualRestore) replayExclusive=\(replayExclusive) naturalRestore=\(naturalRestore) stoppedExclusive=\(stoppedExclusive) held=\(holdsFirst) handoff=\(handedOff) readable=\(readable) notification=\(notificationShown) removed=\(removed) cleared=\(cleared) stayedClear=\(stayedClear)"
             }
@@ -355,9 +355,12 @@ extension UIBenchmarkRunner {
             appState.prefs.notchShowFocusPrompts = false
             hooks.syncNotchState()
             await measure("10d_notch_symmetry") {
-                guard let controller = hooks.notchController() else { exitStatus = 2; return "missing_controller" }
+                guard let controller = hooks.notchController() else {
+                    recordAssertionFailure("notch_symmetry missing notch controller")
+                    return "missing_controller"
+                }
                 let verified = await verifyRestingNotch(controller)
-                if !verified { exitStatus = 2 }
+                if !verified { recordAssertionFailure("notch_symmetry verification failed") }
                 return "pixelSymmetry=\(verified)"
             }
             appState.prefs = savedPrefs
@@ -425,8 +428,7 @@ extension UIBenchmarkRunner {
                         clearance.islandMinX, clearance.islandMaxX, clearance.statusMinX, clearance.statusMaxX, gap
                     ))
                     if gap < 0 {
-                        log("UI_BENCH_ASSERT_FAIL notch_island collided with Saum status item (gap=\(gap))")
-                        exitStatus = 2
+                        recordAssertionFailure("notch_island collided with Saum status item (gap=\(gap))")
                     }
                 }
                 if let notchView = hooks.notchPanelViewProvider() {
@@ -481,8 +483,7 @@ extension UIBenchmarkRunner {
                     hooks.syncNotchState()
                     try? await Task.sleep(for: .milliseconds(160))
                     if controller.model.hasActiveCountdownHint {
-                        log("UI_BENCH_ASSERT_FAIL notchShowCountdownHints=false did not dismiss countdown chin")
-                        exitStatus = 2
+                        recordAssertionFailure("notchShowCountdownHints=false did not dismiss countdown chin")
                     }
                     appState.prefs.notchShowCountdownHints = true
                     hooks.syncNotchState()
@@ -601,20 +602,22 @@ extension UIBenchmarkRunner {
                 return "collapsed_idle_2s"
             }
 
-            // Disable Notch Island and verify complete window teardown
-            appState.prefs = savedPrefs
-            appState.prefs.notchIslandEnabled = false
-            hooks.syncNotchState()
-            try? await Task.sleep(for: .milliseconds(200))
-            panelReleased = !hooks.isNotchPanelAlive()
-            let hasNotchScreen = appState.hasHardwareNotchScreen
-            log("NOTCH_TEARDOWN hasNotchScreen=\(hasNotchScreen) opened=\(panelOpened) passthrough=\(passthroughVerified) released=\(panelReleased)")
-            let lifecycleOK = hasNotchScreen
-                ? (panelOpened && panelReleased && passthroughVerified)
-                : (!panelOpened && panelReleased)
-            if !lifecycleOK {
-                log("UI_BENCH_ASSERT_FAIL notch_island lifecycle/passthrough failed (hasNotch=\(hasNotchScreen), opened=\(panelOpened), passthrough=\(passthroughVerified), released=\(panelReleased))")
-                exitStatus = 2
+            await measure("11c_notch_island_teardown") {
+                appState.prefs = savedPrefs
+                appState.prefs.notchIslandEnabled = false
+                hooks.syncNotchState()
+                try? await Task.sleep(for: .milliseconds(200))
+                panelReleased = !hooks.isNotchPanelAlive()
+                let hasNotchScreen = appState.hasHardwareNotchScreen
+                log("NOTCH_TEARDOWN hasNotchScreen=\(hasNotchScreen) opened=\(panelOpened) passthrough=\(passthroughVerified) released=\(panelReleased)")
+                let lifecycleOK = hasNotchScreen
+                    ? (panelOpened && panelReleased && passthroughVerified)
+                    : (!panelOpened && panelReleased)
+                if !lifecycleOK {
+                    recordAssertionFailure("notch_island lifecycle/passthrough failed (hasNotch=\(hasNotchScreen), "
+                        + "opened=\(panelOpened), passthrough=\(passthroughVerified), released=\(panelReleased))")
+                }
+                return "lifecycleOK=\(lifecycleOK) released=\(panelReleased)"
             }
         }
 
