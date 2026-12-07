@@ -1,5 +1,6 @@
-import Foundation
+import CoreGraphics
 import CryptoKit
+import Foundation
 
 public enum ClipboardItemKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case text, link, color, image, file
@@ -215,5 +216,126 @@ public enum ClipboardSearchEngine {
             cursor = text.index(after: found)
         }
         return 10
+    }
+}
+
+public enum ClipboardPanelAnchorKind: Sendable, Equatable {
+    case textCaret
+    case focusedInput
+    case mousePointer
+    case screenFallback
+}
+
+public struct ClipboardPanelAnchor: Sendable, Equatable {
+    public let rect: CGRect
+    public let kind: ClipboardPanelAnchorKind
+
+    public init(rect: CGRect, kind: ClipboardPanelAnchorKind) {
+        self.rect = rect
+        self.kind = kind
+    }
+}
+
+public struct ClipboardPanelPlacementResult: Sendable, Equatable {
+    public let origin: CGPoint
+    public let placedBelowAnchor: Bool
+
+    public init(origin: CGPoint, placedBelowAnchor: Bool) {
+        self.origin = origin
+        self.placedBelowAnchor = placedBelowAnchor
+    }
+}
+
+public enum ClipboardPanelPlacement {
+    /// Converts a macOS Accessibility / CoreGraphics top-left global rect into AppKit bottom-left screen coordinates.
+    public static func appKitRect(fromAccessibilityRect axRect: CGRect, primaryScreenMaxY: CGFloat) -> CGRect {
+        CGRect(
+            x: axRect.minX,
+            y: primaryScreenMaxY - axRect.maxY,
+            width: axRect.width,
+            height: axRect.height
+        )
+    }
+
+    public static func isUsableCaretRect(_ appKitRect: CGRect, screenFrames: [CGRect]) -> Bool {
+        guard appKitRect.minX.isFinite, appKitRect.minY.isFinite,
+              appKitRect.width.isFinite, appKitRect.height.isFinite,
+              appKitRect.width >= 0, appKitRect.height >= 1,
+              appKitRect.height <= 400,
+              appKitRect != .zero else {
+            return false
+        }
+        let probe = CGRect(
+            x: appKitRect.minX - 4,
+            y: appKitRect.minY - 4,
+            width: max(appKitRect.width, 1) + 8,
+            height: max(appKitRect.height, 1) + 8
+        )
+        return screenFrames.contains { $0.intersects(probe) }
+    }
+
+    public static func isUsableFocusedInputRect(_ appKitRect: CGRect, screenFrames: [CGRect]) -> Bool {
+        guard appKitRect.minX.isFinite, appKitRect.minY.isFinite,
+              appKitRect.width >= 16, appKitRect.height >= 12,
+              appKitRect.width <= 960, appKitRect.height <= 260 else {
+            return false
+        }
+        return screenFrames.contains { $0.intersects(appKitRect) }
+    }
+
+    public static func placement(
+        panelSize: CGSize,
+        anchor: ClipboardPanelAnchor,
+        visibleFrame: CGRect,
+        gap: CGFloat = 10,
+        edgeInset: CGFloat = 12
+    ) -> ClipboardPanelPlacementResult {
+        let minX = visibleFrame.minX + edgeInset
+        let maxX = max(minX, visibleFrame.maxX - edgeInset - panelSize.width)
+        let minY = visibleFrame.minY + edgeInset
+        let maxY = max(minY, visibleFrame.maxY - edgeInset - panelSize.height)
+
+        let preferredX: CGFloat = switch anchor.kind {
+        case .textCaret, .mousePointer:
+            anchor.rect.minX - 24
+        case .focusedInput:
+            anchor.rect.minX
+        case .screenFallback:
+            visibleFrame.midX - panelSize.width * 0.5
+        }
+        let x = min(max(preferredX, minX), maxX)
+
+        if anchor.kind == .screenFallback {
+            let fallbackY = visibleFrame.maxY - panelSize.height - 90
+            return ClipboardPanelPlacementResult(
+                origin: CGPoint(x: x, y: min(max(fallbackY, minY), maxY)),
+                placedBelowAnchor: true
+            )
+        }
+
+        let belowY = anchor.rect.minY - gap - panelSize.height
+        if belowY >= minY {
+            return ClipboardPanelPlacementResult(
+                origin: CGPoint(x: x, y: min(belowY, maxY)),
+                placedBelowAnchor: true
+            )
+        }
+
+        let aboveY = anchor.rect.maxY + gap
+        if aboveY <= maxY {
+            return ClipboardPanelPlacementResult(
+                origin: CGPoint(x: x, y: max(aboveY, minY)),
+                placedBelowAnchor: false
+            )
+        }
+
+        let spaceBelow = anchor.rect.minY - minY
+        let spaceAbove = visibleFrame.maxY - edgeInset - anchor.rect.maxY
+        let preferBelow = spaceBelow >= spaceAbove
+        let candidateY = preferBelow ? belowY : aboveY
+        return ClipboardPanelPlacementResult(
+            origin: CGPoint(x: x, y: min(max(candidateY, minY), maxY)),
+            placedBelowAnchor: preferBelow
+        )
     }
 }

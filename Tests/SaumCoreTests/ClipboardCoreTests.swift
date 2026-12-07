@@ -246,6 +246,56 @@ final class ClipboardCoreTests: XCTestCase {
         await store.close()
     }
 
+    func testAccessibilityRectConversionAcrossMultiMonitorLayouts() {
+        let primaryMaxY: CGFloat = 1000
+        // Primary display (AX y = 100..120 -> AppKit y = 880..900)
+        let primary = ClipboardPanelPlacement.appKitRect(
+            fromAccessibilityRect: CGRect(x: 200, y: 100, width: 2, height: 20),
+            primaryScreenMaxY: primaryMaxY
+        )
+        XCTAssertEqual(primary, CGRect(x: 200, y: 880, width: 2, height: 20))
+
+        // Secondary display stacked ABOVE primary (AX y = -400..-380 -> AppKit y = 1380..1400)
+        let upper = ClipboardPanelPlacement.appKitRect(
+            fromAccessibilityRect: CGRect(x: 50, y: -400, width: 2, height: 20),
+            primaryScreenMaxY: primaryMaxY
+        )
+        XCTAssertEqual(upper, CGRect(x: 50, y: 1380, width: 2, height: 20))
+
+        // Secondary display stacked BELOW primary (AX y = 1050..1070 -> AppKit y = -70..-50)
+        let lower = ClipboardPanelPlacement.appKitRect(
+            fromAccessibilityRect: CGRect(x: 50, y: 1050, width: 2, height: 20),
+            primaryScreenMaxY: primaryMaxY
+        )
+        XCTAssertEqual(lower, CGRect(x: 50, y: -70, width: 2, height: 20))
+    }
+
+    func testClipboardPanelPlacementPrefersBelowCaretFlipsAboveAndClampsEdges() {
+        let visibleFrame = CGRect(x: 0, y: 40, width: 1440, height: 860)
+        let panelSize = CGSize(width: 580, height: 440)
+
+        // Caret near top-left: places cleanly below caret with 10pt gap and 24pt left lead-in.
+        let topCaret = ClipboardPanelAnchor(rect: CGRect(x: 300, y: 760, width: 2, height: 20), kind: .textCaret)
+        let below = ClipboardPanelPlacement.placement(panelSize: panelSize, anchor: topCaret, visibleFrame: visibleFrame)
+        XCTAssertTrue(below.placedBelowAnchor)
+        XCTAssertEqual(below.origin.x, 276)
+        XCTAssertEqual(below.origin.y, 760 - 10 - 440)
+
+        // Caret near bottom-right: flips above caret and clamps inside right edgeInset (12pt).
+        let bottomCaret = ClipboardPanelAnchor(rect: CGRect(x: 1380, y: 120, width: 2, height: 20), kind: .textCaret)
+        let above = ClipboardPanelPlacement.placement(panelSize: panelSize, anchor: bottomCaret, visibleFrame: visibleFrame)
+        XCTAssertFalse(above.placedBelowAnchor)
+        XCTAssertEqual(above.origin.x, 1440 - 12 - 580)
+        XCTAssertEqual(above.origin.y, 140 + 10)
+
+        // Usable caret / focused input guards reject zero and giant container frames.
+        let screenFrames = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+        XCTAssertFalse(ClipboardPanelPlacement.isUsableCaretRect(.zero, screenFrames: screenFrames))
+        XCTAssertTrue(ClipboardPanelPlacement.isUsableCaretRect(topCaret.rect, screenFrames: screenFrames))
+        XCTAssertFalse(ClipboardPanelPlacement.isUsableFocusedInputRect(CGRect(x: 0, y: 0, width: 1200, height: 800), screenFrames: screenFrames))
+        XCTAssertTrue(ClipboardPanelPlacement.isUsableFocusedInputRect(CGRect(x: 100, y: 300, width: 420, height: 32), screenFrames: screenFrames))
+    }
+
     private func temporaryDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("SaumClipboardTests-" + UUID().uuidString, isDirectory: true)
     }
