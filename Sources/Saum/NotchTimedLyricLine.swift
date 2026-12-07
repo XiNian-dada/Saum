@@ -27,6 +27,10 @@ struct NotchTimedLyricLine: View {
     let reduceMotion: Bool
     var availableWidth: CGFloat = 364
 
+    static func estimatedIsMultiline(words: [SongLyrics.Word], maxWidth: CGFloat = 364) -> Bool {
+        LyricLineLayout.compute(words: words, maxWidth: max(120, maxWidth)).canvasHeight > 40
+    }
+
     private var shouldRunDisplayLink: Bool {
         track.isPlaying && scrub == nil && !reduceMotion && !words.isEmpty
     }
@@ -46,9 +50,6 @@ struct NotchTimedLyricLine: View {
             .frame(maxWidth: .infinity)
             .frame(height: initialLayout.canvasHeight)
         }
-        .scaleEffect((track.isPlaying || scrub != nil || reduceMotion) ? 1.0 : 0.965, anchor: .center)
-        .opacity((track.isPlaying || scrub != nil) ? 1.0 : 0.76)
-        .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.12), value: track.isPlaying)
     }
 
     private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: Color) {
@@ -345,7 +346,9 @@ private func drawSyllable(
         wordCtx.translateBy(x: -cx, y: -cy)
     }
 
-    let drawPoint = CGPoint(x: rect.minX, y: rect.minY)
+    // Vertically center each resolved glyph on `rect.midY` so CJK (PingFang SC) and Latin glyphs
+    // share the exact optical vertical center of SwiftUI `Text` with zero handoff shift.
+    let drawPoint = CGPoint(x: rect.minX, y: rect.midY)
     let dim = wordCtx.resolve(
         Text(verbatim: word.text)
             .font(font)
@@ -355,15 +358,15 @@ private func drawSyllable(
     if reduceMotion {
         if motion.fill >= 0.999 {
             let lit = wordCtx.resolve(Text(verbatim: word.text).font(font).foregroundStyle(highlightColor))
-            wordCtx.draw(lit, at: drawPoint, anchor: .topLeading)
+            wordCtx.draw(lit, at: drawPoint, anchor: .leading)
         } else {
-            wordCtx.draw(dim, at: drawPoint, anchor: .topLeading)
+            wordCtx.draw(dim, at: drawPoint, anchor: .leading)
         }
         return
     }
 
     guard let wave = rowWave else {
-        wordCtx.draw(dim, at: drawPoint, anchor: .topLeading)
+        wordCtx.draw(dim, at: drawPoint, anchor: .leading)
         return
     }
 
@@ -372,7 +375,7 @@ private func drawSyllable(
 
     // 1. Strictly ahead of the wave front + subtle feather: pure dim glyph.
     if rect.minX >= fadeEndX {
-        wordCtx.draw(dim, at: drawPoint, anchor: .topLeading)
+        wordCtx.draw(dim, at: drawPoint, anchor: .leading)
         return
     }
 
@@ -393,7 +396,7 @@ private func drawSyllable(
                     x: 0, y: 0
                 ))
                 auraLayer.opacity = auraLayerOpacity
-                auraLayer.draw(lit, at: drawPoint, anchor: .topLeading)
+                auraLayer.draw(lit, at: drawPoint, anchor: .leading)
             }
         }
         if glowAmt > 0.02, coreHaloAlpha > 0 {
@@ -403,17 +406,17 @@ private func drawSyllable(
                     radius: coreHaloBaseRadius + coreHaloGlowRadius * CGFloat(glowAmt),
                     x: 0, y: 0
                 ))
-                coreLayer.draw(lit, at: drawPoint, anchor: .topLeading)
+                coreLayer.draw(lit, at: drawPoint, anchor: .leading)
             }
         } else {
-            wordCtx.draw(lit, at: drawPoint, anchor: .topLeading)
+            wordCtx.draw(lit, at: drawPoint, anchor: .leading)
         }
         return
     }
 
     // 3. Straddling `[solidX, fadeEndX]` — covers BOTH the actively singing character AND the
     //    leading edge of the upcoming character with one identical continuous gradient mask.
-    wordCtx.draw(dim, at: drawPoint, anchor: .topLeading)
+    wordCtx.draw(dim, at: drawPoint, anchor: .leading)
 
     let lit = wordCtx.resolve(
         Text(verbatim: word.text)
@@ -433,7 +436,7 @@ private func drawSyllable(
                     x: 0, y: 0
                 ))
                 inner.opacity = auraLayerOpacity
-                inner.draw(lit, at: drawPoint, anchor: .topLeading)
+                inner.draw(lit, at: drawPoint, anchor: .leading)
 
                 inner.blendMode = .destinationIn
                 inner.fill(
@@ -456,7 +459,7 @@ private func drawSyllable(
                 x: 0, y: 0
             ))
         }
-        layer.draw(lit, at: drawPoint, anchor: .topLeading)
+        layer.draw(lit, at: drawPoint, anchor: .leading)
 
         layer.blendMode = .destinationIn
         layer.fill(
@@ -504,8 +507,8 @@ private struct LyricLineLayout {
         let attrs: [NSAttributedString.Key: Any] = [.font: nsFont]
         let lineHeight = ceil(nsFont.ascender - nsFont.descender + max(0, nsFont.leading))
         let rowSpacing: CGFloat = 1.5
-        let topHeadroom: CGFloat = 8.5
-        let bottomPad: CGFloat = 6.5
+        let topHeadroom: CGFloat = 7.0
+        let bottomPad: CGFloat = 7.0
 
         var rows: [[(word: SongLyrics.Word, width: CGFloat, trimmedWidth: CGFloat)]] = [[]]
         var currentRowWidth: CGFloat = 0

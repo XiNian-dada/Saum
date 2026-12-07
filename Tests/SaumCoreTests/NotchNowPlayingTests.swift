@@ -329,14 +329,18 @@ final class NotchNowPlayingTests: XCTestCase {
         // Before first vocal line -> intro interlude with preview of line 0 and exact wake time
         let intro = try XCTUnwrap(lyrics.frame(at: 3.0, trackDuration: 243))
         XCTAssertTrue(intro.isInterlude)
+        XCTAssertNil(intro.previousIndex)
         XCTAssertNil(intro.activeIndex)
+        XCTAssertEqual(intro.nextIndex, 0)
         XCTAssertEqual(intro.nextText, "Waiting in a car")
         XCTAssertEqual(intro.nextWakeTime ?? -1, 8.0, accuracy: 0.001)
 
         // Mid-way through line 0 -> active progress = 0.5, nextText = line 1, wake = 12.0
         let mid0 = try XCTUnwrap(lyrics.frame(at: 10.0, trackDuration: 243))
         XCTAssertFalse(mid0.isInterlude)
+        XCTAssertNil(mid0.previousIndex)
         XCTAssertEqual(mid0.activeIndex, 0)
+        XCTAssertEqual(mid0.nextIndex, 1)
         XCTAssertEqual(mid0.activeText, "Waiting in a car")
         XCTAssertEqual(mid0.nextText, "Waiting for a ride in the dark")
         XCTAssertEqual(mid0.activeProgress, 0.5, accuracy: 0.001)
@@ -345,6 +349,8 @@ final class NotchNowPlayingTests: XCTestCase {
         // Explicit blank timestamp at 16.50 -> instrumental break with nextText skipping blank to 24.0
         let gap = try XCTUnwrap(lyrics.frame(at: 18.0, trackDuration: 243))
         XCTAssertTrue(gap.isInterlude)
+        XCTAssertEqual(gap.previousIndex, 1)
+        XCTAssertEqual(gap.nextIndex, 3)
         XCTAssertEqual(gap.previousText, "Waiting for a ride in the dark")
         XCTAssertEqual(gap.nextText, "The night city grows")
         XCTAssertEqual(gap.nextWakeTime ?? -1, 24.0, accuracy: 0.001)
@@ -352,6 +358,9 @@ final class NotchNowPlayingTests: XCTestCase {
         // Final line -> active with nil nextWakeTime and clamped sweep
         let final = try XCTUnwrap(lyrics.frame(at: 29.0, trackDuration: 243))
         XCTAssertFalse(final.isInterlude)
+        XCTAssertEqual(final.previousIndex, 1)
+        XCTAssertEqual(final.activeIndex, 3)
+        XCTAssertNil(final.nextIndex)
         XCTAssertEqual(final.activeText, "The night city grows")
         XCTAssertNil(final.nextText)
         XCTAssertEqual(final.activeProgress, 0.5, accuracy: 0.01)

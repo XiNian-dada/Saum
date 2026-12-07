@@ -296,7 +296,9 @@ public struct SongLyrics: Sendable, Equatable {
     }
 
     public struct Frame: Sendable, Equatable {
+        public let previousIndex: Int?
         public let activeIndex: Int?
+        public let nextIndex: Int?
         public let previousText: String?
         public let activeText: String?
         public let nextText: String?
@@ -343,10 +345,10 @@ public struct SongLyrics: Sendable, Equatable {
             return nil
         }
 
-        func prevNonEmpty(before idx: Int) -> String? {
+        func prevNonEmpty(before idx: Int) -> (index: Int, line: Line)? {
             var i = min(lines.count - 1, idx - 1)
             while i >= 0 {
-                if !lines[i].text.isEmpty { return lines[i].text }
+                if !lines[i].text.isEmpty { return (i, lines[i]) }
                 i -= 1
             }
             return nil
@@ -357,7 +359,9 @@ public struct SongLyrics: Sendable, Equatable {
             let upcoming = nextNonEmpty(after: -1)
             let wake = upcoming?.line.time ?? lines.first?.time
             return Frame(
+                previousIndex: nil,
                 activeIndex: nil,
+                nextIndex: upcoming?.index,
                 previousText: nil,
                 activeText: nil,
                 nextText: upcoming?.line.text,
@@ -371,13 +375,16 @@ public struct SongLyrics: Sendable, Equatable {
         }
 
         let current = lines[rawIndex]
+        let previous = prevNonEmpty(before: rawIndex)
         let upcoming = nextNonEmpty(after: rawIndex)
 
         // Explicit blank timestamp marker in LRC indicates an instrumental interlude
         if current.text.isEmpty {
             return Frame(
+                previousIndex: previous?.index,
                 activeIndex: nil,
-                previousText: prevNonEmpty(before: rawIndex),
+                nextIndex: upcoming?.index,
+                previousText: previous?.line.text,
                 activeText: nil,
                 nextText: upcoming?.line.text,
                 nextTime: upcoming?.line.time,
@@ -411,7 +418,9 @@ public struct SongLyrics: Sendable, Equatable {
 
         if let cutoff = interludeAt, safeElapsed >= cutoff {
             return Frame(
+                previousIndex: rawIndex,
                 activeIndex: nil,
+                nextIndex: upcoming?.index,
                 previousText: current.text,
                 activeText: nil,
                 nextText: upcoming?.line.text,
@@ -432,8 +441,10 @@ public struct SongLyrics: Sendable, Equatable {
         }()
 
         return Frame(
+            previousIndex: previous?.index,
             activeIndex: rawIndex,
-            previousText: prevNonEmpty(before: rawIndex),
+            nextIndex: upcoming?.index,
+            previousText: previous?.line.text,
             activeText: current.text,
             nextText: upcoming?.line.text,
             nextTime: upcoming?.line.time,
