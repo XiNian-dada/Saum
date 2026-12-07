@@ -9,11 +9,55 @@ final class ScreenshotFlyInAnimator {
 
     private let window: FlyInOverlayWindow
     private let onCompletion: @MainActor () -> Void
+    private var chaseTimer: DispatchSourceTimer?
     private var didFinish = false
 
     private init(window: FlyInOverlayWindow, onCompletion: @escaping @MainActor () -> Void) {
         self.window = window
         self.onCompletion = onCompletion
+    }
+
+    /// Animates a captured screenshot thumbnail flying dynamically into the live mouse cursor,
+    /// chasing pointer movement smoothly at up to 120Hz until it catches the cursor tip.
+    static func animateFlyInToLiveCursor(
+        image: NSImage,
+        from sourceRect: NSRect,
+        onCompletion: @escaping @MainActor () -> Void = {}
+    ) {
+        guard sourceRect.width >= 1, sourceRect.height >= 1 else {
+            onCompletion()
+            return
+        }
+
+        let initialMouse = NSEvent.mouseLocation
+        let hostScreen = NSScreen.screens.first { $0.frame.contains(initialMouse) }
+            ?? NSScreen.screens.first { $0.frame.intersects(sourceRect) }
+            ?? NSScreen.main
+        let canvasFrame = hostScreen?.frame ?? sourceRect.insetBy(dx: -120, dy: -120)
+        let backingScale = hostScreen?.backingScaleFactor ?? 2.0
+
+        let window = makeOverlayWindow(frame: canvasFrame)
+        let (containerLayer, imageLayer) = attachLayers(
+            to: window,
+            canvasFrame: canvasFrame,
+            sourceRect: sourceRect,
+            image: image,
+            backingScale: backingScale
+        )
+
+        let animator = ScreenshotFlyInAnimator(window: window, onCompletion: onCompletion)
+        activeAnimators[ObjectIdentifier(animator)] = animator
+        window.orderFrontRegardless()
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animator.runReducedMotionFade(containerLayer: containerLayer)
+        } else {
+            animator.runMouseChasingFlyIn(
+                containerLayer: containerLayer,
+                imageLayer: imageLayer,
+                sourceRect: sourceRect
+            )
+        }
     }
 
     static func animateFlyIn(
@@ -36,6 +80,43 @@ final class ScreenshotFlyInAnimator {
             ?? NSScreen.main
         let backingScale = hostScreen?.backingScaleFactor ?? 2.0
 
+        let window = makeOverlayWindow(frame: canvasFrame)
+        let (containerLayer, imageLayer) = attachLayers(
+            to: window,
+            canvasFrame: canvasFrame,
+            sourceRect: sourceRect,
+            image: image,
+            backingScale: backingScale
+        )
+
+        let startCenter = CGPoint(
+            x: sourceRect.midX - canvasFrame.minX,
+            y: sourceRect.midY - canvasFrame.minY
+        )
+        let endCenter = CGPoint(
+            x: targetRect.midX - canvasFrame.minX,
+            y: targetRect.midY - canvasFrame.minY
+        )
+
+        let animator = ScreenshotFlyInAnimator(window: window, onCompletion: onCompletion)
+        activeAnimators[ObjectIdentifier(animator)] = animator
+        window.orderFrontRegardless()
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animator.runReducedMotionFade(containerLayer: containerLayer)
+        } else {
+            animator.runArcFlyIn(
+                containerLayer: containerLayer,
+                imageLayer: imageLayer,
+                startCenter: startCenter,
+                endCenter: endCenter,
+                startSize: sourceRect.size,
+                endSize: targetRect.size
+            )
+        }
+    }
+
+    private static func makeOverlayWindow(frame canvasFrame: NSRect) -> FlyInOverlayWindow {
         let window = FlyInOverlayWindow(
             contentRect: canvasFrame,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -51,7 +132,16 @@ final class ScreenshotFlyInAnimator {
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 4)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         window.setFrame(canvasFrame, display: false)
+        return window
+    }
 
+    private static func attachLayers(
+        to window: FlyInOverlayWindow,
+        canvasFrame: NSRect,
+        sourceRect: NSRect,
+        image: NSImage,
+        backingScale: CGFloat
+    ) -> (container: CALayer, image: CALayer) {
         let hostView = NSView(frame: NSRect(origin: .zero, size: canvasFrame.size))
         hostView.wantsLayer = true
         hostView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -62,16 +152,12 @@ final class ScreenshotFlyInAnimator {
             x: sourceRect.midX - canvasFrame.minX,
             y: sourceRect.midY - canvasFrame.minY
         )
-        let endCenter = CGPoint(
-            x: targetRect.midX - canvasFrame.minX,
-            y: targetRect.midY - canvasFrame.minY
-        )
 
         let containerLayer = CALayer()
         containerLayer.bounds = .zero
         containerLayer.position = startCenter
         containerLayer.shadowColor = NSColor.black.cgColor
-        containerLayer.shadowOpacity = 0.38
+        containerLayer.shadowOpacity = 0.36
         containerLayer.shadowOffset = CGSize(width: 0, height: -4)
         containerLayer.shadowRadius = 12
         containerLayer.contentsScale = backingScale
@@ -89,24 +175,100 @@ final class ScreenshotFlyInAnimator {
 
         containerLayer.addSublayer(imageLayer)
         hostView.layer?.addSublayer(containerLayer)
+        return (containerLayer, imageLayer)
+    }
 
-        let animator = ScreenshotFlyInAnimator(window: window, onCompletion: onCompletion)
-        activeAnimators[ObjectIdentifier(animator)] = animator
+    private func runMouseChasingFlyIn(
+        containerLayer: CALayer,
+        imageLayer: CALayer,
+        sourceRect: NSRect
+    ) {
+        let startSize = sourceRect.size
+        let aspect = max(0.35, min(2.8, startSize.width / max(startSize.height, 1)))
+        let chaseMaxSide: CGFloat = 44
+        let chaseSize = aspect >= 1
+            ? CGSize(width: chaseMaxSide, height: max(18, chaseMaxSide / aspect))
+            : CGSize(width: max(18, chaseMaxSide * aspect), height: chaseMaxSide)
+        let vanishSize = CGSize(width: max(10, chaseSize.width * 0.32), height: max(10, chaseSize.height * 0.32))
 
-        window.orderFrontRegardless()
+        var position = CGPoint(x: sourceRect.midX, y: sourceRect.midY)
+        var velocity = CGPoint(x: 0, y: 150)
+        let startTime = CACurrentMediaTime()
+        var lastStepTime = startTime
+        var catchStartTime: CFTimeInterval?
+        var catchStartSize = chaseSize
 
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            animator.runReducedMotionFade(containerLayer: containerLayer)
-        } else {
-            animator.runArcFlyIn(
-                containerLayer: containerLayer,
-                imageLayer: imageLayer,
-                startCenter: startCenter,
-                endCenter: endCenter,
-                startSize: sourceRect.size,
-                endSize: targetRect.size
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.didFinish else { return }
+            let now = CACurrentMediaTime()
+            let dt = min(max(now - lastStepTime, 1.0 / 240.0), 1.0 / 30.0)
+            lastStepTime = now
+            let elapsed = now - startTime
+            let mouse = NSEvent.mouseLocation
+
+            if !self.window.frame.contains(mouse),
+               let nextScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
+                self.window.setFrame(nextScreen.frame, display: false)
+                self.window.contentView?.frame = NSRect(origin: .zero, size: nextScreen.frame.size)
+            }
+
+            let ramp = min(elapsed / 0.34, 1.0)
+            let omega = 10.5 + 19.5 * ramp
+            let accelX = omega * omega * (mouse.x - position.x) - 2.0 * omega * velocity.x
+            let accelY = omega * omega * (mouse.y - position.y) - 2.0 * omega * velocity.y
+            velocity.x += accelX * dt
+            velocity.y += accelY * dt
+            position.x += velocity.x * dt
+            position.y += velocity.y * dt
+
+            let distance = hypot(mouse.x - position.x, mouse.y - position.y)
+            let shrinkT = min(elapsed / 0.30, 1.0)
+            let easedShrink = 1.0 - pow(1.0 - shrinkT, 3.0)
+            var currentSize = CGSize(
+                width: startSize.width + (chaseSize.width - startSize.width) * easedShrink,
+                height: startSize.height + (chaseSize.height - startSize.height) * easedShrink
             )
+            var currentCorner = 6.0 + 4.0 * easedShrink
+            var currentOpacity: Float = 1.0
+
+            if catchStartTime == nil, (elapsed >= 0.24 && distance <= 24) || elapsed >= 0.72 {
+                catchStartTime = now
+                catchStartSize = currentSize
+            }
+
+            if let fadeStart = catchStartTime {
+                let fadeT = min((now - fadeStart) / 0.085, 1.0)
+                let easedFade = fadeT * fadeT
+                position.x += (mouse.x - position.x) * min(1.0, 0.38 + 0.52 * fadeT)
+                position.y += (mouse.y - position.y) * min(1.0, 0.38 + 0.52 * fadeT)
+                currentSize = CGSize(
+                    width: catchStartSize.width + (vanishSize.width - catchStartSize.width) * easedFade,
+                    height: catchStartSize.height + (vanishSize.height - catchStartSize.height) * easedFade
+                )
+                currentCorner = 10.0 + 2.0 * easedFade
+                currentOpacity = Float(max(0.0, 1.0 - easedFade))
+                if fadeT >= 1.0 {
+                    self.finish()
+                    return
+                }
+            }
+
+            let localPos = CGPoint(
+                x: position.x - self.window.frame.minX,
+                y: position.y - self.window.frame.minY
+            )
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            containerLayer.position = localPos
+            containerLayer.opacity = currentOpacity
+            imageLayer.bounds = CGRect(origin: .zero, size: currentSize)
+            imageLayer.cornerRadius = currentCorner
+            CATransaction.commit()
         }
+        chaseTimer = timer
+        timer.resume()
     }
 
     private func runReducedMotionFade(containerLayer: CALayer) {
@@ -225,6 +387,8 @@ final class ScreenshotFlyInAnimator {
     private func finish() {
         guard !didFinish else { return }
         didFinish = true
+        chaseTimer?.cancel()
+        chaseTimer = nil
         window.orderOut(nil)
         window.contentView = nil
         window.close()

@@ -549,9 +549,9 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             return false
         }
 
-        // Return / Keypad Enter
+        // Return / Keypad Enter copies to clipboard by default.
         if (keyCode == 36 || keyCode == 76), flags.isEmpty, selectionRect != nil {
-            onConfirmStow?()
+            onCopyOnly?()
             return true
         }
 

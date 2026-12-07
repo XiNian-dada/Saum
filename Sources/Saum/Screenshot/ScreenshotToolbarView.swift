@@ -116,13 +116,13 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         saveButton.action = #selector(handleSave)
         stack.addArrangedSubview(saveButton)
 
-        let copyButton = makeIconButton(
-            symbolName: "doc.on.doc",
-            tooltip: L10n.string("screenshot.action.copy", language: language)
+        let stowButton = makeIconButton(
+            symbolName: "tray.and.arrow.down",
+            tooltip: L10n.string("screenshot.action.stow", language: language)
         )
-        copyButton.target = self
-        copyButton.action = #selector(handleCopy)
-        stack.addArrangedSubview(copyButton)
+        stowButton.target = self
+        stowButton.action = #selector(handleDone)
+        stack.addArrangedSubview(stowButton)
 
         ocrButton = makeIconButton(
             symbolName: "text.viewfinder",
@@ -157,9 +157,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         cancelButton.action = #selector(handleCancel)
         stack.addArrangedSubview(cancelButton)
 
-        let doneButton = makeDoneButton(title: L10n.string("screenshot.action.stow", language: language))
+        let doneButton = makeDoneButton(title: L10n.string("screenshot.action.copy", language: language))
         doneButton.target = self
-        doneButton.action = #selector(handleDone)
+        doneButton.action = #selector(handleCopy)
         stack.addArrangedSubview(doneButton)
 
         addSubview(stack)
@@ -245,7 +245,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         button.layer?.cornerCurve = .continuous
         button.title = " \(title)"
         button.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let image = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: title)?
+        let image = NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: title)?
             .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
         image?.isTemplate = true
         button.image = image

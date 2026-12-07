@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class ScreenshotOverlayWindowController: NSObject {
     var onConfirmStow: ((_ pngData: Data, _ image: NSImage, _ sourceScreenRect: NSRect) -> Void)?
-    var onCopyOnly: ((_ pngData: Data, _ image: NSImage) -> Void)?
+    var onCopyOnly: ((_ pngData: Data, _ image: NSImage, _ sourceScreenRect: NSRect) -> Void)?
     var onSaveComplete: (() -> Void)?
     var onCancel: (() -> Void)?
     var onColorPicked: ((_ formatted: String, _ color: PickedPixelColor) -> Void)?
@@ -126,7 +126,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         writeToPasteboard(pngData: exported.pngData, image: exported.image)
         let callback = onCopyOnly
         dismiss()
-        callback?(exported.pngData, exported.image)
+        callback?(exported.pngData, exported.image, exported.screenRect)
     }
 
     func saveSelection() {

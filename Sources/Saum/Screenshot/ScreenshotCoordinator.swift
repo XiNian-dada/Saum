@@ -72,8 +72,9 @@ final class ScreenshotCoordinator {
                         }
                     }
                 }
-                overlay.onCopyOnly = { [weak self] _, _ in
+                overlay.onCopyOnly = { [weak self] _, image, sourceRect in
                     self?.activeOverlay = nil
+                    ScreenshotFlyInAnimator.animateFlyInToLiveCursor(image: image, from: sourceRect)
                 }
                 overlay.onSaveComplete = { [weak self] in
                     self?.activeOverlay = nil
@@ -89,13 +90,10 @@ final class ScreenshotCoordinator {
                     self?.activeOverlay = nil
                     onOCRRecognized?(text)
                 }
-                overlay.onStartRecording = { [weak self, weak notchController] region in
+                overlay.onStartRecording = { [weak self] region in
                     guard let self else { return }
                     self.activeOverlay = nil
                     let hud = ScreenRecordingHUDController()
-                    hud.onRecordingSaved = { [weak notchController] url in
-                        notchController?.handleDroppedFiles([url], fromDragDrop: false)
-                    }
                     hud.onFinished = { [weak self] in
                         if self?.activeRecordingHUD === hud {
                             self?.activeRecordingHUD = nil
@@ -104,21 +102,12 @@ final class ScreenshotCoordinator {
                     self.activeRecordingHUD = hud
                     hud.start(region: region, language: language)
                 }
-                overlay.onStartScrollingCapture = { [weak self, weak notchController] region in
+                overlay.onStartScrollingCapture = { [weak self] region in
                     guard let self else { return }
                     self.activeOverlay = nil
                     let hud = ScrollingCaptureHUDController()
-                    hud.onCompleteStow = { [weak notchController] pngData, image, sourceRect in
-                        if let notchController {
-                            let targetRect = notchController.screenshotFlyInTargetRect(forScreen: capture.screen)
-                            ScreenshotFlyInAnimator.animateFlyIn(
-                                image: image,
-                                from: sourceRect,
-                                to: targetRect
-                            ) { [weak notchController] in
-                                notchController?.ingestScreenshotData(pngData, image: image)
-                            }
-                        }
+                    hud.onCompleteStow = { _, image, sourceRect in
+                        ScreenshotFlyInAnimator.animateFlyInToLiveCursor(image: image, from: sourceRect)
                     }
                     hud.onFinished = { [weak self] in
                         if self?.activeScrollingHUD === hud {
