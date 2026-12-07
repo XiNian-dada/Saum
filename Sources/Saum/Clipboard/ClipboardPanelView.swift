@@ -304,7 +304,10 @@ struct ClipboardPanelView: View {
                     onSelect(item, false)
                 }
                 if item.textContent != nil {
-                    action("clipboard.action.copy_plain", icon: "text.alignleft") {
+                    action(
+                        willAutoPaste ? "clipboard.action.paste_plain" : "clipboard.action.copy_plain",
+                        icon: "text.alignleft"
+                    ) {
                         onSelect(item, true)
                     }
                 }

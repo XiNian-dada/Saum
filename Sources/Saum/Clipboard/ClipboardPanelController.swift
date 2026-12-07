@@ -132,6 +132,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             }
             // Wait for key-window focus restoration after orderOut and physical Return key release.
             try? await Task.sleep(for: .milliseconds(90))
+            guard !targetApp.isTerminated, targetApp.isActive else { return }
             await Self.postPasteKeystroke()
         }
     }

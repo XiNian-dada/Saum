@@ -117,6 +117,25 @@ final class ClipboardCoreTests: XCTestCase {
         await store.close()
     }
 
+    func testMultiFileDedupPersistsAcrossReopen() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let first = try XCTUnwrap(ClipboardItem.makeFiles(["/tmp/first", "/tmp/second"]))
+        try await store.upsert(first)
+        let duplicate = try XCTUnwrap(ClipboardItem.makeFiles(["/tmp/second", "/tmp/first"]))
+        let merged = try await store.upsert(duplicate)
+        XCTAssertEqual(merged.id, first.id)
+        XCTAssertEqual(merged.filePaths, ["/tmp/first", "/tmp/second"])
+        await store.close()
+
+        let reopened = try await store.loadRecent()
+        XCTAssertEqual(reopened.count, 1)
+        XCTAssertEqual(reopened.first?.id, first.id)
+        XCTAssertEqual(reopened.first?.filePaths, ["/tmp/first", "/tmp/second"])
+        await store.close()
+    }
+
     func testImageBlobsDeletionClearAndPathTraversal() async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -213,7 +232,9 @@ final class ClipboardCoreTests: XCTestCase {
         do {
             try await store.upsert(image, imageData: Data([2]))
             XCTFail("Mismatched content must be rejected")
-        } catch {}
+        } catch {
+            XCTAssertTrue(String(reflecting: error).contains("invalidImage"), "Unexpected error: \(error)")
+        }
         let empty = try await store.loadRecent()
         XCTAssertTrue(empty.isEmpty)
         try await store.upsert(image, imageData: Data([1]))

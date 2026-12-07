@@ -54,7 +54,7 @@ struct SettingsClipboardSection: View {
                 Text(state.t("settings.clipboard.auto_paste.subtitle"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if state.prefs.clipboardAutoPaste && !state.hasAccessibilityPermission {
+                if state.prefs.clipboardAutoPaste && !ClipboardPanelController.canSynthesizePaste {
                     HStack(spacing: 8) {
                         Label(
                             state.t("settings.clipboard.auto_paste.needs_ax"),

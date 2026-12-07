@@ -4,6 +4,12 @@ import Observation
 import SaumCore
 import UniformTypeIdentifiers
 
+private enum ClipboardImageCaptureLimits {
+    static let maximumRawInputBytes = 64 * 1024 * 1024
+    static let maximumPixels = 36_000_000
+    static let thumbnailMaximumSide = 2048
+}
+
 @MainActor
 @Observable
 final class ClipboardMonitor {
@@ -23,6 +29,8 @@ final class ClipboardMonitor {
     private var storeOpened = false
     private var lastChangeCount = 0
     private var isPaused = false
+    private var previousActiveBundleID: String?
+    private var previousActiveAppName: String?
 
     init(store: ClipboardHistoryStore = ClipboardHistoryStore()) {
         self.store = store
@@ -61,6 +69,9 @@ final class ClipboardMonitor {
                 await refreshFromStore()
                 guard !Task.isCancelled, self.isMonitoring, self.monitorGeneration == generation else { return }
                 lastChangeCount = NSPasteboard.general.changeCount
+                let activeApp = NSWorkspace.shared.frontmostApplication
+                previousActiveBundleID = activeApp?.bundleIdentifier
+                previousActiveAppName = activeApp?.localizedName
                 installObservers()
                 startTimer()
                 startTask = nil
@@ -253,18 +264,38 @@ final class ClipboardMonitor {
         source.resume()
     }
 
-    private func checkPasteboard() {
+    private func checkPasteboard(fromAppActivation: Bool = false) {
         let pasteboard = NSPasteboard.general
+        let app = NSWorkspace.shared.frontmostApplication
+        defer {
+            if fromAppActivation {
+                previousActiveBundleID = app?.bundleIdentifier
+                previousActiveAppName = app?.localizedName
+            }
+        }
         guard pasteboard.changeCount != lastChangeCount else { return }
         lastChangeCount = pasteboard.changeCount
-        let app = NSWorkspace.shared.frontmostApplication
         let types = Set((pasteboard.types ?? []).map(\.rawValue))
-        guard !ClipboardPrivacyPolicy.shouldIgnore(
+        let excludedBundleIDs = Set(currentPrefs.clipboardExcludedBundleIDs)
+        let sourceBundleID = fromAppActivation && previousActiveBundleID != app?.bundleIdentifier
+            ? previousActiveBundleID ?? app?.bundleIdentifier
+            : app?.bundleIdentifier
+        let sourceAppName = fromAppActivation && previousActiveBundleID != app?.bundleIdentifier
+            ? previousActiveAppName ?? app?.localizedName
+            : app?.localizedName
+        let ignorePreviousApp = fromAppActivation && ClipboardPrivacyPolicy.shouldIgnore(
+            pasteboardTypes: types,
+            sourceBundleID: previousActiveBundleID,
+            excludedBundleIDs: excludedBundleIDs,
+            ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
+        )
+        let ignoreCurrentApp = ClipboardPrivacyPolicy.shouldIgnore(
             pasteboardTypes: types,
             sourceBundleID: app?.bundleIdentifier,
-            excludedBundleIDs: Set(currentPrefs.clipboardExcludedBundleIDs),
+            excludedBundleIDs: excludedBundleIDs,
             ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
-        ) else {
+        )
+        guard !ignorePreviousApp, !ignoreCurrentApp else {
             return
         }
 
@@ -274,8 +305,8 @@ final class ClipboardMonitor {
             if !paths.isEmpty,
                let item = ClipboardItem.makeFiles(
                    paths,
-                   sourceAppName: app?.localizedName,
-                   sourceAppBundleID: app?.bundleIdentifier
+                   sourceAppName: sourceAppName,
+                   sourceAppBundleID: sourceBundleID
                ) {
                 persist(item, imageData: nil)
                 return
@@ -284,11 +315,13 @@ final class ClipboardMonitor {
 
         if currentPrefs.clipboardStoreImages {
             if let png = pasteboard.data(forType: .png) {
-                captureImage(png, isPNG: true, appName: app?.localizedName, bundleID: app?.bundleIdentifier)
+                guard png.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return }
+                captureImage(png, isPNG: true, appName: sourceAppName, bundleID: sourceBundleID)
                 return
             }
             if let tiff = pasteboard.data(forType: .tiff) {
-                captureImage(tiff, isPNG: false, appName: app?.localizedName, bundleID: app?.bundleIdentifier)
+                guard tiff.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return }
+                captureImage(tiff, isPNG: false, appName: sourceAppName, bundleID: sourceBundleID)
                 return
             }
         }
@@ -297,8 +330,8 @@ final class ClipboardMonitor {
            text.utf8.count <= ClipboardCaptureLimits.maxTextBytes,
            let item = ClipboardItem.makeText(
                text,
-               sourceAppName: app?.localizedName,
-               sourceAppBundleID: app?.bundleIdentifier
+               sourceAppName: sourceAppName,
+               sourceAppBundleID: sourceBundleID
            ) {
             persist(item, imageData: nil)
         }
@@ -328,15 +361,30 @@ final class ClipboardMonitor {
         _ data: Data,
         isPNG: Bool
     ) -> (data: Data, width: Int, height: Int, ext: String)? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        if isPNG, data.count <= ClipboardCaptureLimits.maxImageBytes,
-           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let width = props[kCGImagePropertyPixelWidth] as? Int,
-           let height = props[kCGImagePropertyPixelHeight] as? Int,
-           width > 0, height > 0 {
+        guard data.count <= ClipboardImageCaptureLimits.maximumRawInputBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0,
+              width <= ClipboardImageCaptureLimits.maximumPixels / height else {
+            return nil
+        }
+        if isPNG, data.count <= ClipboardCaptureLimits.maxImageBytes {
             return (data, width, height, "png")
         }
-        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(
+            source,
+            0,
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: false,
+                kCGImageSourceThumbnailMaxPixelSize: ClipboardImageCaptureLimits.thumbnailMaximumSide
+            ] as CFDictionary
+        ) else {
+            return nil
+        }
         if let png = encodeImage(image, utType: UTType.png.identifier, quality: nil),
            png.count <= ClipboardCaptureLimits.maxImageBytes {
             return (png, image.width, image.height, "png")
@@ -388,7 +436,9 @@ final class ClipboardMonitor {
 
     private func installObservers() {
         let center = NSWorkspace.shared.notificationCenter
-        addObserver(center, NSWorkspace.didActivateApplicationNotification) { $0.checkPasteboard() }
+        addObserver(center, NSWorkspace.didActivateApplicationNotification) {
+            $0.checkPasteboard(fromAppActivation: true)
+        }
         addObserver(center, NSWorkspace.willSleepNotification) { $0.pause() }
         addObserver(center, NSWorkspace.didWakeNotification) { $0.resume() }
         let distributed = DistributedNotificationCenter.default()
