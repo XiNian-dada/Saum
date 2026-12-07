@@ -1,0 +1,252 @@
+import XCTest
+import CryptoKit
+@testable import SaumCore
+
+@MainActor
+final class ClipboardCoreTests: XCTestCase {
+    func testColorFormatsAndInvalidValues() {
+        let samples = ["#abc": "#AABBCC", " #a1b2c3 ": "#A1B2C3", "#12345678": "#123456",
+                       "rgb(255, 0, 128)": "#FF0080", "rgba(0, 128, 255, 0.5)": "#0080FF",
+                       "hsl(120, 100%, 50%)": "#00FF00", "hsl(360, 100%, 50%)": "#FF0000",
+                       "hsl(0, 0%, 50%)": "#808080"]
+        for (input, expected) in samples { XCTAssertEqual(ClipboardColorParser.normalizedHex(from: input), expected) }
+        for input in ["#12", "#gggggg", "red #ffffff", "rgb(256,0,0)", "rgb(-1,0,0)", "rgba(0,0,0,2)",
+                      "rgb(0.5,0,0)", "hsl(361,50%,50%)", "hsl(0,101%,0%)", "hsl(0,50,50)", "rgb(0,0,0) extra", "rgb(nan,0,0)"] {
+            XCTAssertNil(ClipboardColorParser.normalizedHex(from: input), input)
+        }
+        let components = ClipboardColorParser.rgbComponents(fromHex: "#123456")
+        XCTAssertEqual(components?.r, 18)
+        XCTAssertEqual(components?.g, 52)
+        XCTAssertEqual(components?.b, 86)
+        XCTAssertNil(ClipboardColorParser.rgbComponents(fromHex: "invalid"))
+    }
+
+    func testFactoriesAndContentHashes() throws {
+        XCTAssertNil(ClipboardItem.makeText(" \n\t"))
+        XCTAssertNil(ClipboardItem.makeText(String(repeating: "😀", count: ClipboardCaptureLimits.maxTextBytes / 4 + 1)))
+        let text = try XCTUnwrap(ClipboardItem.makeText("hello\nworld"))
+        XCTAssertEqual(text.kind, .text)
+        XCTAssertEqual(text.previewText, "hello world")
+        XCTAssertEqual(text.contentHash, SHA256.hash(data: Data("hello\nworld".utf8)).map { String(format: "%02x", $0) }.joined())
+        XCTAssertEqual(text.contentHash, ClipboardItem.makeText("hello\nworld")?.contentHash)
+        XCTAssertEqual(ClipboardItem.makeText("HTTPS://example.com/a")?.kind, .link)
+        XCTAssertEqual(ClipboardItem.makeText("#abc")?.colorHex, "#AABBCC")
+        XCTAssertEqual(ClipboardItem.makeText("#abc")?.kind, .color)
+        XCTAssertEqual(ClipboardItem.makeText("https://example.com some text")?.kind, .text)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(ClipboardItem.makeText(String(repeating: "x", count: 400))).previewText.count, 240)
+        let files = try XCTUnwrap(ClipboardItem.makeFiles(["/tmp/a/../b", "/tmp/b", "/tmp/a"]))
+        XCTAssertEqual(files.filePaths, ["/tmp/a", "/tmp/b"])
+        XCTAssertEqual(files.contentHash, ClipboardItem.makeFiles(["/tmp/b", "/tmp/a"])?.contentHash)
+        XCTAssertNil(ClipboardItem.makeFiles(["", "  "]))
+        XCTAssertNil(ClipboardItem.makeImage(pngOrCompressedData: Data(), width: 1, height: 1))
+        XCTAssertNil(ClipboardItem.makeImage(pngOrCompressedData: Data([1]), width: 0, height: 1))
+        XCTAssertNil(ClipboardItem.makeImage(pngOrCompressedData: Data([1]), width: 1, height: 1, blobExtension: "../png"))
+        XCTAssertNil(ClipboardItem.makeImage(pngOrCompressedData: Data(repeating: 1, count: ClipboardCaptureLimits.maxImageBytes + 1), width: 1, height: 1))
+    }
+
+    func testPrivacyPolicy() {
+        for type in ClipboardPrivacyPolicy.concealedPasteboardTypes {
+            XCTAssertTrue(ClipboardPrivacyPolicy.shouldIgnore(pasteboardTypes: [type], sourceBundleID: nil,
+                                                            excludedBundleIDs: [], ignoreConcealed: true))
+            XCTAssertFalse(ClipboardPrivacyPolicy.shouldIgnore(pasteboardTypes: [type], sourceBundleID: nil,
+                                                             excludedBundleIDs: [], ignoreConcealed: false))
+        }
+        for bundle in ClipboardPrivacyPolicy.defaultSensitiveBundleIDs {
+            XCTAssertTrue(ClipboardPrivacyPolicy.shouldIgnore(pasteboardTypes: [], sourceBundleID: bundle.uppercased(),
+                                                            excludedBundleIDs: [], ignoreConcealed: true))
+        }
+        XCTAssertTrue(ClipboardPrivacyPolicy.shouldIgnore(pasteboardTypes: [], sourceBundleID: "COM.EXAMPLE.APP",
+                                                        excludedBundleIDs: ["com.example.app"], ignoreConcealed: false))
+        XCTAssertTrue(ClipboardPrivacyPolicy.shouldIgnore(pasteboardTypes: [ClipboardPrivacyPolicy.internalMarkerType],
+                                                        sourceBundleID: nil, excludedBundleIDs: [], ignoreConcealed: false))
+        XCTAssertFalse(ClipboardPrivacyPolicy.shouldIgnore(pasteboardTypes: [], sourceBundleID: "com.apple.Passwords",
+                                                         excludedBundleIDs: [], ignoreConcealed: false))
+    }
+
+    func testSearchCategoriesMultipleWordsAndFuzzyScores() throws {
+        var pinned = try XCTUnwrap(ClipboardItem.makeText("older", now: Date(timeIntervalSince1970: 1)))
+        pinned.isPinned = true
+        let plain = try XCTUnwrap(ClipboardItem.makeText("Hello wonderful world", now: Date(timeIntervalSince1970: 2)))
+        let recent = try XCTUnwrap(ClipboardItem.makeText("newest", now: Date(timeIntervalSince1970: 3)))
+        let link = try XCTUnwrap(ClipboardItem.makeText("https://example.com"))
+        let items = [plain, pinned, recent, link]
+        XCTAssertEqual(ClipboardSearchEngine.filter(items, query: "", category: .all).first?.id, pinned.id)
+        XCTAssertEqual(ClipboardSearchEngine.filter([plain, recent], query: " ", category: .all).first?.id, recent.id)
+        XCTAssertEqual(ClipboardSearchEngine.filter(items, query: "HELLO world", category: .text), [plain])
+        XCTAssertEqual(ClipboardSearchEngine.filter(items, query: "hlw", category: .all), [plain])
+        XCTAssertTrue(ClipboardSearchEngine.filter(items, query: "hello missing", category: .all).isEmpty)
+        XCTAssertEqual(ClipboardSearchEngine.filter(items, query: "", category: .pinned), [pinned])
+        XCTAssertEqual(ClipboardSearchEngine.filter(items, query: "", category: .link), [link])
+        XCTAssertTrue(ClipboardSearchEngine.filter(items, query: "", category: .image).isEmpty)
+        let prefix = try XCTUnwrap(ClipboardItem.makeText("world start"))
+        let substring = try XCTUnwrap(ClipboardItem.makeText("a world"))
+        XCTAssertEqual(ClipboardSearchEngine.filter([substring, prefix], query: "world", category: .all), [prefix, substring])
+    }
+
+    func testSQLitePersistenceDedupPinAndTouch() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let first = try XCTUnwrap(ClipboardItem.makeText("persist", sourceAppName: "Original", now: Date(timeIntervalSince1970: 1)))
+        try await store.upsert(first)
+        let pinned = try await store.togglePin(id: first.id)
+        XCTAssertTrue(pinned)
+        let duplicate = try XCTUnwrap(ClipboardItem.makeText("persist", sourceAppName: "Updated", now: Date(timeIntervalSince1970: 5)))
+        let merged = try await store.upsert(duplicate)
+        XCTAssertEqual(merged.id, first.id)
+        XCTAssertTrue(merged.isPinned)
+        XCTAssertEqual(merged.sourceAppName, "Updated")
+        XCTAssertEqual(merged.createdAt, first.createdAt)
+        XCTAssertEqual(merged.lastUsedAt, duplicate.lastUsedAt)
+        await store.close()
+        let loaded = try await store.loadRecent()
+        XCTAssertEqual(loaded, [merged])
+        let unpinned = try await store.togglePin(id: first.id)
+        XCTAssertFalse(unpinned)
+        try await store.touchUsed(id: first.id, at: Date(timeIntervalSince1970: 10))
+        let touched = try await store.loadRecent(limit: 1)
+        XCTAssertEqual(touched.first?.lastUsedAt, Date(timeIntervalSince1970: 10))
+        for (url, mode) in [(directory, 0o700), (directory.appendingPathComponent("blobs"), 0o700),
+                            (directory.appendingPathComponent("history.sqlite3"), 0o600)] {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, mode)
+        }
+        try await store.clearAll()
+        let empty = try await store.loadRecent()
+        XCTAssertTrue(empty.isEmpty)
+        await store.close()
+    }
+
+    func testImageBlobsDeletionClearAndPathTraversal() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let data = Data([1, 2, 3])
+        let image = try XCTUnwrap(ClipboardItem.makeImage(pngOrCompressedData: data, width: 2, height: 2))
+        let name = try XCTUnwrap(image.imageBlobFilename)
+        try await store.upsert(image, imageData: data)
+        let loadedData = await store.loadImageData(blobFilename: name)
+        XCTAssertEqual(loadedData, data)
+        let blobAttributes = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("blobs/" + name).path)
+        XCTAssertEqual((blobAttributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        let traversal = await store.loadImageData(blobFilename: "../history.sqlite3")
+        let absolute = await store.loadImageData(blobFilename: "/etc/passwd")
+        XCTAssertNil(traversal)
+        XCTAssertNil(absolute)
+        let pinResult = try await store.togglePin(id: image.id)
+        XCTAssertTrue(pinResult)
+        let text = try XCTUnwrap(ClipboardItem.makeText("remove me"))
+        try await store.upsert(text)
+        let orphan = directory.appendingPathComponent("blobs/orphan.png")
+        try Data([9]).write(to: orphan)
+        try await store.clearUnpinned()
+        let remaining = try await store.loadRecent()
+        XCTAssertEqual(remaining.map(\.id), [image.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+        try await store.delete(id: image.id)
+        let deleted = await store.loadImageData(blobFilename: name)
+        let bytes = await store.diskUsageBytes()
+        XCTAssertNil(deleted)
+        XCTAssertEqual(bytes, 0)
+        await store.close()
+    }
+
+    func testCountAndDiskEvictionPreservePinned() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        var pinned = try XCTUnwrap(ClipboardItem.makeText("pinned", now: Date(timeIntervalSince1970: 0)))
+        pinned.isPinned = true
+        try await store.upsert(pinned)
+        for index in 1...3 {
+            let item = try XCTUnwrap(ClipboardItem.makeText("text \(index)", now: Date(timeIntervalSince1970: Double(index))))
+            try await store.upsert(item, maxUnpinnedCount: 2)
+        }
+        let counted = try await store.loadRecent()
+        XCTAssertEqual(counted.count, 3)
+        XCTAssertFalse(counted.contains { $0.textContent == "text 1" })
+        try await store.clearUnpinned()
+        let firstData = Data([1, 2, 3])
+        let secondData = Data([4, 5, 6])
+        let first = try XCTUnwrap(ClipboardItem.makeImage(pngOrCompressedData: firstData, width: 1, height: 1, now: Date(timeIntervalSince1970: 4)))
+        let second = try XCTUnwrap(ClipboardItem.makeImage(pngOrCompressedData: secondData, width: 1, height: 1, now: Date(timeIntervalSince1970: 5)))
+        try await store.upsert(first, imageData: firstData, maxImageDiskBytes: 4)
+        try await store.upsert(second, imageData: secondData, maxImageDiskBytes: 4)
+        let evicted = try await store.loadRecent()
+        XCTAssertEqual(Set(evicted.map(\.id)), [pinned.id, second.id])
+        let bytes = await store.diskUsageBytes()
+        XCTAssertEqual(bytes, 3)
+        let oldBlob = await store.loadImageData(blobFilename: try XCTUnwrap(first.imageBlobFilename))
+        XCTAssertNil(oldBlob)
+        _ = try await store.togglePin(id: second.id)
+        try await store.upsert(pinned, maxUnpinnedCount: 0, maxImageDiskBytes: 0)
+        let preserved = try await store.loadRecent()
+        XCTAssertEqual(preserved.count, 2)
+        await store.close()
+    }
+
+    func testImageDiskEvictionPreservesOlderUnpinnedText() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let oldText = try XCTUnwrap(ClipboardItem.makeText("older text", now: Date(timeIntervalSince1970: 1)))
+        let newerImageData = Data([1, 2, 3])
+        let newerImage = try XCTUnwrap(ClipboardItem.makeImage(
+            pngOrCompressedData: newerImageData, width: 1, height: 1,
+            now: Date(timeIntervalSince1970: 2)
+        ))
+        try await store.upsert(oldText, maxUnpinnedCount: 10, maxImageDiskBytes: 10)
+        try await store.upsert(newerImage, imageData: newerImageData, maxUnpinnedCount: 10, maxImageDiskBytes: 0)
+        let remaining = try await store.loadRecent()
+        XCTAssertEqual(remaining.map(\.id), [oldText.id])
+        XCTAssertEqual(remaining.first?.textContent, "older text")
+        let diskUsage = await store.diskUsageBytes()
+        XCTAssertEqual(diskUsage, 0)
+        await store.close()
+    }
+
+    func testInvalidImageRollsBackAndStoreRemainsUsable() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let image = try XCTUnwrap(ClipboardItem.makeImage(pngOrCompressedData: Data([1]), width: 1, height: 1))
+        do {
+            try await store.upsert(image, imageData: Data([2]))
+            XCTFail("Mismatched content must be rejected")
+        } catch {}
+        let empty = try await store.loadRecent()
+        XCTAssertTrue(empty.isEmpty)
+        try await store.upsert(image, imageData: Data([1]))
+        let items = try await store.loadRecent()
+        XCTAssertEqual(items.count, 1)
+        await store.close()
+    }
+
+    func testPruneToLimitsAndDatabaseSidecarPermissions() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let first = try XCTUnwrap(ClipboardItem.makeText("one", now: Date(timeIntervalSince1970: 1)))
+        let second = try XCTUnwrap(ClipboardItem.makeText("two", now: Date(timeIntervalSince1970: 2)))
+        let pinned = try XCTUnwrap(ClipboardItem.makeText("pinned", now: Date(timeIntervalSince1970: 3)))
+        try await store.upsert(first, maxUnpinnedCount: 10)
+        try await store.upsert(second, maxUnpinnedCount: 10)
+        try await store.upsert(pinned, maxUnpinnedCount: 10)
+        _ = try await store.togglePin(id: pinned.id)
+
+        try await store.pruneToLimits(maxUnpinnedCount: 1)
+        let remaining = try await store.loadRecent()
+        XCTAssertEqual(Set(remaining.map(\.id)), Set([pinned.id, second.id]))
+
+        let basePath = directory.appendingPathComponent("history.sqlite3").path
+        for path in [basePath, basePath + "-wal", basePath + "-shm"] where FileManager.default.fileExists(atPath: path) {
+            let perms = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber
+            XCTAssertEqual(perms?.intValue, 0o600, "Expected 0600 on \(path)")
+        }
+        await store.close()
+    }
+
+    private func temporaryDirectory() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("SaumClipboardTests-" + UUID().uuidString, isDirectory: true)
+    }
+}

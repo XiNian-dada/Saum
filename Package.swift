@@ -29,6 +29,7 @@ let package = Package(
                 .process("Resources")
             ],
             linkerSettings: [
+                .linkedLibrary("sqlite3"),
                 .linkedFramework("IOKit"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("ServiceManagement")
@@ -47,6 +48,7 @@ let package = Package(
                 .linkedFramework("CoreLocation"),
                 .linkedFramework("Network"),
                 .linkedFramework("QuickLookThumbnailing"),
+                .linkedFramework("Vision"),
                 .linkedLibrary("sqlite3")
             ]
         ),

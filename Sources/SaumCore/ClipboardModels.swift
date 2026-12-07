@@ -1,0 +1,219 @@
+import Foundation
+import CryptoKit
+
+public enum ClipboardItemKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case text, link, color, image, file
+    public var id: String { rawValue }
+}
+
+public enum ClipboardFilterCategory: String, CaseIterable, Identifiable, Sendable {
+    case all, pinned, text, image, link, color, file
+    public var id: String { rawValue }
+}
+
+public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let kind: ClipboardItemKind
+    public let createdAt: Date
+    public var lastUsedAt: Date
+    public var isPinned: Bool
+    public let sourceAppName: String?
+    public let sourceAppBundleID: String?
+    public let textContent: String?
+    public let previewText: String
+    public let normalizedSearchText: String
+    public let filePaths: [String]
+    public let imageBlobFilename: String?
+    public let imageWidth: Int?
+    public let imageHeight: Int?
+    public let imageByteCount: Int?
+    public let contentHash: String
+    public let characterCount: Int
+    public let colorHex: String?
+
+    public init(
+        id: UUID, kind: ClipboardItemKind, createdAt: Date, lastUsedAt: Date, isPinned: Bool,
+        sourceAppName: String?, sourceAppBundleID: String?, textContent: String?, previewText: String,
+        normalizedSearchText: String, filePaths: [String], imageBlobFilename: String?, imageWidth: Int?,
+        imageHeight: Int?, imageByteCount: Int?, contentHash: String, characterCount: Int, colorHex: String?
+    ) {
+        self.id = id
+        self.kind = kind
+        self.createdAt = createdAt
+        self.lastUsedAt = lastUsedAt
+        self.isPinned = isPinned
+        self.sourceAppName = sourceAppName
+        self.sourceAppBundleID = sourceAppBundleID
+        self.textContent = textContent
+        self.previewText = previewText
+        self.normalizedSearchText = normalizedSearchText
+        self.filePaths = filePaths
+        self.imageBlobFilename = imageBlobFilename
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
+        self.imageByteCount = imageByteCount
+        self.contentHash = contentHash
+        self.characterCount = characterCount
+        self.colorHex = colorHex
+    }
+
+    public static func makeText(
+        _ rawText: String, sourceAppName: String? = nil, sourceAppBundleID: String? = nil, now: Date = Date()
+    ) -> ClipboardItem? {
+        guard rawText.utf8.count <= ClipboardCaptureLimits.maxTextBytes,
+              !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let color = ClipboardColorParser.normalizedHex(from: trimmed)
+        let url = URL(string: trimmed)
+        let isLink = !trimmed.contains(where: \.isWhitespace) && url?.host?.isEmpty == false
+            && ["http", "https"].contains(url?.scheme?.lowercased() ?? "")
+        return build(kind: color != nil ? .color : (isLink ? .link : .text), data: Data(rawText.utf8),
+                     text: rawText, preview: rawText, color: color, sourceName: sourceAppName,
+                     sourceID: sourceAppBundleID, now: now)
+    }
+
+    public static func makeImage(
+        pngOrCompressedData: Data, width: Int, height: Int, blobExtension: String = "png",
+        sourceAppName: String? = nil, sourceAppBundleID: String? = nil, now: Date = Date()
+    ) -> ClipboardItem? {
+        guard !pngOrCompressedData.isEmpty, pngOrCompressedData.count <= ClipboardCaptureLimits.maxImageBytes,
+              width > 0, height > 0, !blobExtension.isEmpty, blobExtension.utf8.count <= 16,
+              blobExtension.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
+        return build(kind: .image, data: pngOrCompressedData, preview: "", imageExtension: blobExtension,
+                     width: width, height: height, sourceName: sourceAppName, sourceID: sourceAppBundleID, now: now)
+    }
+
+    public static func makeFiles(
+        _ paths: [String], sourceAppName: String? = nil, sourceAppBundleID: String? = nil, now: Date = Date()
+    ) -> ClipboardItem? {
+        let normalized = Set(paths.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path }).sorted()
+        guard !normalized.isEmpty else { return nil }
+        let data = (try? JSONEncoder().encode(normalized)) ?? Data()
+        return build(kind: .file, data: data, preview: normalized.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", "),
+                     paths: normalized, sourceName: sourceAppName, sourceID: sourceAppBundleID, now: now)
+    }
+
+    private static func build(
+        kind: ClipboardItemKind, data: Data, text: String? = nil, preview: String, paths: [String] = [],
+        color: String? = nil, imageExtension: String? = nil, width: Int? = nil, height: Int? = nil,
+        sourceName: String?, sourceID: String?, now: Date
+    ) -> ClipboardItem {
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let singleLine = preview.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let search = ([text ?? preview] + paths + [sourceName ?? "", sourceID ?? ""]).joined(separator: " ").lowercased()
+        return ClipboardItem(id: UUID(), kind: kind, createdAt: now, lastUsedAt: now, isPinned: false,
+                             sourceAppName: sourceName, sourceAppBundleID: sourceID, textContent: text,
+                             previewText: String(singleLine.prefix(240)), normalizedSearchText: search, filePaths: paths,
+                             imageBlobFilename: imageExtension.map { "\(hash).\($0)" }, imageWidth: width, imageHeight: height,
+                             imageByteCount: kind == .image ? data.count : nil, contentHash: hash,
+                             characterCount: text?.count ?? 0, colorHex: color)
+    }
+}
+
+public enum ClipboardColorParser {
+    public static func normalizedHex(from text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if value.hasPrefix("#") {
+            let digits = String(value.dropFirst())
+            guard [3, 6, 8].contains(digits.count), digits.utf8.allSatisfy({
+                (48...57).contains($0) || (97...102).contains($0)
+            }) else { return nil }
+            let expanded = digits.count == 3 ? digits.map { "\($0)\($0)" }.joined() : String(digits.prefix(6))
+            return "#" + expanded.uppercased()
+        }
+        guard let opening = value.firstIndex(of: "("), value.last == ")" else { return nil }
+        let function = String(value[..<opening])
+        let parts = value[value.index(after: opening)..<value.index(before: value.endIndex)]
+            .split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        if function == "rgb" || function == "rgba" {
+            guard parts.count == (function == "rgb" ? 3 : 4) else { return nil }
+            let components = parts.prefix(3).compactMap(Double.init)
+            guard components.count == 3, components.allSatisfy({ $0.isFinite && (0...255).contains($0) && $0.rounded() == $0 }) else { return nil }
+            if function == "rgba" {
+                guard let alpha = Double(parts[3]), alpha.isFinite, (0...1).contains(alpha) else { return nil }
+            }
+            return hex(components)
+        }
+        guard function == "hsl", parts.count == 3, parts[1].hasSuffix("%"), parts[2].hasSuffix("%"),
+              let hue = Double(parts[0]), let saturation = Double(parts[1].dropLast()), let lightness = Double(parts[2].dropLast()),
+              hue.isFinite, (0...360).contains(hue), (0...100).contains(saturation), (0...100).contains(lightness) else { return nil }
+        let chroma = (1 - abs(2 * lightness / 100 - 1)) * saturation / 100
+        let sector = hue / 60
+        let secondary = chroma * (1 - abs(sector.truncatingRemainder(dividingBy: 2) - 1))
+        let triples = [[chroma, secondary, 0], [secondary, chroma, 0], [0, chroma, secondary],
+                       [0, secondary, chroma], [secondary, 0, chroma], [chroma, 0, secondary]]
+        let offset = lightness / 100 - chroma / 2
+        return hex(triples[min(Int(sector), 5)].map { ($0 + offset) * 255 })
+    }
+
+    public static func rgbComponents(fromHex hex: String) -> (r: UInt8, g: UInt8, b: UInt8)? {
+        guard hex.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#"),
+              let normalized = normalizedHex(from: hex), let number = UInt32(normalized.dropFirst(), radix: 16) else { return nil }
+        return (UInt8((number >> 16) & 255), UInt8((number >> 8) & 255), UInt8(number & 255))
+    }
+
+    private static func hex(_ values: [Double]) -> String {
+        "#" + values.map { String(format: "%02X", Int($0.rounded())) }.joined()
+    }
+}
+
+public enum ClipboardPrivacyPolicy {
+    public static let concealedPasteboardTypes: Set<String> = [
+        "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType",
+        "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType", "com.typeit4me.clipping", "Pasteboard generator type"
+    ]
+    public static let defaultSensitiveBundleIDs: Set<String> = [
+        "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7",
+        "com.bitwarden.desktop", "org.keepassxc.keepassxc", "com.dashlane.Dashlane", "com.lastpass.LastPass", "in.sinew.Enpass-Desktop"
+    ]
+    public static let internalMarkerType = "com.leeinx.saum.clipboard.internal"
+
+    public static func shouldIgnore(
+        pasteboardTypes: Set<String>, sourceBundleID: String?, excludedBundleIDs: Set<String>, ignoreConcealed: Bool
+    ) -> Bool {
+        if pasteboardTypes.contains(internalMarkerType) { return true }
+        if ignoreConcealed && !pasteboardTypes.isDisjoint(with: concealedPasteboardTypes) { return true }
+        guard let bundle = sourceBundleID?.lowercased() else { return false }
+        return excludedBundleIDs.contains { $0.lowercased() == bundle }
+            || (ignoreConcealed && defaultSensitiveBundleIDs.contains { $0.lowercased() == bundle })
+    }
+}
+
+public enum ClipboardCaptureLimits {
+    public static let maxTextBytes = 512 * 1024
+    public static let maxImageBytes = 10 * 1024 * 1024
+    public static let maxTotalImageDiskBytes = 150 * 1024 * 1024
+    public static let allowedHistoryCounts = [50, 100, 200, 500]
+}
+
+public enum ClipboardSearchEngine {
+    public static func filter(_ items: [ClipboardItem], query: String, category: ClipboardFilterCategory) -> [ClipboardItem] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        return items.compactMap { item -> (ClipboardItem, Int)? in
+            guard category == .all || (category == .pinned ? item.isPinned : category.rawValue == item.kind.rawValue) else { return nil }
+            var score = 0
+            for word in words {
+                guard let value = match(word, in: item.normalizedSearchText.lowercased()) else { return nil }
+                score += value
+            }
+            return (item, score)
+        }.sorted { left, right in
+            if left.0.isPinned != right.0.isPinned { return left.0.isPinned }
+            if left.1 != right.1 { return left.1 > right.1 }
+            if left.0.lastUsedAt != right.0.lastUsedAt { return left.0.lastUsedAt > right.0.lastUsedAt }
+            return left.0.id.uuidString < right.0.id.uuidString
+        }.map(\.0)
+    }
+
+    private static func match(_ word: String, in text: String) -> Int? {
+        if text.hasPrefix(word) { return 100 }
+        if text.contains(word) { return 60 }
+        var cursor = text.startIndex
+        for character in word {
+            guard let found = text[cursor...].firstIndex(of: character) else { return nil }
+            cursor = text.index(after: found)
+        }
+        return 10
+    }
+}
