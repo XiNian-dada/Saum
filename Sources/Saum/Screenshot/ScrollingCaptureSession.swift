@@ -7,12 +7,13 @@ import os
 import SaumCore
 @preconcurrency import ScreenCaptureKit
 
-struct ScrollingCaptureProgress: Sendable, Equatable {
+struct ScrollingCaptureProgress: Sendable {
     let pixelWidth: Int
     let pixelHeight: Int
     let frameCount: Int
     let reachedBottom: Bool
     let reachedHeightLimit: Bool
+    let previewImage: CGImage?
 }
 
 struct ScrollingCaptureResult {
@@ -28,6 +29,7 @@ final class ScrollingCaptureSession {
     var onProgress: ((ScrollingCaptureProgress) -> Void)?
     var onAutoScrollChanged: ((Bool) -> Void)?
     var onError: ((String) -> Void)?
+    private(set) var previewImage: NSImage?
 
     private(set) var isActive = false
     private(set) var isAutoScrolling = false
@@ -89,6 +91,9 @@ final class ScrollingCaptureSession {
             onProgress: { [weak self] progress in
                 Task { @MainActor [weak self] in
                     guard let self, self.isActive else { return }
+                    if let preview = progress.previewImage {
+                        self.previewImage = NSImage(cgImage: preview, size: NSSize(width: preview.width, height: preview.height))
+                    }
                     if progress.frameCount > self.lastReportedFrameCount {
                         self.lastReportedFrameCount = progress.frameCount
                         self.idleAutoScrollTicks = 0
@@ -159,6 +164,7 @@ final class ScrollingCaptureSession {
         guard isActive else { return nil }
         setAutoScrolling(false)
         isActive = false
+        previewImage = nil
         let activeStream = stream
         let activePipeline = pipeline
         let scale = activeRegion?.backingScale ?? 2.0
@@ -177,11 +183,13 @@ final class ScrollingCaptureSession {
             width: CGFloat(cgImage.width) / max(1, scale),
             height: CGFloat(cgImage.height) / max(1, scale)
         )
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        rep.size = logicalSize
-        guard let pngData = rep.representation(using: .png, properties: [:]) else { return nil }
-        let nsImage = NSImage(size: logicalSize)
-        nsImage.addRepresentation(rep)
+        let pngData = await Task.detached(priority: .userInitiated) {
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            rep.size = logicalSize
+            return rep.representation(using: .png, properties: [:])
+        }.value
+        guard let pngData else { return nil }
+        let nsImage = NSImage(cgImage: cgImage, size: logicalSize)
         return ScrollingCaptureResult(
             pngData: pngData,
             image: nsImage,
@@ -191,6 +199,7 @@ final class ScrollingCaptureSession {
     }
 
     func cancel() async {
+        previewImage = nil
         startGeneration &+= 1
         setAutoScrolling(false)
         isActive = false
@@ -260,6 +269,7 @@ final class ScrollingCaptureSession {
 private struct StitchPipelineState: Sendable {
     var stitcher: ScrollingScreenshotStitcher
     var isStopped = false
+    var preview: CGImage?
 }
 
 private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
@@ -295,7 +305,8 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
                 pixelHeight: box.stitcher.totalPixelHeight,
                 frameCount: box.stitcher.frameCount,
                 reachedBottom: markBottom || box.stitcher.hasReachedBottom,
-                reachedHeightLimit: box.stitcher.hasReachedHeightLimit
+                reachedHeightLimit: box.stitcher.hasReachedHeightLimit,
+                previewImage: box.preview
             )
         }
     }
@@ -305,6 +316,7 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
         return await Task.detached(priority: .userInitiated) {
             lock.withLock { box in
                 box.isStopped = true
+                box.preview = nil
                 let image = box.stitcher.finalize()
                 box.stitcher.reset()
                 return image
@@ -315,6 +327,7 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
     func reset() {
         state.withLock { box in
             box.isStopped = true
+            box.preview = nil
             box.stitcher.reset()
         }
     }
@@ -335,15 +348,29 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
 
         let snapshot: ScrollingCaptureProgress? = state.withLock { box in
             guard !box.isStopped else { return nil }
+            let previousFrameCount = box.stitcher.frameCount
             let status = box.stitcher.append(cgImage)
             switch status {
-            case .initial, .appended, .unchanged, .heightLimitReached:
+            case .initial, .appended, .heightLimitReached:
+                let preview = box.stitcher.frameCount > previousFrameCount
+                    ? Self.makeThumbnail(cgImage, previous: box.preview, totalHeight: box.stitcher.totalPixelHeight) : nil
+                box.preview = preview ?? box.preview
                 return ScrollingCaptureProgress(
                     pixelWidth: box.stitcher.totalPixelWidth,
                     pixelHeight: box.stitcher.totalPixelHeight,
                     frameCount: box.stitcher.frameCount,
                     reachedBottom: box.stitcher.hasReachedBottom,
-                    reachedHeightLimit: box.stitcher.hasReachedHeightLimit
+                    reachedHeightLimit: box.stitcher.hasReachedHeightLimit,
+                    previewImage: preview
+                )
+            case .unchanged:
+                return ScrollingCaptureProgress(
+                    pixelWidth: box.stitcher.totalPixelWidth,
+                    pixelHeight: box.stitcher.totalPixelHeight,
+                    frameCount: box.stitcher.frameCount,
+                    reachedBottom: box.stitcher.hasReachedBottom,
+                    reachedHeightLimit: box.stitcher.hasReachedHeightLimit,
+                    previewImage: nil
                 )
             case .rejectedOverlap:
                 return nil
@@ -352,6 +379,21 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
         if let snapshot {
             onProgress(snapshot)
         }
+    }
+
+    private static func makeThumbnail(_ image: CGImage, previous: CGImage?, totalHeight: Int) -> CGImage? {
+        let width = min(96, image.width)
+        let scale = CGFloat(width) / CGFloat(image.width)
+        let height = max(1, Int((CGFloat(totalHeight) * scale).rounded()))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .low
+        if let previous {
+            context.draw(previous, in: CGRect(x: 0, y: height - previous.height, width: width, height: previous.height))
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(image.height) * scale))
+        return context.makeImage()
     }
 
     private static func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {

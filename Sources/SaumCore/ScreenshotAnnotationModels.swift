@@ -1,6 +1,77 @@
 import Foundation
 import CoreGraphics
 
+public extension ScreenshotAnnotation {
+    func translated(by delta: CGSize) -> Self {
+        var result = self
+        result.startPoint = CGPoint(x: startPoint.x + delta.width, y: startPoint.y + delta.height)
+        result.endPoint = CGPoint(x: endPoint.x + delta.width, y: endPoint.y + delta.height)
+        result.points = points.map { CGPoint(x: $0.x + delta.width, y: $0.y + delta.height) }
+        return result
+    }
+
+    static func nextStepNumber(in annotations: [Self]) -> Int {
+        (annotations.filter { $0.kind == .step }.map(\.stepNumber).max() ?? 0) + 1
+    }
+
+    func hitTest(_ point: CGPoint, tolerance: CGFloat = 6) -> Bool {
+        let radius = kind == .mosaic && !points.isEmpty ? max(7, lineWidth * 2.25) + tolerance : max(tolerance, lineWidth / 2)
+        func nearSegment(_ start: CGPoint, _ end: CGPoint) -> Bool {
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let lengthSquared = dx * dx + dy * dy
+            let projection = lengthSquared > 0
+                ? min(1, max(0, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared)) : 0
+            return hypot(point.x - start.x - projection * dx, point.y - start.y - projection * dy) <= radius
+        }
+        switch kind {
+        case .select, .eyedropper: return false
+        case .step: return hypot(point.x - startPoint.x, point.y - startPoint.y) <= 14 + tolerance
+        case .text:
+            let size = CGSize(width: max(fontSize, CGFloat(text.count) * fontSize * 0.65), height: fontSize * 1.4)
+            return CGRect(origin: startPoint, size: size).insetBy(dx: -tolerance, dy: -tolerance).contains(point)
+        case .arrow: return nearSegment(startPoint, endPoint)
+        case .pen where !points.isEmpty, .mosaic where !points.isEmpty:
+            if points.count == 1 { return nearSegment(points[0], points[0]) }
+            return zip(points, points.dropFirst()).contains { nearSegment($0.0, $0.1) }
+        case .pen: return false
+        case .rectangle, .mosaic:
+            let rect = normalizedRect
+            if kind == .mosaic { return rect.contains(point) }
+            return rect.insetBy(dx: -radius, dy: -radius).contains(point)
+                && !rect.insetBy(dx: radius, dy: radius).contains(point)
+        case .ellipse:
+            let rect = normalizedRect
+            guard rect.width > 0, rect.height > 0 else { return nearSegment(startPoint, endPoint) }
+            let distance = hypot((point.x - rect.midX) / (rect.width / 2), (point.y - rect.midY) / (rect.height / 2))
+            return abs(distance - 1) <= radius / max(1, min(rect.width, rect.height) / 2)
+        }
+    }
+}
+
+public struct ScreenshotRecognitionResult: Equatable, Sendable {
+    public let text: String
+    public let barcodes: [String]
+
+    public init(text: String, barcodes: [String]) {
+        self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seen = Set<String>()
+        self.barcodes = barcodes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    public var combinedText: String {
+        ([text].filter { !$0.isEmpty } + barcodes.filter { !text.contains($0) }).joined(separator: "\n")
+    }
+
+    public var firstURL: URL? {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        let content = combinedText
+        return detector.matches(in: content, range: NSRange(content.startIndex..., in: content))
+            .compactMap(\.url).first { ["https", "http"].contains($0.scheme?.lowercased() ?? "") }
+    }
+}
+
 // MARK: - Screenshot Annotation Tooling
 
 /// Available tools in the interactive screenshot annotation toolbar.
@@ -13,6 +84,7 @@ public enum ScreenshotToolKind: String, CaseIterable, Identifiable, Sendable {
     case mosaic
     case text
     case eyedropper
+    case step
 
     public var id: String { rawValue }
 }
@@ -66,6 +138,7 @@ public struct ScreenshotAnnotation: Identifiable, Equatable, Sendable {
     public var points: [CGPoint]
     public var text: String
     public var fontSize: CGFloat
+    public var stepNumber: Int
 
     public init(
         id: UUID = UUID(),
@@ -76,7 +149,8 @@ public struct ScreenshotAnnotation: Identifiable, Equatable, Sendable {
         endPoint: CGPoint = .zero,
         points: [CGPoint] = [],
         text: String = "",
-        fontSize: CGFloat = 16
+        fontSize: CGFloat = 16,
+        stepNumber: Int = 1
     ) {
         self.id = id
         self.kind = kind
@@ -87,6 +161,7 @@ public struct ScreenshotAnnotation: Identifiable, Equatable, Sendable {
         self.points = points
         self.text = text
         self.fontSize = fontSize
+        self.stepNumber = max(1, stepNumber)
     }
 
     /// Bounding rectangle with non-negative width and height derived from `startPoint` and `endPoint`.
@@ -114,6 +189,13 @@ public struct ScreenshotAnnotationHistory: Equatable, Sendable {
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+
+    public mutating func rebase(from oldOrigin: CGPoint, to newOrigin: CGPoint) {
+        let delta = CGSize(width: oldOrigin.x - newOrigin.x, height: oldOrigin.y - newOrigin.y)
+        items = items.map { $0.translated(by: delta) }
+        undoStack = undoStack.map { $0.map { $0.translated(by: delta) } }
+        redoStack = redoStack.map { $0.map { $0.translated(by: delta) } }
+    }
 
     public mutating func push(_ annotation: ScreenshotAnnotation) {
         undoStack.append(items)

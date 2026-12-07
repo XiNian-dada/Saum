@@ -14,6 +14,8 @@ final class ScreenshotOverlayWindowController: NSObject {
     var onCancel: (() -> Void)?
     var onColorPicked: ((_ formatted: String, _ color: PickedPixelColor) -> Void)?
     var onOCRRecognized: ((_ text: String) -> Void)?
+    var onOCRResult: ((ScreenshotRecognitionResult, NSRect) -> Void)?
+    var onPin: ((NSImage, NSRect) -> Void)?
     var onStartRecording: ((_ region: ScreenRecordingRegion) -> Void)?
     var onStartScrollingCapture: ((_ region: ScreenRecordingRegion) -> Void)?
 
@@ -72,6 +74,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         canvas.onCancel = { [weak self] in self?.cancelOverlay() }
         canvas.onPickColor = { [weak self] color, format in self?.handlePickedColor(color, format: format) }
         canvas.onOCR = { [weak self] in self?.recognizeSelectionText() }
+        canvas.onPin = { [weak self] in self?.pinSelection() }
         canvas.onScrollCapture = { [weak self] in self?.startScrollingCapture() }
         canvas.onRecord = { [weak self] in self?.startRegionRecording() }
 
@@ -129,6 +132,14 @@ final class ScreenshotOverlayWindowController: NSObject {
         let callback = onCopyOnly
         dismiss()
         callback?(exported.pngData, exported.image, exported.screenRect)
+    }
+
+    func pinSelection() {
+        canvasView?.commitActiveTextField()
+        guard let exported = exportSelection() else { return }
+        let callback = onPin
+        dismiss()
+        callback?(exported.image, exported.screenRect)
     }
 
     func saveSelection() {
@@ -234,6 +245,11 @@ final class ScreenshotOverlayWindowController: NSObject {
         ocrGeneration &+= 1
         let generation = ocrGeneration
         let targetCanvas = canvasView
+        let anchor = capture.flatMap { capture in
+            targetCanvas?.selectionRect.map {
+                ScreenshotSelectionGeometry.globalAppKitRect(fromFlippedViewRect: $0, in: capture.screen.frame)
+            }
+        } ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
         targetCanvas?.setOCRBusy(true)
         showFeedbackBanner(L10n.string("screenshot.ocr.recognizing", language: language))
 
@@ -246,24 +262,19 @@ final class ScreenshotOverlayWindowController: NSObject {
                 }
             }
             do {
-                let text = try await ScreenshotOCRService.recognizeText(in: cropped)
+                let result = try await ScreenshotOCRService.recognizeTextAndBarcodes(in: cropped)
                 guard !Task.isCancelled, self.ocrGeneration == generation else { return }
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = result.combinedText
                 if trimmed.isEmpty {
                     self.showTransientFeedback(L10n.string("screenshot.ocr.empty", language: self.language))
                     return
                 }
                 self.writeStringToPasteboard(trimmed)
-                let copiedText = String(
-                    format: L10n.string("screenshot.ocr.copied", language: self.language),
-                    trimmed.count
-                )
-                self.showFeedbackBanner(copiedText)
                 let callback = self.onOCRRecognized
-                try? await Task.sleep(for: .milliseconds(420))
-                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
+                let resultCallback = self.onOCRResult
                 self.dismiss()
                 callback?(trimmed)
+                resultCallback?(result, anchor)
             } catch {
                 guard !Task.isCancelled, self.ocrGeneration == generation else { return }
                 self.showTransientFeedback(L10n.string("screenshot.ocr.failed", language: self.language))
@@ -493,4 +504,3 @@ final class ScreenshotOverlayWindow: NSWindow {
         return super.performKeyEquivalent(with: event)
     }
 }
-

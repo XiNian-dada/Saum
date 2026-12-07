@@ -24,12 +24,18 @@ final class ScrollingCaptureHUDController {
     private var metricsLabel: NSTextField?
     private var hintLabel: NSTextField?
     private var autoScrollButton: NSButton?
+    private var previewPanel: NSPanel?
+    private var previewImageView: NSImageView?
+    private var busyIndicator: NSProgressIndicator?
+    private var isFinishing = false
+    private var previewHidden = false
 
     func start(region: ScreenRecordingRegion, language: AppLanguage) {
         dismissToast()
         self.activeRegion = region
         self.language = language
         self.latestProgress = nil
+        isFinishing = false
 
         let captureSession = ScrollingCaptureSession()
         captureSession.onProgress = { [weak self] progress in
@@ -77,6 +83,7 @@ final class ScrollingCaptureHUDController {
             return
         }
         session = nil
+        setFinishing()
         Task { @MainActor [weak self] in
             guard let self else { return }
             let result = await captureSession.finish()
@@ -98,7 +105,12 @@ final class ScrollingCaptureHUDController {
 
     func finishAndSave() {
         guard let captureSession = session else { return }
+        guard captureSession.isActive else {
+            cancel()
+            return
+        }
         session = nil
+        setFinishing()
         Task { @MainActor [weak self] in
             guard let self else { return }
             let result = await captureSession.finish()
@@ -118,6 +130,7 @@ final class ScrollingCaptureHUDController {
     }
 
     func cancel() {
+        guard !isFinishing else { return }
         startTask?.cancel()
         startTask = nil
         let captureSession = session
@@ -138,6 +151,7 @@ final class ScrollingCaptureHUDController {
         rootStack.spacing = 10
         rootStack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         rootStack.translatesAutoresizingMaskIntoConstraints = false
+        rootStack.addArrangedSubview(captureHUDDragGrip())
 
         let icon = NSImageView()
         icon.image = NSImage(systemSymbolName: "scroll", accessibilityDescription: nil)?
@@ -171,6 +185,14 @@ final class ScrollingCaptureHUDController {
             )
             autoScrollButton = toggleBtn
             rootStack.addArrangedSubview(toggleBtn)
+        } else {
+            let unavailable = makeIconButton(
+                symbol: "figure.scroll",
+                tooltip: L10n.string("screenshot.scroll.auto_unavailable", language: language),
+                action: #selector(handleUnavailableAutoScroll)
+            )
+            unavailable.alphaValue = 0.42
+            rootStack.addArrangedSubview(unavailable)
         }
 
         let saveBtn = makeIconButton(
@@ -189,6 +211,22 @@ final class ScrollingCaptureHUDController {
             action: #selector(handleCancel)
         )
         rootStack.addArrangedSubview(cancelBtn)
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        busyIndicator = spinner
+        rootStack.addArrangedSubview(spinner)
+        let busyLabel = NSTextField(labelWithString: "")
+        busyLabel.identifier = NSUserInterfaceItemIdentifier("scroll-busy-label")
+        busyLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        busyLabel.textColor = NSColor.white.withAlphaComponent(0.7)
+        rootStack.addArrangedSubview(busyLabel)
+        rootStack.addArrangedSubview(makeIconButton(
+            symbol: "rectangle.rightthird.inset.filled",
+            tooltip: L10n.string("screenshot.scroll.preview_toggle", language: language),
+            action: #selector(handleTogglePreview)
+        ))
 
         container.addSubview(rootStack)
         NSLayoutConstraint.activate([
@@ -201,14 +239,22 @@ final class ScrollingCaptureHUDController {
         container.layoutSubtreeIfNeeded()
         let panel = makeFloatingPanel(size: container.fittingSize, anchorRect: region.globalAppKitRect)
         panel.contentView = container
+        panel.isMovableByWindowBackground = true
         panel.orderFrontRegardless()
         hudPanel = panel
+        presentPreviewPanel(anchorRect: region.globalAppKitRect)
     }
 
     private func refreshHUD() {
         if let progress = latestProgress, progress.frameCount > 0 {
             let framesText = String(format: L10n.string("screenshot.scroll.frames", language: language), progress.frameCount)
             metricsLabel?.stringValue = "\(progress.pixelWidth)×\(progress.pixelHeight) · \(framesText)"
+            if let preview = progress.previewImage {
+                previewImageView?.image = NSImage(
+                    cgImage: preview,
+                    size: NSSize(width: preview.width, height: preview.height)
+                )
+            }
         }
 
         let hintKey: String
@@ -222,6 +268,15 @@ final class ScrollingCaptureHUDController {
             hintKey = "screenshot.scroll.hint.manual"
         }
         hintLabel?.stringValue = L10n.string(hintKey, language: language)
+        if isFinishing, let hintLabel {
+            hintLabel.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
+        }
+        if isFinishing,
+           let label = hudPanel?.contentView?.subviews.compactMap({ $0 as? NSStackView })
+            .flatMap(\.arrangedSubviews).compactMap({ $0 as? NSTextField })
+            .first(where: { $0.identifier?.rawValue == "scroll-busy-label" }) {
+            label.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
+        }
 
         if let autoBtn = autoScrollButton {
             let autoOn = session?.isAutoScrolling == true
@@ -238,9 +293,8 @@ final class ScrollingCaptureHUDController {
         if let panel = hudPanel, let container = panel.contentView {
             container.layoutSubtreeIfNeeded()
             let fitted = container.fittingSize
-            if abs(panel.frame.width - fitted.width) > 4, let anchor = activeRegion?.globalAppKitRect {
-                let updated = makePanelOrigin(size: fitted, anchorRect: anchor)
-                panel.setFrame(NSRect(origin: updated, size: fitted), display: true)
+            if abs(panel.frame.width - fitted.width) > 4 {
+                panel.setFrame(NSRect(origin: panel.frame.origin, size: fitted), display: true)
             }
         }
     }
@@ -274,10 +328,18 @@ final class ScrollingCaptureHUDController {
     }
 
     private func tearDownLiveUI() {
+        latestProgress = nil
         regionFrame.close()
         hudPanel?.orderOut(nil)
         hudPanel?.close()
         hudPanel = nil
+        previewPanel?.orderOut(nil)
+        previewPanel?.close()
+        previewPanel = nil
+        previewImageView?.image = nil
+        previewImageView = nil
+        busyIndicator?.stopAnimation(nil)
+        busyIndicator = nil
         metricsLabel = nil
         hintLabel = nil
         autoScrollButton = nil
@@ -307,6 +369,50 @@ final class ScrollingCaptureHUDController {
     @objc private func handleSave() { finishAndSave() }
     @objc private func handleDone() { finishAndCopy() }
     @objc private func handleCancel() { cancel() }
+    @objc private func handleUnavailableAutoScroll() {}
+    @objc private func handleTogglePreview() {
+        previewHidden.toggle()
+        if previewHidden { previewPanel?.orderOut(nil) }
+        else { previewPanel?.orderFrontRegardless() }
+    }
+
+    private func setFinishing() {
+        isFinishing = true
+        previewPanel?.orderOut(nil)
+        previewPanel?.close()
+        previewPanel = nil
+        previewImageView?.image = nil
+        previewImageView = nil
+        latestProgress = nil
+        hudPanel?.contentView?.subviews.compactMap { $0 as? NSStackView }
+            .flatMap(\.arrangedSubviews).compactMap { $0 as? NSButton }
+            .forEach {
+                $0.isEnabled = false
+                $0.alphaValue = 0.35
+            }
+        busyIndicator?.startAnimation(nil)
+        refreshHUD()
+    }
+
+    private func presentPreviewPanel(anchorRect: NSRect) {
+        let preview = NSImageView(frame: NSRect(x: 0, y: 0, width: 96, height: 180))
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.wantsLayer = true
+        preview.layer?.cornerRadius = 8
+        preview.layer?.masksToBounds = true
+        let panel = makeFloatingPanel(size: NSSize(width: 104, height: 188), anchorRect: anchorRect)
+        panel.ignoresMouseEvents = true
+        panel.contentView = preview
+        let visible = NSScreen.screens.first(where: { $0.frame.intersects(anchorRect) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame ?? anchorRect
+        let x = min(max(visible.minX + 8, anchorRect.maxX + 10), visible.maxX - panel.frame.width - 8)
+        let y = min(max(visible.minY + 8, anchorRect.maxY - panel.frame.height), visible.maxY - panel.frame.height - 8)
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        previewHidden = false
+        panel.orderFrontRegardless()
+        previewImageView = preview
+        previewPanel = panel
+    }
 
     private func makeDarkHUDContainer() -> NSVisualEffectView {
         let view = NSVisualEffectView(frame: .zero)

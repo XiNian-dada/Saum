@@ -9,8 +9,15 @@ final class ScreenshotCoordinator {
     private var activeScrollingHUD: ScrollingCaptureHUDController?
     private var isCapturing = false
     private var captureTask: Task<Void, Never>?
+    private var pinnedPanels: [UUID: ScreenshotPinWindowController] = [:]
+    private var ocrResultPanel: ScreenshotOCRResultPanel?
 
     func tearDown() {
+        let pins = Array(pinnedPanels.values)
+        for pin in pins { pin.close() }
+        pinnedPanels.removeAll()
+        ocrResultPanel?.close()
+        ocrResultPanel = nil
         captureTask?.cancel()
         captureTask = nil
         activeOverlay?.dismiss()
@@ -106,6 +113,25 @@ final class ScreenshotCoordinator {
                     self?.activeOverlay = nil
                     onOCRRecognized?(text)
                 }
+                overlay.onPin = { [weak self] image, rect in
+                    guard let self else { return }
+                    self.activeOverlay = nil
+                    let identifier = UUID()
+                    let pin = ScreenshotPinWindowController()
+                    pin.onClose = { [weak self] in self?.pinnedPanels[identifier] = nil }
+                    self.pinnedPanels[identifier] = pin
+                    pin.present(image: image, at: rect, language: language)
+                }
+                overlay.onOCRResult = { [weak self] result, rect in
+                    guard let self else { return }
+                    self.ocrResultPanel?.close()
+                    let card = ScreenshotOCRResultPanel()
+                    card.onClose = { [weak self, weak card] in
+                        if self?.ocrResultPanel === card { self?.ocrResultPanel = nil }
+                    }
+                    self.ocrResultPanel = card
+                    card.present(result: result, near: rect, language: language)
+                }
                 overlay.onStartRecording = { [weak self] region in
                     guard let self else { return }
                     self.activeOverlay = nil
@@ -113,6 +139,14 @@ final class ScreenshotCoordinator {
                     hud.onFinished = { [weak self] in
                         if self?.activeRecordingHUD === hud {
                             self?.activeRecordingHUD = nil
+                        }
+                    }
+                    if let notchController, notchController.isSurfaceActive,
+                       notchController.appState.hasHardwareNotchScreen,
+                       notchController.appState.prefs.notchDropShelfEnabled {
+                        hud.onStowRecording = { [weak notchController] url in
+                            guard let notchController else { return }
+                            notchController.handleDroppedFiles([url], fromDragDrop: false)
                         }
                     }
                     self.activeRecordingHUD = hud

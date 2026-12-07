@@ -43,6 +43,8 @@ enum ScreenshotAnnotationRenderer {
                 )
             case .text:
                 drawText(annotation, selectionSize: selectionSize)
+            case .step:
+                drawStep(annotation, in: ctx)
             case .eyedropper:
                 break
             }
@@ -52,6 +54,20 @@ enum ScreenshotAnnotationRenderer {
     private static func cgColor(for preset: ScreenshotColorPreset) -> CGColor {
         let c = preset.rgba
         return CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
+    }
+
+    private static func drawStep(_ annotation: ScreenshotAnnotation, in context: CGContext) {
+        let center = annotation.startPoint
+        context.saveGState()
+        context.setFillColor(cgColor(for: annotation.color))
+        context.fillEllipse(in: CGRect(x: center.x - 14, y: center.y - 14, width: 28, height: 28))
+        context.restoreGState()
+        let number = NSAttributedString(string: String(annotation.stepNumber), attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: annotation.stepNumber > 99 ? 10 : 14, weight: .bold),
+            .foregroundColor: annotation.color == .white || annotation.color == .yellow ? NSColor.black : NSColor.white
+        ])
+        let size = number.size()
+        number.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
     }
 
     private static func nsColor(for preset: ScreenshotColorPreset) -> NSColor {
@@ -208,21 +224,27 @@ enum ScreenshotAnnotationRenderer {
 
         ctx.saveGState()
         if !annotation.points.isEmpty {
-            let brushPath = CGMutablePath()
-            if let first = annotation.points.first {
-                brushPath.move(to: first)
-                for p in annotation.points.dropFirst() {
-                    brushPath.addLine(to: p)
+            if annotation.points.count == 1, let point = annotation.points.first {
+                let radius = max(7, annotation.lineWidth * 2.25)
+                ctx.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+                ctx.clip()
+            } else {
+                let brushPath = CGMutablePath()
+                if let first = annotation.points.first {
+                    brushPath.move(to: first)
+                    for point in annotation.points.dropFirst() {
+                        brushPath.addLine(to: point)
+                    }
                 }
+                let stroked = brushPath.copy(
+                    strokingWithWidth: max(14, annotation.lineWidth * 4.5),
+                    lineCap: .round,
+                    lineJoin: .round,
+                    miterLimit: 4
+                )
+                ctx.addPath(stroked)
+                ctx.clip()
             }
-            let stroked = brushPath.copy(
-                strokingWithWidth: max(14, annotation.lineWidth * 4.5),
-                lineCap: .round,
-                lineJoin: .round,
-                miterLimit: 4
-            )
-            ctx.addPath(stroked)
-            ctx.clip()
         } else {
             ctx.clip(to: localRect)
         }

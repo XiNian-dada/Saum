@@ -85,13 +85,36 @@ extension ScreenshotCanvasView {
         switch handle {
         case .left, .right: NSCursor.resizeLeftRight.set()
         case .top, .bottom: NSCursor.resizeUpDown.set()
-        case .topLeft, .topRight, .bottomRight, .bottomLeft: NSCursor.crosshair.set()
+        case .topLeft, .bottomRight: Self.diagonalCursor(descending: true).set()
+        case .topRight, .bottomLeft: Self.diagonalCursor(descending: false).set()
         case .body:
             switch currentTool {
             case .select: NSCursor.openHand.set()
             case .text: NSCursor.iBeam.set()
-            case .arrow, .ellipse, .rectangle, .pen, .mosaic, .eyedropper: NSCursor.crosshair.set()
+            case .arrow, .ellipse, .rectangle, .pen, .mosaic, .eyedropper, .step: NSCursor.crosshair.set()
             }
         }
+    }
+
+    private static let descendingCursor = makeDiagonalCursor(descending: true)
+    private static let ascendingCursor = makeDiagonalCursor(descending: false)
+
+    private static func diagonalCursor(descending: Bool) -> NSCursor {
+        descending ? descendingCursor : ascendingCursor
+    }
+
+    private static func makeDiagonalCursor(descending: Bool) -> NSCursor {
+        let symbol = descending ? "arrow.up.left.and.arrow.down.right" : "arrow.up.right.and.arrow.down.left"
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { return .crosshair }
+        let canvas = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
+            let outline = NSImage.SymbolConfiguration(pointSize: 17, weight: .heavy)
+                .applying(.init(paletteColors: [.black]))
+            let foreground = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+                .applying(.init(paletteColors: [.white]))
+            image.withSymbolConfiguration(outline)?.draw(in: rect.insetBy(dx: 2, dy: 2))
+            image.withSymbolConfiguration(foreground)?.draw(in: rect.insetBy(dx: 2, dy: 2))
+            return true
+        }
+        return NSCursor(image: canvas, hotSpot: NSPoint(x: 12, y: 12))
     }
 }

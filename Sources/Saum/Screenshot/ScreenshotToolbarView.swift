@@ -19,6 +19,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     var onOCR: (() -> Void)?
     var onScrollCapture: (() -> Void)?
     var onRecord: (() -> Void)?
+    var onPin: (() -> Void)?
 
     var toolButtons: [(ScreenshotToolKind, NSButton)] = []
     var colorButtons: [(ScreenshotColorPreset, ScreenshotSwatchButton)] = []
@@ -54,11 +55,19 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             (.pen, "scribble.variable", L10n.string("screenshot.tool.pen", language: language)),
             (.mosaic, "checkerboard.rectangle", L10n.string("screenshot.tool.mosaic", language: language)),
             (.text, "textformat", L10n.string("screenshot.tool.text", language: language)),
+            (.step, "1.circle", L10n.string("screenshot.tool.step", language: language)),
             (.eyedropper, "eyedropper", L10n.string("screenshot.tool.eyedropper", language: language))
         ]
 
         for (kind, symbol, tooltip) in toolSpecs {
             let btn = makeIconButton(symbolName: symbol, tooltip: tooltip)
+            let shortcuts: [ScreenshotToolKind: String] = [
+                .arrow: "1", .ellipse: "2", .rectangle: "3", .pen: "4", .mosaic: "5", .text: "6", .step: "7", .eyedropper: "8"
+            ]
+            if let shortcut = shortcuts[kind] { btn.toolTip = "\(tooltip) (\(shortcut))" }
+            if kind == .mosaic {
+                btn.toolTip = L10n.string("screenshot.tool.mosaic.brush_hint", language: language)
+            }
             btn.target = self
             btn.action = #selector(handleToolTap(_:))
             btn.tag = toolButtons.count
@@ -158,6 +167,11 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         cancelButton.target = self
         cancelButton.action = #selector(handleCancel)
         stack.addArrangedSubview(cancelButton)
+
+        let pinButton = makeIconButton(symbolName: "pin", tooltip: L10n.string("screenshot.action.pin", language: language) + " (P)")
+        pinButton.target = self
+        pinButton.action = #selector(handlePin)
+        stack.addArrangedSubview(pinButton)
 
         let doneButton = makeDoneButton(title: L10n.string("screenshot.action.copy", language: language))
         doneButton.target = self
@@ -281,6 +295,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     @objc func handleRedo() { onRedo?() }
     @objc func handleSave() { onSave?() }
     @objc func handleCopy() { onCopy?() }
+    @objc func handlePin() { onPin?() }
     @objc func handleOCR() { onOCR?() }
     @objc func handleScrollCapture() { onScrollCapture?() }
     @objc func handleRecord() { onRecord?() }

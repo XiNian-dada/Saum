@@ -77,6 +77,7 @@ private final class CaptureRegionBorderView: NSView {
 @MainActor
 final class ScreenRecordingHUDController {
     var onRecordingSaved: ((URL) -> Void)?
+    var onStowRecording: ((URL) -> Void)?
     var onFinished: (() -> Void)?
 
     var isActive: Bool {
@@ -101,6 +102,10 @@ final class ScreenRecordingHUDController {
     private var timerLabel: NSTextField?
     private var audioButton: NSButton?
     private var pauseButton: NSButton?
+    private let countdown = ScreenRecordingCountdown()
+    private var controls: [NSButton] = []
+    private var savingSpinner: NSProgressIndicator?
+    private var savingLabel: NSTextField?
 
     func start(region: ScreenRecordingRegion, language: AppLanguage, captureAudio: Bool = true) {
         dismissToast()
@@ -127,6 +132,11 @@ final class ScreenRecordingHUDController {
         startTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
+                guard await self.countdown.run(in: region.globalAppKitRect, language: language) else {
+                    if !Task.isCancelled { self.cancelRecording() }
+                    return
+                }
+                guard !Task.isCancelled else { return }
                 try await self.session.start(region: region, captureAudio: captureAudio)
                 guard !Task.isCancelled, self.session.status == .recording else { return }
                 self.refreshAudioButton()
@@ -179,6 +189,7 @@ final class ScreenRecordingHUDController {
     }
 
     func cancelRecording() {
+        guard session.status != .finalizing else { return }
         startTask?.cancel()
         startTask = nil
         stopElapsedTimer()
@@ -198,6 +209,7 @@ final class ScreenRecordingHUDController {
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(captureHUDDragGrip())
 
         let dot = NSView(frame: .zero)
         dot.wantsLayer = true
@@ -251,6 +263,21 @@ final class ScreenRecordingHUDController {
             action: #selector(handleCancel)
         )
         stack.addArrangedSubview(cancelBtn)
+        controls = [audioBtn, pauseBtn, stopBtn, cancelBtn]
+        audioBtn.isEnabled = false
+        pauseBtn.isEnabled = false
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        savingSpinner = spinner
+        stack.addArrangedSubview(spinner)
+        let savingText = NSTextField(labelWithString: L10n.string("screenshot.recording.saving", language: language))
+        savingText.font = .systemFont(ofSize: 10.5, weight: .medium)
+        savingText.textColor = NSColor.white.withAlphaComponent(0.78)
+        savingText.isHidden = true
+        savingLabel = savingText
+        stack.addArrangedSubview(savingText)
 
         container.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -305,6 +332,13 @@ final class ScreenRecordingHUDController {
             action: #selector(handleOpenRecording(_:)),
             representedURL: url
         ))
+        if onStowRecording != nil {
+            stack.addArrangedSubview(makeTextButton(
+                title: L10n.string("screenshot.recording.stow", language: language),
+                action: #selector(handleStowRecording(_:)),
+                representedURL: url
+            ))
+        }
 
         let dismissBtn = makeIconButton(
             symbol: "xmark",
@@ -391,6 +425,16 @@ final class ScreenRecordingHUDController {
     }
 
     private func refreshHUDState(_ status: ScreenRecordingStatus) {
+        let finalizing = status == .finalizing
+        controls.forEach { $0.isEnabled = !finalizing }
+        controls.forEach { $0.alphaValue = finalizing ? 0.35 : 1 }
+        if finalizing { savingSpinner?.startAnimation(nil) }
+        else { savingSpinner?.stopAnimation(nil) }
+        savingLabel?.isHidden = !finalizing
+        if let panel = hudPanel, let content = panel.contentView {
+            content.layoutSubtreeIfNeeded()
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: content.fittingSize), display: true)
+        }
         let isPaused = status == .paused
         statusDotView?.layer?.backgroundColor = (isPaused ? NSColor.systemOrange : NSColor.systemRed).cgColor
         statusDotView?.alphaValue = 1.0
@@ -405,6 +449,11 @@ final class ScreenRecordingHUDController {
     }
 
     private func tearDownLiveUI() {
+        countdown.close()
+        controls.removeAll()
+        savingSpinner?.stopAnimation(nil)
+        savingSpinner = nil
+        savingLabel = nil
         stopElapsedTimer()
         regionFrame.close()
         hudPanel?.orderOut(nil)
@@ -414,6 +463,12 @@ final class ScreenRecordingHUDController {
         timerLabel = nil
         audioButton = nil
         pauseButton = nil
+    }
+
+    @objc private func handleStowRecording(_ sender: NSButton) {
+        guard let url = sender.cell?.representedObject as? URL else { return }
+        onStowRecording?(url)
+        dismissToast(notifyFinished: true)
     }
 
     private func dismissToast(notifyFinished: Bool = false) {
@@ -452,7 +507,7 @@ final class ScreenRecordingHUDController {
     }
 
     @objc private func handleToggleAudio() {
-        guard session.isAudioAvailable else { return }
+        guard session.status == .recording || session.status == .paused, session.isAudioAvailable else { return }
         session.setAudioMuted(!session.isAudioMuted)
         refreshAudioButton()
     }
@@ -526,6 +581,7 @@ final class ScreenRecordingHUDController {
             defer: false
         )
         panel.isFloatingPanel = true
+        panel.isMovableByWindowBackground = true
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.backgroundColor = .clear

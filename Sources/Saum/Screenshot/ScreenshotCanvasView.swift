@@ -19,7 +19,27 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     let capture: ScreenshotCaptureSession.CapturedDisplay
     let language: AppLanguage
 
-    private(set) var selectionRect: CGRect?
+    var selectionRect: CGRect? {
+        didSet {
+            if let old = oldValue, let current = selectionRect, old.origin != current.origin {
+                history.rebase(from: old.origin, to: current.origin)
+                activeDraft = activeDraft?.translated(by: CGSize(
+                    width: old.minX - current.minX, height: old.minY - current.minY
+                ))
+            }
+        }
+    }
+    var onPin: (() -> Void)?
+    var selectedAnnotationID: UUID?
+    var annotationDragInitial: ScreenshotAnnotation?
+    var annotationDragItems: [ScreenshotAnnotation] = []
+    var spaceHeld = false
+    var lastSelectionDragPoint: CGPoint?
+    var discardDeadline: TimeInterval = 0
+    var inlineToast: NSTextField?
+    var inlineToastTask: Task<Void, Never>?
+    var steppedColorPoint: CGPoint?
+    var colorScrollDelta: CGFloat = 0
     var hoveredWindowRect: CGRect?
     var history = ScreenshotAnnotationHistory()
     var activeDraft: ScreenshotAnnotation?
@@ -47,6 +67,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             guard let self else { return }
             self.commitActiveTextField()
             self.currentTool = (tool == .eyedropper && self.currentTool == .eyedropper) ? .select : tool
+            self.selectedAnnotationID = nil
+            self.discardDeadline = 0
             self.updateToolbarState()
             self.refreshCursor()
             self.needsDisplay = true
@@ -64,6 +86,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         view.onUndo = { [weak self] in self?.performUndo() }
         view.onRedo = { [weak self] in self?.performRedo() }
         view.onSave = { [weak self] in self?.onSave?() }
+        view.onPin = { [weak self] in self?.onPin?() }
         view.onCopy = { [weak self] in self?.onCopyOnly?() }
         view.onOCR = { [weak self] in self?.onOCR?() }
         view.onScrollCapture = { [weak self] in self?.onScrollCapture?() }
@@ -96,6 +119,9 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     }
 
     func tearDown() {
+        inlineToastTask?.cancel()
+        inlineToastTask = nil
+        inlineToast?.removeFromSuperview()
         tearDownColorPicker()
         activeTextField?.delegate = nil
         activeTextField?.removeFromSuperview()
@@ -181,7 +207,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             height: selection.height * scaleY
         )
 
-        var renderList = history.items
+        var renderList = history.items.filter { $0.id != annotationDragInitial?.id }
         if let activeDraft {
             renderList.append(activeDraft)
         }
@@ -200,6 +226,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
 
         // 5. Selection frame, 8 resize handles, and live Retina pixel dimensions pill.
+        drawAnnotationSelection(in: ctx, selection: selection)
         drawSelectionChrome(selection, scaleX: scaleX, scaleY: scaleY, in: ctx)
         drawColorPicker(in: ctx)
     }
@@ -343,6 +370,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Mouse & Keyboard Interaction
 
     override func mouseMoved(with event: NSEvent) {
+        steppedColorPoint = nil
         let point = convert(event.locationInWindow, from: nil)
         if !toolbarView.isHidden && toolbarView.frame.contains(point) {
             if currentTool == .eyedropper {
@@ -366,12 +394,13 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        discardDeadline = 0
         let point = convert(event.locationInWindow, from: nil)
         if !toolbarView.isHidden && toolbarView.frame.contains(point) {
             return
         }
         if currentTool == .eyedropper {
-            pickColor(at: point)
+            pickColor(at: steppedColorPoint ?? point, stay: event.modifierFlags.contains(.shift))
             return
         }
 
@@ -381,6 +410,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             }
             commitActiveTextField()
         }
+
+        if beginSelectionEditing(at: point, event: event) { return }
 
         guard let selection = selectionRect else {
             dragOrigin = point
@@ -404,14 +435,16 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
                 return
             }
 
-            let initialPoints = currentTool == .pen ? [localPoint] : []
+            let initialPoints = currentTool == .pen || (currentTool == .mosaic && event.modifierFlags.contains(.option))
+                ? [localPoint] : []
             activeDraft = ScreenshotAnnotation(
                 kind: currentTool,
                 color: currentColor,
                 lineWidth: currentStrokeWidth.rawValue,
                 startPoint: localPoint,
                 endPoint: localPoint,
-                points: initialPoints
+                points: initialPoints,
+                stepNumber: ScreenshotAnnotation.nextStepNumber(in: history.items)
             )
             needsDisplay = true
         }
@@ -424,7 +457,10 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
+        if dragSelectedAnnotation(to: point) { return }
         if isCreatingSelection {
+            if translateNewSelection(to: point) { return }
+            lastSelectionDragPoint = point
             let distance = hypot(point.x - dragOrigin.x, point.y - dragOrigin.y)
             if distance >= 4 || selectionRect != nil {
                 hoveredWindowRect = nil
@@ -450,8 +486,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
         if var draft = activeDraft, let selection = selectionRect {
             let localPoint = clampedSelectionLocalPoint(fromViewPoint: point, selection: selection)
-            draft.endPoint = localPoint
-            if draft.kind == .pen {
+            draft.endPoint = constrainedEndpoint(localPoint, draft: draft, flags: event.modifierFlags)
+            if draft.kind == .pen || (draft.kind == .mosaic && !draft.points.isEmpty) {
                 if let last = draft.points.last {
                     if hypot(localPoint.x - last.x, localPoint.y - last.y) >= 1.5 {
                         draft.points.append(localPoint)
@@ -468,7 +504,9 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
 
+        if finishAnnotationDrag() { return }
         if isCreatingSelection {
+            lastSelectionDragPoint = nil
             isCreatingSelection = false
             let distance = hypot(point.x - dragOrigin.x, point.y - dragOrigin.y)
             if distance < 4, let hovered = hoveredWindowRect, hovered.width >= 12, hovered.height >= 12 {
@@ -498,8 +536,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         if let draft = activeDraft {
             activeDraft = nil
             let isMeaningful: Bool
-            if draft.kind == .pen {
-                isMeaningful = !draft.points.isEmpty
+            if draft.kind == .pen || draft.kind == .step || (draft.kind == .mosaic && !draft.points.isEmpty) {
+                isMeaningful = draft.kind == .step || !draft.points.isEmpty
             } else {
                 isMeaningful = hypot(draft.endPoint.x - draft.startPoint.x, draft.endPoint.y - draft.startPoint.y) >= 3
             }
@@ -519,16 +557,25 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if activeTextField != nil {
-            cancelActiveTextField()
+        handleEscape()
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 { spaceHeld = false } else { super.keyUp(with: event) }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if currentTool == .eyedropper {
+            cycleColorFormat(for: event)
         } else {
-            onCancel?()
+            super.scrollWheel(with: event)
         }
     }
 
     func handleWindowKeyEquivalent(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if handleColorPickerKey(event) { return true }
+        if handleEditingKey(event) { return true }
         let key = event.charactersIgnoringModifiers?.lowercased()
         if activeTextField == nil, flags.isEmpty, selectionRect != nil {
             if key == "o" {
@@ -548,11 +595,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
         // Esc
         if keyCode == 53 {
-            if activeTextField != nil {
-                cancelActiveTextField()
-            } else {
-                onCancel?()
-            }
+            handleEscape()
             return true
         }
 
@@ -587,121 +630,6 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         }
 
         return false
-    }
-
-    // MARK: - Inline Text Editing
-
-    func beginInlineText(atViewPoint point: CGPoint, selection: CGRect) {
-        commitActiveTextField()
-
-        let fontSize = textFontSize(for: currentStrokeWidth)
-        let maxX = max(selection.minX + 4, selection.maxX - 80)
-        let maxY = max(selection.minY + 4, selection.maxY - fontSize - 10)
-        let clampedX = min(max(selection.minX + 4, point.x), maxX)
-        let clampedY = min(max(selection.minY + 4, point.y - fontSize * 0.5), maxY)
-        let availableWidth = max(72, min(320, selection.maxX - clampedX - 4))
-        let fieldHeight = ceil(fontSize + 10)
-
-        activeTextSelectionPoint = CGPoint(x: clampedX - selection.minX, y: clampedY - selection.minY)
-
-        let field = NSTextField(frame: NSRect(x: clampedX, y: clampedY, width: availableWidth, height: fieldHeight))
-        field.isBordered = false
-        field.isBezeled = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.isEditable = true
-        field.isSelectable = true
-        field.delegate = self
-        field.wantsLayer = true
-        field.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
-        field.layer?.cornerRadius = 4
-        field.layer?.borderWidth = 1
-        field.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
-        field.placeholderString = L10n.string("screenshot.tool.text", language: language)
-
-        addSubview(field)
-        activeTextField = field
-        syncActiveTextFieldAppearance()
-        window?.makeFirstResponder(field)
-    }
-
-    func syncActiveTextFieldAppearance() {
-        guard let field = activeTextField else { return }
-        let c = currentColor.rgba
-        field.textColor = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
-        field.font = NSFont.systemFont(ofSize: textFontSize(for: currentStrokeWidth), weight: .semibold)
-    }
-
-    func commitActiveTextField() {
-        guard let field = activeTextField else { return }
-        let value = field.stringValue.trimmingCharacters(in: .newlines)
-        field.delegate = nil
-        field.removeFromSuperview()
-        activeTextField = nil
-        window?.makeFirstResponder(self)
-
-        if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let annotation = ScreenshotAnnotation(
-                kind: .text,
-                color: currentColor,
-                lineWidth: currentStrokeWidth.rawValue,
-                startPoint: activeTextSelectionPoint,
-                endPoint: activeTextSelectionPoint,
-                text: value,
-                fontSize: textFontSize(for: currentStrokeWidth)
-            )
-            history.push(annotation)
-            updateToolbarState()
-            needsDisplay = true
-        }
-    }
-
-    func cancelActiveTextField() {
-        guard let field = activeTextField else { return }
-        field.delegate = nil
-        field.removeFromSuperview()
-        activeTextField = nil
-        window?.makeFirstResponder(self)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        _ = control
-        _ = textView
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            commitActiveTextField()
-            return true
-        }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            cancelActiveTextField()
-            return true
-        }
-        return false
-    }
-
-    // MARK: - Helpers
-
-    func performUndo() {
-        if history.undo() {
-            updateToolbarState()
-            needsDisplay = true
-        }
-    }
-
-    func performRedo() {
-        if history.redo() {
-            updateToolbarState()
-            needsDisplay = true
-        }
-    }
-
-    func updateToolbarState() {
-        toolbarView.updateState(
-            selectedTool: currentTool,
-            selectedColor: currentColor,
-            selectedWidth: currentStrokeWidth,
-            canUndo: history.canUndo,
-            canRedo: history.canRedo
-        )
     }
 
 }

@@ -5,8 +5,8 @@ import SaumCore
 extension ScreenshotCanvasView {
     func handleColorPickerKey(_ event: NSEvent) -> Bool {
         guard activeTextField == nil else { return false }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard flags.isEmpty else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard flags.subtracting(.shift).isEmpty else { return false }
         let key = event.charactersIgnoringModifiers?.lowercased()
         if key == "i" {
             currentTool = currentTool == .eyedropper ? .select : .eyedropper
@@ -17,29 +17,74 @@ extension ScreenshotCanvasView {
         }
         guard currentTool == .eyedropper else { return false }
         if event.keyCode == 48 {
-            colorFormat = colorFormat.next
+            cycleColorFormat(backwards: flags.contains(.shift))
+            return true
+        }
+        if [123, 124, 125, 126].contains(event.keyCode) {
+            var point = steppedColorPoint ?? currentMouseViewPoint()
+            let pixelX = bounds.width / CGFloat(capture.image.width)
+            let pixelY = bounds.height / CGFloat(capture.image.height)
+            point.x += event.keyCode == 123 ? -pixelX : (event.keyCode == 124 ? pixelX : 0)
+            point.y += event.keyCode == 126 ? -pixelY : (event.keyCode == 125 ? pixelY : 0)
+            point.x = min(max(0, point.x), bounds.width - pixelX)
+            point.y = min(max(0, point.y), bounds.height - pixelY)
+            steppedColorPoint = point
+            let primaryTop = NSScreen.screens.first?.frame.maxY ?? capture.screen.frame.maxY
+            CGWarpMouseCursorPosition(CGPoint(
+                x: capture.screen.frame.minX + point.x,
+                y: primaryTop - capture.screen.frame.maxY + point.y
+            ))
             needsDisplay = true
             return true
         }
         if event.keyCode == 36 || event.keyCode == 76 || key == "c" {
-            pickColor(at: currentMouseViewPoint())
+            pickColor(at: steppedColorPoint ?? currentMouseViewPoint(), stay: flags.contains(.shift))
             return true
         }
         return false
     }
 
-    func pickColor(at point: CGPoint) {
+    func cycleColorFormat(backwards: Bool) {
+        if backwards {
+            let formats = PickedColorFormat.allCases
+            let index = formats.firstIndex(of: colorFormat) ?? 0
+            colorFormat = formats[(index + formats.count - 1) % formats.count]
+        } else {
+            colorFormat = colorFormat.next
+        }
+        needsDisplay = true
+    }
+
+    func cycleColorFormat(for event: NSEvent) {
+        guard event.scrollingDeltaY != 0 else { return }
+        if event.hasPreciseScrollingDeltas {
+            colorScrollDelta += event.scrollingDeltaY
+            guard abs(colorScrollDelta) >= 12 else { return }
+            cycleColorFormat(backwards: colorScrollDelta < 0)
+            colorScrollDelta = 0
+        } else {
+            cycleColorFormat(backwards: event.scrollingDeltaY < 0)
+        }
+    }
+
+    func pickColor(at point: CGPoint, stay: Bool = false) {
         guard let color = PixelColorSampler.sample(
             from: capture.image,
             atViewPoint: point,
             viewSize: bounds.size
         ) else { return }
-        onPickColor?(color, colorFormat)
+        if stay {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(color.formatted(as: colorFormat), forType: .string)
+            showInlineToast("screenshot.color.copied_continue")
+        } else {
+            onPickColor?(color, colorFormat)
+        }
     }
 
     func drawColorPicker(in context: CGContext) {
         guard currentTool == .eyedropper else { return }
-        let point = currentMouseViewPoint()
+        let point = steppedColorPoint ?? currentMouseViewPoint()
         guard toolbarView.isHidden || !toolbarView.frame.contains(point) else { return }
         guard bounds.width > 0, bounds.height > 0,
               let color = PixelColorSampler.sample(
@@ -198,5 +243,7 @@ extension ScreenshotCanvasView {
 
     func tearDownColorPicker() {
         colorFormat = .hex
+        colorScrollDelta = 0
+        steppedColorPoint = nil
     }
 }
