@@ -338,7 +338,7 @@ actor DesktopMusicCatalog {
             switch error {
             case .contentLengthExceedsLimit, .responseExceedsLimit:
                 throw URLError(.dataLengthExceedsMaximum)
-            case .unacceptableStatus, .invalidResponse:
+            case .unacceptableStatus, .invalidResponse, .disallowedRedirect:
                 throw URLError(.badServerResponse)
             }
         }

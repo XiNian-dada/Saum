@@ -187,6 +187,29 @@ public final class ProcessExitWatcher: @unchecked Sendable {
                 }
             }
 
+            guard Self.readProcessIdentity(pid: pid) == identity else {
+                if isFirstWatcherForPID && kqFD >= 0 {
+                    var del = Darwin.kevent(
+                        ident: UInt(pid),
+                        filter: Int16(EVFILT_PROC),
+                        flags: UInt16(EV_DELETE),
+                        fflags: 0,
+                        data: 0,
+                        udata: nil
+                    )
+                    var zero = timespec(tv_sec: 0, tv_nsec: 0)
+                    _ = withUnsafePointer(to: &del) { ptr in
+                        withUnsafePointer(to: &zero) { timePtr in
+                            kevent(kqFD, ptr, 1, nil, 0, timePtr)
+                        }
+                    }
+                }
+                if callbacksByPID.isEmpty {
+                    teardownKQueueLocked()
+                }
+                return .alreadyExited
+            }
+
             var map = callbacksByPID[pid] ?? [:]
             map[token] = onExit
             callbacksByPID[pid] = map

@@ -50,6 +50,21 @@ final class LaunchdAndRunnerHardeningTests: XCTestCase {
         await assertTreeKilled(timeout: 5, cancel: true)
     }
 
+    func testCommandRunnerHardDiscardLimitDoesNotOverflowAtIntMax() async {
+        XCTAssertEqual(CommandRunner.hardDiscardByteLimit(for: Int.max), Int.max)
+        XCTAssertEqual(CommandRunner.hardDiscardByteLimit(for: Int.max / 2), Int.max)
+        XCTAssertEqual(CommandRunner.hardDiscardByteLimit(for: 0), 16 * 1024 * 1024)
+        let result = await CommandRunner.run(
+            executable: "/bin/echo",
+            arguments: ["ok"],
+            timeout: 2.0,
+            captureStderr: false,
+            maxOutputBytes: Int.max
+        )
+        XCTAssertEqual(result.exitCode, 0)
+        XCTAssertEqual(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "ok")
+    }
+
     private func assertTreeKilled(timeout: TimeInterval, cancel: Bool) async {
         let script = "sleep 30 & echo $!; wait"
         let task = Task {

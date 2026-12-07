@@ -362,6 +362,24 @@ public enum SystemActions {
         await executeSMC(.discharge(enabled: enabled), allowInteractiveFallback: allowInteractiveFallback, language: language)
     }
 
+    /// Best-effort bounded synchronous restore of transient SMC overrides on graceful app shutdown.
+    public static func restoreTransientHardwareOverridesSync(
+        disableDischarge: Bool,
+        restoreFansAuto: Bool,
+        timeoutSeconds: Double = 0.75
+    ) {
+        guard isSMCHelperInstalled(),
+              FileManager.default.fileExists(atPath: SMCHelperProtocol.helperSocketPath) else {
+            return
+        }
+        if disableDischarge {
+            _ = SMCHelperClient.send(.discharge(enabled: false), timeoutSeconds: timeoutSeconds)
+        }
+        if restoreFansAuto {
+            _ = SMCHelperClient.send(.auto(fanIndex: nil), timeoutSeconds: timeoutSeconds)
+        }
+    }
+
     private static func validatedRPM(_ rpm: Double) -> Int? {
         Int(exactly: rpm.rounded()).flatMap { (1...30_000).contains($0) ? $0 : nil }
     }

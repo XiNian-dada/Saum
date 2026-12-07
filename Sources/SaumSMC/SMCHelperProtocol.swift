@@ -224,8 +224,12 @@ public enum SMCSocketIO {
             let want = min(readBuf.count, maxBytes - accumulated.count)
             let n = read(fd, &readBuf, want)
             if n > 0 {
-                accumulated.append(contentsOf: readBuf.prefix(n))
-                if readBuf.prefix(n).contains(0x0A) { break }
+                let chunk = readBuf.prefix(n)
+                if let newlineIndex = chunk.firstIndex(of: 0x0A) {
+                    accumulated.append(contentsOf: chunk[...newlineIndex])
+                    break
+                }
+                accumulated.append(contentsOf: chunk)
             } else if n == 0 {
                 break
             } else {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Errors produced by the bounded streaming HTTP fetcher.
 public enum BoundedHTTPFetchError: Error, Sendable, Equatable {
@@ -6,24 +7,53 @@ public enum BoundedHTTPFetchError: Error, Sendable, Equatable {
     case unacceptableStatus(Int)
     case contentLengthExceedsLimit(expected: Int64, limit: Int)
     case responseExceedsLimit(limit: Int)
+    case disallowedRedirect(String)
 }
 
 /// Streams an HTTP response into memory while enforcing a hard byte limit.
 /// The response body is never allowed to grow beyond `limit`.
 public enum BoundedHTTPFetcher {
+    public static func isAllowedRedirect(
+        from originalURL: URL?,
+        to targetURL: URL?,
+        allowedHosts: Set<String>? = nil
+    ) -> Bool {
+        guard let targetURL,
+              targetURL.scheme?.lowercased() == "https",
+              let targetHost = targetURL.host?.lowercased(),
+              !targetHost.isEmpty else {
+            return false
+        }
+        if let allowedHosts {
+            return allowedHosts.contains { $0.lowercased() == targetHost }
+        }
+        guard let originalHost = originalURL?.host?.lowercased(), !originalHost.isEmpty else {
+            return false
+        }
+        return targetHost == originalHost
+    }
+
     public static func fetch(
         _ request: URLRequest,
         in session: URLSession,
         limit: Int,
-        acceptableStatusCodes: ClosedRange<Int> = 200...299
+        acceptableStatusCodes: ClosedRange<Int> = 200...299,
+        allowedRedirectHosts: Set<String>? = nil
     ) async throws -> Data {
         precondition(limit >= 0, "limit must be non-negative")
-        let (bytes, response) = try await session.bytes(for: request)
+        let redirectDelegate = BoundedHTTPRedirectDelegate(
+            originalURL: request.url,
+            allowedHosts: allowedRedirectHosts
+        )
+        let (bytes, response) = try await session.bytes(for: request, delegate: redirectDelegate)
         var completedNormally = false
         defer {
             if !completedNormally {
                 bytes.task.cancel()
             }
+        }
+        if let blocked = redirectDelegate.blockedTarget {
+            throw BoundedHTTPFetchError.disallowedRedirect(blocked)
         }
         guard let http = response as? HTTPURLResponse else {
             throw BoundedHTTPFetchError.invalidResponse
@@ -50,6 +80,35 @@ public enum BoundedHTTPFetcher {
         try Task.checkCancellation()
         completedNormally = true
         return data
+    }
+}
+
+private final class BoundedHTTPRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let originalURL: URL?
+    private let allowedHosts: Set<String>?
+    private let blocked = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+    var blockedTarget: String? { blocked.withLock { $0 } }
+
+    init(originalURL: URL?, allowedHosts: Set<String>?) {
+        self.originalURL = originalURL
+        self.allowedHosts = allowedHosts
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        if BoundedHTTPFetcher.isAllowedRedirect(from: originalURL, to: request.url, allowedHosts: allowedHosts) {
+            completionHandler(request)
+        } else {
+            let target = request.url?.absoluteString ?? "(missing)"
+            blocked.withLock { $0 = target }
+            completionHandler(nil)
+        }
     }
 }
 

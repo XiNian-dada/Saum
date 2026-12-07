@@ -31,6 +31,12 @@ public struct CommandResult: Sendable, Equatable {
 /// Runs external system tools with non-blocking pipe draining, output caps, task cancellation propagation,
 /// and a strict end-to-end deadline covering both process lifetime and pipe drainage.
 public enum CommandRunner {
+    public static func hardDiscardByteLimit(for maxOutputBytes: Int) -> Int {
+        let clampedInput = max(0, maxOutputBytes)
+        let (scaled, overflow) = clampedInput.multipliedReportingOverflow(by: 4)
+        return overflow ? Int.max : max(scaled, 16 * 1024 * 1024)
+    }
+
     public static func run(
         executable: String,
         arguments: [String] = [],
@@ -493,7 +499,7 @@ private final class ProcessExecution: @unchecked Sendable {
     private func drainNonBlocking(fd: Int32, isStdout: Bool, source: DispatchSourceRead) {
         var reachedEOF = false
         var exceededHardLimit = false
-        let hardDiscardLimit = max(maxOutputBytes * 4, 16 * 1024 * 1024)
+        let hardDiscardLimit = CommandRunner.hardDiscardByteLimit(for: maxOutputBytes)
 
         withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 16_384) { buffer in
             guard let baseAddress = buffer.baseAddress else {

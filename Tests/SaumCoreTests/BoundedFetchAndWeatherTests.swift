@@ -134,6 +134,31 @@ final class BoundedFetchAndWeatherTests: XCTestCase {
         XCTAssertFalse(state.isCurrent(handle, coordinateKey: "B"))
         XCTAssertNil(state.activeFetchToken)
     }
+
+    func testRedirectPolicyAllowsSameHostHTTPSAndRejectsCrossHostOrDowngrade() {
+        let origin = URL(string: "https://api.open-meteo.com/v1/forecast")!
+        XCTAssertTrue(BoundedHTTPFetcher.isAllowedRedirect(
+            from: origin,
+            to: URL(string: "https://API.OPEN-METEO.COM/v2/forecast")!
+        ))
+        XCTAssertFalse(BoundedHTTPFetcher.isAllowedRedirect(
+            from: origin,
+            to: URL(string: "http://api.open-meteo.com/v1/forecast")!
+        ))
+        XCTAssertFalse(BoundedHTTPFetcher.isAllowedRedirect(
+            from: origin,
+            to: URL(string: "https://127.0.0.1/secret")!
+        ))
+        XCTAssertFalse(BoundedHTTPFetcher.isAllowedRedirect(
+            from: origin,
+            to: URL(string: "https://evil.example/redirect")!
+        ))
+        XCTAssertTrue(BoundedHTTPFetcher.isAllowedRedirect(
+            from: origin,
+            to: URL(string: "https://cdn.open-meteo.com/data")!,
+            allowedHosts: ["cdn.open-meteo.com"]
+        ))
+    }
 }
 
 private final class BoundedTestURLProtocol: URLProtocol, @unchecked Sendable {

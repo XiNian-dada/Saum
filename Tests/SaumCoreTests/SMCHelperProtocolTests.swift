@@ -155,6 +155,53 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertLessThan(elapsed, 1.0)
     }
 
+    func testSocketReadLineHandlesMultiChunkTruncationAndEOFWithoutNewline() throws {
+        // 1. Multi-chunk newline assembly stops cleanly at first newline.
+        var pair1: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair1), 0)
+        defer {
+            close(pair1[0])
+            close(pair1[1])
+        }
+        let writeFD = pair1[1]
+        let writer1 = DispatchQueue(label: "test.socket.multichunk")
+        writer1.async {
+            for part in ["OK ", "PONG", " v5\nEXTRA"] {
+                let bytes = Array(part.utf8)
+                _ = bytes.withUnsafeBytes { write(writeFD, $0.baseAddress!, $0.count) }
+                usleep(10_000)
+            }
+        }
+        let assembled = SMCHelperClient.readLineWithDeadline(fd: pair1[0], maxBytes: 64, timeoutSeconds: 1.0)
+        XCTAssertFalse(assembled.timedOut)
+        XCTAssertEqual(String(decoding: assembled.data, as: UTF8.self), "OK PONG v5\n")
+
+        // 2. maxBytes truncation bounds returned payload strictly.
+        var pair2: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair2), 0)
+        defer {
+            close(pair2[0])
+            close(pair2[1])
+        }
+        let oversized = Array("0123456789ABCDEF\n".utf8)
+        _ = oversized.withUnsafeBytes { write(pair2[1], $0.baseAddress!, $0.count) }
+        let truncated = SMCHelperClient.readLineWithDeadline(fd: pair2[0], maxBytes: 8, timeoutSeconds: 1.0)
+        XCTAssertFalse(truncated.timedOut)
+        XCTAssertEqual(truncated.data.count, 8)
+        XCTAssertEqual(String(decoding: truncated.data, as: UTF8.self), "01234567")
+
+        // 3. Peer EOF without trailing newline returns accumulated data without timing out.
+        var pair3: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair3), 0)
+        defer { close(pair3[0]) }
+        let noNewline = Array("OK DONE".utf8)
+        _ = noNewline.withUnsafeBytes { write(pair3[1], $0.baseAddress!, $0.count) }
+        close(pair3[1])
+        let eofResult = SMCHelperClient.readLineWithDeadline(fd: pair3[0], maxBytes: 64, timeoutSeconds: 1.0)
+        XCTAssertFalse(eofResult.timedOut)
+        XCTAssertEqual(String(decoding: eofResult.data, as: UTF8.self), "OK DONE")
+    }
+
     func testMonotonicDeadlineAndExpiredSocketBudgetDoNotGrantExtraGrace() throws {
         // 1. Expired MonotonicDeadline reports zero remaining and immediate expiry.
         let past = MonotonicDeadline(uptimeNanoseconds: 1)

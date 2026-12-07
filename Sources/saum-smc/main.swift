@@ -110,6 +110,7 @@ private func runDaemon(identity: SMCHelperIdentity, client: SMCClient) -> Int32 
 
     // Exit automatically after 10 seconds idle so memory & CPU return to 0.
     let idleTimeoutMs: Int32 = 10_000
+    var consecutiveUnauthorized = 0
 
     while true {
         var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
@@ -127,7 +128,6 @@ private func runDaemon(identity: SMCHelperIdentity, client: SMCClient) -> Int32 
             if errno == EINTR { continue }
             continue
         }
-        defer { close(clientFD) }
 
         var noSigPipe: Int32 = 1
         _ = setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -139,8 +139,15 @@ private func runDaemon(identity: SMCHelperIdentity, client: SMCClient) -> Int32 
 
         guard identity.allowsConnection(clientFD) else {
             writeReply(clientFD, "ERR unauthorized")
+            close(clientFD)
+            consecutiveUnauthorized = min(consecutiveUnauthorized + 1, 32)
+            if consecutiveUnauthorized >= 4 {
+                usleep(20_000)
+            }
             continue
         }
+        consecutiveUnauthorized = 0
+        defer { close(clientFD) }
 
         let (lineData, readTimedOut) = SMCSocketIO.readLineWithDeadline(
             fd: clientFD,
