@@ -8,6 +8,7 @@ struct ClipboardPanelView: View {
     let monitor: ClipboardMonitor
     let appState: AppState
     let onSelect: (ClipboardItem, Bool) -> Void
+    let onCopyOnly: (ClipboardItem) -> Void
     let onSendToDropShelf: (ClipboardItem) -> Void
     let onEnable: () -> Void
     let onSettings: () -> Void
@@ -16,6 +17,9 @@ struct ClipboardPanelView: View {
     @State private var query = ""
     @State private var category: ClipboardFilterCategory = .all
     @State private var selectedID: UUID?
+    @State private var clearConfirmation = false
+    @State private var clearConfirmationID = UUID()
+    @State private var quickLookURL: URL?
     @FocusState private var searchFocused: Bool
 
     private var results: [ClipboardItem] {
@@ -62,11 +66,21 @@ struct ClipboardPanelView: View {
         .onKeyPress(.upArrow) { moveSelection(-1) }
         .onKeyPress(.downArrow) { moveSelection(1) }
         .onKeyPress(keys: [.return], phases: .down) { press in
-            choose(plain: press.modifiers.contains(.shift))
+            if press.modifiers.contains(.option), let selected {
+                onCopyOnly(selected)
+            } else {
+                choose(plain: press.modifiers.contains(.shift))
+            }
             return .handled
         }
         .onKeyPress(.escape) {
-            onClose()
+            if !query.isEmpty {
+                query = ""
+            } else if category != .all {
+                category = .all
+            } else {
+                onClose()
+            }
             return .handled
         }
         .onKeyPress(keys: [.delete], phases: .down) { press in
@@ -88,6 +102,43 @@ struct ClipboardPanelView: View {
             guard press.modifiers.contains(.command), let selected else { return .ignored }
             monitor.togglePin(id: selected.id)
             return .handled
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down) { press in
+            guard press.modifiers.contains(.command) else { return .ignored }
+            let categories = ClipboardFilterCategory.allCases
+            let index = categories.firstIndex(of: category) ?? 0
+            let offset = press.key == .leftArrow ? -1 : 1
+            category = categories[(index + offset + categories.count) % categories.count]
+            return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "cC"), phases: .down) { press in
+            guard press.modifiers.contains(.command), !Self.hasNativeTextSelection,
+                  (!searchFocused || query.isEmpty), let selected else { return .ignored }
+            onCopyOnly(selected)
+            return .handled
+        }
+        .onKeyPress(.space) {
+            guard query.isEmpty, let selected, selected.kind == .file,
+                  let path = selected.filePaths.first, FileManager.default.fileExists(atPath: path) else { return .ignored }
+            quickLookURL = URL(fileURLWithPath: path)
+            return .handled
+        }
+        .sheet(isPresented: Binding(get: { quickLookURL != nil }, set: { if !$0 { quickLookURL = nil } })) {
+            if let quickLookURL {
+                VStack(spacing: 12) {
+                    ClipboardQuickLookView(url: quickLookURL)
+                        .frame(width: 540, height: 360)
+                    Button(L10n.string("clipboard.preview.close", language: appState.language)) { self.quickLookURL = nil }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(16)
+            }
+        }
+        .task(id: clearConfirmationID) {
+            guard clearConfirmation else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            clearConfirmation = false
         }
     }
 
@@ -119,7 +170,6 @@ struct ClipboardPanelView: View {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
         }
     }
 
@@ -185,8 +235,11 @@ struct ClipboardPanelView: View {
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(Array(results.enumerated()), id: \.element.id) { index, item in
+                ScrollViewReader { proxy in
+                    List(Array(results.enumerated()), id: \.element.id) { index, item in
                     itemRow(item, index: index)
+                        .id(item.id)
+                        .modifier(ClipboardDragModifier(item: item, monitor: monitor))
                         .listRowInsets(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
                         .listRowSeparator(.hidden)
                         .listRowBackground(
@@ -200,10 +253,15 @@ struct ClipboardPanelView: View {
                         }
                         .onTapGesture {
                             selectedID = item.id
+                            searchFocused = false
                         }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .onChange(of: selectedID) { _, selectedID in
+                    if let selectedID { proxy.scrollTo(selectedID, anchor: .center) }
+                }
+                }
             }
         }
         .frame(width: 264)
@@ -271,13 +329,18 @@ struct ClipboardPanelView: View {
                         .monospacedDigit()
                 }
                 ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                    ClipboardPreviewActionsView(item: selected, monitor: monitor, language: appState.language)
+                        .id(selected.id)
                     if selected.kind == .image {
                         ClipboardThumbnail(monitor: monitor, item: selected, isLargePreview: true)
+                            .modifier(ClipboardDragModifier(item: selected, monitor: monitor))
                     } else {
                         Text(previewBody(for: selected))
                             .font(.system(size: 12, design: selected.kind == .color ? .monospaced : .default))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
+                    }
                     }
                 }
                 Spacer(minLength: 0)
@@ -303,7 +366,7 @@ struct ClipboardPanelView: View {
                 ) {
                     onSelect(item, false)
                 }
-                if item.textContent != nil {
+                if item.hasRichFormatting {
                     action(
                         willAutoPaste ? "clipboard.action.paste_plain" : "clipboard.action.copy_plain",
                         icon: "text.alignleft"
@@ -343,13 +406,34 @@ struct ClipboardPanelView: View {
             Text(appState.f("clipboard.count.items", results.count))
                 .monospacedDigit()
             Spacer()
-            Text(appState.t(willAutoPaste ? "clipboard.footer.hints.paste" : "clipboard.footer.hints"))
-                .lineLimit(1)
-            Button(appState.t("clipboard.action.clear_unpinned")) {
-                monitor.clearUnpinned()
+            if !clearConfirmation {
+                Text(appState.t(willAutoPaste ? "clipboard.footer.hints.paste" : "clipboard.footer.hints"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            if willAutoPaste, let selected {
+                Button {
+                    onCopyOnly(selected)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .help(L10n.string("clipboard.action.copy_only", language: appState.language))
+                .accessibilityLabel(L10n.string("clipboard.action.copy_only", language: appState.language))
+            }
+            if clearConfirmation {
+                Text(L10n.string("clipboard.clear.confirm_question", language: appState.language))
+                Button(L10n.string("clipboard.clear.cancel", language: appState.language)) { clearConfirmation = false }
+                Button(L10n.string("clipboard.clear.confirm", language: appState.language), role: .destructive) {
+                    clearConfirmation = false
+                    monitor.clearUnpinned()
+                }
+            } else {
+                Button(appState.t("clipboard.action.clear_unpinned")) {
+                    clearConfirmation = true
+                    clearConfirmationID = UUID()
+                }
+                .buttonStyle(.plain)
+            }
         }
         .font(.system(size: 10))
         .foregroundStyle(.secondary)
@@ -405,7 +489,8 @@ struct ClipboardPanelView: View {
         switch item.kind {
         case .image:
             if let w = item.imageWidth, let h = item.imageHeight {
-                return "\(w)×\(h)"
+                let bytes = ByteCountFormatter.string(fromByteCount: Int64(item.imageByteCount ?? 0), countStyle: .file)
+                return "\(w)×\(h) · \(bytes)"
             }
             return ""
         case .file:
@@ -464,6 +549,11 @@ struct ClipboardPanelView: View {
         let next = min(max(index + offset, 0), results.count - 1)
         selectedID = results[next].id
         return .handled
+    }
+
+    private static var hasNativeTextSelection: Bool {
+        guard let text = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
+        return text.selectedRange().length > 0 || (text.isEditable && !text.string.isEmpty)
     }
 
     private func choose(plain: Bool) {

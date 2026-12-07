@@ -1,0 +1,220 @@
+import AppKit
+import CoreTransferable
+import QuickLookUI
+import SaumCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+struct ClipboardQuickLookView: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView(frame: .zero)
+        guard let view = QLPreviewView(frame: .zero, style: .normal) else { return container }
+        view.autoresizingMask = [.width, .height]
+        view.autostarts = false
+        view.previewItem = url as NSURL
+        container.addSubview(view)
+        return container
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        (view.subviews.first as? QLPreviewView)?.previewItem = url as NSURL
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        (view.subviews.first as? QLPreviewView)?.close()
+    }
+}
+
+@MainActor
+struct ClipboardPreviewActionsView: View {
+    let item: ClipboardItem
+    let monitor: ClipboardMonitor
+    let language: AppLanguage
+    @State private var feedbackKey: String?
+    @State private var isRecognizing = false
+    @State private var feedbackID = UUID()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch item.kind {
+            case .link:
+                if let url = ClipboardItem.browserURL(from: item.textContent ?? "") {
+                    action("clipboard.preview.open_browser", symbol: "arrow.up.right.square") {
+                        if !NSWorkspace.shared.open(url) { showFeedback("clipboard.preview.open_failed") }
+                    }
+                }
+            case .file:
+                let urls = item.filePaths.map { URL(fileURLWithPath: $0) }
+                let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+                action("clipboard.preview.reveal_finder", symbol: "folder") {
+                    let current = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+                    if !current.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(current) }
+                }
+                .disabled(existing.isEmpty)
+                if existing.count != urls.count {
+                    Text(L10n.string("clipboard.preview.file_missing", language: language))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+            case .color:
+                if let hex = item.colorHex, let rgb = ClipboardColorParser.rgbComponents(fromHex: hex) {
+                    let color = PickedPixelColor(r: rgb.r, g: rgb.g, b: rgb.b)
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color(.sRGB, red: Double(rgb.r) / 255, green: Double(rgb.g) / 255, blue: Double(rgb.b) / 255, opacity: 1))
+                        .frame(height: 32)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.primary.opacity(0.15)))
+                        .accessibilityLabel(hex)
+                    HStack(spacing: 4) {
+                        ForEach(PickedColorFormat.allCases) { format in
+                            Button(L10n.string(format.labelKey, language: language)) {
+                                copyText(color.formatted(as: format))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+            case .image:
+                action("clipboard.preview.ocr", symbol: "text.viewfinder") {
+                    isRecognizing = true
+                }
+                .disabled(isRecognizing)
+                if isRecognizing { ProgressView().controlSize(.mini) }
+            case .text:
+                EmptyView()
+            }
+            if let feedbackKey {
+                Text(L10n.string(feedbackKey, language: language))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .task(id: isRecognizing) {
+            guard isRecognizing else { return }
+            defer { isRecognizing = false }
+            guard let filename = item.imageBlobFilename,
+                  let data = await monitor.imageData(filename: filename),
+                  !Task.isCancelled,
+                  let image = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                if !Task.isCancelled { showFeedback("clipboard.preview.ocr_failed") }
+                return
+            }
+            do {
+                let text = try await ScreenshotOCRService.recognizeText(in: image)
+                guard !Task.isCancelled else { return }
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    showFeedback("clipboard.preview.ocr_empty")
+                } else {
+                    copyText(text)
+                }
+            } catch {
+                if !Task.isCancelled { showFeedback("clipboard.preview.ocr_failed") }
+            }
+        }
+        .task(id: feedbackID) {
+            guard feedbackKey != nil else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { feedbackKey = nil }
+        }
+    }
+
+    private func action(_ key: String, symbol: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Label(L10n.string(key, language: language), systemImage: symbol)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    private func copyText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        if NSPasteboard.general.setString(text, forType: .string) {
+            showFeedback("clipboard.preview.copied")
+        } else {
+            showFeedback("clipboard.preview.copy_failed")
+        }
+    }
+
+    private func showFeedback(_ key: String) {
+        feedbackKey = key
+        feedbackID = UUID()
+    }
+}
+
+private struct ClipboardImageTransfer: Transferable {
+    let filename: String
+    let monitor: ClipboardMonitor
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .image) { value in
+            guard let data = await value.monitor.imageData(filename: value.filename) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            return data
+        }
+        DataRepresentation(exportedContentType: .fileURL) { value in
+            guard let data = await value.monitor.imageData(filename: value.filename) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            let url = try await ClipboardDragExport.shared.stage(data, extension: URL(fileURLWithPath: value.filename).pathExtension)
+            return Data(url.absoluteString.utf8)
+        }
+    }
+}
+
+private struct ClipboardTextTransfer: Transferable {
+    let text: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: \.text)
+        DataRepresentation(exportedContentType: .fileURL) { value in
+            let url = try await ClipboardDragExport.shared.stage(Data(value.text.utf8), extension: "txt")
+            return Data(url.absoluteString.utf8)
+        }
+    }
+}
+
+private actor ClipboardDragExport {
+    static let shared = ClipboardDragExport()
+
+    func stage(_ data: Data, extension suffix: String) throws -> URL {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("SaumClipboardExport", isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let files = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
+            if let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               modified < Date().addingTimeInterval(-86_400) {
+                try? manager.removeItem(at: file)
+            }
+        }
+        let destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
+        guard manager.createFile(atPath: destination.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return destination
+    }
+}
+
+@MainActor
+struct ClipboardDragModifier: ViewModifier {
+    let item: ClipboardItem
+    let monitor: ClipboardMonitor
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let text = item.textContent {
+            content.draggable(ClipboardTextTransfer(text: text))
+        } else if let path = item.filePaths.first {
+            content.draggable(URL(fileURLWithPath: path))
+        } else if let filename = item.imageBlobFilename {
+            content.draggable(ClipboardImageTransfer(filename: filename, monitor: monitor))
+        } else {
+            content
+        }
+    }
+}

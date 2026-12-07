@@ -48,6 +48,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
                 monitor: monitor,
                 appState: appState,
                 onSelect: { [weak self] item, plain in self?.selectItem(item, plainTextOnly: plain) },
+                onCopyOnly: { [weak self] item in self?.selectItem(item, plainTextOnly: false, copyOnly: true) },
                 onSendToDropShelf: { [weak self] item in self?.sendToDropShelf(item) },
                 onEnable: { [weak self] in self?.onEnableClipboard?() },
                 onSettings: { [weak self] in self?.onOpenSettings?() },
@@ -105,10 +106,11 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        guard panel?.attachedSheet == nil else { return }
         close()
     }
 
-    func selectItem(_ item: ClipboardItem, plainTextOnly: Bool) {
+    func selectItem(_ item: ClipboardItem, plainTextOnly: Bool, copyOnly: Bool = false) {
         guard !isSelecting else { return }
         isSelecting = true
         let targetApp = previousApp
@@ -118,6 +120,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             let copied = await monitor.copyItem(item, plainTextOnly: plainTextOnly)
             close()
             guard copied,
+                  !copyOnly,
                   appState.prefs.clipboardAutoPaste,
                   Self.canSynthesizePaste,
                   let targetApp else {

@@ -116,12 +116,17 @@ final class ClipboardMonitor {
     func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
         let pasteboard = NSPasteboard.general
         if let text = item.textContent {
+            let representation = NSPasteboardItem()
+            guard representation.setString(text, forType: .string) else { return false }
+            let rich = item.richRepresentations(plainTextOnly: plainTextOnly)
+            if let rtf = rich.rtf, !representation.setData(rtf, forType: .rtf) { return false }
+            if let html = rich.html, !representation.setData(html, forType: .html) { return false }
             pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
+            guard pasteboard.writeObjects([representation]) else { return false }
         } else if !plainTextOnly, !item.filePaths.isEmpty {
             let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
             pasteboard.clearContents()
-            pasteboard.writeObjects(urls)
+            guard pasteboard.writeObjects(urls) else { return false }
         } else if !plainTextOnly,
                   let filename = item.imageBlobFilename,
                   let data = await store.loadImageData(blobFilename: filename) {
@@ -130,14 +135,13 @@ final class ClipboardMonitor {
                 ? NSPasteboard.PasteboardType("public.jpeg")
                 : .png
             pasteboard.clearContents()
-            pasteboard.setData(data, forType: pasteboardType)
+            guard pasteboard.setData(data, forType: pasteboardType) else { return false }
         } else {
             return false
         }
-        pasteboard.setData(
-            Data(),
-            forType: NSPasteboard.PasteboardType(ClipboardPrivacyPolicy.internalMarkerType)
-        )
+        if !plainTextOnly {
+            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType(ClipboardPrivacyPolicy.internalMarkerType))
+        }
         lastChangeCount = pasteboard.changeCount
         let itemID = item.id
         Task { [weak self] in
@@ -331,7 +335,9 @@ final class ClipboardMonitor {
            let item = ClipboardItem.makeText(
                text,
                sourceAppName: sourceAppName,
-               sourceAppBundleID: sourceBundleID
+               sourceAppBundleID: sourceBundleID,
+               rtfData: pasteboard.data(forType: .rtf),
+               htmlData: pasteboard.data(forType: .html)
            ) {
             persist(item, imageData: nil)
         }

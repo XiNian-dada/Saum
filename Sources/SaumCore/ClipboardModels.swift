@@ -31,6 +31,34 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     public let contentHash: String
     public let characterCount: Int
     public let colorHex: String?
+    public private(set) var rtfData: Data?
+    public private(set) var htmlData: Data?
+
+    public var hasRichFormatting: Bool { rtfData != nil || htmlData != nil }
+
+    public func richRepresentations(plainTextOnly: Bool) -> (rtf: Data?, html: Data?) {
+        plainTextOnly ? (nil, nil) : (rtfData, htmlData)
+    }
+
+    public func withRichFormatting(rtfData: Data?, htmlData: Data?) -> ClipboardItem {
+        var item = self
+        item.rtfData = Self.boundedRepresentation(rtfData)
+        item.htmlData = Self.boundedRepresentation(htmlData)
+        return item
+    }
+
+    private static func boundedRepresentation(_ data: Data?) -> Data? {
+        guard let data, !data.isEmpty, data.count <= ClipboardCaptureLimits.maxRichRepresentationBytes else { return nil }
+        return data
+    }
+
+    public static func browserURL(from text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains(where: \.isWhitespace), let url = URL(string: trimmed),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
 
     public init(
         id: UUID, kind: ClipboardItemKind, createdAt: Date, lastUsedAt: Date, isPinned: Bool,
@@ -59,18 +87,22 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     }
 
     public static func makeText(
-        _ rawText: String, sourceAppName: String? = nil, sourceAppBundleID: String? = nil, now: Date = Date()
+        _ rawText: String, sourceAppName: String? = nil, sourceAppBundleID: String? = nil, now: Date = Date(),
+        rtfData: Data? = nil, htmlData: Data? = nil
     ) -> ClipboardItem? {
         guard rawText.utf8.count <= ClipboardCaptureLimits.maxTextBytes,
               !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let color = ClipboardColorParser.normalizedHex(from: trimmed)
-        let url = URL(string: trimmed)
-        let isLink = !trimmed.contains(where: \.isWhitespace) && url?.host?.isEmpty == false
-            && ["http", "https"].contains(url?.scheme?.lowercased() ?? "")
-        return build(kind: color != nil ? .color : (isLink ? .link : .text), data: Data(rawText.utf8),
+        let isLink = browserURL(from: trimmed) != nil
+        let rtf = boundedRepresentation(rtfData)
+        let html = boundedRepresentation(htmlData)
+        let hashData = rtf != nil || html != nil
+            ? (try? JSONEncoder().encode([Data(rawText.utf8), rtf ?? Data(), html ?? Data()])) ?? Data(rawText.utf8)
+            : Data(rawText.utf8)
+        return build(kind: color != nil ? .color : (isLink ? .link : .text), data: hashData,
                      text: rawText, preview: rawText, color: color, sourceName: sourceAppName,
-                     sourceID: sourceAppBundleID, now: now)
+                     sourceID: sourceAppBundleID, now: now).withRichFormatting(rtfData: rtf, htmlData: html)
     }
 
     public static func makeImage(
@@ -182,6 +214,7 @@ public enum ClipboardPrivacyPolicy {
 }
 
 public enum ClipboardCaptureLimits {
+    public static let maxRichRepresentationBytes = 256 * 1024
     public static let maxTextBytes = 512 * 1024
     public static let maxImageBytes = 10 * 1024 * 1024
     public static let maxTotalImageDiskBytes = 150 * 1024 * 1024

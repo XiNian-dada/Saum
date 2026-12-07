@@ -84,6 +84,13 @@ public actor ClipboardHistoryStore {
                 )
                 """)
             try execute("CREATE INDEX IF NOT EXISTS items_content_hash ON items(content_hash)")
+            for column in ["rtf_data", "html_data"] {
+                let statement = try prepare("SELECT name FROM pragma_table_info('items') WHERE name = ?")
+                try bind([.text(column)], to: statement)
+                let exists = sqlite3_step(statement) == SQLITE_ROW
+                sqlite3_finalize(statement)
+                if !exists { try execute("ALTER TABLE items ADD COLUMN \(column) BLOB") }
+            }
             try execute("CREATE INDEX IF NOT EXISTS items_last_used_at ON items(last_used_at DESC)")
             hardenDatabasePermissions()
         } catch {
@@ -94,7 +101,8 @@ public actor ClipboardHistoryStore {
 
     public func loadRecent(limit: Int = 500) throws -> [ClipboardItem] {
         try openIfNeeded()
-        return try rows("SELECT payload FROM items ORDER BY pinned DESC, last_used_at DESC, id LIMIT ?", values: [.int(Int64(max(0, limit)))])
+        return try rows("SELECT payload, rtf_data, html_data FROM items ORDER BY pinned DESC, last_used_at DESC, id LIMIT ?",
+                        values: [.int(Int64(max(0, limit)))])
     }
 
     @discardableResult
@@ -102,11 +110,12 @@ public actor ClipboardHistoryStore {
         _ item: ClipboardItem, imageData: Data? = nil, maxUnpinnedCount: Int = 200,
         maxImageDiskBytes: Int = ClipboardCaptureLimits.maxTotalImageDiskBytes
     ) throws -> ClipboardItem {
+        let item = item.withRichFormatting(rtfData: item.rtfData, htmlData: item.htmlData)
         try openIfNeeded()
         try execute("BEGIN IMMEDIATE")
         var newlyWritten: URL?
         do {
-        let existing = try rows("SELECT payload FROM items WHERE content_hash = ?", values: [.text(item.contentHash)]).first
+        let existing = try rows("SELECT payload, rtf_data, html_data FROM items WHERE content_hash = ?", values: [.text(item.contentHash)]).first
             let stored = existing.map { previous in
                 ClipboardItem(id: previous.id, kind: previous.kind, createdAt: previous.createdAt, lastUsedAt: item.lastUsedAt,
                               isPinned: previous.isPinned, sourceAppName: item.sourceAppName, sourceAppBundleID: item.sourceAppBundleID,
@@ -115,6 +124,7 @@ public actor ClipboardHistoryStore {
                               imageBlobFilename: previous.imageBlobFilename, imageWidth: previous.imageWidth,
                               imageHeight: previous.imageHeight, imageByteCount: previous.imageByteCount,
                               contentHash: previous.contentHash, characterCount: previous.characterCount, colorHex: previous.colorHex)
+                    .withRichFormatting(rtfData: item.rtfData, htmlData: item.htmlData)
             } ?? item
             if stored.kind == .image {
                 guard let name = stored.imageBlobFilename, validFilename(name), name.hasPrefix(stored.contentHash + ".") else {
@@ -155,7 +165,7 @@ public actor ClipboardHistoryStore {
     @discardableResult
     public func togglePin(id: UUID) throws -> Bool {
         try openIfNeeded()
-        guard var item = try rows("SELECT payload FROM items WHERE id = ?", values: [.text(id.uuidString)]).first else { return false }
+        guard var item = try rows("SELECT payload, rtf_data, html_data FROM items WHERE id = ?", values: [.text(id.uuidString)]).first else { return false }
         item.isPinned.toggle()
         try save(item)
         return item.isPinned
@@ -163,7 +173,7 @@ public actor ClipboardHistoryStore {
 
     public func touchUsed(id: UUID, at date: Date = Date()) throws {
         try openIfNeeded()
-        guard var item = try rows("SELECT payload FROM items WHERE id = ?", values: [.text(id.uuidString)]).first else { return }
+        guard var item = try rows("SELECT payload, rtf_data, html_data FROM items WHERE id = ?", values: [.text(id.uuidString)]).first else { return }
         item.lastUsedAt = date
         try save(item)
     }
@@ -241,10 +251,12 @@ public actor ClipboardHistoryStore {
     }
 
     private func save(_ item: ClipboardItem) throws {
-        let payload = try encoder.encode(item)
+        let payload = try encoder.encode(item.withRichFormatting(rtfData: nil, htmlData: nil))
         let statement = try prepare("""
-            INSERT INTO items (id, content_hash, last_used_at, pinned, blob_filename, payload) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET last_used_at=excluded.last_used_at, pinned=excluded.pinned, payload=excluded.payload
+            INSERT INTO items (id, content_hash, last_used_at, pinned, blob_filename, payload, rtf_data, html_data)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET last_used_at=excluded.last_used_at, pinned=excluded.pinned,
+                payload=excluded.payload, rtf_data=excluded.rtf_data, html_data=excluded.html_data
             """)
         defer { sqlite3_finalize(statement) }
         try bind([.text(item.id.uuidString), .text(item.contentHash), .double(item.lastUsedAt.timeIntervalSince1970),
@@ -252,18 +264,27 @@ public actor ClipboardHistoryStore {
         let result = payload.withUnsafeBytes { buffer in
             sqlite3_bind_blob(statement, 6, buffer.baseAddress, Int32(buffer.count), Self.sqliteTransient)
         }
-        guard result == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else { throw failure() }
+        guard result == SQLITE_OK else { throw failure() }
+        let bounded = item.withRichFormatting(rtfData: item.rtfData, htmlData: item.htmlData)
+        for (offset, data) in [bounded.rtfData, bounded.htmlData].enumerated() {
+            let index = Int32(offset + 7)
+            let status = data.map { bytes in
+                bytes.withUnsafeBytes { sqlite3_bind_blob(statement, index, $0.baseAddress, Int32($0.count), Self.sqliteTransient) }
+            } ?? sqlite3_bind_null(statement, index)
+            guard status == SQLITE_OK else { throw failure() }
+        }
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw failure() }
     }
 
     private func prune(maxUnpinnedCount: Int, maxImageDiskBytes: Int) throws {
-        let items = try rows("SELECT payload FROM items ORDER BY last_used_at ASC, id")
+        let items = try rows("SELECT payload, rtf_data, html_data FROM items ORDER BY last_used_at ASC, id")
         var count = items.filter { !$0.isPinned }.count
         for item in items where count > maxUnpinnedCount && !item.isPinned {
             try execute("DELETE FROM items WHERE id = ?", values: [.text(item.id.uuidString)])
             count -= 1
         }
 
-        let remainingItems = try rows("SELECT payload FROM items ORDER BY last_used_at ASC, id")
+        let remainingItems = try rows("SELECT payload, rtf_data, html_data FROM items ORDER BY last_used_at ASC, id")
         var sizes: [String: Int64] = [:]
         for url in blobFiles() {
             sizes[url.lastPathComponent] = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -288,7 +309,7 @@ public actor ClipboardHistoryStore {
     }
 
     private func removeOrphanBlobs() throws {
-        let references = Set(try rows("SELECT payload FROM items").compactMap(\.imageBlobFilename))
+        let references = Set(try rows("SELECT payload, rtf_data, html_data FROM items").compactMap(\.imageBlobFilename))
         for url in blobFiles() where !references.contains(url.lastPathComponent) {
             try FileManager.default.removeItem(at: url)
         }
@@ -304,7 +325,14 @@ public actor ClipboardHistoryStore {
             if result == SQLITE_DONE { return items }
             guard result == SQLITE_ROW, let pointer = sqlite3_column_blob(statement, 0) else { throw failure() }
             let data = Data(bytes: pointer, count: Int(sqlite3_column_bytes(statement, 0)))
-            items.append(try decoder.decode(ClipboardItem.self, from: data))
+            func representation(_ index: Int32) -> Data? {
+                let count = Int(sqlite3_column_bytes(statement, index))
+                guard count > 0, count <= ClipboardCaptureLimits.maxRichRepresentationBytes,
+                      let pointer = sqlite3_column_blob(statement, index) else { return nil }
+                return Data(bytes: pointer, count: count)
+            }
+            items.append(try decoder.decode(ClipboardItem.self, from: data)
+                .withRichFormatting(rtfData: representation(1), htmlData: representation(2)))
         }
     }
 
