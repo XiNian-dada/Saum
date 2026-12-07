@@ -80,6 +80,9 @@ extension NotchIslandSurfaceView {
                         dismissLabel: appState.t("notch.notif.dismiss_one"),
                         hidePreview: hidePreview,
                         privateTitle: model.notificationPrivacyMode ? appState.t("notch.notif.private_title") : nil,
+                        language: appState.language,
+                        showDismiss: items.count >= 2,
+                        hapticsEnabled: !previewMusic && !appState.suppressPreferencesPersistence,
                         onOpen: { onOpenNotification(row.item) },
                         onDismiss: { onDismissNotification(row.id) }
                     )
@@ -120,6 +123,8 @@ extension NotchIslandSurfaceView {
 struct NotchNotificationRowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var alertSettled = false
+    @State private var isHovered = false
+    @State private var copied = false
     let item: NotchNotificationItem
     let icon: NSImage?
     let justNowLabel: String
@@ -127,6 +132,9 @@ struct NotchNotificationRowView: View {
     let dismissLabel: String
     let hidePreview: Bool
     let privateTitle: String?
+    let language: AppLanguage
+    let showDismiss: Bool
+    let hapticsEnabled: Bool
     let onOpen: () -> Void
     let onDismiss: () -> Void
 
@@ -163,13 +171,64 @@ struct NotchNotificationRowView: View {
     }
 
     var body: some View {
-        Button(action: onOpen) {
-            notificationContent
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                Button(action: onOpen) {
+                    notificationContent
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
+                if !hidePreview, privateTitle == nil,
+                   let code = NotchOTPExtractor.extract(from: item.displayHeadline + "\n" + item.displayBody) {
+                    Button {
+                        guard !copied else { return }
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(code, forType: .string)
+                        performNotchHaptic(.alignment, enabled: hapticsEnabled)
+                        copied = true
+                    } label: {
+                        Label(String(format: L10n.string("notch.notif.copy_code_fmt", language: language), code),
+                            systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(NotchType.caption)
+                            .monospacedDigit()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16))
+                            .background(.white.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(NotchTactileButtonStyle())
+                    .padding(.leading, 44)
+                    .task(id: copied) {
+                        guard copied else { return }
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard !Task.isCancelled else { return }
+                        onDismiss()
+                    }
+                }
+            }
+            if showDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 20, height: 20)
+                        .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.12))
+                }
+                .buttonStyle(NotchTactileButtonStyle())
+                .opacity(isHovered ? 0.8 : 0)
+                .accessibilityLabel(dismissLabel)
+            }
         }
-        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
-        .contextMenu { Button(dismissLabel, action: onDismiss) }
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            if !hidePreview, privateTitle == nil {
+                Button(L10n.string("notch.notif.copy_text", language: language)) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(item.displayHeadline + "\n" + item.displayBody, forType: .string)
+                }
+            }
+            Button(dismissLabel, action: onDismiss)
+        }
         .accessibilityAction(named: Text(dismissLabel), onDismiss)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

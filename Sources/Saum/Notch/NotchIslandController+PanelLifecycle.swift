@@ -157,6 +157,7 @@ extension NotchIslandController {
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
 
+        commitDropShelfClearUndo()
         tearDownDropSensorPanel()
         dropUntargetTask?.cancel()
         dropUntargetTask = nil
@@ -253,9 +254,10 @@ extension NotchIslandController {
     private func configureGesturePanel(_ p: NotchGesturePanel) {
         if isPreviewSurface { p.setAccessibilityIdentifier("SaumNotchPreview") }
         p.onVerticalSwipeDelta = { [weak self] deltaY in self?.handleScrollGesture(deltaY: deltaY) }
-        p.onHorizontalDayStep = { [weak self] step in self?.stepDay(by: step, haptic: true) }
-        p.isExpandedProvider = { [weak self] in
-            self?.model.phase == .expanded || self?.model.phase == .dropShelf
+        p.onHorizontalDayStep = { [weak self] step in self?.handleHorizontalSwipe(step) }
+        p.interceptsHorizontalScrollProvider = { [weak self] in
+            guard let self else { return false }
+            return (model.phase == .expanded && appState.prefs.notchShowCalendar) || model.phase == .nowPlaying
         }
         p.canRubberBandProvider = { [weak self] in
             guard let self, self.isSurfaceActive, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
@@ -282,6 +284,8 @@ extension NotchIslandController {
             guard let self, self.isSurfaceActive else { return }
             if self.model.phase == .notificationStack {
                 self.dismissAllNotifications(userInitiated: true)
+            } else if self.model.phase == .schedulePeek {
+                self.dismissSchedulePeek(suppressPersistent: true)
             } else if self.showingPeripheralNotice
                 || self.model.phase == .weatherGreeting
                 || self.model.phase == .systemEvent
@@ -345,7 +349,10 @@ extension NotchIslandController {
             onRevealDropItem: { [weak self] item in self?.revealDropShelfItem(item) },
             onRemoveDropItem: { [weak self] id in self?.removeDropShelfItem(id: id) },
             onClearDropShelf: { [weak self] in self?.clearDropShelf() },
+            onUndoClearDropShelf: { [weak self] in self?.undoClearDropShelf() },
+            onAddDropShelfFiles: { [weak self] in self?.addFilesToDropShelf() },
             onAirDropShelf: { [weak self] in self?.airDropShelfItems() },
+            isBenchMode: appState.suppressPreferencesPersistence,
             onOpenNowPlaying: { [weak self] in self?.openNowPlaying() },
             onToggleNowPlayingPlayPause: { [weak self] in self?.toggleNowPlayingPlayPause() },
             onPreviousNowPlayingTrack: { [weak self] in self?.previousNowPlayingTrack() },

@@ -3,6 +3,26 @@ import SwiftUI
 import SaumCore
 
 extension NotchIslandController {
+    func schedulePeripheralHoverDismiss() {
+        let phase = model.phase
+        let usbID = model.usbNotice?.id
+        let audioID = model.audioCardSessionID
+        hudDismissTask?.cancel()
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled, let self, !isPointerInsideIsland, model.phase == phase,
+                  model.usbNotice?.id == usbID, model.audioCardSessionID == audioID else { return }
+            if phase == .audioConnection {
+                while let deadline = audioHoldUntil, deadline > .now {
+                    try? await Task.sleep(until: deadline, clock: .continuous)
+                    guard !Task.isCancelled, !isPointerInsideIsland, model.phase == phase,
+                          model.audioCardSessionID == audioID else { return }
+                }
+            }
+            collapse()
+        }
+    }
+
     func syncUSBMonitor() {
         if appState.prefs.notchShowUSBConnections {
             usbMonitor.start()
@@ -193,7 +213,7 @@ extension NotchIslandController {
                 try? await Task.sleep(until: deadline, clock: .continuous)
                 guard !Task.isCancelled, model.phase == .audioConnection, model.audioCardSessionID == sessionID else { return }
             }
-            collapse()
+            if !isPointerInsideIsland { collapse() }
         }
     }
 
@@ -463,7 +483,7 @@ extension NotchIslandController {
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: notice.kind == .unsafeRemoval ? .seconds(6) : .seconds(5))
             guard !Task.isCancelled, let self, model.phase == .usbConnection, model.usbNotice == notice else { return }
-            collapse()
+            if !isPointerInsideIsland { collapse() }
         }
     }
 

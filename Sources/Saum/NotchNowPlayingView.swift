@@ -207,6 +207,7 @@ struct NotchNowPlayingCardView: View {
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .help(L10n.string("notch.music.open_player", language: language))
+                .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.10))
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Spacer()
@@ -300,6 +301,7 @@ struct NotchNowPlayingCardView: View {
                     .frame(width: 48, height: 48)
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
+                .overlay(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.12).allowsHitTesting(false))
                 .help(L10n.string("notch.music.open_player", language: language))
 
                 VStack(alignment: .leading, spacing: 2.5) {
@@ -322,6 +324,12 @@ struct NotchNowPlayingCardView: View {
                     }
                 }
                 .id(track.trackID)
+                .contextMenu {
+                    Button(L10n.string("notch.music.copy_track", language: language)) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString([track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " — "), forType: .string)
+                    }
+                }
                 .transition(reduceMotion ? .opacity : .asymmetric(
                     insertion: .opacity.combined(with: .offset(x: slideDir * 12)).combined(with: .scale(scale: 0.97, anchor: .leading)),
                     removal: .opacity.combined(with: .offset(x: -slideDir * 10))
@@ -535,16 +543,17 @@ private struct NotchNowPlayingScrubberRow: View {
     let onSeek: (Double) -> Void
 
     @State private var isHovered = false
+    @State private var hoverFraction: Double?
 
     var body: some View {
         let isEngaged = canSeek && (dragScrubFraction != nil || isHovered)
+        let previewElapsed = dragScrubFraction == nil ? hoverFraction.map { $0 * track.duration } ?? displayedElapsed : displayedElapsed
         HStack(spacing: 8) {
-            Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(displayedElapsed))
+            Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(previewElapsed))
                 .font(NotchType.caption)
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
-                .appleNumericRoll(value: floor(displayedElapsed))
-                .frame(minWidth: 34, alignment: .leading)
+                .frame(width: max(34, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 9), alignment: .leading)
 
             GeometryReader { geo in
                 let w = max(1, geo.size.width)
@@ -557,6 +566,14 @@ private struct NotchNowPlayingScrubberRow: View {
                     gleamIntensity: isEngaged ? 1.0 : 0.72
                 )
                 .frame(height: 16)
+                .overlay(alignment: .leading) {
+                    if let hoverFraction, canSeek {
+                        Rectangle().fill(.white.opacity(0.48))
+                            .frame(width: 1, height: 12)
+                            .offset(x: min(w - 1, max(0, w * hoverFraction)))
+                            .allowsHitTesting(false)
+                    }
+                }
                 .animation(
                     (reduceMotion || dragScrubFraction != nil) ? nil : .linear(duration: 0.25),
                     value: liveFraction
@@ -566,6 +583,13 @@ private struct NotchNowPlayingScrubberRow: View {
                 .onHover { hovering in
                     guard canSeek else { return }
                     isHovered = hovering
+                }
+                .onContinuousHover { phase in
+                    guard canSeek else { return }
+                    switch phase {
+                    case .active(let location): hoverFraction = min(max(Double(location.x / w), 0), 1)
+                    case .ended: hoverFraction = nil
+                    }
                 }
                 .gesture(
                     DragGesture(minimumDistance: 0)

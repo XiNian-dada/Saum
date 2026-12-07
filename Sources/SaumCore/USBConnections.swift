@@ -1,3 +1,5 @@
+import Foundation
+
 /// The IORegistry entry ID stays the same from physical attachment through volume mount.
 public struct USBConnectionNotice: Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
@@ -61,6 +63,7 @@ public struct USBConnectionNotice: Hashable, Sendable {
     }
 
     public let usage: Usage?
+    public var volumeURL: URL?
     public let id: UInt64
     public let name: String
     /// A port can be reused by a new attachment with a different registry ID.
@@ -76,7 +79,8 @@ public struct USBConnectionNotice: Hashable, Sendable {
 
     public init(id: UInt64, name: String = "", kind: Kind, port: UInt32? = nil, usage: Usage? = nil,
                 isStorageDevice: Bool = false, category: AccessoryCategory? = nil,
-                mobileVariant: AppleMobileDeviceVariant? = nil) {
+                mobileVariant: AppleMobileDeviceVariant? = nil, volumeURL: URL? = nil) {
+        self.volumeURL = volumeURL
         self.usage = usage
         self.id = id
         self.name = name

@@ -160,6 +160,12 @@ struct NotchAppleMusicLyricsStage: View {
                         .foregroundStyle(.white.opacity(0.86))
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 4)
+                        .contextMenu {
+                            Button(L10n.string("notch.lyrics.copy", language: language)) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(lyrics.plain, forType: .string)
+                            }
+                        }
                 }
                 .id(track.trackID)
             } else if lyrics != nil {
@@ -219,7 +225,10 @@ struct NotchAppleMusicLyricsStage: View {
             items.append(LyricRailItem(
                 id: "\(track.trackID):cue:\(cue.index - 1)",
                 slot: -1,
-                kind: .text(prev, words: [], seekTime: nil)
+                kind: .text(prev, words: [], seekTime: frame?.previousIndex.flatMap { index in
+                    guard let lyrics, lyrics.lines.indices.contains(index), lyrics.lines[index].text == prev else { return nil }
+                    return lyrics.lines[index].time
+                })
             ))
         }
         let words = matchedWords(for: cue.text, near: frame)
@@ -232,7 +241,7 @@ struct NotchAppleMusicLyricsStage: View {
             items.append(LyricRailItem(
                 id: "\(track.trackID):cue:\(cue.index + 1)",
                 slot: 1,
-                kind: .text(next, words: [], seekTime: nil)
+                kind: .text(next, words: [], seekTime: next == frame?.nextText ? frame?.nextTime : nil)
             ))
         }
         return items
@@ -246,7 +255,10 @@ struct NotchAppleMusicLyricsStage: View {
             items.append(LyricRailItem(
                 id: prevID,
                 slot: -1,
-                kind: .text(prev, words: [], seekTime: nil)
+                kind: .text(prev, words: [], seekTime: frame.previousIndex.flatMap { index in
+                    guard let lyrics, lyrics.lines.indices.contains(index) else { return nil }
+                    return lyrics.lines[index].time
+                })
             ))
         }
         if frame.isInterlude {
@@ -331,7 +343,7 @@ private struct NotchRailLyricRow: View {
     var body: some View {
         let isActive = (item.slot == 0)
         let seekTime: TimeInterval? = {
-            guard item.slot == 1, canSeek, case .text(_, _, let t) = item.kind else { return nil }
+            guard item.slot != 0, canSeek, case .text(_, _, let t) = item.kind else { return nil }
             return t
         }()
         let interactive = (seekTime != nil)
@@ -349,7 +361,7 @@ private struct NotchRailLyricRow: View {
                 return isPaused ? 0.76 : 1.0
             }
             if item.slot < 0 {
-                return 0.38
+                return (isHovered && interactive) ? 0.74 : 0.38
             }
             return (isHovered && interactive) ? 0.74 : 0.44
         }()
@@ -360,7 +372,7 @@ private struct NotchRailLyricRow: View {
             .animation(reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.16), value: isHovered)
             .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.0), value: isPaused)
             .offset(y: CGFloat(item.slot) * slotStride)
-            .allowsHitTesting(interactive)
+            .allowsHitTesting(true)
             .onChange(of: interactive) { _, canClick in
                 if !canClick && isHovered {
                     isHovered = false
@@ -423,6 +435,12 @@ private struct NotchRailLyricRow: View {
             // flipping `interactive` never destroys/re-creates `content` or causes a crossfade dip.
             content
                 .contentShape(Rectangle())
+                .contextMenu {
+                    Button(L10n.string("notch.lyrics.copy", language: language)) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                }
                 .onTapGesture {
                     if let seekTime {
                         onSeekToTime(seekTime)

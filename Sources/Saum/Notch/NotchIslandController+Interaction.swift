@@ -301,6 +301,13 @@ extension NotchIslandController {
     }
 
     func syncPanelMousePassThrough() {
+        if let gesturePanel = panel as? NotchGesturePanel {
+            let open = model.phase == .expanded || model.phase == .nowPlaying || model.phase == .dropShelf
+            gesturePanel.escapeHotkey.sync(active: open && isSurfaceActive && !isPreviewSurface
+                && !appState.suppressPreferencesPersistence && settingsPreview == nil) { [weak self] in
+                self?.collapse(userInitiated: true)
+            }
+        }
         guard let p = panel else { return }
         if !isSurfaceActive || isPreviewSurface || settingsPreview != nil {
             p.ignoresMouseEvents = true
@@ -353,12 +360,13 @@ extension NotchIslandController {
                 hudDismissTask?.cancel()
                 hudDismissTask = nil
             }
-        case .weatherGreeting, .systemEvent:
+        case .weatherGreeting, .systemEvent, .usbConnection, .audioConnection:
+            if model.phase == .audioConnection { model.audioDetailsRevealed = true }
             hudDismissTask?.cancel()
             hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
+        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .airPodsShowcase:
             break
         }
     }
@@ -387,6 +395,8 @@ extension NotchIslandController {
             scheduleWeatherAutoDismiss(afterSeconds: 1.6)
         case .systemEvent:
             scheduleSystemEventAutoDismiss(afterSeconds: 1.8)
+        case .usbConnection, .audioConnection:
+            schedulePeripheralHoverDismiss()
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
         case .expanded, .dropShelf, .nowPlaying:
@@ -400,7 +410,7 @@ extension NotchIslandController {
                 if targetPhase == .dropShelf && self.model.isDropTargeted { return }
                 self.collapse()
             }
-        case .collapsed, .focusHUD, .volumeHUD, .usbConnection, .audioConnection, .airPodsShowcase:
+        case .collapsed, .focusHUD, .volumeHUD, .airPodsShowcase:
             break
         }
     }
@@ -447,6 +457,7 @@ extension NotchIslandController {
     }
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
+        (panel as? NotchGesturePanel)?.escapeHotkey.unregister()
         let previousPhase = model.phase
         resetRubberBandStretch(animated: false)
         cardShrinkAnchorRect = nil
@@ -551,7 +562,7 @@ extension NotchIslandController {
         guard clamped != model.selectedDayOffset else { return }
         model.daySlideDirection = clamped > model.selectedDayOffset ? 1 : -1
         if haptic {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            performNotchHaptic(.alignment)
         }
         withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.selectedDayOffset = clamped
@@ -561,26 +572,28 @@ extension NotchIslandController {
 
     func handleScrollGesture(deltaY: CGFloat) {
         guard isSurfaceActive, isPointerInsideIsland else { return }
-        // In `.expanded`, let vertical scroll flow directly into the full-day event ScrollView without collapsing.
-        guard model.phase != .expanded, !(model.phase == .nowPlaying && model.showLyrics) else { return }
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastScrollGestureAt > 0.35 else { return }
-
-        // Two-finger swipe down expands; swipe up dismisses sub-notch schedule peek or notification stack.
-        if deltaY < -14 {
+        if deltaY > 14 {
+            guard [.collapsed, .hoverPeek, .focusHUD, .volumeHUD].contains(model.phase) else { return }
             lastScrollGestureAt = now
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            performNotchHaptic(.alignment)
             expand()
-        } else if deltaY > 14 && (showingPeripheralNotice || model.phase == .weatherGreeting || model.phase == .systemEvent || model.phase == .volumeHUD || model.phase == .nowPlaying) {
+        } else if deltaY < -14 && model.phase != .collapsed {
             lastScrollGestureAt = now
-            collapse(userInitiated: true)
-        } else if deltaY > 14 && model.phase == .schedulePeek {
-            lastScrollGestureAt = now
-            dismissSchedulePeek(suppressPersistent: true)
-        } else if deltaY > 14 && model.phase == .notificationStack {
-            lastScrollGestureAt = now
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            dismissAllNotifications(userInitiated: true)
+            performNotchHaptic(.alignment)
+            if model.phase == .schedulePeek { dismissSchedulePeek(suppressPersistent: true) }
+            else if model.phase == .notificationStack { dismissAllNotifications(userInitiated: true) }
+            else { collapse(userInitiated: true) }
+        }
+    }
+
+    func handleHorizontalSwipe(_ direction: Int) {
+        if model.phase == .nowPlaying {
+            if direction > 0 { nextNowPlayingTrack() }
+            else { previousNowPlayingTrack() }
+        } else {
+            stepDay(by: direction, haptic: true)
         }
     }
 

@@ -8,7 +8,8 @@ import SwiftUI
 final class NotchGesturePanel: NSPanel {
     var onVerticalSwipeDelta: ((CGFloat) -> Void)?
     var onHorizontalDayStep: ((Int) -> Void)?
-    var isExpandedProvider: (() -> Bool)?
+    var interceptsHorizontalScrollProvider: (() -> Bool)?
+    let escapeHotkey = NotchScopedEscapeHotkey()
     var canRubberBandProvider: (() -> Bool)?
     var onRubberBandChange: ((CGFloat, Bool) -> Void)?
     var onDirectNotchClick: (() -> Void)?
@@ -18,9 +19,21 @@ final class NotchGesturePanel: NSPanel {
     private var horizontalConsumedInGesture = false
     private var lastHorizontalStepAt: CFAbsoluteTime = 0
     private var rubberBandAccumulatedPull: CGFloat = 0
+    private var verticalAccumulatedY: CGFloat = 0
+    private var verticalConsumedInGesture = false
 
     func resetRubberBand() {
         rubberBandAccumulatedPull = 0
+    }
+
+    override func orderOut(_ sender: Any?) {
+        escapeHotkey.unregister()
+        super.orderOut(sender)
+    }
+
+    override func close() {
+        escapeHotkey.unregister()
+        super.close()
     }
 
     // Allow placing flush with the absolute top edge of the display above the menu bar.
@@ -39,11 +52,31 @@ final class NotchGesturePanel: NSPanel {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let isExpanded = isExpandedProvider?() ?? false
+        let interceptsHorizontal = interceptsHorizontalScrollProvider?() ?? false
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
+        guard event.momentumPhase == [] else {
+            if !interceptsHorizontal || abs(dy) >= abs(dx) { super.scrollWheel(with: event) }
+            return
+        }
+        if event.phase == .began || event.phase == .ended || event.phase == .cancelled {
+            horizontalAccumulatedX = 0
+            horizontalConsumedInGesture = false
+            verticalAccumulatedY = 0
+            verticalConsumedInGesture = false
+        }
+        if event.phase != .ended && event.phase != .cancelled && abs(dy) > abs(dx) && !verticalConsumedInGesture {
+            let physicalDownDelta = event.isDirectionInvertedFromDevice ? dy : -dy
+            verticalAccumulatedY += physicalDownDelta
+            if abs(verticalAccumulatedY) > 14 {
+                verticalConsumedInGesture = event.phase != []
+                onVerticalSwipeDelta?(verticalAccumulatedY)
+                verticalAccumulatedY = 0
+                return
+            }
+        }
 
-        if isExpanded && abs(dx) > abs(dy) && abs(dx) > 0.5 {
+        if interceptsHorizontal && abs(dx) > abs(dy) && abs(dx) > 0.5 {
             // Trackpad gesture phase handling: ignore inertia momentum so 1 swipe strictly steps 1 day.
             if event.momentumPhase != [] {
                 return
@@ -66,7 +99,8 @@ final class NotchGesturePanel: NSPanel {
                     horizontalAccumulatedX = 0
                     lastHorizontalStepAt = now
                     // Natural scrolling: swipe fingers left (dx < 0) advances to next day (+1); right (dx > 0) goes back (-1).
-                    onHorizontalDayStep?(dx < 0 ? 1 : -1)
+                    let physicalX = event.isDirectionInvertedFromDevice ? dx : -dx
+                    onHorizontalDayStep?(physicalX < 0 ? 1 : -1)
                 }
             }
             return
@@ -125,9 +159,6 @@ final class NotchGesturePanel: NSPanel {
         }
 
         super.scrollWheel(with: event)
-        if !isExpanded && abs(dy) > abs(dx) {
-            onVerticalSwipeDelta?(dy)
-        }
     }
 }
 
@@ -417,4 +448,3 @@ struct NotchDetailsReveal: ViewModifier {
             .opacity((fadeWhenReducedMotion ? revealed : visible) ? 1 : 0)
     }
 }
-

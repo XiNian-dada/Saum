@@ -3,6 +3,15 @@ import Observation
 import SwiftUI
 import SaumCore
 
+@MainActor
+final class NotchDropShelfClearUndo {
+    var items: [NotchDropItem] = []
+    var icons: [UUID: NSImage] = [:]
+    var thumbnailIDs: Set<UUID> = []
+    var task: Task<Void, Never>?
+    var sharingPicker: NSSharingServicePicker?
+}
+
 /// Transient Focus HUD payload shown symmetrically in the Notch Island ear wings.
 struct NotchFocusHUD: Equatable {
     let id: UUID
@@ -179,6 +188,8 @@ final class NotchIslandModel {
     var dropShelfThumbnailIDs: Set<UUID> = []
     var isDropTargeted: Bool = false
     var dropShelfStatusMessage: String?
+    var canUndoDropShelfClear = false
+    let dropShelfClearUndo = NotchDropShelfClearUndo()
     var showLyrics = false
     var showCollapsedLyrics = false
     var nowPlayingTrack: NowPlayingTrack?
@@ -560,4 +571,3 @@ final class NotchIslandModel {
         }
     }
 }
-

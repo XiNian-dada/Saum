@@ -39,7 +39,10 @@ struct NotchIslandSurfaceView: View {
     var onRevealDropItem: (NotchDropItem) -> Void = { _ in }
     var onRemoveDropItem: (UUID) -> Void = { _ in }
     var onClearDropShelf: () -> Void = {}
+    var onUndoClearDropShelf: () -> Void = {}
+    var onAddDropShelfFiles: () -> Void = {}
     var onAirDropShelf: () -> Void = {}
+    var isBenchMode: Bool = false
     var onOpenNowPlaying: () -> Void = {}
     var onToggleNowPlayingPlayPause: () -> Void = {}
     var onPreviousNowPlayingTrack: () -> Void = {}
@@ -404,7 +407,11 @@ struct NotchIslandSurfaceView: View {
                         onRemoveItem: onRemoveDropItem,
                         onClearAll: onClearDropShelf,
                         onAirDropAll: onAirDropShelf,
-                        onCollapse: onCollapse
+                        onCollapse: onCollapse,
+                        canUndoClear: model.canUndoDropShelfClear,
+                        onUndoClear: onUndoClearDropShelf,
+                        onAddFiles: onAddDropShelfFiles,
+                        isBenchMode: isBenchMode
                     )
                     .offset(y: rubberStretch * 0.35)
                     .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
@@ -652,6 +659,11 @@ struct NotchIslandSurfaceView: View {
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text([status, usage, device.kind == .unsafeRemoval ? appState.t("notch.usb.eject_first") : nil]
             .compactMap { $0 }.joined(separator: ", ")))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard device.kind == .volumeReady, let url = device.volumeURL, !previewMusic else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
     }
 
 }

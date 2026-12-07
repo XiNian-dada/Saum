@@ -139,6 +139,15 @@ final class NotchDropHostingContainerView: NSView {
 @MainActor
 enum NotchDropShelfOutgoingDragState {
     static var isDraggingOut = false
+
+    static var isBenchMode: Bool {
+        ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--ui-bench") || $0 == "--benchmark" }
+    }
+
+    static func performPickupHaptic(isBenchMode: Bool) {
+        guard !isBenchMode, !Self.isBenchMode else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
 }
 
 /// Native AppKit multi-file drag handle so dragging a file chip or the "Drag All" pill
@@ -149,6 +158,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
     let previewIcons: [NSImage?]
     let onTap: (() -> Void)?
     var onPressChanged: ((Bool) -> Void)? = nil
+    var isBenchMode = false
 
     func makeNSView(context: Context) -> DragSourceNSView {
         let view = DragSourceNSView()
@@ -156,6 +166,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
         view.previewIcons = previewIcons
         view.onTap = onTap
         view.onPressChanged = onPressChanged
+        view.isBenchMode = isBenchMode
         return view
     }
 
@@ -164,6 +175,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
         nsView.previewIcons = previewIcons
         nsView.onTap = onTap
         nsView.onPressChanged = onPressChanged
+        nsView.isBenchMode = isBenchMode
     }
 
     final class DragSourceNSView: NSView, NSDraggingSource {
@@ -171,6 +183,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
         var previewIcons: [NSImage?] = []
         var onTap: (() -> Void)?
         var onPressChanged: ((Bool) -> Void)?
+        var isBenchMode = false
         private var mouseDownPoint: NSPoint?
         private var didStartDrag = false
 
@@ -189,6 +202,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
             didStartDrag = true
             onPressChanged?(false)
             NotchDropShelfOutgoingDragState.isDraggingOut = true
+            NotchDropShelfOutgoingDragState.performPickupHaptic(isBenchMode: isBenchMode)
             let visualCount = min(urls.count, 4)
             let centerIndex = Double(visualCount - 1) * 0.5
             let dragItems: [NSDraggingItem] = urls.enumerated().map { idx, url in
@@ -250,8 +264,13 @@ struct NotchDropShelfContentView: View {
     let onClearAll: () -> Void
     let onAirDropAll: () -> Void
     let onCollapse: () -> Void
+    var canUndoClear: Bool = false
+    var onUndoClear: () -> Void = {}
+    var onAddFiles: () -> Void = {}
+    var isBenchMode = false
 
     @State private var isDragAllPressed = false
+    @State private var isEmptyHovered = false
 
 
     var body: some View {
@@ -340,21 +359,29 @@ struct NotchDropShelfContentView: View {
                         }
                         return L10n.string("notch.drop.empty_hint", language: language)
                     }()
-                    Text(verbatim: emptyLabel)
-                        .font(NotchType.callout.weight(.medium))
-                        .foregroundStyle(
-                            isDropTargeted
-                                ? .white.opacity(0.96)
-                                : (statusMessage != nil ? SaumPalette.warning.opacity(0.92) : .white.opacity(0.64))
-                        )
-                        .lineLimit(1)
+                    HStack(spacing: 7) {
+                        Text(verbatim: emptyLabel)
+                            .font(NotchType.callout.weight(.medium))
+                            .foregroundStyle(isDropTargeted ? .white.opacity(0.96) : .white.opacity(0.64))
+                            .lineLimit(1)
+                        if canUndoClear {
+                            Button(action: onUndoClear) {
+                                Text(verbatim: L10n.string("notch.drop.undo", language: language))
+                                    .font(NotchType.caption.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.14), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 82)
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.white.opacity(0.05))
+                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.white.opacity(isEmptyHovered ? 0.09 : 0.05))
                         if isDropTargeted {
                             LinearGradient(
                                 colors: [Color.accentColor.opacity(0.18), .clear],
@@ -374,6 +401,10 @@ struct NotchDropShelfContentView: View {
                 )
                 .scaleEffect(isDropTargeted && !reduceMotion ? 1.015 : 1.0)
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .onTapGesture(perform: onAddFiles)
+                .onHover { isEmptyHovered = $0 }
+                .help(L10n.string("notch.drop.add_files", language: language))
             } else {
                 // Horizontal scrollable file chips + bottom drag-all strip
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -386,7 +417,8 @@ struct NotchDropShelfContentView: View {
                                 language: language,
                                 reduceMotion: reduceMotion,
                                 onReveal: { onRevealItem(item) },
-                                onRemove: { onRemoveItem(item.id) }
+                                onRemove: { onRemoveItem(item.id) },
+                                isBenchMode: isBenchMode
                             )
                             .transition(
                                 reduceMotion
@@ -440,6 +472,16 @@ struct NotchDropShelfContentView: View {
                         )
                         .lineLimit(1)
                         .truncationMode(.tail)
+                    if canUndoClear {
+                        Button(action: onUndoClear) {
+                            Text(verbatim: L10n.string("notch.drop.undo", language: language))
+                                .font(NotchType.caption.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Spacer(minLength: 4)
                     Button(action: onAirDropAll) {
                         HStack(spacing: 4) {
@@ -494,7 +536,8 @@ struct NotchDropShelfContentView: View {
                                     onTap: nil,
                                     onPressChanged: { pressed in
                                         if isDragAllPressed != pressed { isDragAllPressed = pressed }
-                                    }
+                                    },
+                                    isBenchMode: isBenchMode
                                 )
                             )
                         }
@@ -521,9 +564,13 @@ private struct DropShelfItemTile: View {
     let reduceMotion: Bool
     let onReveal: () -> Void
     let onRemove: () -> Void
+    var isBenchMode = false
 
     @State private var isPressed = false
     @State private var sheenProgress: CGFloat = 0
+    @State private var isHovered = false
+    @State private var actions = DropShelfTileActions()
+    @State private var isCopied = false
 
 
     var body: some View {
@@ -589,7 +636,8 @@ private struct DropShelfItemTile: View {
                     onTap: onReveal,
                     onPressChanged: { pressed in
                         if isPressed != pressed { isPressed = pressed }
-                    }
+                    },
+                    isBenchMode: isBenchMode
                 )
             )
             .scaleEffect(isPressed && !reduceMotion ? 0.93 : 1.0)
@@ -600,16 +648,59 @@ private struct DropShelfItemTile: View {
                     .font(.system(size: 10, weight: .semibold))
                     .scaleEffect(0.78)
                     .foregroundStyle(NotchInk.secondary)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 22, height: 22)
                     .background(Color.black.opacity(0.78), in: Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5))
             }
             .buttonStyle(NotchTactileButtonStyle())
             .offset(x: 3, y: -3)
             .help(L10n.string("notch.drop.remove_item", language: language))
+            .contentShape(Circle())
+            .opacity(isHovered ? 1 : 0.48)
         }
         .padding(.top, 3)
         .padding(.trailing, 3)
+        .help("\(item.fileName) · \(ByteCountFormatter.string(fromByteCount: item.fileSizeBytes ?? 0, countStyle: .file))")
+        .onHover { isHovered = $0 }
+        .background(DropShelfTileAnchor(actions: actions))
+        .overlay(alignment: .bottom) {
+            if isCopied {
+                Text(verbatim: L10n.string("notch.drop.copied", language: language))
+                    .font(NotchType.caption)
+                    .padding(4)
+                    .background(.black, in: Capsule())
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: isCopied) {
+            guard isCopied else { return }
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            isCopied = false
+        }
+        .contextMenu {
+            Button(L10n.string("notch.drop.quick_look", language: language), systemImage: "eye") {
+                guard !isBenchMode else { return }
+                actions.showPreview(url: item.url)
+            }
+            Button(L10n.string("notch.drop.copy", language: language), systemImage: "doc.on.doc") {
+                guard !isBenchMode, !NotchDropShelfOutgoingDragState.isBenchMode else { return }
+                NSPasteboard.general.clearContents()
+                guard NSPasteboard.general.writeObjects([item.url as NSURL]) else { return }
+                if let image = NSImage(contentsOf: item.url), let data = image.tiffRepresentation {
+                    NSPasteboard.general.setData(data, forType: .tiff)
+                }
+                isCopied = true
+                NotchDropShelfOutgoingDragState.performPickupHaptic(isBenchMode: isBenchMode)
+            }
+            Button(L10n.string("notch.drop.reveal", language: language), systemImage: "folder") { onReveal() }
+            Button(L10n.string("notch.drop.share", language: language), systemImage: "square.and.arrow.up") {
+                guard !isBenchMode else { return }
+                actions.share(url: item.url)
+            }
+            Divider()
+            Button(L10n.string("notch.drop.remove_item", language: language), systemImage: "xmark", role: .destructive) { onRemove() }
+        }
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: SaumEdgeLight.compactSweepDuration).delay(SaumChoreography.wingDelay)) {

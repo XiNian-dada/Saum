@@ -354,6 +354,7 @@ extension NotchIslandSurfaceView {
                     .lineLimit(1)
                     .fixedSize()
                 Button {
+                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                     onExtendTimer(5 * 60)
                 } label: {
                     Text(verbatim: "+5")
@@ -361,31 +362,40 @@ extension NotchIslandSurfaceView {
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.84))
                         .padding(.horizontal, 5)
-                        .frame(height: 16)
+                        .frame(minWidth: 20, minHeight: 20)
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .help(appState.t("notch.timer.add_5m"))
                 .accessibilityLabel(appState.t("notch.timer.add_5m"))
 
-                Button(action: onToggleTimerPause) {
+                Button {
+                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
+                    onToggleTimerPause()
+                } label: {
                     Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 10, weight: .semibold))
                         .scaleEffect(0.84)
                         .foregroundStyle(NotchInk.secondary)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 16, height: 16)
+                        .frame(width: 20, height: 20)
+                        .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                         .background(Color.white.opacity(0.12), in: Circle())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
 
-                Button(action: onCancelTimer) {
+                Button {
+                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
+                    onCancelTimer()
+                } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                         .scaleEffect(0.82)
                         .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 20, height: 20)
+                        .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                         .background(Color.white.opacity(0.10), in: Circle())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
@@ -484,12 +494,16 @@ extension NotchIslandSurfaceView {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: 64)
-                    Button(action: onStopKeepAwake) {
+                    Button {
+                        performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
+                        onStopKeepAwake()
+                    } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
                             .scaleEffect(0.82)
                             .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 16, height: 16)
+                            .frame(width: 20, height: 20)
+                            .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                             .background(Color.white.opacity(0.10), in: Circle())
                     }
                     .buttonStyle(NotchTactileButtonStyle())

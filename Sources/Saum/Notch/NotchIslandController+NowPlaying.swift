@@ -190,6 +190,7 @@ extension NotchIslandController {
 
     func nextNowPlayingTrack() {
         guard isSurfaceActive else { return }
+        performNotchHaptic(.alignment)
         model.nowPlayingSkipDirection = 1
         if isPreviewSurface {
             cyclePreviewMusicTrack()
@@ -200,6 +201,7 @@ extension NotchIslandController {
 
     func previousNowPlayingTrack() {
         guard isSurfaceActive else { return }
+        performNotchHaptic(.alignment)
         model.nowPlayingSkipDirection = -1
         if isPreviewSurface {
             cyclePreviewMusicTrack()
@@ -485,6 +487,7 @@ extension NotchIslandController {
     func seekNowPlaying(to fraction: Double) {
         guard isSurfaceActive, let cur = model.nowPlayingTrack, cur.duration > 1.0 else { return }
         let clamped = min(max(fraction, 0), 1)
+        performNotchHaptic(clamped == 0 || clamped == 1 ? .levelChange : .alignment)
         if isPreviewSurface || appState.suppressPreferencesPersistence {
             let next = cur.updating(elapsed: clamped * cur.duration, snapshotDate: Date())
             handleNowPlayingUpdate(track: next, artwork: model.nowPlayingArtwork, tint: model.nowPlayingAccentColor)

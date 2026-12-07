@@ -257,7 +257,8 @@ final class NotchUSBMonitor {
            let total = values.volumeTotalCapacity, let free = values.volumeAvailableCapacity {
             usage = USBConnectionNotice.Usage(total: Int64(total), available: Int64(free))
         }
-        if let notice = connections.mount(id: id, disk: key, name: name, existing: existing, usage: usage) {
+        if var notice = connections.mount(id: id, disk: key, name: name, existing: existing, usage: usage) {
+            notice.volumeURL = url
             Self.log.notice("Volume ready id=\(id)")
             onNotice?(notice)
         }

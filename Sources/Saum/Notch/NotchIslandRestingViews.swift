@@ -474,6 +474,17 @@ extension NotchIslandSurfaceView {
             HStack(spacing: 9) {
                 NotchScheduleAccentBar(color: color)
 
+                if !model.hasHardwareNotch {
+                    Button(action: onDismissSchedulePeek) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 20, height: 20)
+                            .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.12))
+                    }
+                    .buttonStyle(NotchTactileButtonStyle())
+                    .accessibilityLabel(L10n.string("notch.action.collapse", language: appState.language))
+                }
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
                         .font(NotchType.calloutTitle(for: appState.language))
