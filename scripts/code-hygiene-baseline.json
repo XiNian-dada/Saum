@@ -10,7 +10,7 @@
     "Sources/Saum/MenuBarOverflowController+Activation.swift": 773,
     "Sources/Saum/Notch/AirPodsVectorGlyphs.swift": 811,
     "Sources/Saum/Notch/NotchIslandController+SystemEvents.swift": 757,
-    "Sources/Saum/NotchNowPlayingMonitor.swift": 983,
+    "Sources/Saum/NotchNowPlayingMonitor.swift": 975,
     "Sources/Saum/NotchUSBConnectionGlyph.swift": 771,
     "Sources/Saum/NotchWeatherMonitor.swift": 849,
     "Sources/Saum/SaumApp+StatusBar.swift": 860,

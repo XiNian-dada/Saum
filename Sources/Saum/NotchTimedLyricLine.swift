@@ -4,8 +4,14 @@ import SaumCore
 
 enum NotchLyricHighlightColor {
     static func resolve(_ accent: NSColor) -> NSColor {
-        _ = accent
-        return .white
+        guard let srgb = accent.usingColorSpace(.sRGB) else { return .white }
+        let resolved = LyricHighlightColorPolicy.resolveRGB(
+            red: Double(srgb.redComponent),
+            green: Double(srgb.greenComponent),
+            blue: Double(srgb.blueComponent),
+            alpha: Double(srgb.alphaComponent)
+        )
+        return NSColor(srgbRed: resolved.red, green: resolved.green, blue: resolved.blue, alpha: 1.0)
     }
 }
 

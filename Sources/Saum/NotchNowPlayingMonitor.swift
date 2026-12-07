@@ -930,7 +930,7 @@ final class NotchNowPlayingMonitor {
             if lum > 0.08 && lum < 0.96 {
                 monoR += r; monoB += b; monoCount += 1
             }
-            guard lum > 0.10 && lum < 0.94, sat >= 0.14, delta > 0.01 else { continue }
+            guard lum > 0.06 && lum < 0.96, sat >= 0.09, delta > 0.01 else { continue }
 
             var hue: CGFloat
             if maxC == r {
@@ -954,29 +954,21 @@ final class NotchNowPlayingMonitor {
             bins[binIdx].sumWeight += w
         }
 
-        if let winner = bins.filter({ $0.count >= 3 && $0.sumWeight > 0 }).max(by: { $0.score < $1.score }) {
-            let avgR = winner.sumR / winner.sumWeight
-            let avgG = winner.sumG / winner.sumWeight
-            let avgB = winner.sumB / winner.sumWeight
-            let rawColor = NSColor(srgbRed: avgR, green: avgG, blue: avgB, alpha: 1.0)
+        let totalColored = bins.reduce(0) { $0 + $1.count }
+        let winningBin = bins.filter { $0.count >= 2 && $0.sumWeight > 0 }.max { $0.score < $1.score }
+            ?? (totalColored >= 3 ? bins.filter { $0.count >= 1 && $0.sumWeight > 0 }.max { $0.score < $1.score } : nil)
+        if let winner = winningBin {
+            let w = winner.sumWeight
+            let rawColor = NSColor(srgbRed: winner.sumR / w, green: winner.sumG / w, blue: winner.sumB / w, alpha: 1.0)
             var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 1
             rawColor.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
-            let boostedSat = min(0.86, max(0.46, s * 1.20))
-            let boostedBri = min(0.95, max(0.78, v * 1.12 + 0.12))
-            return NSColor(hue: h, saturation: boostedSat, brightness: boostedBri, alpha: 1.0)
+            return NSColor(hue: h, saturation: min(0.88, max(0.44, s * 1.24)), brightness: min(0.96, max(0.80, v * 1.14 + 0.14)), alpha: 1.0)
         }
 
         // Monochrome / grayscale cover: derive a tasteful warm-ivory or cool-platinum accent from cover tone.
         if monoCount > 0 {
-            let avgR = monoR / monoCount
-            let avgB = monoB / monoCount
-            let warmth = max(-0.08, min(0.08, (avgR - avgB) * 0.6))
-            return NSColor(
-                srgbRed: min(0.92, max(0.76, 0.84 + warmth)),
-                green: 0.85,
-                blue: min(0.94, max(0.76, 0.88 - warmth)),
-                alpha: 1.0
-            )
+            let warmth = max(-0.08, min(0.08, ((monoR - monoB) / monoCount) * 0.6))
+            return NSColor(srgbRed: min(0.92, max(0.76, 0.84 + warmth)), green: 0.85, blue: min(0.94, max(0.76, 0.88 - warmth)), alpha: 1.0)
         }
         return Self.neutralLoadingTint
     }
