@@ -89,6 +89,24 @@ public enum ScreenRecordingConfiguration: Sendable {
         formattedFilename(prefix: "Saum_Recording", extension: "mp4", now: now, timeZone: timeZone)
     }
 
+    public static func collisionFreeRecordingFilename(
+        defaultFilename: String,
+        fileExists: (String) -> Bool
+    ) -> String {
+        guard fileExists(defaultFilename) else { return defaultFilename }
+        let filenameURL = URL(fileURLWithPath: defaultFilename)
+        let stem = filenameURL.deletingPathExtension().lastPathComponent
+        let fileExtension = filenameURL.pathExtension
+        for suffix in 2...999 {
+            let candidate = "\(stem)_\(suffix).\(fileExtension)"
+            if !fileExists(candidate) { return candidate }
+        }
+        while true {
+            let candidate = "\(stem)_\(UUID().uuidString.prefix(8)).\(fileExtension)"
+            if !fileExists(candidate) { return candidate }
+        }
+    }
+
     public static func defaultScrollingScreenshotFilename(now: Date = Date(), timeZone: TimeZone = .current) -> String {
         formattedFilename(prefix: "Saum_LongScreenshot", extension: "png", now: now, timeZone: timeZone)
     }

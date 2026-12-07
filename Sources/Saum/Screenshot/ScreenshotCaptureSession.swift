@@ -58,7 +58,7 @@ enum ScreenshotCaptureSession {
             throw ScreenshotCaptureError.captureFailed(error.localizedDescription)
         }
 
-        guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+        guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) else {
             throw ScreenshotCaptureError.noDisplayAvailable
         }
 

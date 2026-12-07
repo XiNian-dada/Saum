@@ -111,6 +111,12 @@ final class ScrollingAndRecordingTests: XCTestCase {
             ScreenRecordingConfiguration.defaultScrollingScreenshotFilename(now: date, timeZone: utc),
             "Saum_LongScreenshot_19700101_000000.png"
         )
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.collisionFreeRecordingFilename(defaultFilename: "capture.mp4") {
+                ["capture.mp4", "capture_2.mp4"].contains($0)
+            },
+            "capture_3.mp4"
+        )
     }
 
     func testOverlappingFramesPreserveTopToBottomImageContinuity() throws {
@@ -207,6 +213,110 @@ final class ScrollingAndRecordingTests: XCTestCase {
             stitcher.append(try patternFrame(startY: 220)),
             .heightLimitReached(totalWidth: 160, totalHeight: 280)
         )
+        let stitched = try XCTUnwrap(stitcher.finalize())
+        XCTAssertEqual(stitched.height, 280)
+    }
+
+    func testLargeScrollUsesPreviousFrameBridgeAboveStickyHeader() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(try patternFrame(startY: 0, stickyHeader: true))
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 132, stickyHeader: true)),
+            .appended(deltaPixels: 132, totalWidth: 160, totalHeight: 332, frameCount: 2)
+        )
+        let stitched = try XCTUnwrap(stitcher.finalize())
+        XCTAssertEqual(stitched.height, 332)
+        for sampleY in [151, 152, 159, 160, 168, 200, 331] {
+            let actual = try rgb(stitched, x: 80, y: sampleY)
+            let expected = rgbValues(x: 80, y: sampleY)
+            XCTAssertEqual([actual.0, actual.1, actual.2], [expected.0, expected.1, expected.2])
+        }
+    }
+
+    func testFrameLimitStopsAppending() throws {
+        var stitcher = ScrollingScreenshotStitcher(configuration: ScrollingStitchConfiguration(maxFrames: 2))
+        _ = stitcher.append(try patternFrame(startY: 0))
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 60)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+        XCTAssertTrue(stitcher.hasReachedHeightLimit)
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 120)),
+            .heightLimitReached(totalWidth: 160, totalHeight: 260)
+        )
+        XCTAssertEqual(stitcher.frameCount, 2)
+        XCTAssertEqual(try XCTUnwrap(stitcher.finalize()).height, 260)
+    }
+
+    func testDimensionMismatchIsRejected() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(try patternFrame(startY: 0))
+        let narrowerFrame = try makeImage(width: 120) { x, y in rgbValues(x: x, y: y + 60) }
+        XCTAssertEqual(stitcher.append(narrowerFrame), .rejectedOverlap)
+        let shorterFrame = try makeImage(height: 160) { x, y in rgbValues(x: x, y: y + 60) }
+        XCTAssertEqual(stitcher.append(shorterFrame), .rejectedOverlap)
+        XCTAssertEqual(stitcher.frameCount, 1)
+        XCTAssertEqual(try XCTUnwrap(stitcher.finalize()).height, 200)
+    }
+
+    func testEmptyFinalizeReturnsNil() {
+        let stitcher = ScrollingScreenshotStitcher()
+        XCTAssertNil(stitcher.finalize())
+    }
+
+    func testResetAllowsCleanReuse() throws {
+        var stitcher = ScrollingScreenshotStitcher(configuration: ScrollingStitchConfiguration(maxFrames: 2))
+        _ = stitcher.append(try patternFrame(startY: 0))
+        _ = stitcher.append(try patternFrame(startY: 60))
+        XCTAssertTrue(stitcher.hasReachedHeightLimit)
+        stitcher.reset()
+        XCTAssertEqual(stitcher.frameCount, 0)
+        XCTAssertEqual(stitcher.totalPixelWidth, 0)
+        XCTAssertEqual(stitcher.totalPixelHeight, 0)
+        XCTAssertEqual(stitcher.consecutiveUnchangedCount, 0)
+        XCTAssertFalse(stitcher.hasReachedHeightLimit)
+        XCTAssertFalse(stitcher.hasReachedBottom)
+        XCTAssertNil(stitcher.finalize())
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 300)),
+            .initial(pixelWidth: 160, pixelHeight: 200)
+        )
+        XCTAssertEqual(try XCTUnwrap(stitcher.finalize()).height, 200)
+    }
+
+    func testRecordingFilenamePreservesUnusedDefaultAndChoosesFirstGap() {
+        let filename = "Saum_Recording_19700101_000000.mp4"
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.collisionFreeRecordingFilename(defaultFilename: filename) { _ in false },
+            filename
+        )
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.collisionFreeRecordingFilename(defaultFilename: filename) { $0 == filename },
+            "Saum_Recording_19700101_000000_2.mp4"
+        )
+        XCTAssertEqual(
+            ScreenRecordingConfiguration.collisionFreeRecordingFilename(defaultFilename: filename) {
+                [filename, "Saum_Recording_19700101_000000_3.mp4"].contains($0)
+            },
+            "Saum_Recording_19700101_000000_2.mp4"
+        )
+    }
+
+    func testRecordingFilenameFallsBackToShortUUIDAfterNumericSuffixes() {
+        let filename = "capture.mp4"
+        let existing = Set([filename] + (2...999).map { "capture_\($0).mp4" })
+        var uuidAttempts = 0
+        let chosen = ScreenRecordingConfiguration.collisionFreeRecordingFilename(defaultFilename: filename) { candidate in
+            if existing.contains(candidate) { return true }
+            uuidAttempts += 1
+            return uuidAttempts == 1
+        }
+        XCTAssertEqual(uuidAttempts, 2)
+        XCTAssertFalse(existing.contains(chosen))
+        XCTAssertTrue(chosen.hasPrefix("capture_"))
+        XCTAssertTrue(chosen.hasSuffix(".mp4"))
+        XCTAssertEqual(chosen.count, "capture_".count + 8 + ".mp4".count)
     }
 
     func testUnrelatedPatternIsRejected() throws {
@@ -243,9 +353,11 @@ final class ScrollingAndRecordingTests: XCTestCase {
         }
     }
 
-    private func makeImage(color: (Int, Int) -> (UInt8, UInt8, UInt8)) throws -> CGImage {
-        let width = 160
-        let height = 200
+    private func makeImage(
+        width: Int = 160,
+        height: Int = 200,
+        color: (Int, Int) -> (UInt8, UInt8, UInt8)
+    ) throws -> CGImage {
         let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try XCTUnwrap(CGContext(
             data: nil,

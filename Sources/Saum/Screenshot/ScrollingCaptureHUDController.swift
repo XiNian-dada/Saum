@@ -61,7 +61,8 @@ final class ScrollingCaptureHUDController {
                 guard !Task.isCancelled else { return }
                 let message = String(
                     format: L10n.string("screenshot.scroll.failed", language: self.language),
-                    error.localizedDescription
+                    (error as? ScreenRecordingError)?.localizedMessage(language: self.language)
+                        ?? error.localizedDescription
                 )
                 self.tearDownLiveUI()
                 self.showToast(message)
@@ -121,10 +122,11 @@ final class ScrollingCaptureHUDController {
         startTask = nil
         let captureSession = session
         session = nil
-        Task { @MainActor [weak self] in
+        tearDownLiveUI()
+        dismissToast()
+        Task { @MainActor [self] in
             await captureSession?.cancel()
-            self?.tearDownLiveUI()
-            self?.onFinished?()
+            self.onFinished?()
         }
     }
 

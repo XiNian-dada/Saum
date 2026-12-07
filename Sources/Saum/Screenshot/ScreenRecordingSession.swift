@@ -10,22 +10,30 @@ enum ScreenRecordingError: Error, LocalizedError, Sendable {
     case permissionDenied
     case displayUnavailable
     case writerSetupFailed(String)
+    case videoWriterUnavailable
+    case audioWriterUnavailable
     case noFramesCaptured
     case exportFailed(String)
 
-    var errorDescription: String? {
+    func localizedMessage(language: AppLanguage) -> String {
         switch self {
         case .permissionDenied:
-            return L10n.string("screenshot.permission.required")
+            L10n.string("screenshot.permission.required", language: language)
         case .displayUnavailable:
-            return "Display is unavailable for screen recording."
-        case .writerSetupFailed(let detail):
-            return detail
+            L10n.string("screenshot.recording.error.display_unavailable", language: language)
+        case .writerSetupFailed(let detail), .exportFailed(let detail):
+            detail
+        case .videoWriterUnavailable:
+            L10n.string("screenshot.recording.error.video_writer", language: language)
+        case .audioWriterUnavailable:
+            L10n.string("screenshot.recording.error.audio_writer", language: language)
         case .noFramesCaptured:
-            return "No video frames were captured."
-        case .exportFailed(let detail):
-            return detail
+            L10n.string("screenshot.recording.error.no_frames", language: language)
         }
+    }
+
+    var errorDescription: String? {
+        localizedMessage(language: .system)
     }
 }
 
@@ -70,8 +78,7 @@ final class ScreenRecordingSession {
         }
         guard !Task.isCancelled, startGeneration == generation else { return }
 
-        guard let display = content.displays.first(where: { $0.displayID == region.displayID })
-            ?? content.displays.first else {
+        guard let display = content.displays.first(where: { $0.displayID == region.displayID }) else {
             throw ScreenRecordingError.displayUnavailable
         }
 
@@ -159,11 +166,12 @@ final class ScreenRecordingSession {
                 }
                 if let attemptPipeline {
                     await attemptPipeline.drainAndCancel()
-                } else {
-                    try? FileManager.default.removeItem(at: destinationURL)
                 }
                 guard !Task.isCancelled, startGeneration == generation else { return }
                 if !actualCaptureAudio {
+                    if let recordingError = error as? ScreenRecordingError {
+                        throw recordingError
+                    }
                     throw ScreenRecordingError.writerSetupFailed(error.localizedDescription)
                 }
             }
@@ -238,7 +246,11 @@ final class ScreenRecordingSession {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies", isDirectory: true)
         let folder = movies.appendingPathComponent("Saum", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent(ScreenRecordingConfiguration.defaultFilename())
+        let filename = ScreenRecordingConfiguration.collisionFreeRecordingFilename(
+            defaultFilename: ScreenRecordingConfiguration.defaultFilename(),
+            fileExists: { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        )
+        return folder.appendingPathComponent(filename)
     }
 }
 
@@ -277,7 +289,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
         self.outputURL = outputURL
         self.onStreamFailure = onStreamFailure
         if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
+            throw ScreenRecordingError.writerSetupFailed(CocoaError(.fileWriteFileExists).localizedDescription)
         }
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
@@ -300,7 +312,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
-            throw ScreenRecordingError.writerSetupFailed("Cannot attach H.264 video writer input.")
+            throw ScreenRecordingError.videoWriterUnavailable
         }
         writer.add(videoInput)
         let pixelBufferAdaptor = AVAssetWriterInputPixelBufferAdaptor(
@@ -328,7 +340,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
             input.expectsMediaDataInRealTime = true
             guard writer.canAdd(input) else {
                 writer.cancelWriting()
-                throw ScreenRecordingError.writerSetupFailed("Cannot attach AAC audio writer input.")
+                throw ScreenRecordingError.audioWriterUnavailable
             }
             writer.add(input)
             configuredAudio = input

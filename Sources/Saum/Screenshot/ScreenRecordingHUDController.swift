@@ -135,7 +135,8 @@ final class ScreenRecordingHUDController {
                 guard !Task.isCancelled else { return }
                 let message = String(
                     format: L10n.string("screenshot.recording.failed", language: self.language),
-                    error.localizedDescription
+                    (error as? ScreenRecordingError)?.localizedMessage(language: self.language)
+                        ?? error.localizedDescription
                 )
                 self.tearDownLiveUI()
                 self.showErrorToast(message)
@@ -168,7 +169,8 @@ final class ScreenRecordingHUDController {
             } catch {
                 let message = String(
                     format: L10n.string("screenshot.recording.failed", language: self.language),
-                    error.localizedDescription
+                    (error as? ScreenRecordingError)?.localizedMessage(language: self.language)
+                        ?? error.localizedDescription
                 )
                 self.tearDownLiveUI()
                 self.showErrorToast(message)
@@ -180,10 +182,10 @@ final class ScreenRecordingHUDController {
         startTask?.cancel()
         startTask = nil
         stopElapsedTimer()
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        tearDownLiveUI()
+        dismissToast()
+        Task { @MainActor [self] in
             await self.session.cancel()
-            self.tearDownLiveUI()
             self.onFinished?()
         }
     }
@@ -306,7 +308,7 @@ final class ScreenRecordingHUDController {
 
         let dismissBtn = makeIconButton(
             symbol: "xmark",
-            tooltip: L10n.string("screenshot.recording.cancel", language: language),
+            tooltip: L10n.string("notch.dismiss", language: language),
             action: #selector(handleDismissToast)
         )
         stack.addArrangedSubview(dismissBtn)

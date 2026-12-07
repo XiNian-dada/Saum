@@ -8,6 +8,21 @@ final class ScreenshotCoordinator {
     private var activeRecordingHUD: ScreenRecordingHUDController?
     private var activeScrollingHUD: ScrollingCaptureHUDController?
     private var isCapturing = false
+    private var captureTask: Task<Void, Never>?
+
+    func tearDown() {
+        captureTask?.cancel()
+        captureTask = nil
+        activeOverlay?.dismiss()
+        activeOverlay = nil
+        activeRecordingHUD?.onFinished = nil
+        activeRecordingHUD?.cancelRecording()
+        activeRecordingHUD = nil
+        activeScrollingHUD?.onFinished = nil
+        activeScrollingHUD?.cancel()
+        activeScrollingHUD = nil
+        isCapturing = false
+    }
 
     func startCapture(
         language: AppLanguage,
@@ -50,12 +65,13 @@ final class ScreenshotCoordinator {
 
         isCapturing = true
 
-        Task { @MainActor [weak self] in
+        captureTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isCapturing = false }
 
             do {
                 let capture = try await ScreenshotCaptureSession.captureActiveDisplay()
+                guard !Task.isCancelled else { return }
                 let overlay = ScreenshotOverlayWindowController()
                 self.activeOverlay = overlay
 
@@ -120,6 +136,7 @@ final class ScreenshotCoordinator {
 
                 overlay.present(capture: capture, language: language)
             } catch ScreenshotCaptureError.permissionDenied {
+                guard !Task.isCancelled else { return }
                 onPermissionDenied()
             } catch {
                 // Ignore transient capture cancellation/errors cleanly.
