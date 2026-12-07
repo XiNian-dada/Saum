@@ -219,6 +219,26 @@ extension NotchIslandController {
                 && self.appState.prefs.notchDropShelfEnabled
                 && !NotchDropShelfOutgoingDragState.isDraggingOut
         }
+        dropContainer.isDropPointAccepted = { [weak self] screenPoint in
+            guard let self else { return false }
+            let centerX = self.cachedPanelMidX + self.model.currentHorizontalOffset
+            if self.model.phase == .dropShelf {
+                return NotchDropShelfHitPolicy.isPointerInsideOpenDropShelf(
+                    point: screenPoint,
+                    centerX: centerX,
+                    screenTopY: self.cachedPanelTopY,
+                    islandWidth: self.model.currentWidth,
+                    islandHeight: self.model.currentHeight
+                )
+            }
+            return NotchDropShelfHitPolicy.isPointerInCollapsedTriggerZone(
+                point: screenPoint,
+                notchCenterX: self.cachedPanelMidX + self.model.hardwareNotchCenterOffset,
+                screenTopY: self.cachedPanelTopY,
+                notchWidth: self.model.notchWidth,
+                notchHeight: self.model.notchHeight
+            )
+        }
         dropContainer.onDragHoverChanged = { [weak self] targeted in
             self?.handleDropShelfHoverChanged(targeted, fromSensor: false)
         }
@@ -490,7 +510,7 @@ extension NotchIslandController {
             auxiliaryTopLeft: screen.auxiliaryTopLeftArea,
             auxiliaryTopRight: screen.auxiliaryTopRightArea
         )
-        let width = round(max(model.notchWidth, 160))
+        let width = round(max(model.notchWidth, 140))
         let height = round(max(model.notchHeight, 28))
         let originX = round(trueNotchCenterX - width * 0.5)
         let originY = round(screen.frame.maxY - height)

@@ -108,4 +108,66 @@ final class NotchDropShelfTests: XCTestCase {
         XCTAssertFalse(NotchDropClipboardPlanner.shouldDeleteManagedTempFile(url: traversal, stagingDirectory: staging, isManagedTempFile: true))
         XCTAssertFalse(NotchDropClipboardPlanner.shouldDeleteManagedTempFile(url: staging, stagingDirectory: staging, isManagedTempFile: true))
     }
+
+    func testDropShelfHitPolicyStaysStrictlyTightToPhysicalNotchAndOpenCard() {
+        let centerX: CGFloat = 756
+        let topY: CGFloat = 982
+        let notchW: CGFloat = 186
+        let notchH: CGFloat = 32
+
+        // Directly over the physical notch triggers cleanly.
+        XCTAssertTrue(NotchDropShelfHitPolicy.isPointerInCollapsedTriggerZone(
+            point: CGPoint(x: centerX, y: topY - 18),
+            notchCenterX: centerX,
+            screenTopY: topY,
+            notchWidth: notchW,
+            notchHeight: notchH
+        ))
+        // Dragging near top browser tabs / window title bars (e.g. 60pt or 120pt below top) MUST NOT trigger.
+        XCTAssertFalse(NotchDropShelfHitPolicy.isPointerInCollapsedTriggerZone(
+            point: CGPoint(x: centerX, y: topY - 60),
+            notchCenterX: centerX,
+            screenTopY: topY,
+            notchWidth: notchW,
+            notchHeight: notchH
+        ))
+        XCTAssertFalse(NotchDropShelfHitPolicy.isPointerInCollapsedTriggerZone(
+            point: CGPoint(x: centerX, y: topY - 120),
+            notchCenterX: centerX,
+            screenTopY: topY,
+            notchWidth: notchW,
+            notchHeight: notchH
+        ))
+        // Dragging horizontally away from the physical notch in the menu bar MUST NOT trigger.
+        XCTAssertFalse(NotchDropShelfHitPolicy.isPointerInCollapsedTriggerZone(
+            point: CGPoint(x: centerX + 150, y: topY - 16),
+            notchCenterX: centerX,
+            screenTopY: topY,
+            notchWidth: notchW,
+            notchHeight: notchH
+        ))
+
+        // Once open in `.dropShelf` (380x170 card), inside the card accepts, while transparent canvas below rejects.
+        XCTAssertTrue(NotchDropShelfHitPolicy.isPointerInsideOpenDropShelf(
+            point: CGPoint(x: centerX + 120, y: topY - 120),
+            centerX: centerX,
+            screenTopY: topY,
+            islandWidth: 380,
+            islandHeight: 170
+        ))
+        XCTAssertFalse(NotchDropShelfHitPolicy.isPointerInsideOpenDropShelf(
+            point: CGPoint(x: centerX, y: topY - 210),
+            centerX: centerX,
+            screenTopY: topY,
+            islandWidth: 380,
+            islandHeight: 170
+        ))
+        XCTAssertFalse(NotchDropShelfHitPolicy.isPointerInsideOpenDropShelf(
+            point: CGPoint(x: centerX + 230, y: topY - 80),
+            centerX: centerX,
+            screenTopY: topY,
+            islandWidth: 380,
+            islandHeight: 170
+        ))
+    }
 }

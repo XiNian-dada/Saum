@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 
@@ -179,5 +180,45 @@ public enum NotchDropClipboardPlanner {
         var dirPath = stagingDirectory.standardizedFileURL.path
         if !dirPath.hasSuffix("/") { dirPath.append("/") }
         return filePath.hasPrefix(dirPath) && filePath.count > dirPath.count
+    }
+}
+
+/// Tight hit-testing policy for the Notch Drop Shelf so external file drags only wake or drop
+/// when intentionally brought onto the physical notch cutout or inside the visible open shelf card.
+public enum NotchDropShelfHitPolicy {
+    public static let collapsedHorizontalMargin: CGFloat = 14
+    public static let collapsedBottomLip: CGFloat = 10
+    public static let topBezelOverhang: CGFloat = 14
+    public static let openCardMargin: CGFloat = 6
+
+    /// True only when the dragged pointer is directly over the physical notch cutout (plus a tiny lip).
+    public static func isPointerInCollapsedTriggerZone(
+        point: CGPoint,
+        notchCenterX: CGFloat,
+        screenTopY: CGFloat,
+        notchWidth: CGFloat,
+        notchHeight: CGFloat
+    ) -> Bool {
+        let halfWidth = max(notchWidth, 120) * 0.5 + collapsedHorizontalMargin
+        let verticalDepth = max(notchHeight, 28) + collapsedBottomLip
+        return abs(point.x - notchCenterX) <= halfWidth
+            && point.y >= screenTopY - verticalDepth
+            && point.y <= screenTopY + topBezelOverhang
+    }
+
+    /// True only when the dragged pointer lies inside the visible black `.dropShelf` card silhouette,
+    /// rejecting transparent canvas space outside the card so drops pass through to windows below.
+    public static func isPointerInsideOpenDropShelf(
+        point: CGPoint,
+        centerX: CGFloat,
+        screenTopY: CGFloat,
+        islandWidth: CGFloat,
+        islandHeight: CGFloat
+    ) -> Bool {
+        let halfWidth = max(islandWidth, 120) * 0.5 + openCardMargin
+        let verticalDepth = max(islandHeight, 28) + openCardMargin
+        return abs(point.x - centerX) <= halfWidth
+            && point.y >= screenTopY - verticalDepth
+            && point.y <= screenTopY + topBezelOverhang
     }
 }

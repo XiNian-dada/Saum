@@ -7,6 +7,7 @@ import SaumCore
 @MainActor
 final class NotchDropHostingContainerView: NSView {
     var isDropEnabled: () -> Bool = { false }
+    var isDropPointAccepted: (CGPoint) -> Bool = { _ in true }
     var onDragHoverChanged: ((Bool) -> Void)?
     var onFilesDropped: (([URL]) -> Void)?
 
@@ -35,7 +36,7 @@ final class NotchDropHostingContainerView: NSView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let accepted = canAccept(sender)
+        let accepted = canAccept(sender) && isDropPointAccepted(screenPoint(for: sender))
         guard isDropEnabled(), accepted else {
             if isDropActive {
                 isDropActive = false
@@ -51,7 +52,7 @@ final class NotchDropHostingContainerView: NSView {
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let accepted = canAccept(sender)
+        let accepted = canAccept(sender) && isDropPointAccepted(screenPoint(for: sender))
         guard isDropEnabled(), accepted else {
             if isDropActive {
                 isDropActive = false
@@ -91,11 +92,15 @@ final class NotchDropHostingContainerView: NSView {
                 onDragHoverChanged?(false)
             }
         }
-        guard isDropEnabled() else { return false }
+        guard isDropEnabled(), isDropPointAccepted(screenPoint(for: sender)) else { return false }
         let urls = extractFileURLs(from: sender)
         guard !urls.isEmpty else { return false }
         onFilesDropped?(urls)
         return true
+    }
+
+    private func screenPoint(for info: any NSDraggingInfo) -> CGPoint {
+        window?.convertPoint(toScreen: info.draggingLocation) ?? info.draggingLocation
     }
 
     private func canAccept(_ info: any NSDraggingInfo) -> Bool {

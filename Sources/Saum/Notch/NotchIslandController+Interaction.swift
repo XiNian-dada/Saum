@@ -180,20 +180,32 @@ extension NotchIslandController {
         }
         let mouse = NSEvent.mouseLocation
 
-        // Zero-polling magnetic approach: when a live external file drag approaches the top of the notched display,
-        // arm mouse hit-testing early so CoreDrag routes `draggingEntered`/`performDragOperation` on the first pixel,
-        // and bloom cleanly into `.dropShelf` as the pointer enters the notch capture band.
+        // Intentional-only drop zone: wake `.dropShelf` only when a live file drag enters the physical
+        // notch cutout itself (not a wide region below the menu bar), and once open keep targeting strictly
+        // bounded to the visible black shelf card so nearby windows/tabs are never intercepted.
         if isDragging && appState.prefs.notchDropShelfEnabled && !isPreviewSurface && isLiveExternalFileDrag() {
-            let centerX = cachedPanelMidX + model.currentHorizontalOffset
-            let dx = abs(mouse.x - centerX)
-            let inBloomBand = mouse.y >= cachedPanelTopY - 140
-                && mouse.y <= cachedPanelTopY + 18
-                && dx <= max(model.notchWidth * 0.5 + 145, 240)
-            let inApproachBand = mouse.y >= cachedPanelTopY - 240
-                && mouse.y <= cachedPanelTopY + 18
-                && dx <= Self.canvasWidth * 0.5 + 40
+            let notchCenterX = cachedPanelMidX + model.hardwareNotchCenterOffset
+            let islandCenterX = cachedPanelMidX + model.currentHorizontalOffset
+            let inDropZone: Bool
+            if model.phase == .dropShelf {
+                inDropZone = NotchDropShelfHitPolicy.isPointerInsideOpenDropShelf(
+                    point: mouse,
+                    centerX: islandCenterX,
+                    screenTopY: cachedPanelTopY,
+                    islandWidth: model.currentWidth,
+                    islandHeight: model.currentHeight
+                )
+            } else {
+                inDropZone = NotchDropShelfHitPolicy.isPointerInCollapsedTriggerZone(
+                    point: mouse,
+                    notchCenterX: notchCenterX,
+                    screenTopY: cachedPanelTopY,
+                    notchWidth: model.notchWidth,
+                    notchHeight: model.notchHeight
+                )
+            }
 
-            if inBloomBand {
+            if inDropZone {
                 dropReleaseCleanupTask?.cancel()
                 if p.ignoresMouseEvents { p.ignoresMouseEvents = false }
                 if model.phase != .dropShelf {
@@ -205,18 +217,14 @@ extension NotchIslandController {
                 }
                 isPointerInsideIsland = true
                 return
-            } else if inApproachBand {
-                // Pre-arm WindowServer hit-testing before the cursor crosses the peninsula boundary.
-                if p.ignoresMouseEvents { p.ignoresMouseEvents = false }
-                if model.phase == .dropShelf && model.isDropTargeted {
+            } else {
+                if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }
+                if model.phase == .dropShelf {
                     model.isDropTargeted = false
-                }
-                return
-            } else if model.phase == .dropShelf {
-                model.isDropTargeted = false
-                if model.dropShelfItems.isEmpty {
-                    isPointerInsideIsland = false
-                    collapse()
+                    if model.dropShelfItems.isEmpty {
+                        isPointerInsideIsland = false
+                        collapse()
+                    }
                 }
             }
         }
