@@ -27,7 +27,7 @@ struct ClipboardPanelView: View {
     }
 
     private var willAutoPaste: Bool {
-        appState.prefs.clipboardAutoPaste && AXIsProcessTrusted()
+        appState.prefs.clipboardAutoPaste && ClipboardPanelController.canSynthesizePaste
     }
 
     var body: some View {
@@ -96,6 +96,20 @@ struct ClipboardPanelView: View {
             Label(appState.t("clipboard.panel.title"), systemImage: "doc.on.clipboard")
                 .font(.system(size: 15, weight: .semibold))
             Spacer()
+            if appState.prefs.clipboardHistoryEnabled && appState.prefs.clipboardAutoPaste && !willAutoPaste {
+                Button {
+                    appState.onRequestAccessibilityPermission?()
+                } label: {
+                    Label(appState.t("clipboard.autopaste.needs_ax"), systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(SaumPalette.warning)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(SaumPalette.warning.opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(appState.t("settings.clipboard.auto_paste.needs_ax"))
+            }
             Button(action: onSettings) {
                 Image(systemName: "gearshape")
             }

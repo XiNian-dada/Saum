@@ -15,7 +15,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     private let monitor: ClipboardMonitor
     private let appState: AppState
     private var panel: ClipboardFloatingPanel?
-    private weak var previousApp: NSRunningApplication?
+    private var previousApp: NSRunningApplication?
     private var isSelecting = false
 
     init(monitor: ClipboardMonitor, appState: AppState) {
@@ -94,6 +94,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
         panel.orderOut(nil)
         panel.contentViewController = nil
+        previousApp = nil
         monitor.releaseThumbnailCache()
     }
 
@@ -118,30 +119,39 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             close()
             guard copied,
                   appState.prefs.clipboardAutoPaste,
-                  AXIsProcessTrusted(),
+                  Self.canSynthesizePaste,
                   let targetApp else {
                 return
             }
             if !targetApp.isActive {
                 targetApp.activate()
-                for _ in 0..<8 {
+                for _ in 0..<12 {
                     if targetApp.isActive { break }
-                    try? await Task.sleep(for: .milliseconds(20))
+                    try? await Task.sleep(for: .milliseconds(15))
                 }
             }
-            try? await Task.sleep(for: .milliseconds(55))
+            // Wait for key-window focus restoration after orderOut and physical Return key release.
+            try? await Task.sleep(for: .milliseconds(90))
             await Self.postPasteKeystroke()
         }
     }
 
+    static var canSynthesizePaste: Bool {
+        AXIsProcessTrusted() && CGPreflightPostEventAccess()
+    }
+
     private static func postPasteKeystroke() async {
-        let source = CGEventSource(stateID: .privateState)
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.setLocalEventsFilterDuringSuppressionState(
+            [.permitLocalMouseEvents, .permitSystemDefinedEvents],
+            state: .eventSuppressionStateSuppressionInterval
+        )
         let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
         down?.flags = .maskCommand
         up?.flags = .maskCommand
         down?.post(tap: .cgSessionEventTap)
-        try? await Task.sleep(for: .milliseconds(12))
+        try? await Task.sleep(for: .milliseconds(15))
         up?.post(tap: .cgSessionEventTap)
     }
 
