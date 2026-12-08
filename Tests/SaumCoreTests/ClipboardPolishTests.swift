@@ -5,6 +5,72 @@ import XCTest
 
 @MainActor
 final class ClipboardPolishTests: XCTestCase {
+    func testProgressiveBufferLoadsShortTextInInitialPass() {
+        var buffer = ClipboardProgressiveTextBuffer(fullText: "short clipboard text")
+        XCTAssertEqual(buffer.loadInitial(), "short clipboard text")
+        XCTAssertTrue(buffer.isComplete)
+        XCTAssertEqual(buffer.loadedUTF8Bytes, "short clipboard text".utf8.count)
+        XCTAssertNil(buffer.loadNextChunk())
+    }
+
+    func testProgressiveBufferPreservesNewlineBoundariesAndBytes() {
+        let source = String(repeating: String(repeating: "log line ", count: 12) + "\n", count: 5_000)
+        XCTAssertGreaterThanOrEqual(source.utf8.count, 512 * 1_024)
+        var buffer = ClipboardProgressiveTextBuffer(fullText: source)
+        var output = buffer.loadInitial()
+        XCTAssertLessThanOrEqual(output.count, ClipboardProgressiveTextBuffer.initialChunkLimit)
+        XCTAssertTrue(output.hasSuffix("\n"))
+        while let chunk = buffer.loadNextChunk() { output += chunk }
+        XCTAssertTrue(buffer.isComplete)
+        XCTAssertEqual(output, source)
+        XCTAssertEqual(buffer.loadedUTF8Bytes, source.utf8.count)
+    }
+
+    func testProgressiveBufferPreservesSingleLineGraphemesAndBytes() {
+        let pattern = "漢👩🏽‍💻e\u{301}"
+        let source = "{\"value\":\"" + String(repeating: pattern, count: 40_000) + "\"}"
+        XCTAssertGreaterThanOrEqual(source.utf8.count, 512 * 1_024)
+        var buffer = ClipboardProgressiveTextBuffer(fullText: source)
+        var output = buffer.loadInitial()
+        XCTAssertLessThanOrEqual(output.count, ClipboardProgressiveTextBuffer.initialChunkLimit)
+        while let chunk = buffer.loadNextChunk() { output += chunk }
+        XCTAssertTrue(buffer.isComplete)
+        XCTAssertEqual(output, source)
+        XCTAssertEqual(buffer.loadedUTF8Bytes, source.utf8.count)
+        XCTAssertTrue(output.count < source.utf8.count)
+    }
+
+    func testLargeTextPreviewIsBounded() throws {
+        let source = String(repeating: "x", count: 500 * 1_024)
+        let item = try XCTUnwrap(ClipboardItem.makeText(source))
+        XCTAssertLessThanOrEqual(item.previewText.count, 240)
+        XCTAssertFalse(item.previewText.contains("\n"))
+    }
+
+    func testSearchKeepsMultiwordRankingAndEmptyQueryOrdering() throws {
+        let now = Date()
+        let old = try XCTUnwrap(ClipboardItem.makeText("alpha beta", now: now.addingTimeInterval(-20)))
+        let recent = try XCTUnwrap(ClipboardItem.makeText("alphabet beta", now: now))
+        let pinned = try XCTUnwrap(ClipboardItem.makeText("unrelated", now: now.addingTimeInterval(-40)))
+        var pinnedItem = pinned
+        pinnedItem.isPinned = true
+
+        XCTAssertEqual(
+            ClipboardSearchEngine.filter([old, recent, pinnedItem], query: "alpha beta", category: .all),
+            [recent, old]
+        )
+        XCTAssertEqual(
+            ClipboardSearchEngine.filter([old, recent, pinnedItem], query: "", category: .all),
+            [pinnedItem, recent, old]
+        )
+        let corpus = (0..<256).compactMap { index in
+            ClipboardItem.makeText("alpha result \(index) beta", now: now.addingTimeInterval(Double(index)))
+        }
+        measure {
+            _ = ClipboardSearchEngine.filter(corpus, query: "alpha beta", category: .all)
+        }
+    }
+
     func testRichFormattingAndPlainTextRepresentations() throws {
         let rtf = Data("{\\rtf1 hello}".utf8)
         let html = Data("<b>hello</b>".utf8)
@@ -71,11 +137,63 @@ final class ClipboardPolishTests: XCTestCase {
             XCTAssertEqual(Int(sqlite3_column_bytes(statement, 1)), rich.htmlData?.count)
             if let pointer = sqlite3_column_blob(statement, 2) {
                 let encoded = Data(bytes: pointer, count: Int(sqlite3_column_bytes(statement, 2)))
-                XCTAssertFalse(try JSONDecoder().decode(ClipboardItem.self, from: encoded).hasRichFormatting)
+                let decoded = try JSONDecoder().decode(ClipboardItem.self, from: encoded)
+                XCTAssertNil(decoded.rtfData)
+                XCTAssertNil(decoded.htmlData)
+                XCTAssertTrue(decoded.hasRichFormatting)
             } else {
                 XCTFail("Missing payload")
             }
         }
+    }
+
+    func testRecentSummariesDeferLargeAndRichPayloads() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SaumClipboardSummaries-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let small = try XCTUnwrap(ClipboardItem.makeText("small"))
+        let largeText = String(repeating: "large payload ", count: 500)
+        let large = try XCTUnwrap(ClipboardItem.makeText(largeText))
+        let rich = try XCTUnwrap(ClipboardItem.makeText("rich", rtfData: Data("{\\rtf1 rich}".utf8), htmlData: Data("<b>rich</b>".utf8)))
+        _ = try await store.upsert(small)
+        _ = try await store.upsert(large)
+        _ = try await store.upsert(rich)
+
+        let summaries = try await store.loadRecentSummaries()
+        let smallSummary = try XCTUnwrap(summaries.first { $0.id == small.id })
+        let largeSummary = try XCTUnwrap(summaries.first { $0.id == large.id })
+        let richSummary = try XCTUnwrap(summaries.first { $0.id == rich.id })
+        XCTAssertEqual(smallSummary.textContent, "small")
+        XCTAssertNil(largeSummary.textContent)
+        XCTAssertNil(largeSummary.rtfData)
+        XCTAssertNil(largeSummary.htmlData)
+        XCTAssertEqual(largeSummary.characterCount, large.characterCount)
+        XCTAssertEqual(largeSummary.previewText, large.previewText)
+        XCTAssertNil(richSummary.textContent)
+        XCTAssertNil(richSummary.rtfData)
+        XCTAssertNil(richSummary.htmlData)
+        XCTAssertEqual(richSummary.characterCount, rich.characterCount)
+        XCTAssertEqual(richSummary.previewText, rich.previewText)
+        XCTAssertTrue(richSummary.hasRichFormatting)
+        await store.close()
+    }
+
+    func testLoadFullItemRestoresExactTextAndRichRepresentations() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SaumClipboardFullItem-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let text = String(repeating: "漢👩🏽‍💻clipboard ", count: 1_000)
+        let rtf = Data(("{\\rtf1 " + text + "}").utf8)
+        let html = Data(("<p>" + text + "</p>").utf8)
+        let original = try XCTUnwrap(ClipboardItem.makeText(text, rtfData: rtf, htmlData: html))
+        let stored = try await store.upsert(original)
+
+        let loadedItem = try await store.loadFullItem(id: stored.id)
+        let loaded = try XCTUnwrap(loadedItem)
+        XCTAssertEqual(Data((loaded.textContent ?? "").utf8), Data((original.textContent ?? "").utf8))
+        XCTAssertEqual(loaded.rtfData, rtf)
+        XCTAssertEqual(loaded.htmlData, html)
+        await store.close()
     }
 
     func testRichRepresentationSizeCapsPersisted() async throws {

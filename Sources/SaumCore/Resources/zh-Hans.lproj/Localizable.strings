@@ -1339,6 +1339,8 @@
 "clipboard.preview.open_browser" = "在浏览器中打开";
 "clipboard.preview.open_failed" = "无法打开链接";
 "clipboard.preview.reveal_finder" = "在访达中显示";
+"clipboard.preview.loaded_progress" = "已加载 %@ / %@";
+"clipboard.preview.load_all" = "加载全部";
 "common.copy_path" = "拷贝路径";
 "common.filter" = "筛选…";
 "common.no_results" = "无匹配结果";

@@ -1339,6 +1339,8 @@
 "clipboard.preview.open_browser" = "Open in Browser";
 "clipboard.preview.open_failed" = "Unable to open link";
 "clipboard.preview.reveal_finder" = "Reveal in Finder";
+"clipboard.preview.loaded_progress" = "Loaded %@ of %@";
+"clipboard.preview.load_all" = "Load All";
 "common.copy_path" = "Copy Path";
 "common.filter" = "Filter…";
 "common.no_results" = "No matching results";

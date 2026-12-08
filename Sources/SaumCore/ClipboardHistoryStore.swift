@@ -105,6 +105,18 @@ public actor ClipboardHistoryStore {
                         values: [.int(Int64(max(0, limit)))])
     }
 
+    public func loadRecentSummaries(limit: Int = 500) throws -> [ClipboardItem] {
+        try openIfNeeded()
+        return try rows("SELECT payload, rtf_data, html_data FROM items ORDER BY pinned DESC, last_used_at DESC, id LIMIT ?",
+                        values: [.int(Int64(max(0, limit)))], summariesOnly: true)
+    }
+
+    public func loadFullItem(id: UUID) throws -> ClipboardItem? {
+        try openIfNeeded()
+        return try rows("SELECT payload, rtf_data, html_data FROM items WHERE id = ? LIMIT 1",
+                        values: [.text(id.uuidString)]).first
+    }
+
     @discardableResult
     public func upsert(
         _ item: ClipboardItem, imageData: Data? = nil, maxUnpinnedCount: Int = 200,
@@ -123,7 +135,8 @@ public actor ClipboardHistoryStore {
                               normalizedSearchText: previous.normalizedSearchText, filePaths: previous.filePaths,
                               imageBlobFilename: previous.imageBlobFilename, imageWidth: previous.imageWidth,
                               imageHeight: previous.imageHeight, imageByteCount: previous.imageByteCount,
-                              contentHash: previous.contentHash, characterCount: previous.characterCount, colorHex: previous.colorHex)
+                              contentHash: previous.contentHash, characterCount: previous.characterCount, colorHex: previous.colorHex,
+                              hasStoredRichFormatting: previous.hasStoredRichFormatting)
                     .withRichFormatting(rtfData: item.rtfData, htmlData: item.htmlData)
             } ?? item
             if stored.kind == .image {
@@ -315,7 +328,7 @@ public actor ClipboardHistoryStore {
         }
     }
 
-    private func rows(_ sql: String, values: [SQLValue] = []) throws -> [ClipboardItem] {
+    private func rows(_ sql: String, values: [SQLValue] = [], summariesOnly: Bool = false) throws -> [ClipboardItem] {
         let statement = try prepare(sql)
         defer { sqlite3_finalize(statement) }
         try bind(values, to: statement)
@@ -331,8 +344,13 @@ public actor ClipboardHistoryStore {
                       let pointer = sqlite3_column_blob(statement, index) else { return nil }
                 return Data(bytes: pointer, count: count)
             }
-            items.append(try decoder.decode(ClipboardItem.self, from: data)
-                .withRichFormatting(rtfData: representation(1), htmlData: representation(2)))
+            let decoded = try decoder.decode(ClipboardItem.self, from: data)
+            let item = summariesOnly
+                ? decoded.withStoredRichFormatting(
+                    sqlite3_column_type(statement, 1) != SQLITE_NULL || sqlite3_column_type(statement, 2) != SQLITE_NULL
+                )
+                : decoded.withRichFormatting(rtfData: representation(1), htmlData: representation(2))
+            items.append(summariesOnly ? item.lightweightSummary() : item)
         }
     }
 

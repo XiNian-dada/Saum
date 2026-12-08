@@ -21,6 +21,7 @@ final class ClipboardMonitor {
     private let store: ClipboardHistoryStore
     private let thumbnailCache = LRUCache<String, NSImage>(capacity: 24)
     private let previewCache = LRUCache<String, NSImage>(capacity: 6)
+    private let panelPayloadCache = LRUCache<UUID, ClipboardItem>(capacity: 16)
     private var timer: DispatchSourceTimer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var startTask: Task<Void, Never>?
@@ -42,6 +43,7 @@ final class ClipboardMonitor {
         guard prefs.clipboardHistoryEnabled, !isBenchMode else {
             stop()
             releaseThumbnailCache()
+            releasePanelPayloadCache()
             return
         }
         guard !isMonitoring else {
@@ -95,6 +97,7 @@ final class ClipboardMonitor {
         ingestTask = nil
         isPaused = false
         isMonitoring = false
+        releasePanelPayloadCache()
     }
 
     func recordExternalCopy(
@@ -114,6 +117,7 @@ final class ClipboardMonitor {
     }
 
     func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
+        let item = await fullItem(for: item)
         let pasteboard = NSPasteboard.general
         if let text = item.textContent {
             let representation = NSPasteboardItem()
@@ -196,7 +200,7 @@ final class ClipboardMonitor {
         guard storeOpened else { return }
         do {
             let fetchLimit = max(500, currentPrefs.clipboardMaxItems + 200)
-            items = try await store.loadRecent(limit: fetchLimit)
+            items = try await store.loadRecentSummaries(limit: fetchLimit)
             diskUsageBytes = await store.diskUsageBytes()
         } catch {
             items = []
@@ -205,6 +209,24 @@ final class ClipboardMonitor {
 
     func imageData(filename: String) async -> Data? {
         await store.loadImageData(blobFilename: filename)
+    }
+
+    func loadFullText(for item: ClipboardItem) async -> String? {
+        await fullItem(for: item).textContent
+    }
+
+    func releasePanelPayloadCache() {
+        panelPayloadCache.removeAll()
+    }
+
+    private func fullItem(for item: ClipboardItem) async -> ClipboardItem {
+        let needsFullItem = item.isPayloadDeferred ||
+            (item.hasRichFormatting && item.rtfData == nil && item.htmlData == nil)
+        guard needsFullItem else { return item }
+        if let cached = panelPayloadCache.get(item.id) { return cached }
+        guard let fullItem = try? await store.loadFullItem(id: item.id) else { return item }
+        panelPayloadCache.set(item.id, value: fullItem)
+        return fullItem
     }
 
     func thumbnail(for item: ClipboardItem, maxPixelSize: Int = 120) async -> NSImage? {
@@ -270,6 +292,7 @@ final class ClipboardMonitor {
 
     private func checkPasteboard(fromAppActivation: Bool = false) {
         let pasteboard = NSPasteboard.general
+        guard fromAppActivation || pasteboard.changeCount != lastChangeCount else { return }
         let app = NSWorkspace.shared.frontmostApplication
         defer {
             if fromAppActivation {
@@ -277,7 +300,6 @@ final class ClipboardMonitor {
                 previousActiveAppName = app?.localizedName
             }
         }
-        guard pasteboard.changeCount != lastChangeCount else { return }
         lastChangeCount = pasteboard.changeCount
         let types = Set((pasteboard.types ?? []).map(\.rawValue))
         let excludedBundleIDs = Set(currentPrefs.clipboardExcludedBundleIDs)

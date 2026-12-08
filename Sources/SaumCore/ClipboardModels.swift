@@ -20,9 +20,9 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     public var isPinned: Bool
     public let sourceAppName: String?
     public let sourceAppBundleID: String?
-    public let textContent: String?
+    public var textContent: String?
     public let previewText: String
-    public let normalizedSearchText: String
+    public var normalizedSearchText: String
     public let filePaths: [String]
     public let imageBlobFilename: String?
     public let imageWidth: Int?
@@ -33,8 +33,13 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     public let colorHex: String?
     public private(set) var rtfData: Data?
     public private(set) var htmlData: Data?
+    public var hasStoredRichFormatting: Bool?
 
-    public var hasRichFormatting: Bool { rtfData != nil || htmlData != nil }
+    public var hasRichFormatting: Bool {
+        hasStoredRichFormatting == true || rtfData != nil || htmlData != nil
+    }
+
+    public var isPayloadDeferred: Bool { textContent == nil && characterCount > 0 }
 
     public func richRepresentations(plainTextOnly: Bool) -> (rtf: Data?, html: Data?) {
         plainTextOnly ? (nil, nil) : (rtfData, htmlData)
@@ -44,7 +49,28 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
         var item = self
         item.rtfData = Self.boundedRepresentation(rtfData)
         item.htmlData = Self.boundedRepresentation(htmlData)
+        if item.rtfData != nil || item.htmlData != nil {
+            item.hasStoredRichFormatting = true
+        }
         return item
+    }
+
+    public func withStoredRichFormatting(_ hasRichFormatting: Bool) -> ClipboardItem {
+        var item = self
+        item.hasStoredRichFormatting = hasRichFormatting
+        return item
+    }
+
+    public func lightweightSummary() -> ClipboardItem {
+        var summary = self
+        summary.hasStoredRichFormatting = hasRichFormatting
+        summary.rtfData = nil
+        summary.htmlData = nil
+        if let textContent, textContent.utf8.count > 4_096 || hasRichFormatting {
+            summary.textContent = nil
+        }
+        summary.normalizedSearchText = String(normalizedSearchText.prefix(2_048))
+        return summary
     }
 
     private static func boundedRepresentation(_ data: Data?) -> Data? {
@@ -64,7 +90,8 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
         id: UUID, kind: ClipboardItemKind, createdAt: Date, lastUsedAt: Date, isPinned: Bool,
         sourceAppName: String?, sourceAppBundleID: String?, textContent: String?, previewText: String,
         normalizedSearchText: String, filePaths: [String], imageBlobFilename: String?, imageWidth: Int?,
-        imageHeight: Int?, imageByteCount: Int?, contentHash: String, characterCount: Int, colorHex: String?
+        imageHeight: Int?, imageByteCount: Int?, contentHash: String, characterCount: Int, colorHex: String?,
+        hasStoredRichFormatting: Bool? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -84,6 +111,7 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
         self.contentHash = contentHash
         self.characterCount = characterCount
         self.colorHex = colorHex
+        self.hasStoredRichFormatting = hasStoredRichFormatting
     }
 
     public static func makeText(
@@ -133,7 +161,8 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
         sourceName: String?, sourceID: String?, now: Date
     ) -> ClipboardItem {
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let singleLine = preview.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let boundedPreview = preview.prefix(1_024)
+        let singleLine = boundedPreview.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let search = ([text ?? preview] + paths + [sourceName ?? "", sourceID ?? ""]).joined(separator: " ").lowercased()
         return ClipboardItem(id: UUID(), kind: kind, createdAt: now, lastUsedAt: now, isPinned: false,
                              sourceAppName: sourceName, sourceAppBundleID: sourceID, textContent: text,
@@ -227,8 +256,9 @@ public enum ClipboardSearchEngine {
         return items.compactMap { item -> (ClipboardItem, Int)? in
             guard category == .all || (category == .pinned ? item.isPinned : category.rawValue == item.kind.rawValue) else { return nil }
             var score = 0
+            let searchText = words.isEmpty ? "" : item.normalizedSearchText.lowercased()
             for word in words {
-                guard let value = match(word, in: item.normalizedSearchText.lowercased()) else { return nil }
+                guard let value = match(word, in: searchText) else { return nil }
                 score += value
             }
             return (item, score)
@@ -249,6 +279,68 @@ public enum ClipboardSearchEngine {
             cursor = text.index(after: found)
         }
         return 10
+    }
+}
+
+public struct ClipboardProgressiveTextBuffer: Sendable {
+    public static let initialChunkLimit = 8_192
+    public static let nextChunkLimit = 16_384
+
+    public let fullText: String
+    public let totalUTF8Bytes: Int
+    public private(set) var loadedEndIndex: String.Index
+    public private(set) var loadedUTF8Bytes = 0
+    public private(set) var isComplete: Bool
+
+    public init(fullText: String) {
+        self.fullText = fullText
+        totalUTF8Bytes = fullText.utf8.count
+        loadedEndIndex = fullText.startIndex
+        isComplete = fullText.isEmpty
+    }
+
+    public mutating func loadInitial() -> String {
+        guard loadedEndIndex == fullText.startIndex else { return "" }
+        return load(limit: Self.initialChunkLimit)
+    }
+
+    public mutating func loadNextChunk() -> String? {
+        guard !isComplete else { return nil }
+        return load(limit: Self.nextChunkLimit)
+    }
+
+    public mutating func loadAllRemaining() -> String? {
+        guard !isComplete else { return nil }
+        let chunk = String(fullText[loadedEndIndex...])
+        loadedEndIndex = fullText.endIndex
+        loadedUTF8Bytes += chunk.utf8.count
+        isComplete = true
+        return chunk
+    }
+
+    private mutating func load(limit: Int) -> String {
+        var endIndex = loadedEndIndex
+        var lastNewline: String.Index?
+        var lastNewlineOffset = 0
+        var scanned = 0
+        while endIndex < fullText.endIndex, scanned < limit {
+            let character = fullText[endIndex]
+            fullText.formIndex(after: &endIndex)
+            scanned += 1
+            if character == "\n" {
+                lastNewline = endIndex
+                lastNewlineOffset = scanned
+            }
+        }
+        if endIndex < fullText.endIndex, let lastNewline, scanned - lastNewlineOffset <= 512,
+           lastNewlineOffset >= limit - 512 {
+            endIndex = lastNewline
+        }
+        let chunk = String(fullText[loadedEndIndex..<endIndex])
+        loadedEndIndex = endIndex
+        loadedUTF8Bytes += chunk.utf8.count
+        isComplete = endIndex == fullText.endIndex
+        return chunk
     }
 }
 

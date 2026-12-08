@@ -16,18 +16,17 @@ struct ClipboardPanelView: View {
 
     @State private var query = ""
     @State private var category: ClipboardFilterCategory = .all
+    @State private var filteredResults: [ClipboardItem] = []
     @State private var selectedID: UUID?
     @State private var clearConfirmation = false
     @State private var clearConfirmationID = UUID()
     @State private var quickLookURL: URL?
+    @State private var resolvedTextItemID: UUID?
+    @State private var resolvedText: String?
     @FocusState private var searchFocused: Bool
 
-    private var results: [ClipboardItem] {
-        ClipboardSearchEngine.filter(monitor.items, query: query, category: category)
-    }
-
     private var selected: ClipboardItem? {
-        results.first(where: { $0.id == selectedID }) ?? results.first
+        filteredResults.first(where: { $0.id == selectedID }) ?? filteredResults.first
     }
 
     private var willAutoPaste: Bool {
@@ -56,8 +55,14 @@ struct ClipboardPanelView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(.primary.opacity(0.1), lineWidth: 1)
         )
-        .task { searchFocused = true }
-        .onChange(of: results.map(\.id)) { _, ids in
+        .task {
+            refreshResults()
+            searchFocused = true
+        }
+        .onChange(of: query) { _, _ in refreshResults() }
+        .onChange(of: category) { _, _ in refreshResults() }
+        .onChange(of: monitor.items) { _, _ in refreshResults() }
+        .onChange(of: filteredResults.map(\.id)) { _, ids in
             if let current = selectedID, ids.contains(current) {
                 return
             }
@@ -93,8 +98,8 @@ struct ClipboardPanelView: View {
                   let digit = press.characters.first?.wholeNumberValue else {
                 return .ignored
             }
-            guard results.indices.contains(digit - 1) else { return .handled }
-            selectedID = results[digit - 1].id
+            guard filteredResults.indices.contains(digit - 1) else { return .handled }
+            selectedID = filteredResults[digit - 1].id
             choose(plain: false)
             return .handled
         }
@@ -217,7 +222,7 @@ struct ClipboardPanelView: View {
 
     private var itemList: some View {
         Group {
-            if results.isEmpty {
+            if filteredResults.isEmpty {
                 VStack(spacing: 6) {
                     Text(
                         monitor.items.isEmpty
@@ -236,7 +241,7 @@ struct ClipboardPanelView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
-                    List(Array(results.enumerated()), id: \.element.id) { index, item in
+                    List(Array(filteredResults.enumerated()), id: \.element.id) { index, item in
                     itemRow(item, index: index)
                         .id(item.id)
                         .modifier(ClipboardDragModifier(item: item, monitor: monitor))
@@ -328,19 +333,29 @@ struct ClipboardPanelView: View {
                         .foregroundStyle(.tertiary)
                         .monospacedDigit()
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                    ClipboardPreviewActionsView(item: selected, monitor: monitor, language: appState.language)
-                        .id(selected.id)
-                    if selected.kind == .image {
-                        ClipboardThumbnail(monitor: monitor, item: selected, isLargePreview: true)
-                            .modifier(ClipboardDragModifier(item: selected, monitor: monitor))
-                    } else {
-                        Text(previewBody(for: selected))
-                            .font(.system(size: 12, design: selected.kind == .color ? .monospaced : .default))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                    }
+                ClipboardPreviewActionsView(item: selected, monitor: monitor, language: appState.language)
+                    .id(selected.id)
+                if selected.kind == .image {
+                    ClipboardThumbnail(monitor: monitor, item: selected, isLargePreview: true)
+                        .modifier(ClipboardDragModifier(item: selected, monitor: monitor))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ClipboardLazyTextView(
+                        itemID: selected.id,
+                        text: resolvedTextItemID == selected.id
+                            ? resolvedText ?? previewBody(for: selected)
+                            : previewBody(for: selected),
+                        isMonospaced: selected.kind == .color,
+                        language: appState.language,
+                        onNavigate: { offset in _ = moveSelection(offset) }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .task(id: selected.id) {
+                        resolvedTextItemID = selected.id
+                        resolvedText = nil
+                        guard selected.isPayloadDeferred,
+                              let text = await monitor.loadFullText(for: selected), !Task.isCancelled else { return }
+                        resolvedText = text
                     }
                 }
                 Spacer(minLength: 0)
@@ -403,7 +418,7 @@ struct ClipboardPanelView: View {
 
     private var footer: some View {
         HStack {
-            Text(appState.f("clipboard.count.items", results.count))
+            Text(appState.f("clipboard.count.items", filteredResults.count))
                 .monospacedDigit()
             Spacer()
             if !clearConfirmation {
@@ -544,11 +559,15 @@ struct ClipboardPanelView: View {
     }
 
     private func moveSelection(_ offset: Int) -> KeyPress.Result {
-        guard !results.isEmpty else { return .handled }
-        let index = results.firstIndex(where: { $0.id == selected?.id }) ?? 0
-        let next = min(max(index + offset, 0), results.count - 1)
-        selectedID = results[next].id
+        guard !filteredResults.isEmpty else { return .handled }
+        let index = filteredResults.firstIndex(where: { $0.id == selected?.id }) ?? 0
+        let next = min(max(index + offset, 0), filteredResults.count - 1)
+        selectedID = filteredResults[next].id
         return .handled
+    }
+
+    private func refreshResults() {
+        filteredResults = ClipboardSearchEngine.filter(monitor.items, query: query, category: category)
     }
 
     private static var hasNativeTextSelection: Bool {

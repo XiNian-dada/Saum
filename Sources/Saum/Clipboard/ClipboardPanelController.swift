@@ -92,6 +92,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        monitor.releasePanelPayloadCache()
         guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
         panel.orderOut(nil)
         panel.contentViewController = nil
