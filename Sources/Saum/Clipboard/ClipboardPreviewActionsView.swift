@@ -36,15 +36,28 @@ struct ClipboardPreviewActionsView: View {
     @State private var feedbackKey: String?
     @State private var isRecognizing = false
     @State private var feedbackID = UUID()
+    @State private var activeTransformTask: Task<Void, Never>?
+    @State private var activeTransformID = UUID()
+    @State private var isTransforming = false
+
+    private var availableTextTransforms: [ClipboardTextTransform] {
+        ClipboardTextTransformer.availableTransforms(
+            for: item.textContent ?? item.previewText,
+            isPayloadDeferred: item.isPayloadDeferred
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             switch item.kind {
             case .link:
-                if let url = ClipboardItem.browserURL(from: item.textContent ?? "") {
-                    action("clipboard.preview.open_browser", symbol: "arrow.up.right.square") {
-                        if !NSWorkspace.shared.open(url) { showFeedback("clipboard.preview.open_failed") }
+                HStack(spacing: 6) {
+                    if let url = ClipboardItem.browserURL(from: item.textContent ?? item.previewText) {
+                        action("clipboard.preview.open_browser", symbol: "arrow.up.right.square") {
+                            if !NSWorkspace.shared.open(url) { showFeedback("clipboard.preview.open_failed") }
+                        }
                     }
+                    transformMenu
                 }
             case .file:
                 let urls = item.filePaths.map { URL(fileURLWithPath: $0) }
@@ -84,7 +97,7 @@ struct ClipboardPreviewActionsView: View {
                 .disabled(isRecognizing)
                 if isRecognizing { ProgressView().controlSize(.mini) }
             case .text:
-                EmptyView()
+                transformMenu
             }
             if let feedbackKey {
                 Text(L10n.string(feedbackKey, language: language))
@@ -119,6 +132,79 @@ struct ClipboardPreviewActionsView: View {
             guard feedbackKey != nil else { return }
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { feedbackKey = nil }
+        }
+        .onChange(of: item.id) { _, _ in
+            activeTransformTask?.cancel()
+            activeTransformTask = nil
+            activeTransformID = UUID()
+            isTransforming = false
+        }
+        .onDisappear {
+            activeTransformTask?.cancel()
+            activeTransformTask = nil
+        }
+    }
+
+    @ViewBuilder
+    private var transformMenu: some View {
+        if !availableTextTransforms.isEmpty {
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(availableTextTransforms) { transform in
+                        Button {
+                            applyTransform(transform)
+                        } label: {
+                            Label(L10n.string(transform.labelKey, language: language), systemImage: transform.symbolName)
+                        }
+                    }
+                } label: {
+                    Label(L10n.string("clipboard.preview.transform", language: language), systemImage: "wand.and.stars")
+                }
+                .menuStyle(.borderlessButton)
+                .controlSize(.small)
+                .disabled(isTransforming)
+                if isTransforming { ProgressView().controlSize(.mini) }
+            }
+        }
+    }
+
+    private func applyTransform(_ transform: ClipboardTextTransform) {
+        activeTransformTask?.cancel()
+        let transformID = UUID()
+        activeTransformID = transformID
+        let itemID = item.id
+        isTransforming = true
+        activeTransformTask = Task { @MainActor in
+            defer {
+                if activeTransformID == transformID { isTransforming = false }
+            }
+            let source: String?
+            if item.isPayloadDeferred || item.textContent == nil {
+                source = await monitor.loadFullText(for: item)
+            } else {
+                source = item.textContent
+            }
+            guard !Task.isCancelled, item.id == itemID, activeTransformID == transformID,
+                  let source else {
+                if !Task.isCancelled, item.id == itemID, activeTransformID == transformID {
+                    showFeedback("clipboard.preview.transform_failed")
+                }
+                return
+            }
+            let output: String?
+            if source.utf8.count > 16_384 {
+                output = await Task.detached(priority: .userInitiated) {
+                    ClipboardTextTransformer.apply(transform, to: source)
+                }.value
+            } else {
+                output = ClipboardTextTransformer.apply(transform, to: source)
+            }
+            guard !Task.isCancelled, item.id == itemID, activeTransformID == transformID else { return }
+            if let output {
+                copyText(output)
+            } else {
+                showFeedback("clipboard.preview.transform_failed")
+            }
         }
     }
 
