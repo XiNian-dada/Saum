@@ -134,6 +134,7 @@ public struct NotchNotificationQueue: Sendable, Equatable {
     public private(set) var isPausedForHover: Bool = false
     private var pausedAt: Date?
     private var recentFingerprints: [String: Date] = [:]
+    private var lastFingerprintPruneAt: Date?
 
     public init() {}
 
@@ -149,6 +150,10 @@ public struct NotchNotificationQueue: Sendable, Equatable {
 
     public var isEmpty: Bool {
         items.isEmpty
+    }
+
+    var recentFingerprintCount: Int {
+        recentFingerprints.count
     }
 
     /// Earliest expiration timestamp among active items (`nil` while paused for hover or empty).
@@ -210,7 +215,6 @@ public struct NotchNotificationQueue: Sendable, Equatable {
         if !expiredIDs.isEmpty {
             items.removeAll { $0.expiresAt <= now }
         }
-        pruneRecentFingerprints(now: now)
         return expiredIDs
     }
 
@@ -252,7 +256,12 @@ public struct NotchNotificationQueue: Sendable, Equatable {
 
     private mutating func pruneRecentFingerprints(now: Date) {
         guard !recentFingerprints.isEmpty else { return }
+        if let lastFingerprintPruneAt,
+           now.timeIntervalSince(lastFingerprintPruneAt) < Self.dedupeWindow {
+            return
+        }
         recentFingerprints = recentFingerprints.filter { now.timeIntervalSince($0.value) < Self.dedupeWindow }
+        lastFingerprintPruneAt = now
     }
 }
 

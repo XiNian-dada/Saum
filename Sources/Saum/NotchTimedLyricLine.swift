@@ -15,6 +15,61 @@ enum NotchLyricHighlightColor {
     }
 }
 
+@MainActor
+private enum NotchLyricLayoutCache {
+    private struct LyricEntry {
+        let words: [SongLyrics.Word]
+        let width: Int
+        let layout: LyricLineLayout
+    }
+
+    private struct CompactEntry {
+        let words: [SongLyrics.Word]
+        let width: Int
+        let height: Int
+        let layout: CompactSingleLineLayout
+    }
+
+    private static var lyricEntries: [LyricEntry] = []
+    private static var compactEntries: [CompactEntry] = []
+
+    static func lyric(words: [SongLyrics.Word], width: CGFloat) -> LyricLineLayout {
+        let keyWidth = Int(width.rounded())
+        if let entry = lyricEntries.first(where: { $0.words == words && $0.width == keyWidth }) {
+            return entry.layout
+        }
+        let layout = LyricLineLayout.compute(words: words, maxWidth: CGFloat(keyWidth))
+        lyricEntries.insert(LyricEntry(words: words, width: keyWidth, layout: layout), at: 0)
+        if lyricEntries.count > 16 { lyricEntries.removeLast() }
+        return layout
+    }
+
+    static func compact(words: [SongLyrics.Word], width: CGFloat, height: CGFloat) -> CompactSingleLineLayout {
+        let keyWidth = Int(width.rounded())
+        let keyHeight = Int(height.rounded())
+        if let entry = compactEntries.first(where: {
+            $0.words == words && $0.width == keyWidth && $0.height == keyHeight
+        }) {
+            return entry.layout
+        }
+        let layout = CompactSingleLineLayout.compute(
+            words: words,
+            availableWidth: CGFloat(keyWidth),
+            canvasHeight: CGFloat(keyHeight)
+        )
+        compactEntries.insert(
+            CompactEntry(words: words, width: keyWidth, height: keyHeight, layout: layout),
+            at: 0
+        )
+        if compactEntries.count > 16 { compactEntries.removeLast() }
+        return layout
+    }
+}
+
+private func trimmingTrailingWhitespace(_ text: String) -> String {
+    String(text.reversed().drop(while: \.isWhitespace).reversed())
+}
+
 /// Metal-backed 60fps Apple Music Sing word-by-word lyric renderer for the expanded Now Playing card.
 /// Renders per-syllable feathered left-to-right liquid illumination, pure-glyph additive outer bloom
 /// + crisp source-over inner OLED halo (zero blend-mode flash on syllable completion or line exit),
@@ -36,14 +91,14 @@ struct NotchTimedLyricLine: View {
     }
 
     var body: some View {
-        let initialLayout = LyricLineLayout.compute(words: words, maxWidth: max(120, availableWidth))
+        let initialLayout = NotchLyricLayoutCache.lyric(words: words, width: max(120, availableWidth))
         let highlightColor = Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor))
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = scrub ?? track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
                 let layout = abs(size.width - initialLayout.containerWidth) > 10
-                    ? LyricLineLayout.compute(words: words, maxWidth: max(120, size.width))
+                    ? NotchLyricLayoutCache.lyric(words: words, width: max(120, size.width))
                     : initialLayout
                 drawLine(ctx: ctx, size: size, layout: layout, elapsed: elapsed, highlightColor: highlightColor)
             }
@@ -130,7 +185,11 @@ struct NotchCompactTimedLyricLine: View {
     }
 
     private func drawCompactLine(ctx: GraphicsContext, size: CGSize, elapsed: TimeInterval, highlightColor: Color) {
-        let layout = CompactSingleLineLayout.compute(words: words, availableWidth: max(80, size.width), canvasHeight: size.height)
+        let layout = NotchLyricLayoutCache.compact(
+            words: words,
+            width: max(80, size.width),
+            height: size.height
+        )
         let font = Font.system(size: layout.fontSize, weight: .semibold)
         let auraColor = Color.white
         let crestColor = Color.white
@@ -515,7 +574,7 @@ private struct LyricLineLayout {
 
         for word in words {
             let fullWidth = (word.text as NSString).size(withAttributes: attrs).width
-            let trimmed = word.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            let trimmed = trimmingTrailingWhitespace(word.text)
             let trimmedWidth = trimmed.count == word.text.count
                 ? fullWidth
                 : (trimmed as NSString).size(withAttributes: attrs).width
@@ -601,7 +660,7 @@ private struct CompactSingleLineLayout {
             let fullWidth = (word.text as NSString).size(withAttributes: attrs).width
             let effectiveWidth: CGFloat
             if idx == words.count - 1 {
-                let trimmed = word.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+                let trimmed = trimmingTrailingWhitespace(word.text)
                 effectiveWidth = trimmed.count == word.text.count
                     ? fullWidth
                     : (trimmed as NSString).size(withAttributes: attrs).width
