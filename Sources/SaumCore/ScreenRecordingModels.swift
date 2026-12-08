@@ -125,3 +125,82 @@ public enum ScreenRecordingConfiguration: Sendable {
         return "\(prefix)_\(formatter.string(from: now)).\(fileExtension)"
     }
 }
+
+public struct GIFExportPlan: Sendable, Equatable {
+    public let outputPixelSize: CGSize
+    public let frameTimestamps: [Double]
+    public let frameDelaySeconds: Double
+    public let wasTrimmedToCap: Bool
+
+    public init(
+        outputPixelSize: CGSize,
+        frameTimestamps: [Double],
+        frameDelaySeconds: Double,
+        wasTrimmedToCap: Bool
+    ) {
+        self.outputPixelSize = outputPixelSize
+        self.frameTimestamps = frameTimestamps
+        self.frameDelaySeconds = frameDelaySeconds
+        self.wasTrimmedToCap = wasTrimmedToCap
+    }
+}
+
+public enum GIFExportPolicy {
+    public static let maxDimension = 960
+    public static let targetFPS = 12
+    public static let maxFrames = 240
+    public static let maxDurationSeconds = 20.0
+
+    public static func isSupportedVideoExtension(_ fileExtension: String) -> Bool {
+        ["mp4", "mov", "m4v"].contains(fileExtension.lowercased())
+    }
+
+    public static func plan(
+        durationSeconds: Double,
+        naturalSize: CGSize,
+        maxDimension: Int = maxDimension,
+        targetFPS: Int = targetFPS,
+        maxFrames: Int = maxFrames
+    ) -> GIFExportPlan? {
+        guard durationSeconds.isFinite, durationSeconds > 0,
+              naturalSize.width.isFinite, naturalSize.height.isFinite,
+              naturalSize.width >= 2, naturalSize.height >= 2,
+              maxDimension >= 2, targetFPS > 0, maxFrames > 0 else { return nil }
+
+        let dimensionScale = min(1, Double(maxDimension) / Double(max(naturalSize.width, naturalSize.height)))
+        let width = evenDimension(Double(naturalSize.width) * dimensionScale)
+        let height = evenDimension(Double(naturalSize.height) * dimensionScale)
+        guard width >= 2, height >= 2 else { return nil }
+
+        let boundedDuration = min(durationSeconds, maxDurationSeconds)
+        let requestedFrames = max(1, Int(ceil(boundedDuration * Double(targetFPS))))
+        let frameCount = min(requestedFrames, maxFrames)
+        let frameDelay = 1 / Double(targetFPS)
+        let timestamps = (0..<frameCount).map { Double($0) * frameDelay }
+        return GIFExportPlan(
+            outputPixelSize: CGSize(width: width, height: height),
+            frameTimestamps: timestamps,
+            frameDelaySeconds: frameDelay,
+            wasTrimmedToCap: durationSeconds > boundedDuration || requestedFrames > maxFrames
+        )
+    }
+
+    public static func collisionFreeGIFDestination(for sourceURL: URL, fileExists: (URL) -> Bool) -> URL {
+        let directory = sourceURL.deletingLastPathComponent()
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let first = directory.appendingPathComponent(stem).appendingPathExtension("gif")
+        guard fileExists(first) else { return first }
+        var suffix = 2
+        while true {
+            let candidate = directory.appendingPathComponent("\(stem)_\(suffix)").appendingPathExtension("gif")
+            if !fileExists(candidate) { return candidate }
+            suffix += 1
+        }
+    }
+
+    private static func evenDimension(_ value: Double) -> Int {
+        let bounded = min(max(value.rounded(.down), 2), Double(Int.max - 1))
+        let integer = Int(bounded)
+        return integer.isMultiple(of: 2) ? integer : integer - 1
+    }
+}

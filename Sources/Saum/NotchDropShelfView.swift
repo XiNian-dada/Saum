@@ -267,6 +267,7 @@ struct NotchDropShelfContentView: View {
     var canUndoClear: Bool = false
     var onUndoClear: () -> Void = {}
     var onAddFiles: () -> Void = {}
+    var onExportGIF: ((NotchDropItem) -> Void)? = nil
     var isBenchMode = false
 
     @State private var isDragAllPressed = false
@@ -417,6 +418,7 @@ struct NotchDropShelfContentView: View {
                                 language: language,
                                 reduceMotion: reduceMotion,
                                 onReveal: { onRevealItem(item) },
+                                onExportGIF: onExportGIF,
                                 onRemove: { onRemoveItem(item.id) },
                                 isBenchMode: isBenchMode
                             )
@@ -563,6 +565,7 @@ private struct DropShelfItemTile: View {
     let language: AppLanguage
     let reduceMotion: Bool
     let onReveal: () -> Void
+    var onExportGIF: ((NotchDropItem) -> Void)? = nil
     let onRemove: () -> Void
     var isBenchMode = false
 
@@ -692,6 +695,13 @@ private struct DropShelfItemTile: View {
                 }
                 isCopied = true
                 NotchDropShelfOutgoingDragState.performPickupHaptic(isBenchMode: isBenchMode)
+            }
+            if !item.isDirectory, GIFExportPolicy.isSupportedVideoExtension(item.url.pathExtension),
+               let onExportGIF {
+                Button(L10n.string("notch.drop.export_gif", language: language), systemImage: "photo.on.rectangle.angled") {
+                    guard !isBenchMode else { return }
+                    onExportGIF(item)
+                }
             }
             Button(L10n.string("notch.drop.reveal", language: language), systemImage: "folder") { onReveal() }
             Button(L10n.string("notch.drop.share", language: language), systemImage: "square.and.arrow.up") {

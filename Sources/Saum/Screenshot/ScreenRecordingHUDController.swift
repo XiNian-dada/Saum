@@ -90,6 +90,9 @@ final class ScreenRecordingHUDController {
     private var toastPanel: NSPanel?
     private var startTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
+    private var gifExportTask: Task<Void, Never>?
+    private var gifExportGeneration: UInt64 = 0
+    private var toastAnchorRect: NSRect = .zero
     private var timer: DispatchSourceTimer?
 
     private var activeRegion: ScreenRecordingRegion?
@@ -295,8 +298,9 @@ final class ScreenRecordingHUDController {
         hudPanel = panel
     }
 
-    private func showCompletionToast(url: URL, durationText: String, anchorRect: NSRect) {
+    private func showCompletionToast(url: URL, durationText: String, anchorRect: NSRect, isGIF: Bool = false) {
         dismissToast()
+        toastAnchorRect = anchorRect
         let container = makeDarkHUDContainer()
         let stack = NSStackView()
         stack.orientation = .horizontal
@@ -311,17 +315,27 @@ final class ScreenRecordingHUDController {
         check.contentTintColor = .systemGreen
         stack.addArrangedSubview(check)
 
-        let title = String(format: L10n.string("screenshot.recording.saved", language: language), durationText)
+        let title = isGIF
+            ? L10n.string("screenshot.recording.gif_ready", language: language)
+            : String(format: L10n.string("screenshot.recording.saved", language: language), durationText)
         let label = NSTextField(labelWithString: title)
         label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
         label.textColor = .white
         stack.addArrangedSubview(label)
 
-        stack.addArrangedSubview(makeTextButton(
-            title: L10n.string("screenshot.recording.save_as", language: language),
-            action: #selector(handleSaveAs(_:)),
-            representedURL: url
-        ))
+        if !isGIF {
+            stack.addArrangedSubview(makeTextButton(
+                title: L10n.string("screenshot.recording.save_as", language: language),
+                action: #selector(handleSaveAs(_:)),
+                representedURL: url
+            ))
+            let exportButton = makeTextButton(
+                title: L10n.string("screenshot.recording.export_gif", language: language),
+                action: #selector(handleExportGIF(_:)),
+                representedURL: url
+            )
+            stack.addArrangedSubview(exportButton)
+        }
         stack.addArrangedSubview(makeTextButton(
             title: L10n.string("screenshot.recording.reveal", language: language),
             action: #selector(handleRevealInFinder(_:)),
@@ -474,6 +488,9 @@ final class ScreenRecordingHUDController {
     private func dismissToast(notifyFinished: Bool = false) {
         toastDismissTask?.cancel()
         toastDismissTask = nil
+        gifExportGeneration &+= 1
+        gifExportTask?.cancel()
+        gifExportTask = nil
         toastPanel?.orderOut(nil)
         toastPanel?.close()
         toastPanel = nil
@@ -516,6 +533,36 @@ final class ScreenRecordingHUDController {
     @objc private func handleStop() { stopRecording() }
     @objc private func handleCancel() { cancelRecording() }
     @objc private func handleDismissToast() { dismissToast(notifyFinished: true) }
+
+    @objc private func handleExportGIF(_ sender: NSButton) {
+        guard let url = sender.cell?.representedObject as? URL else { return }
+        toastDismissTask?.cancel()
+        toastDismissTask = nil
+        gifExportTask?.cancel()
+        gifExportGeneration &+= 1
+        let generation = gifExportGeneration
+        sender.title = L10n.string("screenshot.recording.exporting_gif", language: language)
+        sender.isEnabled = false
+        if let panel = toastPanel, let content = panel.contentView {
+            content.layoutSubtreeIfNeeded()
+            let newSize = content.fittingSize
+            let originX = panel.frame.midX - newSize.width * 0.5
+            panel.setFrame(NSRect(x: originX, y: panel.frame.origin.y, width: newSize.width, height: newSize.height), display: true)
+        }
+        gifExportTask = Task { @MainActor [weak self] in
+            do {
+                let gifURL = try await RecordingGIFExporter.exportGIF(from: url)
+                guard let self, self.gifExportGeneration == generation, !Task.isCancelled else { return }
+                self.gifExportTask = nil
+                self.writeFileURLToPasteboard(gifURL)
+                self.showCompletionToast(url: gifURL, durationText: "", anchorRect: self.toastAnchorRect, isGIF: true)
+            } catch {
+                guard let self, self.gifExportGeneration == generation, !Task.isCancelled else { return }
+                self.gifExportTask = nil
+                self.showErrorToast(L10n.string("screenshot.recording.gif_failed", language: self.language))
+            }
+        }
+    }
 
     @objc private func handleRevealInFinder(_ sender: NSButton) {
         guard let url = sender.cell?.representedObject as? URL else { return }
