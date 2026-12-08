@@ -42,7 +42,14 @@ struct NotchIslandSurfaceView: View {
     var onUndoClearDropShelf: () -> Void = {}
     var onAddDropShelfFiles: () -> Void = {}
     var onAirDropShelf: () -> Void = {}
+    var onExportDropShelfGIF: (NotchDropItem) -> Void = { _ in }
     var isBenchMode: Bool = false
+    var mirrorController: NotchMirrorSessionController? = nil
+    var audioOutputDevicesProvider: () -> [AudioOutputDeviceInfo] = { [] }
+    var onSelectAudioOutputDevice: (UInt32) -> Void = { _ in }
+    var onAudioOutputMenuPresentationChanged: (Bool) -> Void = { _ in }
+    var onToggleMicMute: () -> Void = {}
+    var onOpenMirror: () -> Void = {}
     var onOpenNowPlaying: () -> Void = {}
     var onToggleNowPlayingPlayPause: () -> Void = {}
     var onPreviousNowPlayingTrack: () -> Void = {}
@@ -63,7 +70,7 @@ struct NotchIslandSurfaceView: View {
 
     var bottomRadius: CGFloat {
         switch model.phase {
-        case .expanded, .dropShelf, .nowPlaying: return 24
+        case .expanded, .dropShelf, .nowPlaying, .mirror: return 24
         case .airPodsShowcase: return model.airPodsShowcaseMorphing ? 17 : 24
         case .notificationStack: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
@@ -91,7 +98,7 @@ struct NotchIslandSurfaceView: View {
             .peek
         case .schedulePeek, .notificationStack:
             .card
-        case .expanded, .dropShelf, .nowPlaying, .airPodsShowcase:
+        case .expanded, .dropShelf, .nowPlaying, .mirror, .airPodsShowcase:
             .sheet
         }
     }
@@ -170,7 +177,7 @@ struct NotchIslandSurfaceView: View {
             case .warning: return SaumPalette.warning
             case .healthy: return nil
             }
-        case .collapsed, .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .airPodsShowcase, .audioConnection:
+        case .collapsed, .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .mirror, .airPodsShowcase, .audioConnection:
             return nil
         }
     }
@@ -411,12 +418,15 @@ struct NotchIslandSurfaceView: View {
                         canUndoClear: model.canUndoDropShelfClear,
                         onUndoClear: onUndoClearDropShelf,
                         onAddFiles: onAddDropShelfFiles,
+                        onExportGIF: onExportDropShelfGIF,
                         isBenchMode: isBenchMode
                     )
                     .offset(y: rubberStretch * 0.35)
                     .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                 case .nowPlaying:
                     if let track = model.nowPlayingTrack {
+                        let activeOutputSymbol = model.audioRoutingSnapshot.outputDevices
+                            .first(where: \.isDefault)?.symbolName ?? "airplayaudio"
                         NotchNowPlayingCardView(
                             track: track,
                             artwork: model.nowPlayingArtwork,
@@ -433,6 +443,11 @@ struct NotchIslandSurfaceView: View {
                             earRadius: earRadius,
                             reduceMotion: reduceMotion,
                             matchedNamespace: reduceMotion ? nil : nowPlayingNamespace,
+                            isBenchMode: previewMusic || isBenchMode,
+                            activeAudioOutputSymbol: activeOutputSymbol,
+                            audioOutputDevicesProvider: audioOutputDevicesProvider,
+                            onSelectAudioOutputDevice: onSelectAudioOutputDevice,
+                            onAudioOutputMenuPresentationChanged: onAudioOutputMenuPresentationChanged,
                             onTogglePlayPause: onToggleNowPlayingPlayPause,
                             onPreviousTrack: onPreviousNowPlayingTrack,
                             onNextTrack: onNextNowPlayingTrack,
@@ -443,6 +458,22 @@ struct NotchIslandSurfaceView: View {
                             onCollapse: onCollapse
                         )
                         .offset(y: rubberStretch * 0.35)
+                        .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                    }
+                case .mirror:
+                    if let mirrorController {
+                        NotchMirrorView(
+                            controller: mirrorController,
+                            language: appState.language,
+                            notchWidth: model.notchWidth,
+                            notchHeight: model.notchHeight,
+                            hasHardwareNotch: model.hasHardwareNotch,
+                            earRadius: earRadius,
+                            reduceMotion: reduceMotion,
+                            isBenchMode: previewMusic || isBenchMode,
+                            onOpenAgenda: onOpenAgendaFromMusic,
+                            onCollapse: onCollapse
+                        )
                         .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                     }
                 case .expanded:
@@ -509,7 +540,7 @@ struct NotchIslandSurfaceView: View {
                         break
                     }
                     onCollapse()
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
                     break
                 }
             }

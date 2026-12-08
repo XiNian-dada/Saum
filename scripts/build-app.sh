@@ -205,6 +205,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Saum optionally reads cover art and sends play/pause or skip commands to Apple Music or Spotify when you interact with the Notch Island Now Playing card.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Saum optionally listens for nearby AirPods case-open broadcasts only when you enable the AirPods Case-Open Notch showcase.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Saum optionally shows a local pre-meeting camera mirror inside the Notch Island only when you explicitly open the Mirror view.</string>
 </dict>
 </plist>
 PLIST

@@ -74,6 +74,8 @@ enum NotchIslandPhase: Equatable {
     case dropShelf
     /// Sanctioned, zero-polling Now Playing music controller card (Apple Music & Spotify).
     case nowPlaying
+    /// Local pre-meeting front-camera mirror anchored directly beneath the hardware notch.
+    case mirror
     /// Full breathing-room minimalist expanded peninsula.
     case expanded
 }
@@ -183,6 +185,7 @@ final class NotchIslandModel {
     var showKeepAwakePresetBar: Bool = false
     var showCountdownHints: Bool = true
     var activeCountdownHint: NotchCountdownHint?
+    var audioRoutingSnapshot: AudioRoutingSnapshot = .empty
     var dropShelfItems: [NotchDropItem] = []
     var dropShelfIcons: [UUID: NSImage] = [:]
     var dropShelfThumbnailIDs: Set<UUID> = []
@@ -306,7 +309,7 @@ final class NotchIslandModel {
 
     var currentEarRadius: CGFloat {
         switch phase {
-        case .expanded, .dropShelf, .nowPlaying: return 11
+        case .expanded, .dropShelf, .nowPlaying, .mirror: return 11
         case .airPodsShowcase: return airPodsShowcaseMorphing ? 10 : 11
         case .notificationStack: return 11
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
@@ -321,7 +324,7 @@ final class NotchIslandModel {
         switch phase {
         case .expanded, .dropShelf:
             return NotchWidthTier.wide.width(forNotchWidth: notchWidth, maxWidth: maxW)
-        case .nowPlaying, .notificationStack, .volumeHUD:
+        case .nowPlaying, .mirror, .notificationStack, .volumeHUD:
             return NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: maxW)
         case .schedulePeek:
             return NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
@@ -405,6 +408,9 @@ final class NotchIslandModel {
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 124 : 102
             return topBarHeight + bodyHeight + (showLyrics ? 80 : 0)
+        case .mirror:
+            let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
+            return topBarHeight + 8 + NotchMirrorView.previewHeight + 12
         case .notificationStack:
             let topBarHeight: CGFloat = max(notchHeight, 32)
             let rowsHeight = visibleNotifications.reduce(CGFloat(0)) { acc, item in

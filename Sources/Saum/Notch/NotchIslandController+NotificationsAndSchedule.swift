@@ -171,7 +171,8 @@ extension NotchIslandController {
         removeDismissMonitors()
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAudioOutputMenuPresented else { return }
+                if self.model.phase == .mirror && self.mirrorController.status == .requestingPermission { return }
                 let mouse = NSEvent.mouseLocation
                 if !self.isPointInsideIsland(mouse, currentlyInside: false) {
                     self.collapse(userInitiated: true)

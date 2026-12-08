@@ -260,6 +260,7 @@ extension NotchIslandSurfaceView {
 
                 if !hidingSecondaryFooterControls {
                     footerUtilityRail
+                    footerAudioControls
                 }
 
                 if !model.showTimerPresetBar {
@@ -304,13 +305,17 @@ extension NotchIslandSurfaceView {
 
     @ViewBuilder
     var footerUtilityRail: some View {
+        let showMirror = mirrorController != nil
         let showScreenshot = appState.prefs.notchDropShelfEnabled
         let showIdleDropShelf = appState.prefs.notchDropShelfEnabled && model.dropShelfItems.isEmpty
         let showIdleKeepAwake = model.keepAwakeState == nil
         let showIdleTimer = model.activeTimer == nil
 
-        if showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer {
+        if showMirror || showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer {
             HStack(spacing: 1) {
+                if showMirror {
+                    footerRailIconButton("person.crop.rectangle", help: appState.t("notch.mirror.open_help"), action: onOpenMirror)
+                }
                 if showScreenshot {
                     footerRailIconButton("camera.viewfinder", help: appState.t("menu.capture_screenshot"), action: onCaptureScreenshot)
                 }
@@ -335,6 +340,31 @@ extension NotchIslandSurfaceView {
 
     func footerRailIconButton(_ symbolName: String, help: String, action: @escaping () -> Void) -> some View {
         NotchRailIconButton(symbolName: symbolName, help: help, action: action)
+    }
+
+    var footerAudioControls: some View {
+        let activeOutputSymbol = model.audioRoutingSnapshot.outputDevices
+            .first(where: \.isDefault)?.symbolName ?? "airplayaudio"
+        let bench = previewMusic || isBenchMode
+        return HStack(spacing: 4) {
+            NotchAudioOutputMenuButton(
+                activeSymbolName: activeOutputSymbol,
+                helpText: appState.t("notch.audio.switch_output"),
+                language: appState.language,
+                isBenchMode: bench,
+                devicesProvider: audioOutputDevicesProvider,
+                onSelectDevice: onSelectAudioOutputDevice,
+                onMenuPresentationChanged: onAudioOutputMenuPresentationChanged
+            )
+            NotchMicMuteButton(
+                micState: model.audioRoutingSnapshot.micState,
+                isMicActiveInUse: model.privacySensorSnapshot.microphoneActive,
+                language: appState.language,
+                isBenchMode: bench,
+                onToggleMute: onToggleMicMute
+            )
+        }
+        .fixedSize()
     }
 
     @ViewBuilder

@@ -15,7 +15,8 @@ public struct SMCHelperIdentity {
         "com.apple.security.personal-information.calendars",
         "com.apple.security.personal-information.location",
         "com.apple.security.automation.apple-events",
-        "com.apple.security.device.bluetooth"
+        "com.apple.security.device.bluetooth",
+        "com.apple.security.device.camera"
     ]
     private let allowedUID: uid_t
     private let requirement: SecRequirement

@@ -311,8 +311,8 @@ extension NotchIslandController {
         }
         syncPanelMousePassThrough()
         if let primary = notices.first(where: { $0.kind == .screenRecording })
-            ?? notices.first(where: { $0.kind == .camera })
-            ?? notices.first {
+            ?? notices.first(where: { $0.kind == .camera && !shouldSuppressCameraPrivacyNotice() })
+            ?? notices.first(where: { $0.kind != .camera || !shouldSuppressCameraPrivacyNotice() }) {
             receiveSystemEvent(.privacy(primary))
         }
     }

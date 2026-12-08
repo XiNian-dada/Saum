@@ -24,7 +24,7 @@ extension NotchIslandController {
         case .systemEvent:
             if case .timerComplete = model.systemEvent { break }
             collapse(userInitiated: true)
-        case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase:
+        case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
             break
         }
     }
@@ -95,13 +95,15 @@ extension NotchIslandController {
 
     func openNowPlaying() {
         guard isSurfaceActive, model.nowPlayingTrack != nil else { return }
+        stopMirrorIfNeeded()
+        refreshAudioRoutingSnapshot()
         resetRubberBandStretch(animated: false)
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
         cancelTransientPhaseTasks(includeDelayedNotifications: true)
 
-        let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .dropShelf)
+        let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .dropShelf || previousPhase == .mirror)
         withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
             model.clearTransientPayloads([.allTransients, .expandedControls])
             model.clockTick = Date()

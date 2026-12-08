@@ -350,7 +350,8 @@ final class SMCHelperProtocolTests: XCTestCase {
             "com.apple.security.personal-information.calendars": true,
             "com.apple.security.personal-information.location": true,
             "com.apple.security.automation.apple-events": true,
-            "com.apple.security.device.bluetooth": true
+            "com.apple.security.device.bluetooth": true,
+            "com.apple.security.device.camera": true
         ]))
 
         // Guard against drift between Packaging/Saum.entitlements and SMCHelperIdentity.allowedEntitlementKeys.

@@ -30,7 +30,7 @@ extension NotchIslandController {
                     if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
                         self.handleDirectNotchTap()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .systemEvent:
+                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .systemEvent:
                     break
                 }
             }
@@ -282,7 +282,7 @@ extension NotchIslandController {
             return
         }
         switch previousPhase {
-        case .expanded, .nowPlaying, .dropShelf:
+        case .expanded, .nowPlaying, .dropShelf, .mirror:
             break
         default:
             cardShrinkAnchorRect = nil
@@ -302,7 +302,7 @@ extension NotchIslandController {
 
     func syncPanelMousePassThrough() {
         if let gesturePanel = panel as? NotchGesturePanel {
-            let open = model.phase == .expanded || model.phase == .nowPlaying || model.phase == .dropShelf
+            let open = model.phase == .expanded || model.phase == .nowPlaying || model.phase == .dropShelf || model.phase == .mirror
             gesturePanel.escapeHotkey.sync(active: open && isSurfaceActive && !isPreviewSurface
                 && !appState.suppressPreferencesPersistence && settingsPreview == nil) { [weak self] in
                 self?.collapse(userInitiated: true)
@@ -366,7 +366,7 @@ extension NotchIslandController {
             hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .airPodsShowcase:
+        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .mirror, .airPodsShowcase:
             break
         }
     }
@@ -400,17 +400,18 @@ extension NotchIslandController {
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
         case .expanded, .dropShelf, .nowPlaying:
-            if appState.suppressPreferencesPersistence { return }
+            if appState.suppressPreferencesPersistence || isAudioOutputMenuPresented { return }
             if model.phase == .dropShelf && model.isDropTargeted { return }
             let targetPhase = model.phase
             hoverLeaveTask?.cancel()
             hoverLeaveTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(targetPhase == .expanded ? 360 : 520))
-                guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase == targetPhase else { return }
+                guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland,
+                      !self.isAudioOutputMenuPresented, self.model.phase == targetPhase else { return }
                 if targetPhase == .dropShelf && self.model.isDropTargeted { return }
                 self.collapse()
             }
-        case .collapsed, .focusHUD, .volumeHUD, .airPodsShowcase:
+        case .collapsed, .focusHUD, .volumeHUD, .airPodsShowcase, .mirror:
             break
         }
     }
@@ -425,6 +426,8 @@ extension NotchIslandController {
 
     func expand() {
         guard isSurfaceActive else { return }
+        stopMirrorIfNeeded()
+        refreshAudioRoutingSnapshot()
         let previousPhase = model.phase
         resetRubberBandStretch(animated: false)
         cardShrinkAnchorRect = nil
@@ -433,7 +436,7 @@ extension NotchIslandController {
         axBannerByNotificationID.removeAll(keepingCapacity: false)
         notificationIcons.removeAll(keepingCapacity: false)
 
-        let isLateralSheetSwap = (previousPhase == .nowPlaying || previousPhase == .dropShelf)
+        let isLateralSheetSwap = (previousPhase == .nowPlaying || previousPhase == .dropShelf || previousPhase == .mirror)
         withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
             model.clearTransientPayloads([.allTransients, .expandedControls])
             model.clockTick = Date()
@@ -457,6 +460,7 @@ extension NotchIslandController {
     }
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
+        stopMirrorIfNeeded()
         (panel as? NotchGesturePanel)?.escapeHotkey.unregister()
         let previousPhase = model.phase
         resetRubberBandStretch(animated: false)

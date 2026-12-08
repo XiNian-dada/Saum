@@ -157,6 +157,11 @@ extension NotchIslandController {
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
 
+        stopMirrorIfNeeded()
+        dropShelfGIFExportTask?.cancel()
+        dropShelfGIFExportTask = nil
+        isAudioOutputMenuPresented = false
+        model.audioRoutingSnapshot = .empty
         commitDropShelfClearUndo()
         tearDownDropSensorPanel()
         dropUntargetTask?.cancel()
@@ -352,7 +357,14 @@ extension NotchIslandController {
             onUndoClearDropShelf: { [weak self] in self?.undoClearDropShelf() },
             onAddDropShelfFiles: { [weak self] in self?.addFilesToDropShelf() },
             onAirDropShelf: { [weak self] in self?.airDropShelfItems() },
+            onExportDropShelfGIF: { [weak self] item in self?.exportDropShelfItemToGIF(item) },
             isBenchMode: appState.suppressPreferencesPersistence,
+            mirrorController: mirrorController,
+            audioOutputDevicesProvider: { [weak self] in self?.audioOutputDevicesForMenu() ?? [] },
+            onSelectAudioOutputDevice: { [weak self] id in self?.selectAudioOutputDevice(id: id) },
+            onAudioOutputMenuPresentationChanged: { [weak self] presented in self?.setAudioOutputMenuPresented(presented) },
+            onToggleMicMute: { [weak self] in self?.toggleDefaultMicMute() },
+            onOpenMirror: { [weak self] in self?.openMirror() },
             onOpenNowPlaying: { [weak self] in self?.openNowPlaying() },
             onToggleNowPlayingPlayPause: { [weak self] in self?.toggleNowPlayingPlayPause() },
             onPreviousNowPlayingTrack: { [weak self] in self?.previousNowPlayingTrack() },

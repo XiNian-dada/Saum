@@ -45,6 +45,11 @@ final class NotchIslandController {
     let bluetoothHIDMonitor = NotchBluetoothHIDMonitor()
     let nowPlayingMonitor = NotchNowPlayingMonitor()
     let airPodsProximityMonitor = AirPodsProximityMonitor()
+    let audioRoutingController = NotchAudioRoutingController()
+    let mirrorController = NotchMirrorSessionController()
+    var isAudioOutputMenuPresented = false
+    var mirrorPrivacySuppressionUntil: ContinuousClock.Instant?
+    var dropShelfGIFExportTask: Task<Void, Never>?
     var airPodsMorphTask: Task<Void, Never>?
     var pendingAirPodsHandoffNotice: NotchAudioNotice?
     var airPodsMorphStartedAt: ContinuousClock.Instant?
@@ -569,7 +574,8 @@ final class NotchIslandController {
     }
 
     func presentFocusStyleHUD(_ hud: NotchFocusHUD, duration: Duration) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded, model.phase != .nowPlaying,
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+              model.phase != .nowPlaying, model.phase != .mirror,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
         hudDismissTask?.cancel()

@@ -14,6 +14,7 @@ extension NotchIslandController {
 
     func openDropShelf(targeted: Bool) {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchDropShelfEnabled else { return }
+        stopMirrorIfNeeded()
         resetRubberBandStretch(animated: false)
         if !didPruneStaleClipboardStaging && !isPreviewSurface && !appState.suppressPreferencesPersistence {
             didPruneStaleClipboardStaging = true
@@ -25,7 +26,7 @@ extension NotchIslandController {
         cancelHoverAndDismissTasks()
         cancelDetailsRevealTask()
 
-        let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .nowPlaying)
+        let isLateralSheetSwap = (previousPhase == .expanded || previousPhase == .nowPlaying || previousPhase == .mirror)
         withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
             model.clearTransientPayloads([.allTransients, .expandedControls])
             if !model.canUndoDropShelfClear { model.dropShelfStatusMessage = nil }

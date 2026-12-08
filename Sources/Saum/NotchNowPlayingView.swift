@@ -167,6 +167,11 @@ struct NotchNowPlayingCardView: View {
     let earRadius: CGFloat
     let reduceMotion: Bool
     var matchedNamespace: Namespace.ID? = nil
+    var isBenchMode: Bool = false
+    var activeAudioOutputSymbol: String = "airplayaudio"
+    var audioOutputDevicesProvider: (() -> [AudioOutputDeviceInfo])? = nil
+    var onSelectAudioOutputDevice: ((UInt32) -> Void)? = nil
+    var onAudioOutputMenuPresentationChanged: ((Bool) -> Void)? = nil
 
     let onTogglePlayPause: () -> Void
     let onPreviousTrack: () -> Void
@@ -412,22 +417,39 @@ struct NotchNowPlayingCardView: View {
             }
 
             // Centered Plush Apple Dynamic Island Transport Controls (soft-rounded sculpted glyphs, zero sharp tips)
-            HStack(spacing: 24) {
-                Spacer(minLength: 0)
-                NotchTransportButton(
-                    kind: .previous, reduceMotion: reduceMotion,
-                    label: L10n.string("notch.music.previous", language: language), action: onPreviousTrack
-                )
-                NotchTransportButton(
-                    kind: .playPause(isPlaying: track.isPlaying), reduceMotion: reduceMotion,
-                    label: L10n.string(track.isPlaying ? "notch.music.pause" : "notch.music.play", language: language),
-                    action: onTogglePlayPause
-                )
-                NotchTransportButton(
-                    kind: .next, reduceMotion: reduceMotion,
-                    label: L10n.string("notch.music.next", language: language), action: onNextTrack
-                )
-                Spacer(minLength: 0)
+            ZStack {
+                HStack(spacing: 24) {
+                    Spacer(minLength: 0)
+                    NotchTransportButton(
+                        kind: .previous, reduceMotion: reduceMotion,
+                        label: L10n.string("notch.music.previous", language: language), action: onPreviousTrack
+                    )
+                    NotchTransportButton(
+                        kind: .playPause(isPlaying: track.isPlaying), reduceMotion: reduceMotion,
+                        label: L10n.string(track.isPlaying ? "notch.music.pause" : "notch.music.play", language: language),
+                        action: onTogglePlayPause
+                    )
+                    NotchTransportButton(
+                        kind: .next, reduceMotion: reduceMotion,
+                        label: L10n.string("notch.music.next", language: language), action: onNextTrack
+                    )
+                    Spacer(minLength: 0)
+                }
+                if let devicesProvider = audioOutputDevicesProvider,
+                   let onSelectDevice = onSelectAudioOutputDevice {
+                    HStack {
+                        Spacer(minLength: 0)
+                        NotchAudioOutputMenuButton(
+                            activeSymbolName: activeAudioOutputSymbol,
+                            helpText: L10n.string("notch.audio.switch_output", language: language),
+                            language: language,
+                            isBenchMode: isBenchMode,
+                            devicesProvider: devicesProvider,
+                            onSelectDevice: onSelectDevice,
+                            onMenuPresentationChanged: onAudioOutputMenuPresentationChanged ?? { _ in }
+                        )
+                    }
+                }
             }
             .padding(.top, -2)
         }
