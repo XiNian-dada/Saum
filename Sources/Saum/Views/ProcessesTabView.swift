@@ -348,9 +348,7 @@ private struct ProcessRowCell: View, Equatable {
 
             Button(action: onToggleInspect) {
                 HStack(spacing: 6) {
-                    Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: row.executablePath))
-                        .resizable()
-                        .frame(width: 18, height: 18)
+                    ProcessIconView(executablePath: row.executablePath, size: 18)
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {

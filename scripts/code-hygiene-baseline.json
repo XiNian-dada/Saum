@@ -19,7 +19,7 @@
     "Sources/SaumCore/Models.swift": 918,
     "Sources/SaumCore/NotchWeatherModels.swift": 817,
     "Sources/SaumCore/ProcessMonitor+NativeAndParsing.swift": 857,
-    "Sources/SaumCore/ProcessMonitor.swift": 781,
+    "Sources/SaumCore/ProcessMonitor.swift": 780,
     "Sources/SaumCore/ProcessTreeAndDisplay.swift": 777,
     "Sources/SaumSMC/SMCClient.swift": 863,
     "Tests/SaumCoreTests/BatteryAndCurveTests.swift": 795,

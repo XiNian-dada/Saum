@@ -1,6 +1,12 @@
 import Darwin
 import Foundation
 
+struct ProcessPathProbeState: Sendable {
+    var path = ""
+    var probedAt: Date?
+    func shouldProbe(now: Date, reused: Bool, cpuRegressed: Bool) -> Bool { reused || cpuRegressed || path.isEmpty || probedAt.map { now.timeIntervalSince($0) >= 60 } ?? true }
+}
+
 /// Tracks consecutive high-CPU durations per `(pid, name)` pair to flag runaway processes.
 public enum FullProcessSampleOutcome: Sendable, Equatable {
     case complete([ProcessEntry])
@@ -75,6 +81,7 @@ public actor ProcessMonitor {
     var tracker: RunawayCPUTracker
     var previousRusage: [Int32: RusageSample] = [:]
     var cachedPathsByPID: [Int32: String] = [:]
+    var pathProbeDatesByPID: [Int32: Date] = [:]
     var cachedIdentityByPID: [Int32: CachedIdentity] = [:]
     var cachedSystemMetricsByPID: [Int32: CachedSystemMetrics] = [:]
     var hasCompletedFullSeed = false
@@ -138,7 +145,6 @@ public actor ProcessMonitor {
                 )
             }
             guard ok == 0 else { continue }
-
             let totalTicks = ri.ri_user_time &+ ri.ri_system_time
             let idleWkups = ri.ri_pkg_idle_wkups
             let startAbstime = ri.ri_proc_start_abstime
@@ -146,7 +152,6 @@ public actor ProcessMonitor {
             let isReusedPID = prevSample.map {
                 $0.startAbstime != 0 && startAbstime != 0 && $0.startAbstime != startAbstime
             } ?? false
-
             let (cpuPercent, energyImpact): (Double, Double)
             if isReusedPID {
                 (cpuPercent, energyImpact) = (0, 0)
@@ -159,7 +164,6 @@ public actor ProcessMonitor {
                     now: now
                 )
             }
-
             nextRusage[pid] = RusageSample(
                 cpuTicks: totalTicks,
                 idleWakeups: idleWkups,
@@ -168,16 +172,13 @@ public actor ProcessMonitor {
                 lastCPUPercent: cpuPercent,
                 lastEnergyImpact: energyImpact
             )
-
             let path: String
-            // proc_pidpath is intentionally checked on every accessible live PID: exec(2)
-            // preserves PID/start time but changes the mapped executable image.
-            let livePath = Self.readProcessPath(pid: pid)
-            path = livePath.isEmpty ? (isReusedPID ? "" : (cachedPathsByPID[pid] ?? "")) : livePath
-            if !path.isEmpty {
-                nextPaths[pid] = path
-            }
-
+            let cpuRegressed = prevSample.map { totalTicks < $0.cpuTicks } ?? false
+            let probe = ProcessPathProbeState(path: cachedPathsByPID[pid] ?? "", probedAt: pathProbeDatesByPID[pid]).shouldProbe(now: now, reused: isReusedPID, cpuRegressed: cpuRegressed)
+            let livePath = probe ? Self.readProcessPath(pid: pid) : ""
+            path = probe ? livePath : (cachedPathsByPID[pid] ?? "")
+            if probe { pathProbeDatesByPID[pid] = now }
+            if !path.isEmpty { nextPaths[pid] = path }
             let identity: CachedIdentity
             if !isReusedPID,
                let cachedId = cachedIdentityByPID[pid],
@@ -233,8 +234,8 @@ public actor ProcessMonitor {
                 )
             )
         }
-
         previousRusage = nextRusage
+        pathProbeDatesByPID = pathProbeDatesByPID.filter { nextRusage[$0.key] != nil }
         cachedPathsByPID = nextPaths
         cachedIdentityByPID = nextIdentityCache
         let sustainedMap = tracker.update(samples: trackerInputs, at: now)
@@ -422,11 +423,10 @@ public actor ProcessMonitor {
         // Commit all actor state atomically only after every `await` succeeded uncancelled.
         if nativeOverrides == nil {
             cachedPathsByPID = metrics.nextPaths
+            pathProbeDatesByPID = pathProbeDatesByPID.filter { metrics.nextPaths[$0.key] != nil }
             previousRusage = metrics.nextRusage
         }
-        if isInitialSeed {
-            hasCompletedFullSeed = true
-        }
+        if isInitialSeed { hasCompletedFullSeed = true }
 
         let transientProbes: Set<String> = ["ps", "lsof", "launchctl", "saum-smc"]
         let prelim = rawPrelim.filter { !($0.ppid == ownPID && transientProbes.contains($0.name)) }
@@ -476,7 +476,7 @@ public actor ProcessMonitor {
                 if kp.uid == currentUID {
                     recordRusageSample(pid: pid, isReusedPID: &isReusedPID, now: now, rusageProvider: rusageProvider, into: &buffer)
                 }
-                cacheResolvedPath(pid: pid, isReusedPID: isReusedPID, resolvePath: resolvePath, into: &buffer.nextPaths)
+                cacheResolvedPath(pid: pid, isReusedPID: isReusedPID, now: now, resolvePath: resolvePath, into: &buffer.nextPaths)
             }
         } else {
             let livePIDs = Self.listAllPIDs()
@@ -489,7 +489,7 @@ public actor ProcessMonitor {
             for pid in livePIDs where pid > 0 {
                 var isReusedPID = false
                 recordRusageSample(pid: pid, isReusedPID: &isReusedPID, now: now, rusageProvider: rusageProvider, into: &buffer)
-                cacheResolvedPath(pid: pid, isReusedPID: isReusedPID, resolvePath: resolvePath, into: &buffer.nextPaths)
+                cacheResolvedPath(pid: pid, isReusedPID: isReusedPID, now: now, resolvePath: resolvePath, into: &buffer.nextPaths)
             }
         }
         return buffer
@@ -568,18 +568,17 @@ public actor ProcessMonitor {
         )
     }
 
-    private func cacheResolvedPath(
-        pid: Int32,
-        isReusedPID: Bool,
-        resolvePath: (Int32) -> String,
-        into nextPaths: inout [Int32: String]
-    ) {
-        let livePath = resolvePath(pid)
-        if !livePath.isEmpty {
-            nextPaths[pid] = livePath
-        } else if !isReusedPID, let cached = cachedPathsByPID[pid] {
+    private func cacheResolvedPath(pid: Int32, isReusedPID: Bool, now: Date, resolvePath: (Int32) -> String, into nextPaths: inout [Int32: String]) {
+        let cached = cachedPathsByPID[pid] ?? ""
+        let shouldProbe = ProcessPathProbeState(path: cached, probedAt: pathProbeDatesByPID[pid])
+            .shouldProbe(now: now, reused: isReusedPID, cpuRegressed: false)
+        let livePath = shouldProbe ? resolvePath(pid) : ""
+        guard shouldProbe else {
             nextPaths[pid] = cached
+            return
         }
+        pathProbeDatesByPID[pid] = now
+        if !livePath.isEmpty { nextPaths[pid] = livePath } else if !isReusedPID, !cached.isEmpty { nextPaths[pid] = cached }
     }
 
     private func resolveCompactPSRows(

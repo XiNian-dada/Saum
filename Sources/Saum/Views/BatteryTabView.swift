@@ -450,9 +450,7 @@ struct BatteryTabView: View {
                             state.inspectProcessTree(pid: item.pid)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: item.executablePath))
-                                    .resizable()
-                                    .frame(width: 17, height: 17)
+                                ProcessIconView(executablePath: item.executablePath, size: 17)
 
                                 Text(item.displayName)
                                     .font(.callout.weight(.medium))

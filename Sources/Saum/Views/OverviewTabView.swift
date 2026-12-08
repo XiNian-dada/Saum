@@ -556,9 +556,7 @@ private struct OverviewTopGroupsSection: View {
             state.inspectProcessTree(pid: node.entry.pid)
         } label: {
             HStack(spacing: 8) {
-                Image(nsImage: ProcessIconCache.shared.icon(forExecutablePath: node.entry.executablePath))
-                    .resizable()
-                    .frame(width: 18, height: 18)
+                ProcessIconView(executablePath: node.entry.executablePath, size: 18)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {

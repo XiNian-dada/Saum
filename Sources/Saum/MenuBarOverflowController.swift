@@ -305,16 +305,23 @@ final class MenuBarOverflowController {
         guard isShown && !isSettingsPreview else { return }
         nativeInterfaceWatchTask?.cancel()
         let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
-        let baselineNormalWindows = Self.normalAppWindowIDs(for: ownerPID)
         nativeInterfaceWatchTask = Task { @MainActor [weak self] in
             defer {
                 if !Task.isCancelled { self?.nativeInterfaceWatchTask = nil }
             }
             let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+            let baselineNormalWindows = await Task.detached(priority: .utility) {
+                Self.normalAppWindowIDs(for: ownerPID)
+            }.value
+            guard !Task.isCancelled else { return }
             while ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled, let self, self.isShown else { return }
-                let openedNormal = !Self.normalAppWindowIDs(for: ownerPID).subtracting(baselineNormalWindows).isEmpty
+                let currentWindows = await Task.detached(priority: .utility) {
+                    Self.normalAppWindowIDs(for: ownerPID)
+                }.value
+                guard !Task.isCancelled, self.isShown else { return }
+                let openedNormal = !currentWindows.subtracting(baselineNormalWindows).isEmpty
                 let closed = !isOpen()
                 if openedNormal || closed {
                     if closed { self.nativeInterfaceIsOpen = nil }

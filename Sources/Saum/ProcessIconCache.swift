@@ -1,95 +1,86 @@
-import AppKit
+@preconcurrency import AppKit
 import Foundation
+import SwiftUI
 import SaumCore
 
-/// Main-actor LRU cache mapping `.app` bundle executables to downsampled `18×18 pt` (`36×36 px` Retina) icons.
-/// Uses per-item LRU eviction (128 entries ≈ 650 KB) to avoid whole-table cache cliffs during scrolling.
 @MainActor
 final class ProcessIconCache {
     static let shared = ProcessIconCache()
-
     private static let pointSize = NSSize(width: 18, height: 18)
-    private static let colorSpace = CGColorSpaceCreateDeviceRGB()
-    private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-
     private let cache = LRUCache<String, NSImage>(capacity: 128)
-    private lazy var genericExecutableIcon: NSImage = {
-        downsample(NSWorkspace.shared.icon(forFile: "/bin/zsh"))
-    }()
+    private var pending: [String: Task<CGImage?, Never>] = [:]
+    private let fallback = NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage(size: pointSize)
 
     private init() {}
 
-    func icon(forExecutablePath path: String) -> NSImage {
-        guard let bundlePath = resolveAppBundlePath(path) else {
-            return genericExecutableIcon
+    func cachedIcon(forExecutablePath path: String) -> NSImage? {
+        guard let bundlePath = Self.resolveAppBundlePath(path) else { return nil }
+        return cache.get(bundlePath)
+    }
+
+    func fallbackIcon() -> NSImage { fallback }
+
+    func resolveIcon(forExecutablePath path: String) async -> NSImage {
+        guard let bundlePath = Self.resolveAppBundlePath(path) else { return fallback }
+        if let image = cache.get(bundlePath) { return image }
+        if let task = pending[bundlePath] {
+            let cgImage = await task.value
+            return cache.get(bundlePath) ?? cgImage.map { NSImage(cgImage: $0, size: Self.pointSize) } ?? fallback
         }
 
-        if let existing = cache.get(bundlePath) {
-            return existing
+        let task = Task.detached(priority: .utility) { () -> CGImage? in
+            guard FileManager.default.fileExists(atPath: bundlePath) else { return nil }
+            return Self.downsample(NSWorkspace.shared.icon(forFile: bundlePath))
         }
-
-        let image: NSImage
-        if FileManager.default.fileExists(atPath: bundlePath) {
-            image = downsample(NSWorkspace.shared.icon(forFile: bundlePath))
-        } else {
-            image = genericExecutableIcon
-        }
-
-        cache.set(bundlePath, value: image)
-        return image
+        pending[bundlePath] = task
+        let cgImage = await task.value
+        pending[bundlePath] = nil
+        let resolved = cgImage.map { NSImage(cgImage: $0, size: Self.pointSize) } ?? fallback
+        cache.set(bundlePath, value: resolved)
+        return resolved
     }
 
     func clearCache() {
         cache.removeAll(keepingCapacity: false)
     }
 
-    private func downsample(_ source: NSImage) -> NSImage {
-        let scale = max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
-        let pxW = max(1, Int(ceil(Self.pointSize.width * scale)))
-        let pxH = max(1, Int(ceil(Self.pointSize.height * scale)))
-
-        guard let ctx = CGContext(
-            data: nil,
-            width: pxW,
-            height: pxH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: Self.colorSpace,
-            bitmapInfo: Self.bitmapInfo
-        ) else {
-            source.size = Self.pointSize
-            return source
-        }
-
-        ctx.interpolationQuality = .high
-        ctx.scaleBy(x: scale, y: scale)
+    nonisolated private static func downsample(_ source: NSImage) -> CGImage? {
+        let size = NSSize(width: 18, height: 18)
+        let scale = 2.0
+        guard let context = CGContext(
+            data: nil, width: 36, height: 36, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.scaleBy(x: scale, y: scale)
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        source.draw(
-            in: NSRect(origin: .zero, size: Self.pointSize),
-            from: .zero,
-            operation: .copy,
-            fraction: 1.0
-        )
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        source.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-
-        guard let cg = ctx.makeImage() else {
-            source.size = Self.pointSize
-            return source
-        }
-        return NSImage(cgImage: cg, size: Self.pointSize)
+        return context.makeImage()
     }
 
-    private func resolveAppBundlePath(_ path: String) -> String? {
-        guard path.hasPrefix("/"),
-              let appRange = path.range(of: ".app") else {
-            return nil
-        }
+    nonisolated private static func resolveAppBundlePath(_ path: String) -> String? {
+        guard path.hasPrefix("/"), let range = path.range(of: ".app") else { return nil }
+        let end = range.upperBound
+        guard end == path.endIndex || path[end] == "/" else { return nil }
+        return String(path[..<end])
+    }
+}
 
-        let endIdx = appRange.upperBound
-        if endIdx == path.endIndex || path[endIdx] == "/" {
-            return String(path[..<endIdx])
-        }
-        return nil
+struct ProcessIconView: View {
+    let executablePath: String
+    let size: CGFloat
+    @State private var image: NSImage?
+
+    var body: some View {
+        Image(nsImage: image ?? ProcessIconCache.shared.cachedIcon(forExecutablePath: executablePath)
+              ?? ProcessIconCache.shared.fallbackIcon())
+            .resizable()
+            .frame(width: size, height: size)
+            .task(id: executablePath) {
+                image = await ProcessIconCache.shared.resolveIcon(forExecutablePath: executablePath)
+            }
     }
 }
