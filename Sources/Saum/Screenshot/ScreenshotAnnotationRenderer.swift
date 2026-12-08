@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreText
 import SaumCore
 import UniformTypeIdentifiers
 
@@ -8,7 +9,14 @@ import UniformTypeIdentifiers
 /// Renders screenshot annotations using top-left selection-local point coordinates.
 /// Shared verbatim between the live `NSView` preview and the offscreen Retina PNG export
 /// so preview and exported output are pixel-identical.
-@MainActor
+struct MosaicCacheKey: Hashable, Sendable {
+    let id: UUID
+    let originX: CGFloat
+    let originY: CGFloat
+    let blockSize: CGFloat
+    let rect: CGRect
+}
+
 enum ScreenshotAnnotationRenderer {
     static func draw(
         _ annotations: [ScreenshotAnnotation],
@@ -16,7 +24,11 @@ enum ScreenshotAnnotationRenderer {
         baseImage: CGImage?,
         cropPixelRect: CGRect,
         selectionSize: CGSize,
-        scale: CGFloat
+        scale: CGFloat,
+        selectionOrigin: CGPoint = .zero,
+        uncachedMosaicID: UUID? = nil,
+        activeMosaicBacking: CGImage? = nil,
+        mosaicCache: inout [MosaicCacheKey: CGImage]
     ) {
         guard selectionSize.width > 0, selectionSize.height > 0 else { return }
 
@@ -39,10 +51,14 @@ enum ScreenshotAnnotationRenderer {
                     baseImage: baseImage,
                     cropPixelRect: cropPixelRect,
                     selectionSize: selectionSize,
-                    scale: scale
+                    scale: scale,
+                    selectionOrigin: selectionOrigin,
+                    shouldCache: annotation.id != uncachedMosaicID,
+                    activeMosaicBacking: annotation.id == uncachedMosaicID ? activeMosaicBacking : nil,
+                    mosaicCache: &mosaicCache
                 )
             case .text:
-                drawText(annotation, selectionSize: selectionSize)
+                drawText(annotation, selectionSize: selectionSize, in: ctx)
             case .step:
                 drawStep(annotation, in: ctx)
             case .eyedropper:
@@ -62,17 +78,25 @@ enum ScreenshotAnnotationRenderer {
         context.setFillColor(cgColor(for: annotation.color))
         context.fillEllipse(in: CGRect(x: center.x - 14, y: center.y - 14, width: 28, height: 28))
         context.restoreGState()
-        let number = NSAttributedString(string: String(annotation.stepNumber), attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: annotation.stepNumber > 99 ? 10 : 14, weight: .bold),
-            .foregroundColor: annotation.color == .white || annotation.color == .yellow ? NSColor.black : NSColor.white
-        ])
-        let size = number.size()
-        number.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
-    }
-
-    private static func nsColor(for preset: ScreenshotColorPreset) -> NSColor {
-        let c = preset.rgba
-        return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
+        let fontSize: CGFloat = annotation.stepNumber > 99 ? 10 : 14
+        let foreground = annotation.color == .white || annotation.color == .yellow
+            ? CGColor(gray: 0, alpha: 1)
+            : CGColor(gray: 1, alpha: 1)
+        let attributes: [CFString: Any] = [
+            kCTFontAttributeName: CTFontCreateWithName(".SFNS-Bold" as CFString, fontSize, nil),
+            kCTForegroundColorAttributeName: foreground
+        ]
+        let line = CTLineCreateWithAttributedString(
+            CFAttributedStringCreate(nil, String(annotation.stepNumber) as CFString, attributes as CFDictionary)!
+        )
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        context.saveGState()
+        context.translateBy(x: center.x - width / 2, y: center.y + (ascent - descent) / 2)
+        context.scaleBy(x: 1, y: -1)
+        CTLineDraw(line, context)
+        context.restoreGState()
     }
 
     private static func drawArrow(_ annotation: ScreenshotAnnotation, in ctx: CGContext) {
@@ -196,7 +220,11 @@ enum ScreenshotAnnotationRenderer {
         baseImage: CGImage?,
         cropPixelRect: CGRect,
         selectionSize: CGSize,
-        scale: CGFloat
+        scale: CGFloat,
+        selectionOrigin: CGPoint,
+        shouldCache: Bool,
+        activeMosaicBacking: CGImage?,
+        mosaicCache: inout [MosaicCacheKey: CGImage]
     ) {
         let selectionBounds = CGRect(origin: .zero, size: selectionSize)
         let rawRect: CGRect
@@ -221,6 +249,13 @@ enum ScreenshotAnnotationRenderer {
         guard !localRect.isNull, localRect.width >= 2, localRect.height >= 2 else { return }
 
         let blockPoints = max(8.0, min(18.0, annotation.lineWidth * 2.5))
+        let cacheKey = MosaicCacheKey(
+            id: annotation.id,
+            originX: selectionOrigin.x,
+            originY: selectionOrigin.y,
+            blockSize: blockPoints,
+            rect: localRect
+        )
 
         ctx.saveGState()
         if !annotation.points.isEmpty {
@@ -247,6 +282,23 @@ enum ScreenshotAnnotationRenderer {
             }
         } else {
             ctx.clip(to: localRect)
+        }
+
+        if let activeMosaicBacking {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: selectionSize.height)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.interpolationQuality = .none
+            ctx.draw(activeMosaicBacking, in: CGRect(origin: .zero, size: selectionSize))
+            ctx.restoreGState()
+            ctx.restoreGState()
+            return
+        }
+
+        if shouldCache, let pixelated = mosaicCache[cacheKey] {
+            drawPixelated(pixelated, in: localRect, context: ctx)
+            ctx.restoreGState()
+            return
         }
 
         if let baseImage, cropPixelRect.width >= 1, cropPixelRect.height >= 1 {
@@ -276,13 +328,13 @@ enum ScreenshotAnnotationRenderer {
                     tinyCtx.interpolationQuality = .medium
                     tinyCtx.draw(patch, in: CGRect(x: 0, y: 0, width: cols, height: rows))
                     if let pixelated = tinyCtx.makeImage() {
-                        // Flip locally because `ctx` uses top-left origin while `CGContext.draw(_:in:)` expects bottom-left.
-                        ctx.saveGState()
-                        ctx.translateBy(x: localRect.minX, y: localRect.maxY)
-                        ctx.scaleBy(x: 1, y: -1)
-                        ctx.interpolationQuality = .none
-                        ctx.draw(pixelated, in: CGRect(origin: .zero, size: localRect.size))
-                        ctx.restoreGState()
+                        if shouldCache {
+                            if mosaicCache.count >= 64, let oldestKey = mosaicCache.keys.first {
+                                mosaicCache.removeValue(forKey: oldestKey)
+                            }
+                            mosaicCache[cacheKey] = pixelated
+                        }
+                        drawPixelated(pixelated, in: localRect, context: ctx)
                         ctx.restoreGState()
                         return
                     }
@@ -313,24 +365,61 @@ enum ScreenshotAnnotationRenderer {
         ctx.restoreGState()
     }
 
-    private static func drawText(_ annotation: ScreenshotAnnotation, selectionSize: CGSize) {
+    static func makeMosaicBacking(
+        image: CGImage,
+        cropPixelRect: CGRect,
+        selectionSize: CGSize,
+        blockSize: CGFloat
+    ) -> CGImage? {
+        guard cropPixelRect.width >= 1, cropPixelRect.height >= 1,
+              selectionSize.width >= 1, selectionSize.height >= 1,
+              let crop = image.cropping(to: cropPixelRect.integral) else { return nil }
+        let columns = max(1, Int((selectionSize.width / blockSize).rounded(.up)))
+        let rows = max(1, Int((selectionSize.height / blockSize).rounded(.up)))
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: columns,
+            height: rows,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+        return context.makeImage()
+    }
+
+    private static func drawPixelated(_ image: CGImage, in rect: CGRect, context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        context.restoreGState()
+    }
+
+    private static func drawText(_ annotation: ScreenshotAnnotation, selectionSize: CGSize, in context: CGContext) {
         let trimmed = annotation.text
         guard !trimmed.isEmpty else { return }
 
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.55)
-        shadow.shadowBlurRadius = 3
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: annotation.fontSize, weight: .semibold),
-            .foregroundColor: nsColor(for: annotation.color),
-            .shadow: shadow
-        ]
-        let attributed = NSAttributedString(string: trimmed, attributes: attributes)
         let maxWidth = max(40, selectionSize.width - annotation.startPoint.x - 4)
         let maxHeight = max(24, selectionSize.height - annotation.startPoint.y - 4)
         let drawRect = CGRect(x: annotation.startPoint.x, y: annotation.startPoint.y, width: maxWidth, height: maxHeight)
-        attributed.draw(with: drawRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let color = cgColor(for: annotation.color)
+        let attributes: [CFString: Any] = [
+            kCTFontAttributeName: CTFontCreateWithName(".SFNS-Semibold" as CFString, annotation.fontSize, nil),
+            kCTForegroundColorAttributeName: color
+        ]
+        let text = CFAttributedStringCreate(nil, trimmed as CFString, attributes as CFDictionary)!
+        let framesetter = CTFramesetterCreateWithAttributedString(text)
+        let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+        context.saveGState()
+        context.translateBy(x: drawRect.minX, y: drawRect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        CTFrameDraw(frame, context)
+        context.restoreGState()
     }
 }

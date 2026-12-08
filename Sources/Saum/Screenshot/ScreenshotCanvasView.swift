@@ -21,6 +21,10 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     var selectionRect: CGRect? {
         didSet {
+            if oldValue != selectionRect {
+                mosaicCache.removeAll(keepingCapacity: false)
+                activeMosaicBacking = nil
+            }
             if let old = oldValue, let current = selectionRect, old.origin != current.origin {
                 history.rebase(from: old.origin, to: current.origin)
                 activeDraft = activeDraft?.translated(by: CGSize(
@@ -43,6 +47,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var hoveredWindowRect: CGRect?
     var history = ScreenshotAnnotationHistory()
     var activeDraft: ScreenshotAnnotation?
+    var activeMosaicBacking: CGImage?
+    var mosaicCache: [MosaicCacheKey: CGImage] = [:]
 
     var annotations: [ScreenshotAnnotation] { history.items }
 
@@ -122,6 +128,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         inlineToastTask?.cancel()
         inlineToastTask = nil
         inlineToast?.removeFromSuperview()
+        mosaicCache.removeAll(keepingCapacity: false)
+        activeMosaicBacking = nil
         tearDownColorPicker()
         activeTextField?.delegate = nil
         activeTextField?.removeFromSuperview()
@@ -211,6 +219,14 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         if let activeDraft {
             renderList.append(activeDraft)
         }
+        if activeDraft?.kind == .mosaic, activeMosaicBacking == nil {
+            activeMosaicBacking = ScreenshotAnnotationRenderer.makeMosaicBacking(
+                image: capture.image,
+                cropPixelRect: cropPixelRect,
+                selectionSize: selection.size,
+                blockSize: max(8, min(18, currentStrokeWidth.rawValue * 2.5))
+            )
+        }
 
         ctx.saveGState()
         ctx.clip(to: selection)
@@ -221,7 +237,11 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             baseImage: capture.image,
             cropPixelRect: cropPixelRect,
             selectionSize: selection.size,
-            scale: scaleX
+            scale: scaleX,
+            selectionOrigin: selection.origin,
+            uncachedMosaicID: activeDraft?.kind == .mosaic ? activeDraft?.id : nil,
+            activeMosaicBacking: activeMosaicBacking,
+            mosaicCache: &mosaicCache
         )
         ctx.restoreGState()
 
@@ -535,6 +555,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
         if let draft = activeDraft {
             activeDraft = nil
+            activeMosaicBacking = nil
             let isMeaningful: Bool
             if draft.kind == .pen || draft.kind == .step || (draft.kind == .mosaic && !draft.points.isEmpty) {
                 isMeaningful = draft.kind == .step || !draft.points.isEmpty

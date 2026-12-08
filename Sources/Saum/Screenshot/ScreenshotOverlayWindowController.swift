@@ -1,7 +1,27 @@
 import AppKit
 import CoreGraphics
+import ImageIO
 import SaumCore
 import UniformTypeIdentifiers
+
+private struct ScreenshotExportRequest: Sendable {
+    let image: CGImage
+    let selection: CGRect
+    let screenFrame: CGRect
+    let annotations: [ScreenshotAnnotation]
+    let scale: CGFloat
+    let scaleY: CGFloat
+    let needsPNG: Bool
+    let needsTIFF: Bool
+}
+
+private struct ScreenshotExportResult: Sendable {
+    let image: CGImage
+    let pngData: Data?
+    let tiffData: Data?
+    let selectionSize: CGSize
+    let screenRect: CGRect
+}
 
 // MARK: - Overlay Window Controller
 
@@ -21,6 +41,8 @@ final class ScreenshotOverlayWindowController: NSObject {
 
     private(set) var isSaving = false
     private var isColorPickDismissing = false
+    private var sessionGeneration: UInt64 = 0
+    private var exportTask: Task<Void, Never>?
     private var ocrTask: Task<Void, Never>?
     private var ocrGeneration: UInt64 = 0
     private var feedbackTask: Task<Void, Never>?
@@ -102,6 +124,9 @@ final class ScreenshotOverlayWindowController: NSObject {
         feedbackTask = nil
         feedbackBanner?.removeFromSuperview()
         feedbackBanner = nil
+        sessionGeneration &+= 1
+        exportTask?.cancel()
+        exportTask = nil
         canvasView?.tearDown()
         canvasView = nil
         if let window = overlayWindow {
@@ -117,34 +142,70 @@ final class ScreenshotOverlayWindowController: NSObject {
     // MARK: - Actions
 
     func confirmStow() {
+        guard exportTask == nil else { return }
         canvasView?.commitActiveTextField()
-        guard let exported = exportSelection() else { return }
-        writeToPasteboard(pngData: exported.pngData, image: exported.image)
-        let callback = onConfirmStow
-        dismiss()
-        callback?(exported.pngData, exported.image, exported.screenRect)
+        let generation = sessionGeneration
+        exportTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
+            guard let exported = await exportSelection(needsPNG: true, needsTIFF: true),
+                  !Task.isCancelled, self.sessionGeneration == generation,
+                  let pngData = exported.pngData else { return }
+            writeToPasteboard(pngData: pngData, tiffData: exported.tiffData)
+            let callback = onConfirmStow
+            dismiss()
+            callback?(pngData, exported.image, exported.screenRect)
+        }
     }
 
     func copySelection() {
+        guard exportTask == nil else { return }
         canvasView?.commitActiveTextField()
-        guard let exported = exportSelection() else { return }
-        writeToPasteboard(pngData: exported.pngData, image: exported.image)
-        let callback = onCopyOnly
-        dismiss()
-        callback?(exported.pngData, exported.image, exported.screenRect)
+        let generation = sessionGeneration
+        exportTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
+            guard let exported = await exportSelection(needsPNG: true, needsTIFF: true),
+                  !Task.isCancelled, self.sessionGeneration == generation,
+                  let pngData = exported.pngData else { return }
+            writeToPasteboard(pngData: pngData, tiffData: exported.tiffData)
+            let callback = onCopyOnly
+            dismiss()
+            callback?(pngData, exported.image, exported.screenRect)
+        }
     }
 
     func pinSelection() {
+        guard exportTask == nil else { return }
         canvasView?.commitActiveTextField()
-        guard let exported = exportSelection() else { return }
-        let callback = onPin
-        dismiss()
-        callback?(exported.image, exported.screenRect)
+        let generation = sessionGeneration
+        exportTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
+            guard let exported = await exportSelection(needsPNG: false, needsTIFF: false),
+                  !Task.isCancelled, self.sessionGeneration == generation else { return }
+            let callback = onPin
+            dismiss()
+            callback?(exported.image, exported.screenRect)
+        }
     }
 
     func saveSelection() {
+        guard exportTask == nil else { return }
         canvasView?.commitActiveTextField()
-        guard let exported = exportSelection(), let window = overlayWindow else { return }
+        let generation = sessionGeneration
+        exportTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
+            guard let exported = await exportSelection(needsPNG: true, needsTIFF: false),
+                  !Task.isCancelled, self.sessionGeneration == generation,
+                  let pngData = exported.pngData,
+                  let window = overlayWindow else { return }
+            presentSavePanel(pngData, window: window)
+        }
+    }
+
+    private func presentSavePanel(_ pngData: Data, window: NSWindow) {
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
@@ -160,7 +221,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         let response = panel.runModal()
         if response == .OK, let url = panel.url {
             do {
-                try exported.pngData.write(to: url, options: .atomic)
+                try pngData.write(to: url, options: .atomic)
                 let callback = onSaveComplete
                 dismiss()
                 callback?()
@@ -373,7 +434,10 @@ final class ScreenshotOverlayWindowController: NSObject {
 
     // MARK: - Retina Export
 
-    func exportSelection() -> (pngData: Data, image: NSImage, screenRect: NSRect)? {
+    func exportSelection(
+        needsPNG: Bool = true,
+        needsTIFF: Bool = true
+    ) async -> (pngData: Data?, tiffData: Data?, image: NSImage, screenRect: NSRect)? {
         guard let capture, let canvasView,
               let selection = canvasView.selectionRect,
               selection.width >= 2,
@@ -387,93 +451,96 @@ final class ScreenshotOverlayWindowController: NSObject {
         let scaleX = CGFloat(capture.image.width) / boundsSize.width
         let scaleY = CGFloat(capture.image.height) / boundsSize.height
 
-        let rawPixelRect = CGRect(
-            x: selection.minX * scaleX,
-            y: selection.minY * scaleY,
-            width: selection.width * scaleX,
-            height: selection.height * scaleY
-        ).integral
-
-        let imageBounds = CGRect(x: 0, y: 0, width: capture.image.width, height: capture.image.height)
-        let pixelRect = rawPixelRect.intersection(imageBounds)
-        guard !pixelRect.isNull,
-              pixelRect.width >= 1,
-              pixelRect.height >= 1,
-              let cropped = capture.image.cropping(to: pixelRect) else {
-            return nil
-        }
-
-        let pixelW = cropped.width
-        let pixelH = cropped.height
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let preferredSpace = cropped.colorSpace ?? srgb
-
-        let context = CGContext(
-            data: nil,
-            width: pixelW,
-            height: pixelH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: preferredSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) ?? CGContext(
-            data: nil,
-            width: pixelW,
-            height: pixelH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: srgb,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        let request = ScreenshotExportRequest(
+            image: capture.image,
+            selection: selection,
+            screenFrame: capture.screen.frame,
+            annotations: canvasView.annotations,
+            scale: scaleX,
+            scaleY: scaleY,
+            needsPNG: needsPNG,
+            needsTIFF: needsTIFF
         )
-
-        guard let ctx = context else { return nil }
-
-        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
-
-        // Flip into selection-local top-left point coordinates so live preview and export match identically.
-        ctx.saveGState()
-        ctx.translateBy(x: 0, y: CGFloat(pixelH))
-        ctx.scaleBy(x: CGFloat(pixelW) / selection.width, y: -CGFloat(pixelH) / selection.height)
-
-        let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = nsCtx
-
-        ScreenshotAnnotationRenderer.draw(
-            canvasView.annotations,
-            in: ctx,
-            baseImage: cropped,
-            cropPixelRect: CGRect(x: 0, y: 0, width: pixelW, height: pixelH),
-            selectionSize: selection.size,
-            scale: scaleX
-        )
-
-        NSGraphicsContext.restoreGraphicsState()
-        ctx.restoreGState()
-
-        guard let finalCGImage = ctx.makeImage() else { return nil }
-
-        let rep = NSBitmapImageRep(cgImage: finalCGImage)
-        rep.size = selection.size
-        guard let pngData = rep.representation(using: .png, properties: [:]) else { return nil }
-
-        let nsImage = NSImage(size: selection.size)
-        nsImage.addRepresentation(rep)
-
-        let screenRect = ScreenshotSelectionGeometry.globalAppKitRect(
-            fromFlippedViewRect: selection,
-            in: capture.screen.frame
-        )
-        return (pngData, nsImage, screenRect)
+        guard let result = await Task.detached(priority: .userInitiated, operation: {
+            Self.renderExport(request)
+        }).value else { return nil }
+        let bitmap = NSBitmapImageRep(cgImage: result.image)
+        bitmap.size = result.selectionSize
+        let outputImage = NSImage(size: result.selectionSize)
+        outputImage.addRepresentation(bitmap)
+        return (result.pngData, result.tiffData, outputImage, result.screenRect)
     }
 
-    func writeToPasteboard(pngData: Data, image: NSImage) {
+    func writeToPasteboard(pngData: Data, tiffData: Data?) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setData(pngData, forType: .png)
-        if let tiff = image.tiffRepresentation {
-            pasteboard.setData(tiff, forType: .tiff)
+        if let tiffData {
+            pasteboard.setData(tiffData, forType: .tiff)
         }
+    }
+
+    nonisolated private static func renderExport(_ request: ScreenshotExportRequest) -> ScreenshotExportResult? {
+        let imageBounds = CGRect(x: 0, y: 0, width: request.image.width, height: request.image.height)
+        let rawPixelRect = CGRect(
+            x: request.selection.minX * request.scale,
+            y: request.selection.minY * request.scaleY,
+            width: request.selection.width * request.scale,
+            height: request.selection.height * request.scaleY
+        ).integral
+        let pixelRect = rawPixelRect.intersection(imageBounds)
+        guard !pixelRect.isNull, pixelRect.width >= 1, pixelRect.height >= 1,
+              let cropped = request.image.cropping(to: pixelRect) else { return nil }
+        let width = cropped.width
+        let height = cropped.height
+        let colorSpace = cropped.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.saveGState()
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: CGFloat(width) / request.selection.width, y: -CGFloat(height) / request.selection.height)
+        var cache: [MosaicCacheKey: CGImage] = [:]
+        ScreenshotAnnotationRenderer.draw(
+            request.annotations,
+            in: context,
+            baseImage: cropped,
+            cropPixelRect: CGRect(x: 0, y: 0, width: width, height: height),
+            selectionSize: request.selection.size,
+            scale: request.scale,
+            mosaicCache: &cache
+        )
+        context.restoreGState()
+        guard let rendered = context.makeImage() else { return nil }
+        let pngData = request.needsPNG ? encode(rendered, type: UTType.png.identifier as CFString) : nil
+        let tiffData = request.needsTIFF ? encode(rendered, type: UTType.tiff.identifier as CFString) : nil
+        if request.needsPNG && pngData == nil { return nil }
+        if request.needsTIFF && tiffData == nil { return nil }
+        return ScreenshotExportResult(
+            image: rendered,
+            pngData: pngData,
+            tiffData: tiffData,
+            selectionSize: request.selection.size,
+            screenRect: ScreenshotSelectionGeometry.globalAppKitRect(
+                fromFlippedViewRect: request.selection,
+                in: request.screenFrame
+            )
+        )
+    }
+
+    nonisolated private static func encode(_ image: CGImage, type: CFString) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
     }
 
     static func defaultScreenshotFilename() -> String {

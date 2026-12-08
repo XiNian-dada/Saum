@@ -4,6 +4,33 @@ import XCTest
 @testable import SaumCore
 
 final class ScrollingAndRecordingTests: XCTestCase {
+    func testFrameSignatureUsesNarrowGrayscaleAndPrefixVariation() throws {
+        let image = try makeImage(width: 5120, height: 32) { x, y in
+            let value = UInt8((x < 5000 ? y * 5 : 240) % 256)
+            return (value, value, value)
+        }
+        let signature = try XCTUnwrap(FrameSignature(image: image, ignoredRightPixels: 36))
+        XCTAssertEqual(signature.columns, 256)
+        XCTAssertEqual(signature.luma.count, 256 * 32)
+        XCTAssertEqual(signature.rowVariationPrefix.count, 33)
+        XCTAssertEqual(signature.luma[0], 0)
+        XCTAssertEqual(signature.luma[31 * signature.columns], 155)
+
+        var expectedDifference = 0
+        for row in 4..<11 {
+            for column in 0..<signature.columns {
+                expectedDifference += abs(
+                    Int(signature.luma[row * signature.columns + column]) -
+                        Int(signature.luma[(row - 1) * signature.columns + column])
+                )
+            }
+        }
+        XCTAssertEqual(
+            signature.rowVariationPrefix[10] - signature.rowVariationPrefix[3],
+            expectedDifference
+        )
+    }
+
     func testRecordingSourceRectPreservesInteriorSelection() {
         let rect = CGRect(x: 12.5, y: 20, width: 300, height: 150)
         XCTAssertEqual(

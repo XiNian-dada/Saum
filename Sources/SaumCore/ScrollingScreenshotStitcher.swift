@@ -274,7 +274,7 @@ public struct ScrollingScreenshotStitcher: Sendable {
             guard stickyBottom - start >= 16 else { continue }
             let rows = start..<stickyBottom
             guard verticalVariation(previous, rows: rows) >= 2 else { continue }
-            let difference = meanDifference(previous, current, matchingPreviousRows: rows, shift: shift)
+            let difference = meanDifference(previous, current, matchingPreviousRows: rows, shift: shift, rowStep: 2, columnStep: 4)
             coarse.append((shift, difference))
         }
         coarse.sort { $0.difference < $1.difference }
@@ -310,18 +310,9 @@ public struct ScrollingScreenshotStitcher: Sendable {
 
     private func verticalVariation(_ signature: FrameSignature, rows: Range<Int>) -> Double {
         guard rows.count > 1 else { return 0 }
-        var difference = 0.0
-        var samples = 0
-        for row in rows.dropFirst() {
-            for column in 0..<signature.columns {
-                difference += abs(
-                    Double(signature.luma[row * signature.columns + column]) -
-                        Double(signature.luma[(row - 1) * signature.columns + column])
-                )
-                samples += 1
-            }
-        }
-        return samples == 0 ? 0 : difference / Double(samples)
+        let difference = signature.rowVariationPrefix[rows.upperBound] - signature.rowVariationPrefix[rows.lowerBound + 1]
+        let samples = (rows.count - 1) * signature.columns
+        return samples == 0 ? 0 : Double(difference) / Double(samples)
     }
 
     private func meanDifference(_ lhs: FrameSignature, _ rhs: FrameSignature, rows: Range<Int>) -> Double {
@@ -342,15 +333,17 @@ public struct ScrollingScreenshotStitcher: Sendable {
         _ lhs: FrameSignature,
         _ rhs: FrameSignature,
         matchingPreviousRows rows: Range<Int>,
-        shift: Int
+        shift: Int,
+        rowStep: Int = 1,
+        columnStep: Int = 1
     ) -> Double {
         guard lhs.columns == rhs.columns, !rows.isEmpty else { return .infinity }
         var difference = 0.0
         var samples = 0
-        for row in rows {
+        for row in stride(from: rows.lowerBound, to: rows.upperBound, by: max(rowStep, 1)) {
             let currentRow = row - shift
             guard currentRow >= 0, currentRow < rhs.height else { continue }
-            for column in 0..<lhs.columns {
+            for column in stride(from: 0, to: lhs.columns, by: max(columnStep, 1)) {
                 difference += abs(
                     Double(lhs.luma[row * lhs.columns + column]) -
                         Double(rhs.luma[currentRow * rhs.columns + column])
@@ -362,48 +355,59 @@ public struct ScrollingScreenshotStitcher: Sendable {
     }
 }
 
-private struct FrameSignature: Sendable {
+struct FrameSignature: Sendable {
     let height: Int
     let columns: Int
     let luma: [UInt8]
+    let rowVariationPrefix: [Int]
 
     init?(image: CGImage, ignoredRightPixels: Int) {
         let width = image.width
         let height = image.height
-        guard width > 0, height > 0,
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ),
-              let data = context.data else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        guard width > 0, height > 0 else { return nil }
+        let colorSpace = CGColorSpaceCreateDeviceGray()
         let left = min(4, max(width - 1, 0))
         let right = width > max(ignoredRightPixels, 0) * 3
             ? max(left + 1, width - max(ignoredRightPixels, 0))
             : width
         let sampleWidth = max(right - left, 1)
         let columns = min(sampleWidth, 256)
+        guard let source = image.cropping(to: CGRect(x: left, y: 0, width: sampleWidth, height: height)),
+              let narrowContext = CGContext(
+            data: nil,
+            width: columns,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ), let narrowData = narrowContext.data else { return nil }
+        narrowContext.interpolationQuality = .none
+        narrowContext.draw(source, in: CGRect(x: 0, y: 0, width: columns, height: height))
+        let sampledPixels = UnsafeBufferPointer(
+            start: narrowData.bindMemory(to: UInt8.self, capacity: narrowContext.bytesPerRow * height),
+            count: narrowContext.bytesPerRow * height
+        )
         var values = [UInt8](repeating: 0, count: columns * height)
         for row in 0..<height {
+            let sourceStart = row * narrowContext.bytesPerRow
+            let destinationStart = row * columns
+            values.replaceSubrange(
+                destinationStart..<(destinationStart + columns),
+                with: sampledPixels[sourceStart..<(sourceStart + columns)]
+            )
+        }
+        var rowVariationPrefix = [Int](repeating: 0, count: height + 1)
+        for row in 1..<height {
+            var rowVariation = 0
             for column in 0..<columns {
-                let x = left + min((column * sampleWidth) / columns, sampleWidth - 1)
-                let offset = (row * width + x) * 4
-                let r = Int(pixels[offset]) * 54
-                let g = Int(pixels[offset + 1]) * 183
-                let b = Int(pixels[offset + 2]) * 19
-                let lumaValue = min(255, (r + g + b) >> 8)
-                values[row * columns + column] = UInt8(lumaValue)
+                rowVariation += abs(Int(values[row * columns + column]) - Int(values[(row - 1) * columns + column]))
             }
+            rowVariationPrefix[row + 1] = rowVariationPrefix[row] + rowVariation
         }
         self.height = height
         self.columns = columns
         luma = values
+        self.rowVariationPrefix = rowVariationPrefix
     }
 }
