@@ -61,36 +61,8 @@ extension MenuBarOverflowController {
             showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
             return
         }
-        if !isRightClick, let initialAXTarget, let destination {
-            if presentMirroredMenu(for: item, target: initialAXTarget, at: destination) { return }
-            var pid: pid_t = 0
-            if AXUIElementGetPid(initialAXTarget, &pid) == .success,
-               !requiresVisibleIcon.contains(item.id) {
-                let descriptions = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute]
-                    .compactMap { Self.axString(initialAXTarget, $0) }
-                if let status = descriptions.first(where: { $0.contains(where: \.isNewline) }) {
-                    let proxy = OverflowAXMenuActionProxy(nativeMenuTitle: state.t("overflow.action.open_original"))
-                    let menu = NSMenu()
-                    let lines = status.split(whereSeparator: \.isNewline)
-                    menu.addItem(.sectionHeader(title: lines.first.map(String.init) ?? item.displayTitle))
-                    if lines.count > 1 {
-                        let label = lines.dropFirst().joined(separator: " ")
-                        let row = menu.addItem(withTitle: label, action: nil, keyEquivalent: "")
-                        row.attributedTitle = NSAttributedString(string: label, attributes: [.foregroundColor: NSColor.secondaryLabelColor])
-                    }
-                    menu.addItem(.separator())
-                    proxy.addOriginalMenuItem(to: menu)
-                    _ = track(menu: menu, proxy: proxy, for: item, target: initialAXTarget, at: destination)
-                    return
-                }
-                if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.controlcenter" {
-                    openAccessiblePanel(from: initialAXTarget, pid: pid, destination: destination, item: item)
-                    return
-                }
-            }
-        }
-        if !isRightClick, state.hasAccessibilityPermission, initialAXTarget == nil, let destination,
-           presentMirroredMenu(for: item, target: nil, at: destination) { return }
+        if !isRightClick, state.hasAccessibilityPermission, let destination,
+           presentMirroredMenu(for: item, target: initialAXTarget, at: destination) { return }
         activateViaReveal(
             item: item, initialWindow: initialWindow, initialAXTarget: initialAXTarget,
             isRightClick: isRightClick, destination: destination
@@ -108,14 +80,15 @@ extension MenuBarOverflowController {
         let resolvedTargetPID = targetPID
         let frames = ([current] + copies).map(\.bounds)
         let proxy = OverflowAXPathMenuActionProxy(nativeMenuTitle: state.t("overflow.action.open_original"))
-        Task { @MainActor [weak self, weak panel] in
+        forwardingTask = Task { @MainActor [weak self, weak panel] in
             let snapshot = await Task.detached(priority: .userInitiated) {
                 Self.captureMirroredMenu(pid: resolvedTargetPID, frames: frames)
             }.value
-            guard let self, let panel, self.panel === panel, panel.isVisible else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.forwardingTask = nil
+            guard let panel, self.panel === panel, panel.isVisible else { return }
             guard let snapshot, !snapshot.items.isEmpty else {
-                self.activateViaReveal(item: item, initialWindow: current, initialAXTarget: target,
-                                       isRightClick: false, destination: destination, retryMirror: false)
+                self.fallbackAfterMirrorMiss(for: item, current: current, target: target, at: destination)
                 return
             }
             let menu = Self.makeMirroredMenu(snapshot, proxy: proxy)
