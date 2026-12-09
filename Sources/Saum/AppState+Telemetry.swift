@@ -768,61 +768,61 @@ extension AppState {
         }
     }
 
+    private struct ProcessDisplayDerivationRequest: Sendable {
+        let token: ProcessSnapshotCommitGuard.DisplayDeriveToken
+        let deadline: ContinuousClock.Instant
+        let derive: @Sendable () -> DerivedProcessDisplay
+    }
+    @MainActor
+    private enum ProcessDisplayDerivationFlight {
+        private static var flights = (
+            running: Set<ObjectIdentifier>(), pending: [ObjectIdentifier: ProcessDisplayDerivationRequest]()
+        )
+        static func submit(_ request: ProcessDisplayDerivationRequest, for state: AppState) {
+            let id = ObjectIdentifier(state)
+            flights.pending[id] = request
+            guard flights.running.insert(id).inserted else { return }
+            Task { @MainActor [weak state] in await drain(id, state: state) }
+        }
+        private static func drain(_ id: ObjectIdentifier, state: AppState?) async {
+            defer { flights.pending[id] = nil }
+            defer { flights.running.remove(id) }
+            guard let state, var request = flights.pending.removeValue(forKey: id) else { return }
+            while true {
+                let delay = ContinuousClock.now.duration(to: request.deadline)
+                if delay > .zero { try? await Task.sleep(for: delay) }
+                if let latest = flights.pending.removeValue(forKey: id) {
+                    request = latest
+                    continue
+                }
+                let current = request
+                let derived = await Task.detached(priority: .userInitiated) { current.derive() }.value
+                if state.commitGuard.commitDisplayDerivation(token: current.token), state.derivedProcessDisplay != derived { state.derivedProcessDisplay = derived }
+                guard let latest = flights.pending.removeValue(forKey: id) else { return }
+                request = latest
+            }
+        }
+    }
+
     func scheduleProcessDisplayDerivation(debounceMs: Int) {
-        inFlightProcessDeriveTask?.cancel()
         guard !processTreeRoots.isEmpty || !topProcesses.isEmpty else {
             commitGuard.markBundledDisplayCommitted(displayInputRevision: commitGuard.displayInputRevision)
             derivedProcessDisplay = .empty
             return
         }
-        // If a sort rebuild is currently running, it will detect the bumped displayInputRevision upon commit
-        // and immediately re-derive against the newly sorted roots.
-        guard inFlightTreeRebuildTask == nil else {
-            inFlightProcessDeriveTask = nil
-            return
-        }
-
-        let token = commitGuard.beginDisplayDerivation()
-        let isTree = (processViewMode == .tree)
-        let sortByCPU = (processSortMode == .cpu)
-        let query = processSearchQuery
-        let roots = processTreeRoots
-        let flat = topProcesses
-        let chains = ancestorChainByPID
-        let expanded = expandedProcessPIDs
-        let inspected = inspectedProcessPID
-        let runaway = prefs.runawayThresholdSeconds
-        let lang = language
-
-        inFlightProcessDeriveTask = Task { [weak self] in
-            if debounceMs > 0 {
-                try? await Task.sleep(for: .milliseconds(debounceMs))
-                guard !Task.isCancelled else { return }
-            }
-            let derived = await Task.detached(priority: .userInitiated) {
-                ProcessDisplayDeriver.derive(
-                    isTreeMode: isTree,
-                    sortByCPU: sortByCPU,
-                    query: query,
-                    roots: roots,
-                    flatEntries: flat,
-                    ancestorChainByPID: chains,
-                    expandedPIDs: expanded,
-                    inspectedPID: inspected,
-                    runawayThresholdSeconds: runaway,
-                    language: lang
-                )
-            }.value
-            guard !Task.isCancelled,
-                  let self,
-                  self.commitGuard.commitDisplayDerivation(token: token) else {
-                return
-            }
-            self.inFlightProcessDeriveTask = nil
-            if self.derivedProcessDisplay != derived {
-                self.derivedProcessDisplay = derived
-            }
-        }
+        guard inFlightTreeRebuildTask == nil else { return }
+        let token = commitGuard.beginDisplayDerivation(), inputs = captureProcessDisplayInputs()
+        let snapshot = (roots: processTreeRoots, flat: topProcesses, chains: ancestorChainByPID)
+        let request = ProcessDisplayDerivationRequest(
+            token: token, deadline: ContinuousClock.now.advanced(by: .milliseconds(max(0, debounceMs))),
+            derive: { ProcessDisplayDeriver.derive(
+                isTreeMode: inputs.isTreeMode, sortByCPU: inputs.sortByCPU, query: inputs.query, roots: snapshot.roots,
+                flatEntries: snapshot.flat, ancestorChainByPID: snapshot.chains, expandedPIDs: inputs.expandedPIDs,
+                inspectedPID: inputs.inspectedPID, runawayThresholdSeconds: inputs.runawayThresholdSeconds,
+                language: inputs.language
+            ) }
+        )
+        ProcessDisplayDerivationFlight.submit(request, for: self)
     }
 
     func shouldPublishClosedVitals(from prev: SystemVitals?, to next: SystemVitals) -> Bool {

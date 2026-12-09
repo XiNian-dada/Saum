@@ -3,6 +3,54 @@ import Foundation
 import SwiftUI
 import SaumCore
 
+private actor ProcessIconLoadLimiter {
+    private struct Job {
+        let operation: @Sendable () -> CGImage?
+        let continuation: CheckedContinuation<CGImage?, Never>
+    }
+
+    static let shared = ProcessIconLoadLimiter()
+
+    private let limit = 4
+    private var activeLoads = 0
+    private var jobs: [Job] = []
+    private var nextJobIndex = 0
+
+    func perform(_ operation: @escaping @Sendable () -> CGImage?) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            jobs.append(Job(operation: operation, continuation: continuation))
+            startAvailableJobs()
+        }
+    }
+
+    private func startAvailableJobs() {
+        while activeLoads < limit, nextJobIndex < jobs.count {
+            let job = jobs[nextJobIndex]
+            nextJobIndex += 1
+            activeLoads += 1
+
+            if nextJobIndex >= 64 && nextJobIndex * 2 >= jobs.count {
+                jobs.removeFirst(nextJobIndex)
+                nextJobIndex = 0
+            }
+
+            Task.detached(priority: .utility) {
+                let image = job.operation()
+                await self.complete(job.continuation, with: image)
+            }
+        }
+    }
+
+    private func complete(
+        _ continuation: CheckedContinuation<CGImage?, Never>,
+        with image: CGImage?
+    ) {
+        activeLoads -= 1
+        continuation.resume(returning: image)
+        startAvailableJobs()
+    }
+}
+
 @MainActor
 final class ProcessIconCache {
     static let shared = ProcessIconCache()
@@ -28,9 +76,12 @@ final class ProcessIconCache {
             return cache.get(bundlePath) ?? cgImage.map { NSImage(cgImage: $0, size: Self.pointSize) } ?? fallback
         }
 
-        let task = Task.detached(priority: .utility) { () -> CGImage? in
-            guard FileManager.default.fileExists(atPath: bundlePath) else { return nil }
-            return Self.downsample(NSWorkspace.shared.icon(forFile: bundlePath))
+        let limiter = ProcessIconLoadLimiter.shared
+        let task = Task {
+            await limiter.perform {
+                guard FileManager.default.fileExists(atPath: bundlePath) else { return nil }
+                return Self.downsample(NSWorkspace.shared.icon(forFile: bundlePath))
+            }
         }
         pending[bundlePath] = task
         let cgImage = await task.value

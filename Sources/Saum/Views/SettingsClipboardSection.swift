@@ -6,6 +6,12 @@ struct SettingsClipboardSection: View {
     @Bindable var state: AppState
     @State private var bundleID = ""
     @State private var confirmsClearAll = false
+    @State private var excludedAppDetails: [String: ExcludedAppDetails] = [:]
+
+    private struct ExcludedAppDetails {
+        let displayName: String
+        let icon: NSImage
+    }
 
     var body: some View {
         generalSection
@@ -97,10 +103,10 @@ struct SettingsClipboardSection: View {
                 }
                 ForEach(state.prefs.clipboardExcludedBundleIDs, id: \.self) { identifier in
                     HStack {
-                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                        if let details = excludedAppDetails[identifier] {
+                            Image(nsImage: details.icon)
                                 .resizable().frame(width: 20, height: 20)
-                            Text(FileManager.default.displayName(atPath: url.path))
+                            Text(details.displayName)
                                 .lineLimit(1)
                         }
                         Text(identifier)
@@ -119,6 +125,10 @@ struct SettingsClipboardSection: View {
                     }
                 }
             }
+        }
+        .onAppear(perform: refreshExcludedAppDetails)
+        .onChange(of: state.prefs.clipboardExcludedBundleIDs) { _, _ in
+            refreshExcludedAppDetails()
         }
     }
 
@@ -182,5 +192,20 @@ struct SettingsClipboardSection: View {
 
     private func sync() {
         AppDelegate.sharedDelegate.syncClipboardState()
+    }
+
+    private func refreshExcludedAppDetails() {
+        let identifiers = Set(state.prefs.clipboardExcludedBundleIDs)
+        excludedAppDetails = excludedAppDetails.filter { identifiers.contains($0.key) }
+
+        for identifier in identifiers where excludedAppDetails[identifier] == nil {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
+                continue
+            }
+            excludedAppDetails[identifier] = ExcludedAppDetails(
+                displayName: FileManager.default.displayName(atPath: url.path),
+                icon: NSWorkspace.shared.icon(forFile: url.path)
+            )
+        }
     }
 }

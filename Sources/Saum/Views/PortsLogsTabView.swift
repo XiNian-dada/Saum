@@ -2,12 +2,132 @@ import Darwin
 import SwiftUI
 import SaumCore
 
+private struct IndexedListeningPort {
+    let value: ListeningPort
+    let normalizedSearchText: String
+}
+
+private struct IndexedLogEntry {
+    let value: LargeLogEntry
+    let normalizedSearchText: String
+}
+
+private struct IndexedCacheEntry {
+    let value: CacheEntry
+    let normalizedSearchText: String
+}
+
+private struct PortsSearchSnapshot {
+    private var indexedPorts: [IndexedListeningPort] = []
+    private var indexedLogs: [IndexedLogEntry] = []
+    private var indexedCaches: [IndexedCacheEntry] = []
+    private var hideExpectedSystemPorts = false
+    private var normalizedQuery = ""
+
+    private(set) var ports: [ListeningPort] = []
+    private(set) var logs: [LargeLogEntry] = []
+    private(set) var caches: [CacheEntry] = []
+    private(set) var portCount = 0
+    private(set) var logCount = 0
+
+    init(
+        ports: [ListeningPort],
+        logs: [LargeLogEntry],
+        caches: [CacheEntry],
+        language: AppLanguage,
+        hideExpectedSystemPorts: Bool,
+        query: String
+    ) {
+        rebuild(
+            ports: ports,
+            logs: logs,
+            caches: caches,
+            language: language,
+            hideExpectedSystemPorts: hideExpectedSystemPorts,
+            query: query
+        )
+    }
+
+    mutating func applySearch(_ query: String) {
+        normalizedQuery = Self.normalize(query)
+        applyFilters()
+    }
+
+    mutating func rebuild(
+        ports: [ListeningPort],
+        logs: [LargeLogEntry],
+        caches: [CacheEntry],
+        language: AppLanguage,
+        hideExpectedSystemPorts: Bool,
+        query: String
+    ) {
+        indexedPorts = ports.map { port in
+            let text = "\(port.pid) \(port.displayName(language: language)) \(port.address) \(port.port)"
+            return IndexedListeningPort(value: port, normalizedSearchText: Self.normalize(text))
+        }
+        indexedLogs = logs.map {
+            IndexedLogEntry(value: $0, normalizedSearchText: Self.normalize($0.path))
+        }
+        indexedCaches = caches.map {
+            IndexedCacheEntry(value: $0, normalizedSearchText: Self.normalize($0.path))
+        }
+        self.hideExpectedSystemPorts = hideExpectedSystemPorts
+        normalizedQuery = Self.normalize(query)
+        portCount = indexedPorts.reduce(into: 0) { count, entry in
+            if !hideExpectedSystemPorts || !entry.value.isExpectedSystemService {
+                count += 1
+            }
+        }
+        logCount = indexedLogs.count
+        applyFilters()
+    }
+
+    private mutating func applyFilters() {
+        ports = indexedPorts.compactMap { entry in
+            guard !hideExpectedSystemPorts || !entry.value.isExpectedSystemService,
+                  normalizedQuery.isEmpty || entry.normalizedSearchText.contains(normalizedQuery) else {
+                return nil
+            }
+            return entry.value
+        }
+        logs = indexedLogs.compactMap { entry in
+            guard normalizedQuery.isEmpty || entry.normalizedSearchText.contains(normalizedQuery) else {
+                return nil
+            }
+            return entry.value
+        }
+        caches = indexedCaches.compactMap { entry in
+            guard normalizedQuery.isEmpty || entry.normalizedSearchText.contains(normalizedQuery) else {
+                return nil
+            }
+            return entry.value
+        }
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive], locale: .current)
+    }
+}
+
 struct PortsLogsTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var portPendingTermination: PendingProcessTermination?
     @State private var search = ""
+    @State private var searchSnapshot: PortsSearchSnapshot
     @FocusState private var searchFocused: Bool
+
+    init(state: AppState) {
+        self.state = state
+        _searchSnapshot = State(initialValue: PortsSearchSnapshot(
+            ports: state.listeningPorts,
+            logs: state.largeLogs,
+            caches: state.devCaches,
+            language: state.language,
+            hideExpectedSystemPorts: state.hideExpectedSystemPorts,
+            query: ""
+        ))
+    }
 
     var body: some View {
         let activeSection: AppState.PortsSubSection = (!state.prefs.showCacheScannerInPorts && state.selectedPortsSection == .caches)
@@ -30,10 +150,10 @@ struct PortsLogsTabView: View {
                     }
                 }
             )) {
-                Text(verbatim: "\(state.t("ports.segment.ports")) (\(state.filteredListeningPorts.count))")
+                Text(verbatim: "\(state.t("ports.segment.ports")) (\(searchSnapshot.portCount))")
                     .monospacedDigit()
                     .tag(AppState.PortsSubSection.ports)
-                Text(verbatim: "\(state.t("ports.segment.logs")) (\(state.largeLogs.count))")
+                Text(verbatim: "\(state.t("ports.segment.logs")) (\(searchSnapshot.logCount))")
                     .monospacedDigit()
                     .tag(AppState.PortsSubSection.logs)
                 if state.prefs.showCacheScannerInPorts {
@@ -65,6 +185,24 @@ struct PortsLogsTabView: View {
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.hideExpectedSystemPorts)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.devCaches.count)
         .processTerminationDialog($portPendingTermination, state: state)
+        .onChange(of: search) { _, query in
+            searchSnapshot.applySearch(query)
+        }
+        .onChange(of: state.listeningPorts) { _, _ in
+            refreshSearchSnapshot()
+        }
+        .onChange(of: state.largeLogs) { _, _ in
+            refreshSearchSnapshot()
+        }
+        .onChange(of: state.devCaches) { _, _ in
+            refreshSearchSnapshot()
+        }
+        .onChange(of: state.hideExpectedSystemPorts) { _, _ in
+            refreshSearchSnapshot()
+        }
+        .onChange(of: state.language) { _, _ in
+            refreshSearchSnapshot()
+        }
         .background {
             Button(state.t("common.filter")) { searchFocused = true }
                 .keyboardShortcut("f", modifiers: .command).hidden()
@@ -74,6 +212,18 @@ struct PortsLogsTabView: View {
         }
     }
 
+
+    private func refreshSearchSnapshot() {
+        searchSnapshot.rebuild(
+            ports: state.listeningPorts,
+            logs: state.largeLogs,
+            caches: state.devCaches,
+            language: state.language,
+            hideExpectedSystemPorts: state.hideExpectedSystemPorts,
+            query: search
+        )
+    }
+
     private func auditBanner(incomplete: Bool) -> some View {
         Text(state.t(incomplete ? "audit.incomplete" : "audit.pending"))
             .font(.callout)
@@ -81,9 +231,7 @@ struct PortsLogsTabView: View {
     }
 
     private var portsSection: some View {
-        let ports = state.filteredListeningPorts.filter {
-            search.isEmpty || "\($0.pid) \($0.displayName(language: state.language)) \($0.address) \($0.port)".localizedCaseInsensitiveContains(search)
-        }
+        let ports = searchSnapshot.ports
         let currentUser = NSUserName()
 
         return SurfaceCard(padding: 14) {
@@ -290,7 +438,7 @@ struct PortsLogsTabView: View {
     }
 
     private var logsSection: some View {
-        let logs = state.largeLogs.filter { search.isEmpty || $0.path.localizedCaseInsensitiveContains(search) }
+        let logs = searchSnapshot.logs
         return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -359,7 +507,7 @@ struct PortsLogsTabView: View {
     }
 
     private var cachesSection: some View {
-        let caches = state.devCaches.filter { search.isEmpty || $0.path.localizedCaseInsensitiveContains(search) }
+        let caches = searchSnapshot.caches
         return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {

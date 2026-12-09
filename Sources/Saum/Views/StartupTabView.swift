@@ -1,20 +1,42 @@
 import SwiftUI
 import SaumCore
 
+private struct StartupSearchEntry: Identifiable {
+    let item: StartupItem
+    let normalizedSearchText: String
+    let identity: StartupItem.DisplayIdentity
+    let scopeText: String
+    let runtimeText: String
+    let enablementText: String?
+
+    var id: String { item.id }
+}
+
 struct StartupTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var itemPendingToggle: StartupItem?
     @State private var expandedItemIDs: Set<String> = []
     @State private var search = ""
+    @State private var indexedItems: [StartupSearchEntry]
+    @State private var visibleItems: [StartupSearchEntry]
+    @State private var issueCount: Int
     @FocusState private var searchFocused: Bool
 
+    init(state: AppState) {
+        self.state = state
+        let entries = Self.makeSearchEntries(
+            from: state.filteredStartupItems,
+            language: state.language
+        )
+        let visible = Self.filter(entries, query: "")
+        _indexedItems = State(initialValue: entries)
+        _visibleItems = State(initialValue: visible.items)
+        _issueCount = State(initialValue: visible.issueCount)
+    }
+
     var body: some View {
-        let items = state.filteredStartupItems.filter {
-            search.isEmpty || "\($0.label) \($0.plistPath) \($0.executablePath ?? "")".localizedCaseInsensitiveContains(search)
-        }
-        let issueCount = items.filter(\.issue.hasProblem).count
-        let identities = StartupItem.resolvedDisplayIdentities(for: items)
+        let items = visibleItems
 
         VStack(spacing: 14) {
             TextField(state.t("common.filter"), text: $search)
@@ -55,7 +77,7 @@ struct StartupTabView: View {
                 SurfaceCard(padding: 10) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(items) { item in
-                            startupRow(item, identity: identities[item.id])
+                            startupRow(item)
                             if item.id != items.last?.id {
                                 SaumHairlineDivider(leadingInset: 28)
                             }
@@ -69,6 +91,18 @@ struct StartupTabView: View {
         }
         .onChange(of: state.focusedStartupItemID) { _, _ in
             consumeFocusedItemIfNeeded()
+        }
+        .onChange(of: search) { _, query in
+            updateVisibleItems(query: query)
+        }
+        .onChange(of: state.startupItems) { _, _ in
+            refreshSearchIndex()
+        }
+        .onChange(of: state.showOnlyStartupIssues) { _, _ in
+            refreshSearchIndex()
+        }
+        .onChange(of: state.language) { _, _ in
+            refreshSearchIndex()
         }
         .background {
             Button(state.t("common.filter")) { searchFocused = true }
@@ -105,17 +139,14 @@ struct StartupTabView: View {
         }
     }
 
-    private func startupRow(_ item: StartupItem, identity: StartupItem.DisplayIdentity?) -> some View {
+    private func startupRow(_ entry: StartupSearchEntry) -> some View {
+        let item = entry.item
         let isExpanded = expandedItemIDs.contains(item.id)
-        let titleInfo = identity ?? {
-            let base = item.baseDisplayIdentity
-            return StartupItem.DisplayIdentity(title: base.title, identifier: base.identifier, disambiguator: nil)
-        }()
-        let scopeText = item.scope.localizedDisplayName(language: state.language)
+        let titleInfo = entry.identity
         let subtitleParts = [
-            scopeText,
-            item.runtimeState.localizedLabel(language: state.language),
-            item.enablement.localizedLabel(language: state.language),
+            entry.scopeText,
+            entry.runtimeText,
+            entry.enablementText,
             titleInfo.disambiguator
         ].compactMap { $0 }
         let subtitle = subtitleParts.joined(separator: " · ")
@@ -316,6 +347,72 @@ struct StartupTabView: View {
                 }
             }
         }
+    }
+
+    private func refreshSearchIndex() {
+        let entries = Self.makeSearchEntries(
+            from: state.filteredStartupItems,
+            language: state.language
+        )
+        indexedItems = entries
+        updateVisibleItems(query: search, entries: entries)
+    }
+
+    private func updateVisibleItems(
+        query: String,
+        entries: [StartupSearchEntry]? = nil
+    ) {
+        let result = Self.filter(entries ?? indexedItems, query: query)
+        visibleItems = result.items
+        issueCount = result.issueCount
+    }
+
+    private static func makeSearchEntries(
+        from items: [StartupItem],
+        language: AppLanguage
+    ) -> [StartupSearchEntry] {
+        let identities = StartupItem.resolvedDisplayIdentities(for: items)
+        return items.map { item in
+            let identity = identities[item.id] ?? {
+                let base = item.baseDisplayIdentity
+                return StartupItem.DisplayIdentity(
+                    title: base.title,
+                    identifier: base.identifier,
+                    disambiguator: nil
+                )
+            }()
+            let searchText = "\(item.label) \(item.plistPath) \(item.executablePath ?? "")"
+            return StartupSearchEntry(
+                item: item,
+                normalizedSearchText: normalize(searchText),
+                identity: identity,
+                scopeText: item.scope.localizedDisplayName(language: language),
+                runtimeText: item.runtimeState.localizedLabel(language: language),
+                enablementText: item.enablement.localizedLabel(language: language)
+            )
+        }
+    }
+
+    private static func filter(
+        _ entries: [StartupSearchEntry],
+        query: String
+    ) -> (items: [StartupSearchEntry], issueCount: Int) {
+        let normalizedQuery = normalize(query)
+        var visible: [StartupSearchEntry] = []
+        visible.reserveCapacity(entries.count)
+        var issues = 0
+        for entry in entries where normalizedQuery.isEmpty
+            || entry.normalizedSearchText.contains(normalizedQuery) {
+            visible.append(entry)
+            if entry.item.issue.hasProblem {
+                issues += 1
+            }
+        }
+        return (visible, issues)
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive], locale: .current)
     }
 
     private func problemBadge(for item: StartupItem) -> (text: String, color: Color)? {

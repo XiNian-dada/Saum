@@ -213,7 +213,8 @@ public enum NetworkLogAuditor {
             .isSymbolicLinkKey,
             .totalFileAllocatedSizeKey,
             .fileSizeKey,
-            .fileResourceIdentifierKey
+            .fileResourceIdentifierKey,
+            .linkCountKey
         ]
         let keySet = Set(keys)
         guard let enumerator = fm.enumerator(
@@ -248,10 +249,10 @@ public enum NetworkLogAuditor {
                           vals.isRegularFile == true else {
                         continue
                     }
-                    if let resourceID = vals.fileResourceIdentifier as? AnyHashable {
-                        if !seenInodes.insert(resourceID).inserted {
-                            continue
-                        }
+                    if (vals.linkCount ?? 1) > 1,
+                       let resourceID = vals.fileResourceIdentifier as? AnyHashable,
+                       !seenInodes.insert(resourceID).inserted {
+                        continue
                     }
                     let bytes = vals.totalFileAllocatedSize ?? vals.fileSize ?? 0
                     total &+= UInt64(max(0, bytes))

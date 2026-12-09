@@ -31,10 +31,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            state.onRefreshOverflowPermissions?()
-            state.onRefreshNotchStatus?()
-        }
         .onChange(of: state.language) { _, _ in
             state.onSettingsSectionChanged?(state.selectedSettingsSection)
             AppDelegate.sharedDelegate.installMainMenu()

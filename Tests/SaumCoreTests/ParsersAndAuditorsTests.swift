@@ -2,6 +2,36 @@ import XCTest
 @testable import SaumCore
 
 final class ParsersAndAuditorsTests: XCTestCase {
+    func testScanCacheCandidatesDeduplicatesHardlinksOnly() throws {
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory
+            .appendingPathComponent("saum-hardlink-audit-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directory) }
+
+        let original = directory.appendingPathComponent("original.bin")
+        let hardlink = directory.appendingPathComponent("hardlink.bin")
+        let independent = directory.appendingPathComponent("independent.bin")
+        let payload = Data(repeating: 0x5A, count: 64 * 1024)
+        try payload.write(to: original)
+        try fileManager.linkItem(at: original, to: hardlink)
+        try payload.write(to: independent)
+
+        let originalValues = try original.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .linkCountKey])
+        XCTAssertGreaterThan(originalValues.linkCount ?? 1, 1, "Fixture must be a real hardlink")
+        let independentValues = try independent.resourceValues(forKeys: [.totalFileAllocatedSizeKey])
+        let expectedSize = UInt64(try XCTUnwrap(originalValues.totalFileAllocatedSize))
+            + UInt64(try XCTUnwrap(independentValues.totalFileAllocatedSize))
+
+        let result = NetworkLogAuditor.scanCacheCandidates(
+            [("hardlinks", directory)],
+            minSizeBytes: 1
+        )
+
+        XCTAssertEqual(result.count, 1)
+        XCTAssertEqual(result.first?.sizeBytes, expectedSize)
+    }
+
     func testRedactedDiagnosticReportOmitsListeningAndLogIdentifiers() {
         let listener = ListeningPort(
             id: "fixture", command: "private-listener", pid: 42, user: "private-user",
