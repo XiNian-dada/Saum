@@ -15,6 +15,7 @@ final class NotchGesturePanel: NSPanel {
     var onRubberBandChange: ((CGFloat, Bool) -> Void)?
     var onDirectNotchClick: (() -> Void)?
     var onRightClickDismiss: (() -> Void)?
+    var onLocalEscape: (() -> Void)?
 
     private var horizontalAccumulatedX: CGFloat = 0
     private var horizontalConsumedInGesture = false
@@ -37,6 +38,10 @@ final class NotchGesturePanel: NSPanel {
     override func close() {
         escapeHotkey.unregister()
         super.close()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onLocalEscape?()
     }
 
     // Allow placing flush with the absolute top edge of the display above the menu bar.
@@ -233,38 +238,67 @@ struct NotchPeninsulaShape: Shape {
     func path(in rect: CGRect) -> Path {
         let ear = min(topEarRadius, rect.width * 0.14, rect.height * 0.45)
         let br = min(bottomCornerRadius, (rect.width - ear * 2) * 0.45, rect.height * 0.65)
-        let lead = min(br * 1.18, (rect.width - ear * 2) * 0.45, max(br, (rect.height - ear) * 0.82))
-        // Smooth Apple-style cubic Bézier handle factor (symmetric left & right for exact pixel symmetry).
+        // True G2-continuous 3-segment Apple squircle bottom corners (top concave ear geometry unchanged).
+        let maxLead: CGFloat = 1.528665
+        let r = min(
+            br,
+            max(0, (rect.width - ear * 2) * 0.48) / maxLead,
+            max(0, (rect.height - ear) * 0.88) / maxLead
+        )
+        let lead = r * maxLead
         let k: CGFloat = 0.58
-        let ck: CGFloat = 0.60
         var p = Path()
+
+        let leftX = rect.minX + ear
+        let rightX = rect.maxX - ear
+        let bottomY = rect.maxY
 
         p.move(to: CGPoint(x: rect.minX, y: rect.minY))
         // Top-left concave flare into vertical wall
         p.addCurve(
-            to: CGPoint(x: rect.minX + ear, y: rect.minY + ear),
+            to: CGPoint(x: leftX, y: rect.minY + ear),
             control1: CGPoint(x: rect.minX + ear * k, y: rect.minY),
-            control2: CGPoint(x: rect.minX + ear, y: rect.minY + ear * (1 - k))
+            control2: CGPoint(x: leftX, y: rect.minY + ear * (1 - k))
         )
-        p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - lead))
-        // Bottom-left continuous-curvature corner
+        p.addLine(to: CGPoint(x: leftX, y: bottomY - lead))
+        // Bottom-left continuous-curvature squircle corner
         p.addCurve(
-            to: CGPoint(x: rect.minX + ear + lead, y: rect.maxY),
-            control1: CGPoint(x: rect.minX + ear, y: rect.maxY - lead * (1 - ck)),
-            control2: CGPoint(x: rect.minX + ear + lead * (1 - ck), y: rect.maxY)
+            to: CGPoint(x: leftX + 0.074911 * r, y: bottomY - 0.631494 * r),
+            control1: CGPoint(x: leftX, y: bottomY - 1.088493 * r),
+            control2: CGPoint(x: leftX, y: bottomY - 0.868407 * r)
         )
-        p.addLine(to: CGPoint(x: rect.maxX - ear - lead, y: rect.maxY))
-        // Bottom-right continuous-curvature corner (exact horizontal reflection)
         p.addCurve(
-            to: CGPoint(x: rect.maxX - ear, y: rect.maxY - lead),
-            control1: CGPoint(x: rect.maxX - ear - lead * (1 - ck), y: rect.maxY),
-            control2: CGPoint(x: rect.maxX - ear, y: rect.maxY - lead * (1 - ck))
+            to: CGPoint(x: leftX + 0.631494 * r, y: bottomY - 0.074911 * r),
+            control1: CGPoint(x: leftX + 0.169060 * r, y: bottomY - 0.372824 * r),
+            control2: CGPoint(x: leftX + 0.372824 * r, y: bottomY - 0.169060 * r)
         )
-        p.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
+        p.addCurve(
+            to: CGPoint(x: leftX + lead, y: bottomY),
+            control1: CGPoint(x: leftX + 0.868407 * r, y: bottomY),
+            control2: CGPoint(x: leftX + 1.088493 * r, y: bottomY)
+        )
+        p.addLine(to: CGPoint(x: rightX - lead, y: bottomY))
+        // Bottom-right continuous-curvature squircle corner (exact horizontal reflection)
+        p.addCurve(
+            to: CGPoint(x: rightX - 0.631494 * r, y: bottomY - 0.074911 * r),
+            control1: CGPoint(x: rightX - 1.088493 * r, y: bottomY),
+            control2: CGPoint(x: rightX - 0.868407 * r, y: bottomY)
+        )
+        p.addCurve(
+            to: CGPoint(x: rightX - 0.074911 * r, y: bottomY - 0.631494 * r),
+            control1: CGPoint(x: rightX - 0.372824 * r, y: bottomY - 0.169060 * r),
+            control2: CGPoint(x: rightX - 0.169060 * r, y: bottomY - 0.372824 * r)
+        )
+        p.addCurve(
+            to: CGPoint(x: rightX, y: bottomY - lead),
+            control1: CGPoint(x: rightX, y: bottomY - 0.868407 * r),
+            control2: CGPoint(x: rightX, y: bottomY - 1.088493 * r)
+        )
+        p.addLine(to: CGPoint(x: rightX, y: rect.minY + ear))
         // Top-right concave flare back to screen bezel
         p.addCurve(
             to: CGPoint(x: rect.maxX, y: rect.minY),
-            control1: CGPoint(x: rect.maxX - ear, y: rect.minY + ear * (1 - k)),
+            control1: CGPoint(x: rightX, y: rect.minY + ear * (1 - k)),
             control2: CGPoint(x: rect.maxX - ear * k, y: rect.minY)
         )
         p.closeSubpath()

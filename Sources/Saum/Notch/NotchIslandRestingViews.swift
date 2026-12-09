@@ -143,7 +143,7 @@ extension NotchIslandSurfaceView {
                                         .stroke(tint.opacity(0.42), lineWidth: 1.8)
                                 }
                                 Image(systemName: "cup.and.saucer.fill")
-                                    .font(.system(size: 7.5, weight: .semibold))
+                                    .font(NotchType.micro)
                                     .foregroundStyle(tint.opacity(0.84))
                             }
                             .frame(width: ringSize, height: ringSize)

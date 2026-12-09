@@ -9,9 +9,9 @@ struct NotchBatteryMilestoneGlyph: View {
     @State private var settled = false
     @State private var sheenProgress: CGFloat = 0
 
-    static let appleGreen = Color(red: 0.22, green: 0.86, blue: 0.44)
-    static let appleAmber = Color(red: 1.0, green: 0.65, blue: 0.16)
-    static let appleRed = Color(red: 1.0, green: 0.30, blue: 0.28)
+    static let appleGreen = SaumPalette.normal
+    static let appleAmber = SaumPalette.warning
+    static let appleRed = SaumPalette.critical
 
     var fillColor: Color {
         switch notice.kind {

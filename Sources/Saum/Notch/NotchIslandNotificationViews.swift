@@ -210,7 +210,7 @@ struct NotchNotificationRowView: View {
             if showDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(NotchType.micro)
                         .frame(width: 20, height: 20)
                         .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.12))
                 }
@@ -288,7 +288,7 @@ struct NotchNotificationRowView: View {
                             .fill(Color(white: 0.24))
                             .frame(width: 14, height: 14)
                         Image(systemName: "iphone")
-                            .font(.system(size: 7.5, weight: .semibold))
+                            .font(NotchType.micro)
                             .foregroundStyle(.white.opacity(0.92))
                     }
                     .overlay(

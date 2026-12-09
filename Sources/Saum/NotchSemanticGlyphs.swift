@@ -322,7 +322,7 @@ private struct NotchPowerBatteryGlyph: View {
 
                 if connected {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 7.2, weight: .black))
+                        .font(NotchType.micro.weight(.black))
                         .foregroundStyle(Color.black.opacity(0.90))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .scaleEffect(active ? 1.0 : 0.55)

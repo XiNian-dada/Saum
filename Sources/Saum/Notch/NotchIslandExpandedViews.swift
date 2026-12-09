@@ -384,7 +384,6 @@ extension NotchIslandSurfaceView {
                     .lineLimit(1)
                     .fixedSize()
                 Button {
-                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                     onExtendTimer(5 * 60)
                 } label: {
                     Text(verbatim: "+5")

@@ -303,7 +303,7 @@ private struct USBFlashDriveCanvas: View, Animatable {
             // Crisp warning badge anchored to the drive shoulder strictly for unsafe removal
             if kind == .unsafeRemoval {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(NotchType.micro.weight(.bold))
                     .foregroundStyle(Self.appleOrange)
                     .symbolEffect(.bounce, value: warningBadgeVisible && !reduceMotion)
                     .padding(1.2)

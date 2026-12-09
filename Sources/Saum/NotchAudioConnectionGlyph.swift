@@ -79,7 +79,7 @@ struct NotchAudioConnectionCard: View {
         }
         .onAppear {
             if !reduceMotion {
-                withAnimation(.spring(duration: 0.58, bounce: 0.12).delay(0.10)) {
+                withAnimation(NotchMotionTokens.glyphSequence.delay(0.10)) {
                     batteryRingAppeared = true
                 }
             } else {
@@ -92,7 +92,7 @@ struct NotchAudioConnectionCard: View {
                     reduceMotion: reduceMotion
                 )
             } else {
-                let motion = Animation.spring(duration: 0.50, bounce: 0.16).delay(0.08)
+                let motion = NotchMotionTokens.glyphSequence.delay(0.08)
                 withAnimation(reduceMotion ? nil : motion) { wiredLinked = true }
             }
         }
@@ -126,7 +126,7 @@ struct NotchAudioConnectionCard: View {
             .foregroundStyle(.white)
             .lineLimit(1)
             .truncationMode(.tail)
-            .minimumScaleFactor(0.87)
+            .minimumScaleFactor(0.85)
     }
 
     private var resolvedModel: AirPodsModel {
@@ -177,7 +177,7 @@ struct NotchAudioConnectionCard: View {
         if let level {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(verbatim: L10n.string(side, language: language))
-                    .font(.system(size: 9, weight: .medium))
+                    .font(NotchType.micro.weight(.medium))
                     .foregroundStyle(.white.opacity(0.69))
                 percentage(level)
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
@@ -186,7 +186,7 @@ struct NotchAudioConnectionCard: View {
             .transition(
                 reduceMotion
                     ? .opacity
-                    : .opacity.combined(with: .scale(scale: 0.88)).combined(with: .offset(y: 2))
+                    : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(y: 2))
             )
         } else {
             Color.clear.frame(width: 0, height: 0)
@@ -219,7 +219,7 @@ struct NotchAudioConnectionCard: View {
             NotchBatteryRingView(
                 percent: main,
                 isCharging: false,
-                size: 25,
+                size: NotchBatteryRingMetrics.standardSize,
                 lineWidth: 2,
                 trackOpacity: 0.22,
                 progressOverride: trimProgress
@@ -227,7 +227,7 @@ struct NotchAudioConnectionCard: View {
                 percentage(main)
                     .font(.system(size: main == 100 ? 8 : 9, weight: .semibold, design: .rounded))
             }
-            .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: trimProgress)
+            .animation(reduceMotion ? nil : NotchMotionTokens.glyphSettle, value: trimProgress)
         } else if resolvedModel.hasChargingCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
             Image(systemName: caseSymbol)
                 .font(.system(size: 17, weight: .medium))
@@ -248,8 +248,8 @@ struct NotchAudioConnectionCard: View {
 
     private func compactLevel(_ level: Int, symbol: String) -> some View {
         HStack(spacing: 2) {
-            Image(systemName: symbol).font(.system(size: 9))
-            percentage(level).font(.system(size: 9, weight: .semibold, design: .rounded))
+            Image(systemName: symbol).font(.system(size: 10))
+            percentage(level).font(NotchType.micro)
         }
     }
 
@@ -452,10 +452,10 @@ private final class AirPodsMotionSequencer {
 
         // Weighted, unhurried magnetic AirPods case springs: deliberate lid flip, smooth arc lift-out,
         // tactile return descent, and gentle magnetic snap shut — sequenced without interrupting in-flight ears.
-        let earLiftMotion = Animation.spring(duration: 0.46, bounce: 0.16)
-        let earSeatMotion = Animation.spring(duration: 0.38, bounce: 0.08)
-        let lidOpenMotion = Animation.spring(duration: 0.36, bounce: 0.18)
-        let lidCloseMotion = Animation.spring(duration: 0.34, bounce: 0.12)
+        let earLiftMotion = NotchMotionTokens.glyphSequence
+        let earSeatMotion = NotchMotionTokens.glyphSettle
+        let lidOpenMotion = NotchMotionTokens.glyphEmphasis
+        let lidCloseMotion = NotchMotionTokens.glyphEmphasis
 
         while !Task.isCancelled {
             guard !queuedSteps.isEmpty else {
@@ -528,4 +528,3 @@ private final class AirPodsMotionSequencer {
         }
     }
 }
-
