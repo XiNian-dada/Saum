@@ -1460,3 +1460,10 @@
 "clipboard.transform.base64_decode" = "Base64 解码";
 "clipboard.transform.uppercase" = "转为大写";
 "clipboard.transform.lowercase" = "转为小写";
+"clipboard.store_error.title" = "剪贴板历史暂不可用";
+"clipboard.store_error.load_failed" = "无法重新加载剪贴板历史；成功重试前将保留现有显示内容。";
+"clipboard.store_error.delete_failed" = "无法删除此项目，它可能仍保留在磁盘中。";
+"clipboard.store_error.clear_unpinned_failed" = "无法清除未固定的历史记录，这些项目可能仍保留在磁盘中。";
+"clipboard.store_error.clear_all_failed" = "无法清除剪贴板历史，已保存的数据可能仍保留在磁盘中。";
+"clipboard.store_error.retry" = "重试";
+"clipboard.store_error.dismiss" = "忽略";
