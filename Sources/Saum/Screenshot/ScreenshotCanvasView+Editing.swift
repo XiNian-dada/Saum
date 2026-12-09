@@ -281,8 +281,8 @@ extension ScreenshotCanvasView {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         _ = control
-        _ = textView
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            guard !textView.hasMarkedText() else { return false }
             commitActiveTextField()
             return true
         }

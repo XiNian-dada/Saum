@@ -168,12 +168,47 @@ final class ScreenshotCoordinator {
                     hud.start(region: region, language: language)
                 }
 
-                overlay.present(capture: capture, language: language)
+                let canStow = notchController?.isSurfaceActive == true
+                    && notchController?.appState.hasHardwareNotchScreen == true
+                    && notchController?.appState.prefs.notchDropShelfEnabled == true
+                overlay.present(capture: capture, language: language, isStowEnabled: canStow)
             } catch ScreenshotCaptureError.permissionDenied {
                 guard !Task.isCancelled else { return }
-                onPermissionDenied()
+                let hasRequestedPermission = UserDefaults.standard.bool(forKey: "screenshot.permission.requested")
+                let alert = NSAlert()
+                alert.messageText = L10n.string("screenshot.permission.required", language: language)
+                alert.addButton(withTitle: L10n.string(
+                    hasRequestedPermission ? "screenshot.action.open_settings" : "screenshot.permission.continue",
+                    language: language
+                ))
+                alert.addButton(withTitle: L10n.string("common.cancel", language: language))
+                if alert.runModal() == .alertFirstButtonReturn {
+                    if hasRequestedPermission {
+                        SystemActions.openScreenRecordingSettings()
+                    } else {
+                        UserDefaults.standard.set(true, forKey: "screenshot.permission.requested")
+                        if CGRequestScreenCaptureAccess() {
+                            Task { @MainActor [weak self] in
+                                await Task.yield()
+                                self?.startCapture(
+                                    language: language,
+                                    notchController: notchController,
+                                    onPermissionDenied: onPermissionDenied,
+                                    onColorPicked: onColorPicked,
+                                    onOCRRecognized: onOCRRecognized
+                                )
+                            }
+                        } else {
+                            SystemActions.openScreenRecordingSettings()
+                        }
+                    }
+                }
             } catch {
-                // Ignore transient capture cancellation/errors cleanly.
+                guard !Task.isCancelled else { return }
+                let alert = NSAlert()
+                alert.messageText = error.localizedDescription
+                alert.addButton(withTitle: L10n.string("common.ok", language: language))
+                alert.runModal()
             }
         }
     }

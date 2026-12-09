@@ -233,13 +233,13 @@ final class ScreenshotFlyInAnimator {
             var currentCorner = 6.0 + 4.0 * easedShrink
             var currentOpacity: Float = 1.0
 
-            if catchStartTime == nil, (elapsed >= 0.24 && distance <= 24) || elapsed >= 0.72 {
+            if catchStartTime == nil, (elapsed >= 0.24 && distance <= 24) || elapsed >= 0.40 {
                 catchStartTime = now
                 catchStartSize = currentSize
             }
 
             if let fadeStart = catchStartTime {
-                let fadeT = min((now - fadeStart) / 0.085, 1.0)
+                let fadeT = min((now - fadeStart) / 0.08, 1.0)
                 let easedFade = fadeT * fadeT
                 position.x += (mouse.x - position.x) * min(1.0, 0.38 + 0.52 * fadeT)
                 position.y += (mouse.y - position.y) * min(1.0, 0.38 + 0.52 * fadeT)

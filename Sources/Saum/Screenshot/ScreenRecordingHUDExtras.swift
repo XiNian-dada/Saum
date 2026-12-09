@@ -7,8 +7,11 @@ final class ScreenRecordingCountdown {
     private var monitor: Any?
     private var skipRequested = false
     private var cancelRequested = false
+    private var previousApp: NSRunningApplication?
 
     func run(in region: NSRect, language: AppLanguage) async -> Bool {
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
         skipRequested = false
         cancelRequested = false
         let panel = CountdownPanel(
@@ -79,6 +82,10 @@ final class ScreenRecordingCountdown {
         panel?.orderOut(nil)
         panel?.close()
         panel = nil
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            previousApp?.activate()
+        }
+        previousApp = nil
     }
 
     @objc private func skip() { skipRequested = true }
