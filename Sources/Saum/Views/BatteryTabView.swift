@@ -57,7 +57,7 @@ struct BatteryTabView: View {
             isPresented: Binding(get: { pendingChange != nil }, set: { if !$0 { pendingChange = nil } }),
             presenting: pendingChange
         ) { change in
-            Button(state.t("common.confirm")) {
+            Button(confirmActionTitle(for: change)) {
                 switch change {
                 case .limit(let enabled): state.setChargeLimitEnabled(enabled)
                 case .topUp: state.toggleTopUp()
@@ -78,7 +78,7 @@ struct BatteryTabView: View {
     }
 
     private var alDenteConflictBanner: some View {
-        SurfaceCard(padding: 14, tint: .orange) {
+        SurfaceCard(padding: 14, tint: SaumPalette.warning) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(SaumPalette.warning)
@@ -143,30 +143,23 @@ struct BatteryTabView: View {
             return state.t("battery.status.on_ac")
         }()
 
+        let batteryHealth = HealthLevel.battery(percent: bat.chargePercent, isCharging: bat.isCharging)
         let statusColor: Color = {
-            if state.isDischargeActive || bat.isAdapterInhibitedSMC {
-                return .orange
-            }
-            if !bat.isExternalConnected {
-                return bat.chargePercent <= 20 ? .orange : .secondary
-            }
+            if state.isDischargeActive || bat.isAdapterInhibitedSMC { return Color.readableSecondary }
+            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
             if bat.isCharging || state.isTopUpActive {
-                return .green
+                return SaumPalette.normal
             }
             if bat.isChargingInhibitedSMC {
-                return isInhibitedBelowLimit ? .orange : .accentColor
+                return isInhibitedBelowLimit ? SaumPalette.warning : .accentColor
             }
-            return .secondary
+            return Color.readableSecondary
         }()
 
         let gaugeTint: Color = {
-            if state.isDischargeActive || bat.isAdapterInhibitedSMC {
-                return .orange
-            }
-            if !bat.isExternalConnected && bat.chargePercent <= 20 {
-                return .orange
-            }
-            return bat.isCharging ? .green : .accentColor
+            if state.isDischargeActive || bat.isAdapterInhibitedSMC { return .accentColor }
+            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
+            return bat.isCharging ? SaumPalette.normal : .accentColor
         }()
 
         let editorExpanded = showLimitEditor
@@ -231,11 +224,7 @@ struct BatteryTabView: View {
 
                         Capsule()
                             .fill(
-                                LinearGradient(
-                                    colors: [gaugeTint.opacity(0.82), gaugeTint],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
+                                gaugeTint
                             )
                             .frame(width: min(w, max(14, w * pctRatio)), height: 14)
 
@@ -279,21 +268,30 @@ struct BatteryTabView: View {
 
                     if bat.supportsDischargeControl {
                         let discharging = state.isDischargeActive || bat.isAdapterInhibitedSMC
-                        Button(state.t(discharging ? "battery.action.stop_discharge" : "battery.action.discharge")) {
-                            if discharging {
-                                state.toggleDischargeMode()
-                            } else {
-                                pendingChange = .discharge
+                        Toggle(isOn: Binding(
+                            get: { discharging },
+                            set: { enabled in
+                                if enabled != discharging {
+                                    if enabled { pendingChange = .discharge }
+                                    else { state.toggleDischargeMode() }
+                                }
                             }
+                        )) {
+                            Text(state.t(discharging ? "battery.action.stop_discharge" : "battery.action.discharge"))
                         }
-                        .compactPillButton(discharging ? .prominent : .neutral)
+                        .toggleStyle(.button)
+                        .tint(discharging ? Color.accentColor : nil)
                         .disabled(state.isApplyingBattery || state.isManagingHelper || state.isAlDenteRunning || (!discharging && !bat.isExternalConnected))
                     }
 
-                    Button(state.isTopUpActive ? state.t("battery.action.stop_topup") : state.t("battery.action.topup")) {
-                        pendingChange = .topUp
+                    Toggle(isOn: Binding(
+                        get: { state.isTopUpActive },
+                        set: { _ in pendingChange = .topUp }
+                    )) {
+                        Text(state.t(state.isTopUpActive ? "battery.action.stop_topup" : "battery.action.topup"))
                     }
-                    .compactPillButton(state.isTopUpActive ? .prominent : .neutral)
+                    .toggleStyle(.button)
+                    .tint(state.isTopUpActive ? Color.accentColor : nil)
                     .disabled(state.isApplyingBattery || state.isManagingHelper || state.isAlDenteRunning || (!state.isTopUpActive && !bat.isExternalConnected))
                 }
 
@@ -310,6 +308,8 @@ struct BatteryTabView: View {
                                 in: 50...95,
                                 step: 5
                             )
+                            .accessibilityLabel(state.t("battery.limit.adjust"))
+                            .labelsHidden()
 
                             HStack(spacing: 6) {
                                 ForEach([80, 85, 90], id: \.self) { preset in
@@ -360,7 +360,8 @@ struct BatteryTabView: View {
                     adapterTitle: state.t("battery.power.adapter"),
                     adapterRatedFormat: state.t("battery.power.adapter_rated_fmt"),
                     batteryTitle: state.t("battery.power.battery"),
-                    systemTitle: state.t("battery.power.system")
+                    systemTitle: state.t("battery.power.system"),
+                    language: state.language
                 )
 
                 SaumHairlineDivider()
@@ -417,7 +418,7 @@ struct BatteryTabView: View {
                             .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
                     )
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
                 .fixedSize()
             }
 
@@ -527,7 +528,7 @@ struct BatteryTabView: View {
                     )
                     healthSummaryTile(
                         title: state.t("battery.health.temp"),
-                        value: bat.batteryTempC.map { String(format: "%.1f°C", $0) } ?? "—"
+                        value: bat.batteryTempC.map { PopoverTemperatureFormatter.format($0) } ?? "—"
                     )
                 }
 
@@ -560,9 +561,9 @@ struct BatteryTabView: View {
                         SaumHairlineDivider()
                             .padding(.vertical, 2)
 
-                        detailRow(state.t("battery.health.design_cap"), "\(bat.designCapacityMah) mAh (100%)")
-                        detailRow(state.t("battery.health.raw_max"), String(format: "%d mAh (%.0f%%)", bat.rawMaxCapacityMah, bat.rawHealthPercent))
-                        detailRow(state.t("battery.health.macos_nominal"), String(format: "%d mAh (%.0f%%)", bat.nominalMaxCapacityMah, bat.nominalHealthPercent))
+                        detailRow(state.t("battery.health.design_cap"), state.f("unit.capacity_fmt", bat.designCapacityMah, "100%"))
+                        detailRow(state.t("battery.health.raw_max"), state.f("unit.capacity_health_fmt", bat.rawMaxCapacityMah, bat.rawHealthPercent))
+                        detailRow(state.t("battery.health.macos_nominal"), state.f("unit.capacity_health_fmt", bat.nominalMaxCapacityMah, bat.nominalHealthPercent))
                         if let mins = bat.timeRemainingMinutes {
                             detailRow(state.t("battery.health.time_remaining"), SaumFormat.duration(TimeInterval(mins * 60), language: state.language))
                         }
@@ -573,10 +574,10 @@ struct BatteryTabView: View {
                         SaumHairlineDivider()
                             .padding(.vertical, 2)
 
-                        detailRow(state.t("battery.elec.current"), String(format: "%.2f A", Double(bat.batteryAmperageMa) / 1000.0))
-                        detailRow(state.t("battery.elec.voltage"), String(format: "%.2f V", Double(bat.batteryVoltageMv) / 1000.0))
-                        detailRow(state.t("battery.elec.power"), bat.batteryPowerW.map { String(format: "%.2f W", $0) } ?? "—")
-                        detailRow(state.t("battery.elec.system_load"), bat.systemPowerW.map { String(format: "%.2f W", $0) } ?? "—")
+                        detailRow(state.t("battery.elec.current"), state.f("unit.current_fmt", Double(bat.batteryAmperageMa) / 1000.0))
+                        detailRow(state.t("battery.elec.voltage"), state.f("unit.voltage_fmt", Double(bat.batteryVoltageMv) / 1000.0))
+                        detailRow(state.t("battery.elec.power"), bat.batteryPowerW.map { state.f("unit.power_fmt", $0) } ?? "—")
+                        detailRow(state.t("battery.elec.system_load"), bat.systemPowerW.map { state.f("unit.power_fmt", $0) } ?? "—")
                         detailRow(state.t("battery.elec.low_power"), bat.isLowPowerModeEnabled ? state.t("battery.elec.low_power_on") : state.t("battery.elec.low_power_off"))
 
                         if bat.isExternalConnected {
@@ -584,13 +585,13 @@ struct BatteryTabView: View {
                                 .padding(.vertical, 2)
 
                             if let watts = bat.adapterWatts {
-                                detailRow(state.t("battery.adapter.watts"), "\(watts) W")
+                                detailRow(state.t("battery.adapter.watts"), state.f("unit.power_integer_fmt", watts))
                             }
                             if let mv = bat.adapterVoltageMv {
-                                detailRow(state.t("battery.adapter.voltage"), String(format: "%.2f V", Double(mv) / 1000.0))
+                                detailRow(state.t("battery.adapter.voltage"), state.f("unit.voltage_fmt", Double(mv) / 1000.0))
                             }
                             if let ma = bat.adapterAmperageMa {
-                                detailRow(state.t("battery.adapter.current"), String(format: "%.2f A", Double(ma) / 1000.0))
+                                detailRow(state.t("battery.adapter.current"), state.f("unit.current_fmt", Double(ma) / 1000.0))
                             }
                             if let name = bat.adapterName {
                                 detailRow(state.t("battery.adapter.name"), name)
@@ -609,6 +610,17 @@ struct BatteryTabView: View {
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.batteryShowDetailedStats)
+    }
+
+    private func confirmActionTitle(for change: BatteryChange) -> String {
+        switch change {
+        case .limit(let enabled):
+            return state.t(enabled ? "battery.limit.enable" : "battery.limit.disable")
+        case .topUp:
+            return state.t(state.isTopUpActive ? "battery.action.stop_topup" : "battery.action.topup")
+        case .discharge:
+            return state.t(state.isDischargeActive ? "battery.action.stop_discharge" : "battery.action.discharge")
+        }
     }
 
     private func healthSummaryTile(title: String, value: String) -> some View {

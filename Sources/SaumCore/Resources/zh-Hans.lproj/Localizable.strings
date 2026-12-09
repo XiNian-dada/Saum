@@ -74,11 +74,12 @@
 "processes.col.name" = "进程";
 "processes.empty" = "没有匹配的进程。";
 "processes.count_summary_fmt" = "匹配 %d 个 · 全部 %d 个";
+"processes.pid_label_fmt" = "PID %@";
 "processes.root_sys" = "系统/root";
 "processes.hot_fmt" = "持续 %@";
 "processes.children_fmt" = "%d 子进程";
 "processes.reveal_finder" = "在访达中显示";
-"processes.terminate" = "终止进程 (SIGTERM)";
+"processes.terminate" = "退出";
 "processes.force_quit" = "强制退出 (SIGKILL)";
 "processes.force_quit_short" = "强制退出";
 "processes.quitting" = "正在退出…";
@@ -124,6 +125,7 @@
 "startup.reveal_plist" = "在访达中显示配置文件";
 "startup.enable" = "启用";
 "startup.disable" = "禁用";
+"startup.disable_with_ellipsis" = "禁用…";
 "startup.confirm.enable_title" = "启用自启项？";
 "startup.confirm.disable_title" = "禁用自启项？";
 "startup.confirm.enable_action" = "启用 %@";
@@ -148,6 +150,14 @@
 "logs.title" = "大日志文件 (~/Library/Logs ≥ 50 MB)";
 "logs.empty" = "未发现膨胀日志文件。";
 "logs.reveal" = "定位";
+
+"unit.rpm_fmt" = "%.0f RPM";
+"unit.capacity_fmt" = "%d mAh（%@）";
+"unit.capacity_health_fmt" = "%d mAh（%.0f%%）";
+"unit.current_fmt" = "%.2f A";
+"unit.voltage_fmt" = "%.2f V";
+"unit.power_fmt" = "%.2f W";
+"unit.power_integer_fmt" = "%d W";
 
 "fans.not_present" = "当前 Mac 未检测到可控的 SMC 风扇。";
 "fans.name.left" = "左风扇";
@@ -358,7 +368,9 @@
 "overview.battery_discharging" = "放电中";
 "overview.battery_on_battery" = "使用电池";
 "overview.battery_ac" = "电源供电";
-"overview.soc_temp_fmt" = "芯片 %.0f°C";
+"overview.battery_temp_cycles_fmt" = "%@ · %d 次循环";
+"overview.battery_cycles_fmt" = "%d 次循环";
+"overview.soc_temp_fmt" = "芯片 %@";
 "overview.power_fmt" = "%.1f W";
 
 "battery.not_present" = "当前 Mac 未检测到内置电池。";
@@ -419,12 +431,12 @@
 "battery.msg.limit_requires_helper" = "开启自动限充需先安装免密 SMC 助手，避免后台弹窗要密码。";
 "battery.unsupported" = "当前机型未暴露受支持的 SMC 充放电控制键。";
 
-"fans.soc_temp_fmt" = "芯片峰值 %.0f°C";
+"fans.soc_temp_fmt" = "芯片峰值 %@";
 "fans.curve.title" = "极简温控自动曲线";
 "fans.curve.enable" = "启用温控曲线";
 "fans.curve.requires_helper" = "需先在上方安装免密 SMC 助手才可自动调速。";
-"fans.curve.start_temp_fmt" = "起转温度：%.0f°C";
-"fans.curve.high_temp_fmt" = "满档温度：%.0f°C";
+"fans.curve.start_temp_fmt" = "起转温度：%@";
+"fans.curve.high_temp_fmt" = "满档温度：%@";
 "fans.curve.high_pct_fmt" = "目标高档转速：%.0f%%";
 "fans.curve.hysteresis_note" = "温度回落至起转温度 - 5°C 以下自动恢复系统控制。";
 "fans.helper.upgrade" = "升级助手";

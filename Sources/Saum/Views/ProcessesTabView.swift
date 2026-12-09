@@ -43,41 +43,11 @@ struct ProcessesTabView: View {
     private func controlsCard(display: DerivedProcessDisplay) -> some View {
         SurfaceCard(padding: 12) {
             VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.body)
-                        .foregroundStyle(Color.readableSecondary)
-                    TextField(state.t("processes.search_placeholder"), text: $state.processSearchQuery)
-                        .focused($searchFocused)
-                        .textFieldStyle(.plain)
-                        .font(.body)
-                    if !state.processSearchQuery.isEmpty {
-                        Button {
-                            state.processSearchQuery = ""
-                            searchFocused = true
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.body)
-                                .foregroundStyle(Color.readableSecondary)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(state.t("processes.clear_search"))
-                        .accessibilityLabel(state.t("processes.clear_search"))
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
-                    }
-                }
-                .animation(reduceMotion ? nil : SaumMotion.snappy, value: state.processSearchQuery.isEmpty)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule()
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.35 : 0.72))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11), lineWidth: 0.7)
+                PopoverSearchField(
+                    text: $state.processSearchQuery,
+                    placeholder: state.t("processes.search_placeholder"),
+                    clearLabel: state.t("processes.clear_search"),
+                    focused: $searchFocused
                 )
 
                 HStack(spacing: 8) {
@@ -380,7 +350,7 @@ private struct ProcessRowCell: View, Equatable {
                             if isKeepingAwake {
                                 Image(systemName: "cup.and.saucer.fill")
                                     .font(.caption2)
-                                    .foregroundStyle(Color(red: 0.96, green: 0.72, blue: 0.26))
+                                    .foregroundStyle(SaumPalette.info)
                                     .help(keepAwakeBadgeTooltip)
                             }
                             if isTerminating {
@@ -503,27 +473,38 @@ private struct ProcessInspectorDrawer: View {
                 if entry.isOwnedByCurrentUser {
                     HStack(spacing: 6) {
                         let isWatching = state.isWatchingProcessExit(pid: entry.pid)
-                        Button {
-                            state.toggleWatchProcessExit(pid: entry.pid, name: entry.name)
-                        } label: {
+                        Toggle(isOn: Binding(
+                            get: { isWatching },
+                            set: { enabled in
+                                if enabled != isWatching { state.toggleWatchProcessExit(pid: entry.pid, name: entry.name) }
+                            }
+                        )) {
                             Image(systemName: isWatching ? "bell.fill" : "bell")
                         }
-                        .compactPillButton(isWatching ? .prominent : .neutral)
+                        .labelsHidden()
+                        .toggleStyle(.button)
+                        .tint(isWatching ? Color.accentColor : Color.secondary)
                         .help(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
                         .accessibilityLabel(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
 
                         let isAwake = state.isKeepingAwakeForProcess(pid: entry.pid)
-                        Button {
-                            if isAwake {
-                                state.stopKeepAwake()
-                            } else {
-                                state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name)
+                        Toggle(isOn: Binding(
+                            get: { isAwake },
+                            set: { enabled in
+                                if enabled && !isAwake {
+                                    state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name)
+                                } else if !enabled && isAwake {
+                                    state.stopKeepAwake()
+                                }
                             }
-                        } label: {
+                        )) {
                             Image(systemName: isAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
                         }
-                        .compactPillButton(isAwake ? .prominent : .neutral)
+                        .labelsHidden()
+                        .toggleStyle(.button)
+                        .tint(isAwake ? Color.accentColor : Color.secondary)
                         .help(state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"))
+                        .accessibilityLabel(state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"))
 
                         Spacer(minLength: 0)
 

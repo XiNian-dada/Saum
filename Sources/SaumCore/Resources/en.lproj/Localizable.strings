@@ -74,11 +74,12 @@
 "processes.col.name" = "Process";
 "processes.empty" = "No matching processes.";
 "processes.count_summary_fmt" = "%d matching · %d total";
+"processes.pid_label_fmt" = "PID %@";
 "processes.root_sys" = "root/sys";
 "processes.hot_fmt" = "Hot %@";
 "processes.children_fmt" = "%d sub";
 "processes.reveal_finder" = "Reveal in Finder";
-"processes.terminate" = "Terminate (SIGTERM)";
+"processes.terminate" = "Quit";
 "processes.force_quit" = "Force Quit (SIGKILL)";
 "processes.force_quit_short" = "Force Quit";
 "processes.quitting" = "Quitting…";
@@ -102,7 +103,7 @@
 "processes.confirm_sigkill.message" = "%@ (PID %d) did not exit gracefully. Sending SIGKILL terminates it immediately and unsaved data may be lost.";
 
 "startup.issues_only" = "Issues Only";
-"startup.count_summary_fmt" = "%d items · %d issues";
+"startup.count_summary_fmt" = "%d items · Issues: %d";
 "startup.empty_issues" = "No startup issues detected";
 "startup.empty_all" = "No third-party LaunchAgents or LaunchDaemons found";
 "startup.scope.user" = "User Agent";
@@ -124,6 +125,7 @@
 "startup.reveal_plist" = "Show Config File in Finder";
 "startup.enable" = "Enable";
 "startup.disable" = "Disable";
+"startup.disable_with_ellipsis" = "Disable…";
 "startup.confirm.enable_title" = "Enable LaunchAgent?";
 "startup.confirm.disable_title" = "Disable LaunchAgent?";
 "startup.confirm.enable_action" = "Enable %@";
@@ -148,6 +150,14 @@
 "logs.title" = "Large Logs (~/Library/Logs ≥ 50 MB)";
 "logs.empty" = "No bloated logs found.";
 "logs.reveal" = "Reveal";
+
+"unit.rpm_fmt" = "%.0f RPM";
+"unit.capacity_fmt" = "%d mAh (%@)";
+"unit.capacity_health_fmt" = "%d mAh (%.0f%%)";
+"unit.current_fmt" = "%.2f A";
+"unit.voltage_fmt" = "%.2f V";
+"unit.power_fmt" = "%.2f W";
+"unit.power_integer_fmt" = "%d W";
 
 "fans.not_present" = "No controllable SMC fans detected on this Mac.";
 "fans.name.left" = "Left Fan";
@@ -358,7 +368,9 @@
 "overview.battery_discharging" = "Discharging";
 "overview.battery_on_battery" = "On Battery";
 "overview.battery_ac" = "On AC";
-"overview.soc_temp_fmt" = "SoC %.0f°C";
+"overview.battery_temp_cycles_fmt" = "%@ · %d cycles";
+"overview.battery_cycles_fmt" = "%d cycles";
+"overview.soc_temp_fmt" = "SoC %@";
 "overview.power_fmt" = "%.1f W";
 
 "battery.not_present" = "No internal battery detected on this Mac.";
@@ -419,12 +431,12 @@
 "battery.msg.limit_requires_helper" = "Install the passwordless SMC helper for automatic background limit control.";
 "battery.unsupported" = "This Mac does not expose supported SMC charge/discharge keys.";
 
-"fans.soc_temp_fmt" = "SoC Peak %.0f°C";
+"fans.soc_temp_fmt" = "SoC Peak %@";
 "fans.curve.title" = "Simple Auto Fan Curve";
 "fans.curve.enable" = "Auto Curve";
 "fans.curve.requires_helper" = "Requires the passwordless SMC helper installed above.";
-"fans.curve.start_temp_fmt" = "Ramp Start: %.0f°C";
-"fans.curve.high_temp_fmt" = "Max Target Temp: %.0f°C";
+"fans.curve.start_temp_fmt" = "Ramp Start: %@";
+"fans.curve.high_temp_fmt" = "Max Target Temp: %@";
 "fans.curve.high_pct_fmt" = "Max Fan Speed: %.0f%%";
 "fans.curve.hysteresis_note" = "Restores Auto automatically below Start Temp - 5°C.";
 "fans.helper.upgrade" = "Upgrade Helper";
