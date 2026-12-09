@@ -90,4 +90,22 @@ struct NotchDownloadTests {
         #expect(tracker.activeItems.first?.fraction == 1)
         #expect(tracker.activeItems.first?.percentInt == 100)
     }
+
+    @Test func cancellingReplacementOverExistingFileDoesNotAnnounceCompletion() {
+        var tracker = DownloadDirectoryDiffTracker()
+        let oldTime = Date(timeIntervalSince1970: 100)
+        let existing = DownloadEntrySnapshot(
+            fileName: "archive.zip",
+            url: URL(fileURLWithPath: "/tmp/Downloads/archive.zip"),
+            byteSize: 2048,
+            modifiedAt: oldTime
+        )
+        tracker.seed(entries: [existing], now: oldTime)
+        _ = tracker.update(entries: [existing, entry("archive.zip.crdownload", bytes: 512)], now: oldTime.addingTimeInterval(5))
+        #expect(tracker.activeItems.count == 1)
+        // Partial disappears while original file is untouched -> cancelled replacement, NOT a new completion.
+        let cancelled = tracker.update(entries: [existing], now: oldTime.addingTimeInterval(10))
+        #expect(cancelled.isEmpty)
+        #expect(tracker.activeItems.isEmpty)
+    }
 }

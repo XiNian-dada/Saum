@@ -14,6 +14,9 @@ final class NotchDownloadMonitor {
     private var seeded = false
     private var scanning = false
     private var scanAgain = false
+    private var lastProgressBytes: [String: Int64] = [:]
+    private var unchangedSampleTicks = 0
+    private static let maxUnchangedSampleTicks = 12
     var onChange: (([DownloadProgressItem], [DownloadProgressItem]) -> Void)?
 
     func start() {
@@ -22,6 +25,8 @@ final class NotchDownloadMonitor {
         directoryURL = url
         generation = UUID()
         seeded = false
+        lastProgressBytes = [:]
+        unchangedSampleTicks = 0
         let descriptor = open(url.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
         // Run the lightweight O_EVTONLY notification source on DispatchQueue.main so Swift 6
@@ -46,6 +51,8 @@ final class NotchDownloadMonitor {
         generation = UUID()
         scanning = false
         scanAgain = false
+        lastProgressBytes = [:]
+        unchangedSampleTicks = 0
         debounceTask?.cancel()
         debounceTask = nil
         scanTask?.cancel()
@@ -99,6 +106,21 @@ final class NotchDownloadMonitor {
         }
         onChange?(tracker.activeItems, completed)
         guard !tracker.activeItems.isEmpty else {
+            lastProgressBytes = [:]
+            unchangedSampleTicks = 0
+            sampleTask?.cancel()
+            sampleTask = nil
+            return
+        }
+        let snapshot = Dictionary(uniqueKeysWithValues: tracker.activeItems.map { ($0.id, $0.bytesReceived) })
+        if snapshot == lastProgressBytes {
+            unchangedSampleTicks += 1
+        } else {
+            lastProgressBytes = snapshot
+            unchangedSampleTicks = 0
+        }
+        // Stop periodic sampling for paused/abandoned partial downloads; O_EVTONLY directory events wake it on resume.
+        if unchangedSampleTicks >= Self.maxUnchangedSampleTicks {
             sampleTask?.cancel()
             sampleTask = nil
             return

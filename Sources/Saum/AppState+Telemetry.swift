@@ -190,10 +190,10 @@ extension AppState {
                 if smcOptions.contains(.batteryTempAndPower) {
                     lastBatteryPowerSampleAt = now
                 }
-
                 if let batResult = hw.2 {
                     lastBatteryHardwareSampleAt = now
                     batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
+                    if case .transientError = batResult { await stopForcedDischargeForInvalidTelemetryIfNeeded() }
                 }
                 if let readFans = hw.0.fans {
                     lastFansHardwareSampleAt = now

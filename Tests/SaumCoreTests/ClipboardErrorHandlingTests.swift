@@ -61,6 +61,10 @@ final class ClipboardErrorHandlingTests: XCTestCase {
         XCTAssertEqual(coordinator.state.items, items)
         XCTAssertEqual(coordinator.state.storeError, .clearAllFailed)
         XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+
+        let retryStillFailing = await coordinator.retryFailedOperation()
+        XCTAssertFalse(retryStillFailing.mutationSucceeded)
+        XCTAssertEqual(coordinator.state.storeError, .clearAllFailed)
     }
 
     func testSuccessfulClearAllWithFailedReloadShowsVerifiedMutationAndLoadWarning() async throws {

@@ -81,6 +81,8 @@ public struct DownloadDirectoryDiffTracker: Sendable {
     public private(set) var newlyCompleted: [DownloadProgressItem] = []
     private var previousBytes: [String: (Int64, Date, Double)] = [:]
     private var startedAt: [String: Date] = [:]
+    private var knownOrdinaryFiles: [String: (Int64, Date)] = [:]
+    private var initialDestinationState: [String: (Int64, Date)] = [:]
 
     public init() {}
 
@@ -88,6 +90,8 @@ public struct DownloadDirectoryDiffTracker: Sendable {
         activeItems = []
         previousBytes = [:]
         startedAt = [:]
+        knownOrdinaryFiles = [:]
+        initialDestinationState = [:]
         _ = update(entries: entries, now: now)
         newlyCompleted = []
     }
@@ -106,6 +110,9 @@ public struct DownloadDirectoryDiffTracker: Sendable {
             }
             let id = destinationName
             presentIDs.insert(id)
+            if startedAt[id] == nil, let preexisting = knownOrdinaryFiles[id] {
+                initialDestinationState[id] = preexisting
+            }
             let destination = entry.url.deletingLastPathComponent().appendingPathComponent(destinationName)
             let received = max(0, safari?.0 ?? (entry.fileName.lowercased().hasSuffix(".aria2")
                 ? byName[destinationName]?.byteSize ?? entry.byteSize : entry.byteSize))
@@ -124,16 +131,32 @@ public struct DownloadDirectoryDiffTracker: Sendable {
         }
         for item in activeItems where !presentIDs.contains(item.id) {
             if let file = byName[item.id], file.byteSize > 0 || file.isDirectory {
-                var done = item
-                done.bytesReceived = file.byteSize
-                done.phase = .completed
-                done.completedAt = now
-                done.updatedAt = now
-                completed.append(done)
+                let isUnchangedPreexisting: Bool
+                if let initial = initialDestinationState[item.id] {
+                    isUnchangedPreexisting = (file.byteSize == initial.0 && file.modifiedAt == initial.1)
+                } else {
+                    isUnchangedPreexisting = false
+                }
+                if !isUnchangedPreexisting {
+                    var done = item
+                    done.bytesReceived = file.byteSize
+                    done.phase = .completed
+                    done.completedAt = now
+                    done.updatedAt = now
+                    completed.append(done)
+                }
             }
             previousBytes.removeValue(forKey: item.id)
             startedAt.removeValue(forKey: item.id)
+            initialDestinationState.removeValue(forKey: item.id)
         }
+        knownOrdinaryFiles = Dictionary(
+            entries.compactMap { entry in
+                guard Self.descriptor(entry) == nil, !presentIDs.contains(entry.fileName) else { return nil }
+                return (entry.fileName, (entry.byteSize, entry.modifiedAt))
+            },
+            uniquingKeysWith: { _, newest in newest }
+        )
         activeItems = active.sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
         newlyCompleted = completed
         return completed

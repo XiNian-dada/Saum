@@ -532,6 +532,7 @@ final class NotchIslandController {
             collapse(userInitiated: true, allowCountdownRestore: false)
         }
         syncPanelVisibility()
+        if !suppressed { presentPendingDownload() }
     }
 
     func syncPanelVisibility() {

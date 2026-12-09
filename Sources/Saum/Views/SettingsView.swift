@@ -71,18 +71,29 @@ struct SettingsView: View {
 
         updatesSection
 
-        Section(state.t("cleaning.title")) {
-            Button(state.t("cleaning.start")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
-                .disabled(state.suppressPreferencesPersistence)
-            Text(state.t(cleaningAccessibilityGranted ? "cleaning.full_detail" : "cleaning.local_detail"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text(state.t("cleaning.emergency_hint"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if !cleaningAccessibilityGranted {
-                Button(state.t("cleaning.authorize")) { CleaningModeController.requestAccessibilityPermission() }
+        Section {
+            LabeledContent {
+                HStack(spacing: 8) {
+                    if !cleaningAccessibilityGranted {
+                        Button(state.t("cleaning.authorize")) {
+                            CleaningModeController.requestAccessibilityPermission()
+                        }
+                    }
+                    Button(state.t("cleaning.start")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
+                        .disabled(state.suppressPreferencesPersistence)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(state.t("cleaning.title"))
+                    Text(state.t(cleaningAccessibilityGranted ? "cleaning.full_detail" : "cleaning.local_detail"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+        } header: {
+            Text(state.t("cleaning.title"))
+        } footer: {
+            Text(state.t("cleaning.emergency_hint"))
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission

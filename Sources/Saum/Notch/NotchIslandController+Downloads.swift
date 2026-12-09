@@ -39,7 +39,7 @@ extension NotchIslandController {
     }
 
     func presentPendingDownload() {
-        guard isSurfaceActive, let item = pendingCompletedDownload else { return }
+        guard isSurfaceActive, !isSuppressedForCleaningMode, let item = pendingCompletedDownload else { return }
         guard Date.now.timeIntervalSince(item.completedAt ?? item.updatedAt) <= 30 else {
             pendingCompletedDownload = nil
             return

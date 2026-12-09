@@ -244,7 +244,13 @@ final class ClipboardMonitor {
 
     func retryStoreOperation() {
         if storeOpened {
-            reload()
+            Task { [weak self] in
+                guard let self else { return }
+                let result = await operationCoordinator.retryFailedOperation(limit: fetchLimit)
+                if result.mutationSucceeded { releaseThumbnailCache() }
+                applyOperationState()
+                if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
+            }
         } else {
             sync(prefs: currentPrefs, isBenchMode: false)
         }

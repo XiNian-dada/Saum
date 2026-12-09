@@ -82,7 +82,14 @@ public struct ClipboardHistoryOperationResult: Equatable, Sendable {
 
 @MainActor
 public final class ClipboardOperationCoordinator {
+    private enum FailedMutation: Equatable {
+        case delete(UUID)
+        case clearUnpinned
+        case clearAll
+    }
+
     private let store: any ClipboardHistoryStoring
+    private var lastFailedMutation: FailedMutation?
     public private(set) var state = ClipboardHistoryOperationState()
 
     public init(store: any ClipboardHistoryStoring) {
@@ -115,12 +122,14 @@ public final class ClipboardOperationCoordinator {
     public func delete(id: UUID, limit: Int = 500) async -> ClipboardHistoryOperationResult {
         do {
             try await store.delete(id: id)
+            lastFailedMutation = nil
             state.deleteSucceeded(id: id)
             return ClipboardHistoryOperationResult(
                 mutationSucceeded: true,
                 loadSucceeded: await load(limit: limit, preservingVerifiedContentsOnFailure: true)
             )
         } catch {
+            lastFailedMutation = .delete(id)
             return await mutationFailed(.deleteFailed, limit: limit)
         }
     }
@@ -129,12 +138,14 @@ public final class ClipboardOperationCoordinator {
     public func clearUnpinned(limit: Int = 500) async -> ClipboardHistoryOperationResult {
         do {
             try await store.clearUnpinned()
+            lastFailedMutation = nil
             state.clearUnpinnedSucceeded()
             return ClipboardHistoryOperationResult(
                 mutationSucceeded: true,
                 loadSucceeded: await load(limit: limit, preservingVerifiedContentsOnFailure: true)
             )
         } catch {
+            lastFailedMutation = .clearUnpinned
             return await mutationFailed(.clearUnpinnedFailed, limit: limit)
         }
     }
@@ -143,17 +154,37 @@ public final class ClipboardOperationCoordinator {
     public func clearAll(limit: Int = 500) async -> ClipboardHistoryOperationResult {
         do {
             try await store.clearAll()
+            lastFailedMutation = nil
             state.clearAllSucceeded()
             return ClipboardHistoryOperationResult(
                 mutationSucceeded: true,
                 loadSucceeded: await load(limit: limit, preservingVerifiedContentsOnFailure: true)
             )
         } catch {
+            lastFailedMutation = .clearAll
             return await mutationFailed(.clearAllFailed, limit: limit)
         }
     }
 
+    @discardableResult
+    public func retryFailedOperation(limit: Int = 500) async -> ClipboardHistoryOperationResult {
+        switch lastFailedMutation {
+        case .delete(let id):
+            return await delete(id: id, limit: limit)
+        case .clearUnpinned:
+            return await clearUnpinned(limit: limit)
+        case .clearAll:
+            return await clearAll(limit: limit)
+        case nil:
+            return ClipboardHistoryOperationResult(
+                mutationSucceeded: true,
+                loadSucceeded: await load(limit: limit)
+            )
+        }
+    }
+
     public func dismissStoreError() {
+        lastFailedMutation = nil
         state.dismissStoreError()
     }
 

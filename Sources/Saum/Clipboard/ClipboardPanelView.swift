@@ -37,12 +37,12 @@ struct ClipboardPanelView: View {
     var body: some View {
         VStack(spacing: 12) {
             header
+            if let storeError = monitor.storeError {
+                storeErrorBanner(storeError)
+            }
             if !appState.prefs.clipboardHistoryEnabled {
                 disabledView
             } else {
-                if let storeError = monitor.storeError {
-                    storeErrorBanner(storeError)
-                }
                 if monitor.items.isEmpty, !monitor.hasVerifiedStoreContents {
                     storeErrorEmptyState
                 } else {
