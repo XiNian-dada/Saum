@@ -180,8 +180,10 @@ final class ClipboardMonitor {
                 return
             }
             await refreshFromStore()
-            undoManager?.registerUndo(withTarget: self) { monitor in
-                monitor.restoreDeletedItem(item, imageData: imageData)
+            if item.imageBlobFilename == nil || imageData != nil {
+                undoManager?.registerUndo(withTarget: self) { monitor in
+                    monitor.restoreDeletedItem(item, imageData: imageData)
+                }
             }
         }
     }

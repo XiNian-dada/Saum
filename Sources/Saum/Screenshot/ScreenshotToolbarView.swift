@@ -78,7 +78,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             ]
             if let shortcut = shortcuts[kind] { btn.toolTip = "\(tooltip) (\(shortcut))" }
             if kind == .mosaic {
-                btn.toolTip = L10n.string("screenshot.tool.mosaic.brush_hint", language: language) + " (5)"
+                btn.toolTip = L10n.string("screenshot.tool.mosaic.brush_hint", language: language)
             }
             btn.target = self
             btn.action = #selector(handleToolTap(_:))

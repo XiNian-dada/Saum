@@ -553,6 +553,7 @@ public final class AppState {
     func releaseClosedUICaches() {
         guard !isPopoverOpen else { return }
         temporarilyRevealedTabs.removeAll()
+        if !visibleTabs.contains(selectedTab) { selectedTab = visibleTabs.first ?? .overview }
         cancelPendingForegroundRefreshTasks()
         inFlightTreeRebuildTask?.cancel()
         inFlightTreeRebuildTask = nil

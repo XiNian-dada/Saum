@@ -586,7 +586,8 @@ extension View {
         switch tone {
         case .prominent:
             frame(maxWidth: fullWidth ? .infinity : nil)
-                .saumGlassButton(prominent: true)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
         case .destructive:
             frame(maxWidth: fullWidth ? .infinity : nil)
                 .buttonStyle(.borderedProminent)
@@ -594,8 +595,9 @@ extension View {
                 .controlSize(.regular)
         case .neutral, .positive:
             frame(maxWidth: fullWidth ? .infinity : nil)
-                .saumGlassButton()
+                .buttonStyle(.bordered)
                 .tint(tone == .positive ? SaumPalette.normal : nil)
+                .controlSize(.regular)
         }
     }
 

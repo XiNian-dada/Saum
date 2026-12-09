@@ -140,7 +140,13 @@ struct NotchWeatherGreetingCard: View {
 
     private func formattedTemperature(_ celsius: Double) -> String {
         Measurement(value: celsius, unit: UnitTemperature.celsius)
-            .formatted(.measurement(width: .narrow, usage: .weather))
+            .formatted(
+                .measurement(
+                    width: .narrow,
+                    usage: .weather,
+                    numberFormatStyle: .number.precision(.fractionLength(0))
+                )
+            )
     }
 
     private var accessibilityDescription: String {

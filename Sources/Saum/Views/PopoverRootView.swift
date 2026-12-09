@@ -138,7 +138,9 @@ struct PopoverHeaderBar: View {
                                     : Color.primary
                             )
                     }
-                    .saumGlassButton()
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
                     .help(state.keepAwakeState?.formattedStatusSummary(at: Date(), language: state.language) ?? state.t("keep_awake.help"))
@@ -160,13 +162,13 @@ struct PopoverHeaderBar: View {
                             .foregroundStyle(.primary)
                             .contentTransition(.symbolEffect(.replace))
                     }
-                    .saumGlassButton()
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
                     .help(state.t("settings.section.profiles"))
                     .accessibilityLabel(state.t("settings.section.profiles"))
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
 
                     Button {
                         if !reduceMotion {
@@ -685,7 +687,8 @@ struct PopoverFooterBar: View {
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
-                    .saumGlassButton()
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
                     .fixedSize()
                     .help(state.t("footer.more"))
                     .accessibilityLabel(state.t("footer.more"))
