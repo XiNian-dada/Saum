@@ -298,9 +298,19 @@ extension MenuBarOverflowController {
                     }
                     if let opened {
                         self.rememberNativeWindow(opened.id, pid: opened.pid)
-                        self.restoreForwardingReveal()
-                        if Self.normalAppWindowIDs(for: opened.pid).contains(opened.id), !self.isSettingsPreview {
-                            self.close()
+                        if Self.normalAppWindowIDs(for: opened.pid).contains(opened.id) {
+                            self.restoreForwardingReveal()
+                            if !self.isSettingsPreview { self.close() }
+                            return
+                        }
+                        if let destination {
+                            self.finishNativeHandoff(
+                                primaryPIDs: primaryPIDs, proxyPID: proxyPID, baselineOnScreenIDs: baselineOnScreenIDs,
+                                itemBounds: nil, initialTrackedID: opened.id, destination: destination,
+                                originalAnchor: initialWindow, accessibilityAnchor: axTarget
+                            )
+                        } else {
+                            self.restoreForwardingReveal()
                         }
                         return
                     }
@@ -574,10 +584,16 @@ extension MenuBarOverflowController {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.06)
         let extras = axElement(app, kAXExtrasMenuBarAttribute).map(axChildren) ?? []
-        let candidates = (windows(of: pid) + extras).filter {
-            let role = axString($0, kAXRoleAttribute)
-            return role == kAXPopoverRole as String || (role == kAXWindowRole as String
-                && [kAXSystemDialogSubrole as String, kAXDialogSubrole as String].contains(axString($0, kAXSubroleAttribute) ?? ""))
+        let panelSubroles: Set<String> = [
+            kAXSystemDialogSubrole as String, kAXDialogSubrole as String, kAXUnknownSubrole as String, ""
+        ]
+        let candidates = (windows(of: pid) + extras).filter { element in
+            let role = axString(element, kAXRoleAttribute)
+            if role == kAXPopoverRole as String { return true }
+            guard role == kAXWindowRole as String,
+                  panelSubroles.contains(axString(element, kAXSubroleAttribute) ?? ""),
+                  let rect = axRect(of: element) else { return false }
+            return rect.width >= 36 && rect.height > 40
         }
         var unique: [AXUIElement] = []
         for candidate in candidates where !unique.contains(where: { CFEqual($0, candidate) }) { unique.append(candidate) }
@@ -642,12 +658,13 @@ extension MenuBarOverflowController {
         return bounds.insetBy(dx: 0, dy: -12).intersection(frame)
     }
     func finishNativeHandoff(primaryPIDs: Set<pid_t>, proxyPID: pid_t?,
-                                     baselineOnScreenIDs: Set<UInt32>, itemBounds: CGRect, destination: PanelAnchor?,
+                                     baselineOnScreenIDs: Set<UInt32>, itemBounds: CGRect?,
+                                     initialTrackedID: UInt32? = nil, destination: PanelAnchor?,
                                      originalAnchor: StatusBarWindowSnapshot, accessibilityAnchor: AXUIElement?) {
         postClickRestoreTask?.cancel()
         postClickRestoreTask = Task { [weak self] in
             let deadline = ContinuousClock.now.advanced(by: .milliseconds(900))
-            var trackedID: UInt32?
+            var trackedID: UInt32? = initialTrackedID
             var previousFrame: CGRect?
             var stableSince = ContinuousClock.now
             var awaitingAnchorRestore = false
@@ -685,12 +702,14 @@ extension MenuBarOverflowController {
                         stableSince = .now
                     } else if stableSince.duration(to: .now) >= .milliseconds(90),
                               primaryPIDs.contains(pid), Self.hasAccessibilityPermission {
-                        let candidates = Self.statusPanels(of: pid).filter { window in
+                        let panels = Self.statusPanels(of: pid)
+                        let exact = panels.filter { window in
                             guard let rect = Self.axRect(of: window) else { return false }
                             return abs(rect.minX - frame.minX) <= 2 && abs(rect.minY - frame.minY) <= 2
                                 && abs(rect.width - frame.width) <= 2 && abs(rect.height - frame.height) <= 2
                         }
-                        if candidates.count == 1, let window = candidates.first {
+                        let match = exact.count == 1 ? exact.first : (panels.count == 1 ? panels.first : nil)
+                        if let window = match {
                             if self.forwardingReveal != nil {
                                 // Collapse only once the opening animation has finished. Hiding its
                                 // anchor can trigger one last app-driven reposition on the next frame.
