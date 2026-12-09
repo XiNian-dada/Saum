@@ -10,6 +10,11 @@ on:
         description: 'Release tag to build and publish to GitHub (e.g. v0.7.1)'
         required: true
         type: string
+      allow_adhoc_signing:
+        description: 'Allow ad-hoc unsigned build ONLY for pre-release tags (e.g. v1.0.0-beta.1)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   build-and-publish-github-release:
@@ -51,6 +56,11 @@ jobs:
             echo "Error: release tag must be a version tag like v0.7.1 (got '$RELEASE_TAG')." >&2
             exit 1
           fi
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            IS_PRERELEASE=true
+          else
+            IS_PRERELEASE=false
+          fi
           if ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
             echo "Error: invalid Git tag ref '$RELEASE_TAG'." >&2
             exit 1
@@ -60,6 +70,7 @@ jobs:
             exit 1
           fi
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=$IS_PRERELEASE" >> "$GITHUB_ENV"
           echo "SOURCE_COMMIT=$SOURCE_COMMIT" >> "$GITHUB_ENV"
           echo "Resolved release tag $RELEASE_TAG at commit $SOURCE_COMMIT"
 
@@ -79,22 +90,28 @@ jobs:
             if curl -q --silent --proto '=https' --proxy "$candidate" --noproxy "" \
               --connect-timeout 3 --max-time 6 -o /dev/null "$SOURCE_SERVER/api/v1/version" 2>/dev/null; then
               ARCHIVE_PROXY="$candidate"
-              echo "Using reachable local proxy for Forgejo archive download: $ARCHIVE_PROXY"
+              echo "Using reachable local proxy for Forgejo archive download (proxy URI redacted)."
               break
             fi
           done
           if [ -n "$ARCHIVE_PROXY" ]; then
-            printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
+            if ! printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
               curl -q --fail --silent --show-error --proto '=https' --proxy "$ARCHIVE_PROXY" --noproxy "" \
                 --connect-timeout 30 --max-time 900 --retry 2 --retry-delay 5 \
                 --config - --output "$RUNNER_TEMP/source.tar.gz" \
-                "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz"
+                "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz" 2>/dev/null; then
+              echo "Error: Forgejo archive download failed; curl diagnostics were suppressed." >&2
+              exit 1
+            fi
           else
-            printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
+            if ! printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" | \
               curl -q --fail --silent --show-error --proto '=https' \
                 --connect-timeout 30 --max-time 900 --retry 2 --retry-delay 5 \
                 --config - --output "$RUNNER_TEMP/source.tar.gz" \
-                "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz"
+                "$SOURCE_SERVER/api/v1/repos/$SOURCE_REPOSITORY/archive/$SOURCE_COMMIT.tar.gz" 2>/dev/null; then
+              echo "Error: Forgejo archive download failed; curl diagnostics were suppressed." >&2
+              exit 1
+            fi
           fi
           tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
 
@@ -115,6 +132,56 @@ jobs:
           set -euo pipefail
           swift test
 
+      - name: Build & run UI benchmark gate
+        env:
+          CI_COMMIT_SHA: ${{ forgejo.sha }}
+        run: |
+          set -euo pipefail
+          LOG_DIR="$RUNNER_TEMP/saum-ui-benchmark"
+          mkdir -p "$LOG_DIR"
+          SUMMARY="$GITHUB_STEP_SUMMARY"
+          printf 'UI_BENCH_STATUS=not-run\ncommit=%s\n' "$CI_COMMIT_SHA" > "$LOG_DIR/status.txt"
+          ./scripts/build-app.sh --benchmark
+          test -d dist/SaumBench.app
+
+          SESSION_TYPE="$(launchctl managername 2>/dev/null || echo unknown)"
+          if [ "$SESSION_TYPE" != "Aqua" ] || ! pgrep -qx WindowServer; then
+            printf 'UI_BENCH_STATUS=unsupported-headless\ncommit=%s\nsession=%s\n' \
+              "$CI_COMMIT_SHA" "$SESSION_TYPE" > "$LOG_DIR/status.txt"
+            echo "UI_BENCH_STATUS=unsupported-headless (session=$SESSION_TYPE; Aqua and WindowServer are required)." | tee -a "$SUMMARY"
+            echo "Release UI benchmark requires an Aqua GUI session and WindowServer." >&2
+            exit 1
+          fi
+
+          for scenario in all natural_reclaim; do
+            log="$LOG_DIR/$scenario.log"
+            set +e
+            dist/SaumBench.app/Contents/MacOS/Saum "--ui-bench=$scenario" >"$log" 2>&1
+            scenario_status=$?
+            set -e
+            grep -E 'UI_BENCH_RESULT|UI_BENCH_SUMMARY|NATURAL_RECLAIM|reclaimVerified' "$log" | tee -a "$SUMMARY" || true
+            if [ "$scenario_status" -ne 0 ] || ! grep -Fq 'UI_BENCH_RESULT exitStatus=0' "$log"; then
+              printf 'UI_BENCH_STATUS=failed\ncommit=%s\nfailed_scenario=%s\n' \
+                "$CI_COMMIT_SHA" "$scenario" > "$LOG_DIR/status.txt"
+              echo "Release UI benchmark scenario failed: $scenario." >&2
+              exit 1
+            fi
+            if [ "$scenario" = natural_reclaim ] \
+              && ! grep -Eq '"reclaimVerified"[[:space:]]*:[[:space:]]*true' "$log"; then
+              printf 'UI_BENCH_STATUS=failed\ncommit=%s\nfailed_scenario=natural_reclaim\n' \
+                "$CI_COMMIT_SHA" > "$LOG_DIR/status.txt"
+              echo "Release natural_reclaim benchmark did not verify memory reclamation." >&2
+              exit 1
+            fi
+          done
+
+          printf 'UI_BENCH_STATUS=passed\ncommit=%s\nsession=%s\n' "$CI_COMMIT_SHA" "$SESSION_TYPE" > "$LOG_DIR/status.txt"
+          UI_BENCH_STATUS=passed
+          test "$UI_BENCH_STATUS" = passed
+          echo "UI_BENCH_STATUS=$UI_BENCH_STATUS (commit=$CI_COMMIT_SHA)." | tee -a "$SUMMARY"
+          echo "UI_BENCH_STATUS=$UI_BENCH_STATUS" >> "$GITHUB_ENV"
+          rm -rf dist/SaumBench.app
+
       - name: Prepare signing mode and optional Developer ID credentials
         env:
           SAUM_DEVELOPER_ID_P12_BASE64: ${{ secrets.SAUM_DEVELOPER_ID_P12_BASE64 }}
@@ -124,6 +191,9 @@ jobs:
           SAUM_NOTARY_ISSUER_ID: ${{ secrets.SAUM_NOTARY_ISSUER_ID }}
           SAUM_NOTARY_KEY_BASE64: ${{ secrets.SAUM_NOTARY_KEY_BASE64 }}
           GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          EVENT_NAME: ${{ forgejo.event_name }}
+          IS_PRERELEASE: ${{ env.IS_PRERELEASE }}
+          ALLOW_ADHOC_SIGNING: ${{ inputs.allow_adhoc_signing }}
         run: |
           set -euo pipefail
           if [ -z "${GH_RELEASE_TOKEN:-}" ]; then
@@ -144,8 +214,13 @@ jobs:
           done
 
           if [ "$SIGNING_SECRETS_PRESENT" -eq 0 ]; then
+            if [ "$IS_PRERELEASE" != "true" ] || [ "$EVENT_NAME" != "workflow_dispatch" ] \
+              || [ "$ALLOW_ADHOC_SIGNING" != "true" ]; then
+              echo "Error: release signing secrets are missing. MISSING_SIGNING_SECRETS: $MISSING_SIGNING_SECRETS. Stable releases require all 6 Developer ID and Apple notarization secrets. Ad-hoc signing is permitted only for pre-release tags with explicit workflow_dispatch allow_adhoc_signing=true." >&2
+              exit 1
+            fi
             echo "RELEASE_SIGNING_MODE=ad-hoc" >> "$GITHUB_ENV"
-            echo "Notice: Developer ID and Apple notarization secrets are not configured; proceeding with ad-hoc signed DMGs."
+            echo "Notice: explicitly authorized ad-hoc signing for a pre-release tag; artifacts are for development testing."
             exit 0
           fi
 
@@ -455,10 +530,7 @@ jobs:
           if signing_mode != "developer-id-notarized":
               signing_note = (
                   "### Signing Note · 签名说明\n"
-                  "- Prebuilt DMGs are **ad-hoc signed** (not Apple-notarized). If macOS Gatekeeper blocks first launch, move `Saum.app` to `/Applications` and run:\n"
-                  "  ```bash\n"
-                  "  xattr -cr /Applications/Saum.app\n"
-                  "  ```\n"
+                  "- This DMG is an **ad-hoc signed pre-release artifact for development testing** and is not Apple-notarized. For normal use, choose a notarized stable release or build locally from source.\n"
                   "- Optional privileged SMC hardware controls (battery charge limit / manual fan control) require building locally with a self-signed codesigning certificate.\n\n"
               )
 
@@ -534,7 +606,7 @@ jobs:
                       "name": release_title,
                       "body": body,
                       "draft": True,
-                      "prerelease": "-" in tag,
+                      "prerelease": signing_mode != "developer-id-notarized" or "-" in tag,
                   },
               )
               if status != 200 or rel.get("draft") is not True:
@@ -549,7 +621,7 @@ jobs:
                       "name": release_title,
                       "body": body,
                       "draft": True,
-                      "prerelease": "-" in tag,
+                      "prerelease": signing_mode != "developer-id-notarized" or "-" in tag,
                   },
               )
               if status not in (200, 201) or rel.get("draft") is not True:
@@ -603,7 +675,7 @@ jobs:
                   "name": release_title,
                   "body": body,
                   "draft": False,
-                  "prerelease": "-" in tag,
+                  "prerelease": signing_mode != "developer-id-notarized" or "-" in tag,
               },
           )
           if status != 200 or rel.get("draft") is not False:
