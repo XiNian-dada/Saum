@@ -310,8 +310,9 @@ extension NotchIslandSurfaceView {
         let showIdleDropShelf = appState.prefs.notchDropShelfEnabled && model.dropShelfItems.isEmpty
         let showIdleKeepAwake = model.keepAwakeState == nil
         let showIdleTimer = model.activeTimer == nil
+        let showCleaningMode = !isBenchMode && !appState.suppressPreferencesPersistence
 
-        if showMirror || showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer {
+        if showMirror || showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer || showCleaningMode {
             HStack(spacing: 1) {
                 if showMirror {
                     footerRailIconButton("person.crop.rectangle", help: appState.t("notch.mirror.open_help"), action: onOpenMirror)
@@ -327,6 +328,9 @@ extension NotchIslandSurfaceView {
                 }
                 if showIdleTimer {
                     footerRailIconButton("timer", help: appState.t("notch.timer.start_help"), action: onToggleTimerPresets)
+                }
+                if showCleaningMode {
+                    footerRailIconButton("sparkles", help: appState.t("cleaning.title"), action: onStartCleaningMode)
                 }
             }
             .padding(.horizontal, 3)

@@ -30,6 +30,8 @@ final class NotchIslandController {
     var onOpenSettings: (() -> Void)?
     var onTriggerMenuBarShelf: (() -> Void)?
     var onCaptureScreenshot: (() -> Void)?
+    var onStartCleaningMode: (() -> Void)?
+    var isSuppressedForCleaningMode = false
     var onNotificationAccessChanged: ((_ axGranted: Bool?, _ dbGranted: Bool) -> Void)?
     var excludedBarrierWindowIDProvider: (() -> CGWindowID?)?
 
@@ -523,7 +525,23 @@ final class NotchIslandController {
         return true
     }
 
+    func setSuppressedForCleaningMode(_ suppressed: Bool) {
+        guard isSuppressedForCleaningMode != suppressed else { return }
+        isSuppressedForCleaningMode = suppressed
+        if suppressed && model.phase != .collapsed {
+            collapse(userInitiated: true, allowCountdownRestore: false)
+        }
+        syncPanelVisibility()
+    }
+
     func syncPanelVisibility() {
+        if isSuppressedForCleaningMode {
+            if panel?.isVisible == true { panel?.orderOut(nil) }
+            panel?.ignoresMouseEvents = true
+            if dropSensorPanel?.isVisible == true { dropSensorPanel?.orderOut(nil) }
+            if settingsPreview?.panel?.isVisible == true { settingsPreview?.panel?.orderOut(nil) }
+            return
+        }
         if let preview = settingsPreview {
             if panel?.isVisible == true { panel?.orderOut(nil) }
             panel?.ignoresMouseEvents = true

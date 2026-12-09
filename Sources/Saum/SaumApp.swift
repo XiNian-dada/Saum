@@ -187,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notch.onOpenSettings = { [weak self] in self?.appState?.openSettings() }
         notch.onTriggerMenuBarShelf = { [weak self] in self?.handleSecondaryStatusBarClick() }
         notch.onCaptureScreenshot = { [weak self] in self?.triggerScreenshotCapture() }
+        notch.onStartCleaningMode = { [weak self] in self?.toggleCleaningMode() }
+        configureCleaningModeCallbacks()
         notch.onNotificationAccessChanged = { [weak self] axGranted, dbGranted in
             guard let st = self?.appState else { return }
             if let axGranted, st.hasAccessibilityPermission != axGranted {

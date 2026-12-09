@@ -357,6 +357,11 @@ extension NotchIslandController {
                     self?.onCaptureScreenshot?()
                 }
             },
+            onStartCleaningMode: { [weak self] in
+                guard let self else { return }
+                self.collapse(userInitiated: true, allowCountdownRestore: false)
+                self.onStartCleaningMode?()
+            },
             onPasteDropShelf: { [weak self] in self?.pasteFromClipboardToDropShelf() },
             onRevealDropItem: { [weak self] item in self?.revealDropShelfItem(item) },
             onRemoveDropItem: { [weak self] id in self?.removeDropShelfItem(id: id) },

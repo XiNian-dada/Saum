@@ -35,6 +35,7 @@ struct NotchIslandSurfaceView: View {
     var onToggleKeepAwakePresets: () -> Void = {}
     var onOpenDropShelf: () -> Void = {}
     var onCaptureScreenshot: () -> Void = {}
+    var onStartCleaningMode: () -> Void = {}
     var onPasteDropShelf: () -> Void = {}
     var onRevealDropItem: (NotchDropItem) -> Void = { _ in }
     var onRemoveDropItem: (UUID) -> Void = { _ in }
