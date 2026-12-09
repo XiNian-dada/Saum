@@ -218,7 +218,12 @@ extension MenuBarOverflowController {
                     _ = track(menu: menu, proxy: proxy, for: item, target: target, at: destination)
                     return
                 }
-                if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.controlcenter" {
+                let isControlCenter = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.controlcenter"
+                AXUIElementSetMessagingTimeout(target, 0.06)
+                let hasAXMenuChild = Self.axChildren(target).contains {
+                    Self.axString($0, kAXRoleAttribute) == (kAXMenuRole as String)
+                }
+                if isControlCenter || !hasAXMenuChild {
                     openAccessiblePanel(from: target, pid: pid, destination: destination, item: item)
                     return
                 }

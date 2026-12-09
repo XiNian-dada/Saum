@@ -610,11 +610,17 @@ extension MenuBarOverflowController {
     }
     func openAccessiblePanel(from target: AXUIElement, pid: pid_t, destination: PanelAnchor, item: CapturedOverflowItem) {
         let previous = Self.statusPanels(of: pid)
+        let baselineNormalWindows = Self.normalAppWindowIDs(for: pid)
+        let hadPopupMenuBefore = Self.hasOpenPopupMenuWindow(ownerPIDs: [pid])
+        let previousFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let app = NSRunningApplication(processIdentifier: pid)
+        let isControlCenter = app?.bundleIdentifier == "com.apple.controlcenter"
+        let isRegularApp = app?.activationPolicy == .regular
         forwardingTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             let result = Self.performNativeAXAction(on: target, isRightClick: false)
             if result == .success || result == .cannotComplete {
-                let deadline = ContinuousClock.now.advanced(by: .milliseconds(180))
+                let deadline = ContinuousClock.now.advanced(by: .milliseconds(220))
                 repeat {
                     guard !Task.isCancelled else { return }
                     let panels = Self.statusPanels(of: pid)
@@ -625,18 +631,45 @@ extension MenuBarOverflowController {
                     }
                     let fresh = panels.filter { candidate in !previous.contains(where: { CFEqual($0, candidate) }) }
                     if fresh.count == 1, let window = fresh.first, let frame = Self.axRect(of: window), frame.height > 40 {
-                        self.forwardingTask = nil
-                        let isOpen: () -> Bool = { Self.statusPanels(of: pid).contains { CFEqual($0, window) } }
-                        self.nativeInterfaceIsOpen = isOpen
-                        self.startNativeInterfaceCompletionWatch(ownerPID: pid, isOpen: isOpen)
                         let content = Self.visiblePanelContent(of: window, frame: frame)
-                        if Self.place(window, at: destination, content: content, centered: true) { return }
-                        if self.cocoaToQuartz(self.panel?.screen?.frame ?? .zero).intersects(frame) { return }
+                        let placed = Self.place(window, at: destination, content: content, centered: true)
+                        let keepOpen = placed
+                            || (isControlCenter && self.cocoaToQuartz(self.panel?.screen?.frame ?? .zero).intersects(frame))
+                        if keepOpen {
+                            self.forwardingTask = nil
+                            let isOpen: () -> Bool = { Self.statusPanels(of: pid).contains { CFEqual($0, window) } }
+                            self.nativeInterfaceIsOpen = isOpen
+                            self.startNativeInterfaceCompletionWatch(ownerPID: pid, isOpen: isOpen)
+                            if placed {
+                                self.scheduleSnapbackGuard(for: window, destination: destination, isOpen: isOpen)
+                            }
+                            return
+                        }
                         _ = Self.performNativeAXAction(on: target, isRightClick: false)
                         break
                     }
-                    try? await Task.sleep(for: .milliseconds(12))
+                    if !isControlCenter,
+                       !Self.normalAppWindowIDs(for: pid).subtracting(baselineNormalWindows).isEmpty {
+                        self.forwardingTask = nil
+                        if !self.isSettingsPreview { self.close() }
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(5))
                 } while ContinuousClock.now < deadline
+                guard !Task.isCancelled else { return }
+                if !isControlCenter {
+                    let activatedRegular = isRegularApp && pid != previousFrontmostPID
+                        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                    if activatedRegular {
+                        self.forwardingTask = nil
+                        if !self.isSettingsPreview { self.close() }
+                        return
+                    }
+                    if !hadPopupMenuBefore && Self.hasOpenPopupMenuWindow(ownerPIDs: [pid]) {
+                        self.forwardingTask = nil
+                        return
+                    }
+                }
             }
             guard !Task.isCancelled else { return }
             self.requiresVisibleIcon.insert(item.id)

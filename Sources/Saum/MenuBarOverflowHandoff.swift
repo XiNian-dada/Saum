@@ -117,6 +117,27 @@ extension MenuBarOverflowController {
         }
     }
 
+    /// Guards against a delayed app layout pass snapping a freshly placed panel back to the left edge.
+    func scheduleSnapbackGuard(for window: AXUIElement, destination: PanelAnchor, isOpen: @escaping () -> Bool) {
+        postClickRestoreTask?.cancel()
+        postClickRestoreTask = Task { @MainActor [weak self] in
+            defer { if !Task.isCancelled { self?.postClickRestoreTask = nil } }
+            for delayMs in [45, 95] {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard !Task.isCancelled, self != nil, isOpen(), let settled = Self.axRect(of: window) else { return }
+                if settled.minX <= destination.visibleBounds.minX + 8,
+                   destination.point.x - destination.visibleBounds.minX > 160 {
+                    _ = Self.place(
+                        window,
+                        at: destination,
+                        content: Self.visiblePanelContent(of: window, frame: settled),
+                        centered: true
+                    )
+                }
+            }
+        }
+    }
+
     private static func movableStatusPanel(of pid: pid_t, matching frame: CGRect) -> AXUIElement? {
         let panels = statusPanels(of: pid).filter { window in
             var settable = DarwinBoolean(false)
