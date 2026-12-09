@@ -4,48 +4,27 @@ import CoreGraphics
 import SaumCore
 
 extension MenuBarOverflowController {
-    /// Coordinates repositioning or anchor preservation for a newly opened native status-item panel.
-    /// Never collapses the revealed menu bar anchor while an unmovable native panel (e.g. BetterDisplay's
-    /// custom `layer=1000` popup window) is still open, preventing the owning app from snapping its panel
-    /// to the top-left corner (`x = 0`) when its status item moves offscreen.
+    /// Places a newly opened native status-item panel beneath the overflow shelf while keeping any
+    /// revealed menu bar anchor intact until the panel closes. Collapsing the reveal barrier while
+    /// the panel is still open moves the app's `NSStatusItem` offscreen, which makes apps that track
+    /// their status item frame (e.g. BetterDisplay) immediately snap their panel to the left edge
+    /// (`X = 0`), causing a jarring top-bar -> top-left -> shelf jump.
     func finishNativeHandoff(
         primaryPIDs: Set<pid_t>,
         proxyPID: pid_t?,
         baselineOnScreenIDs: Set<UInt32>,
         itemBounds: CGRect?,
         initialTrackedID: UInt32? = nil,
-        destination: PanelAnchor?,
-        originalAnchor: StatusBarWindowSnapshot,
-        accessibilityAnchor: AXUIElement?
+        destination: PanelAnchor?
     ) {
         postClickRestoreTask?.cancel()
         postClickRestoreTask = Task { [weak self] in
-            var deadline = ContinuousClock.now.advanced(by: .milliseconds(900))
+            defer { if !Task.isCancelled { self?.postClickRestoreTask = nil } }
+            let deadline = ContinuousClock.now.advanced(by: .milliseconds(900))
             var trackedID: UInt32? = initialTrackedID
             var trackedPID: pid_t?
-            var previousFrame: CGRect?
-            var stableSince = ContinuousClock.now
-            var anchorRestoreDeadline: ContinuousClock.Instant?
 
             while !Task.isCancelled, let self {
-                if let restoreUntil = anchorRestoreDeadline {
-                    // Restoring the barrier is asynchronous. Offscreen AX positions may report
-                    // arbitrary negative Y coordinates (e.g. -1149), so only verify horizontal return
-                    // or wait a bounded 220ms before placing the panel.
-                    let restored = self.currentWindow(for: originalAnchor, includingOffscreen: true)
-                    let horizontallyRestored = restored.map {
-                        $0.bounds.minX < 0 || abs($0.bounds.midX - originalAnchor.bounds.midX) <= 8
-                    } ?? true
-                    if horizontallyRestored || ContinuousClock.now >= restoreUntil {
-                        anchorRestoreDeadline = nil
-                        previousFrame = nil
-                        stableSince = .now
-                    } else {
-                        try? await Task.sleep(for: .milliseconds(12))
-                        continue
-                    }
-                }
-
                 if let (id, pid, frame) = Self.openedInterface(
                     primaryPIDs: primaryPIDs,
                     proxyPID: proxyPID,
@@ -72,30 +51,34 @@ extension MenuBarOverflowController {
                         return
                     }
 
-                    if previousFrame != frame {
-                        previousFrame = frame
-                        stableSince = .now
-                    } else if stableSince.duration(to: .now) >= .milliseconds(90),
-                              primaryPIDs.contains(pid), Self.hasAccessibilityPermission {
-                        if let window = Self.movableStatusPanel(of: pid, matching: frame) {
+                    if frame.height > 40, primaryPIDs.contains(pid), Self.hasAccessibilityPermission,
+                       let window = Self.movableStatusPanel(of: pid, matching: frame) {
+                        let content = Self.visiblePanelContent(of: window, frame: frame)
+                        if Self.place(window, at: destination, content: content, centered: true) {
                             if self.forwardingReveal != nil {
-                                self.endReveal()
-                                anchorRestoreDeadline = ContinuousClock.now.advanced(by: .milliseconds(220))
-                                deadline = max(deadline, ContinuousClock.now.advanced(by: .milliseconds(600)))
-                                continue
+                                self.watchNativePanelUntilClosed(windowID: id, ownerPID: pid)
                             }
-                            let content = Self.visiblePanelContent(of: window, frame: frame)
-                            _ = Self.place(window, at: destination, content: content, centered: true)
-                            // Re-verify once after 90ms in case the owning app ran a delayed layout pass.
-                            try? await Task.sleep(for: .milliseconds(90))
-                            guard !Task.isCancelled else { return }
-                            if let settled = Self.axRect(of: window), settled.minX <= 8, destination.point.x > 160 {
-                                _ = Self.place(
-                                    window,
-                                    at: destination,
-                                    content: Self.visiblePanelContent(of: window, frame: settled),
-                                    centered: true
-                                )
+                            var placedFrame = Self.axRect(of: window)
+                            // Re-verify briefly in case the owning app resizes or runs a post-open layout pass.
+                            for delayMs in [35, 85, 160] {
+                                try? await Task.sleep(for: .milliseconds(delayMs))
+                                guard !Task.isCancelled,
+                                      !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                                      Self.isWindowOnScreen(id, ownerPID: pid),
+                                      let settled = Self.axRect(of: window) else { return }
+                                let movedOrResized = placedFrame.map {
+                                    abs(settled.minX - $0.minX) > 6 || abs(settled.minY - $0.minY) > 6
+                                        || abs(settled.width - $0.width) > 6 || abs(settled.height - $0.height) > 6
+                                } ?? false
+                                if movedOrResized,
+                                   Self.place(
+                                       window,
+                                       at: destination,
+                                       content: Self.visiblePanelContent(of: window, frame: settled),
+                                       centered: true
+                                   ) {
+                                    placedFrame = Self.axRect(of: window)
+                                }
                             }
                             return
                         }
@@ -104,15 +87,13 @@ extension MenuBarOverflowController {
 
                 if ContinuousClock.now >= deadline {
                     if let trackedID, let trackedPID, self.forwardingReveal != nil {
-                        // A native panel is actively open on screen and cannot be repositioned via AX.
-                        // Keep the revealed menu bar anchor intact until the user dismisses the panel.
                         self.watchNativePanelUntilClosed(windowID: trackedID, ownerPID: trackedPID)
                     } else {
                         self.endReveal()
                     }
                     return
                 }
-                try? await Task.sleep(for: .milliseconds(12))
+                try? await Task.sleep(for: .milliseconds(5))
             }
         }
     }
@@ -157,24 +138,27 @@ extension MenuBarOverflowController {
         return similarSize.count == 1 ? similarSize.first : nil
     }
 
+    private static func isWindowOnScreen(_ windowID: CGWindowID, ownerPID: pid_t) -> Bool {
+        guard let win = (CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]])?.first else {
+            return false
+        }
+        return (win[kCGWindowOwnerPID as String] as? Int32) == ownerPID
+            && (win[kCGWindowIsOnscreen as String] as? Bool) == true
+    }
+
     /// Watches an open native popup/panel window and restores the menu bar barrier only after it closes.
     private func watchNativePanelUntilClosed(windowID: CGWindowID, ownerPID: pid_t) {
         nativeInterfaceWatchTask?.cancel()
         let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
         let baselineNormalWindows = Set(Self.normalAppWindowIDs(for: ownerPID))
+        let startedAt = ContinuousClock.now
         nativeInterfaceWatchTask = Task { @MainActor [weak self] in
-            let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(300))
             while !Task.isCancelled && ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(160))
+                let interval: Duration = startedAt.duration(to: .now) < .seconds(3) ? .milliseconds(80) : .milliseconds(220)
+                try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self, self.forwardingReveal != nil else { return }
-                let stillOnScreen: Bool = {
-                    guard let win = (CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]])?.first else {
-                        return false
-                    }
-                    return (win[kCGWindowOwnerPID as String] as? Int32) == ownerPID
-                        && (win[kCGWindowIsOnscreen as String] as? Bool) == true
-                }()
-                if !stillOnScreen {
+                if !Self.isWindowOnScreen(windowID, ownerPID: ownerPID) {
                     self.nativeInterfaceWatchTask = nil
                     self.nativeInterfaceIsOpen = nil
                     self.restoreForwardingReveal()

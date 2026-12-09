@@ -306,8 +306,7 @@ extension MenuBarOverflowController {
                         if let destination {
                             self.finishNativeHandoff(
                                 primaryPIDs: primaryPIDs, proxyPID: proxyPID, baselineOnScreenIDs: baselineOnScreenIDs,
-                                itemBounds: nil, initialTrackedID: opened.id, destination: destination,
-                                originalAnchor: initialWindow, accessibilityAnchor: axTarget
+                                itemBounds: nil, initialTrackedID: opened.id, destination: destination
                             )
                         } else {
                             self.restoreForwardingReveal()
@@ -423,8 +422,7 @@ extension MenuBarOverflowController {
                     primaryPIDs: primaryPIDs,
                     proxyPID: proxyPID,
                     baselineOnScreenIDs: baselineOnScreenIDs,
-                    itemBounds: finalWindow.bounds, destination: destination, originalAnchor: initialWindow,
-                    accessibilityAnchor: axTarget
+                    itemBounds: finalWindow.bounds, destination: destination
                 )
             }
         }
@@ -620,7 +618,7 @@ extension MenuBarOverflowController {
             guard let self, !Task.isCancelled else { return }
             let result = Self.performNativeAXAction(on: target, isRightClick: false)
             if result == .success || result == .cannotComplete {
-                let deadline = ContinuousClock.now.advanced(by: .milliseconds(220))
+                let deadline = ContinuousClock.now.advanced(by: .milliseconds(isControlCenter ? 180 : 140))
                 repeat {
                     guard !Task.isCancelled else { return }
                     let panels = Self.statusPanels(of: pid)
