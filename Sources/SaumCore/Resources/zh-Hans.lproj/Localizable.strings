@@ -1236,6 +1236,14 @@
 "notch.event.action_hint" = "执行该提醒操作";
 
 "settings.hotkeys.toggle_clipboard" = "显示或隐藏剪贴板历史";
+"settings.hotkeys.toggle_cleaning_mode" = "开启 / 退出清洁模式";
+"cleaning.title" = "清洁模式";
+"cleaning.start" = "开始清洁模式";
+"cleaning.unlock_hint" = "长按 Esc 2 秒解锁";
+"cleaning.emergency_hint" = "紧急解锁：Control–Option–Command–Esc";
+"cleaning.full_detail" = "已获辅助功能权限，可使用全局输入锁。进入时确认事件拦截可用，否则降级为屏幕与本地输入锁。";
+"cleaning.local_detail" = "已锁定屏幕与本地输入；授权辅助功能可同时锁定媒体键与全局快捷键。";
+"cleaning.authorize" = "授权辅助功能…";
 "settings.tab.clipboard" = "剪贴板";
 "settings.clipboard.section.general" = "通用";
 "settings.clipboard.enable" = "剪贴板历史";

@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var lastRenderedImage: NSImage?
     var lastRenderedImageWidth: CGFloat = 0
     var appearanceObservation: NSKeyValueObservation?
+    let cleaningModeController = CleaningModeController()
     var unmountPopoverTask: Task<Void, Never>?
     var suppressToggleUntil: CFAbsoluteTime = 0
     var isTrackingStatusBar = false
@@ -266,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             case .toggleFocusTimer: self.notchIslandController?.toggleDefaultFocusTimer()
             case .toggleCollapsedLyrics: self.notchIslandController?.toggleCollapsedLyrics()
             case .toggleClipboardHistory: self.toggleClipboardPanel()
+            case .toggleCleaningMode: self.toggleCleaningMode()
             case .captureScreenshot: self.triggerScreenshotCapture()
             }
         }
@@ -484,6 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        cleaningModeController.exit()
         for source in terminationSignalSources {
             source.cancel()
         }

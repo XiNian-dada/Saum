@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SaumCore
 
@@ -11,6 +12,7 @@ struct SettingsView: View {
     @State var weatherSearchNoResults = false
     @State var weatherSearchTask: Task<Void, Never>?
     @State var isNotchPreviewExpanded = false
+    @State private var cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
 
     var body: some View {
         Form {
@@ -69,6 +71,23 @@ struct SettingsView: View {
 
         updatesSection
 
+        Section(state.t("cleaning.title")) {
+            Button(state.t("cleaning.start")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
+                .disabled(state.suppressPreferencesPersistence)
+            Text(state.t(cleaningAccessibilityGranted ? "cleaning.full_detail" : "cleaning.local_detail"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text(state.t("cleaning.emergency_hint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !cleaningAccessibilityGranted {
+                Button(state.t("cleaning.authorize")) { CleaningModeController.requestAccessibilityPermission() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
+        }
+
         Section {
             ForEach(SystemProfile.allCases) { profile in
                 let isSelected = (state.activeSystemProfile == profile)
@@ -119,6 +138,7 @@ struct SettingsView: View {
                 hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
                 hotkeyRow(.toggleCollapsedLyrics, isOn: $state.prefs.hotkeyToggleCollapsedLyrics)
                 hotkeyRow(.captureScreenshot, isOn: $state.prefs.hotkeyCaptureScreenshot)
+                hotkeyRow(.toggleCleaningMode, isOn: $state.prefs.hotkeyToggleCleaningMode)
                 hotkeyRow(.toggleClipboardHistory, isOn: $state.prefs.hotkeyToggleClipboard)
                     .onChange(of: state.prefs.hotkeyToggleClipboard) { _, _ in
                         AppDelegate.sharedDelegate.syncClipboardState()

@@ -1236,6 +1236,14 @@
 "notch.event.action_hint" = "Activates this notification action";
 
 "settings.hotkeys.toggle_clipboard" = "Toggle Clipboard History";
+"settings.hotkeys.toggle_cleaning_mode" = "Toggle Cleaning Mode";
+"cleaning.title" = "Cleaning Mode";
+"cleaning.start" = "Start Cleaning Mode";
+"cleaning.unlock_hint" = "Hold Esc for 2 seconds to unlock";
+"cleaning.emergency_hint" = "Emergency unlock: Control–Option–Command–Esc";
+"cleaning.full_detail" = "Global input lock available with Accessibility access. Cleaning Mode confirms the event tap before using it; otherwise it falls back to screen and local input lock.";
+"cleaning.local_detail" = "Screen and local input are locked. Allow Accessibility access to also block media keys and global shortcuts.";
+"cleaning.authorize" = "Allow Accessibility Access…";
 "settings.tab.clipboard" = "Clipboard";
 "settings.clipboard.section.general" = "General";
 "settings.clipboard.enable" = "Clipboard History";

@@ -676,6 +676,7 @@ struct PopoverFooterBar: View {
                         Button(state.t("menu.check_for_updates")) {
                             state.openSettingsForUpdateCheck()
                         }
+                        Button(state.t("cleaning.title")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
                         Divider()
                         Button(state.t("footer.quit"), role: .destructive) {
                             state.requestQuit()

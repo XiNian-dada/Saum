@@ -38,6 +38,9 @@ final class SystemControlModelsTests: XCTestCase {
         XCTAssertEqual(GlobalHotkeyAction.toggleFocusTimer.shortcutBadge, "⌥⌘T")
         XCTAssertEqual(GlobalHotkeyAction.toggleCollapsedLyrics.shortcutBadge, "⌥⌘L")
         XCTAssertEqual(GlobalHotkeyAction.toggleClipboardHistory.shortcutBadge, "⌥⌘V")
+        XCTAssertEqual(GlobalHotkeyAction.toggleCleaningMode.shortcutBadge, "⌥⌘K")
+        XCTAssertEqual(GlobalHotkeyAction.toggleCleaningMode.hotkeyID, 7)
+        XCTAssertEqual(GlobalHotkeyAction.toggleCleaningMode.virtualKeyCode, 40)
     }
 
     func testNetworkAndHotkeyPreferencesDecodeBackwardCompatibly() throws {
@@ -49,5 +52,6 @@ final class SystemControlModelsTests: XCTestCase {
         XCTAssertTrue(prefs.hotkeyToggleFocusTimer)
         XCTAssertTrue(prefs.hotkeyToggleCollapsedLyrics)
         XCTAssertTrue(prefs.hotkeyToggleClipboard)
+        XCTAssertFalse(prefs.hotkeyToggleCleaningMode)
     }
 }

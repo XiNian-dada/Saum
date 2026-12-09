@@ -73,6 +73,10 @@ extension AppDelegate {
             modifiers: clipboardShortcut?.1 ?? .command
         )
         menu.addItem(.separator())
+        let cleaningShortcut = state.prefs.globalHotkeysEnabled && state.prefs.hotkeyToggleCleaningMode
+            ? Self.menuShortcut(for: state.prefs.effectiveHotkeyBinding(for: .toggleCleaningMode)) : nil
+        add("cleaning.title", #selector(toggleCleaningMode), keyEquivalent: cleaningShortcut?.0 ?? "",
+            modifiers: cleaningShortcut?.1 ?? .command)
         let awake = NSMenu(title: L10n.string("keep_awake.title", language: language))
         add("quick.awake.off", #selector(quickAwake(_:)), to: awake, tag: -1, checked: state.keepAwakeState == nil)
         let presets: [(String, Int, TimeInterval)] = [
