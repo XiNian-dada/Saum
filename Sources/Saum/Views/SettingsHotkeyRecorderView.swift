@@ -17,7 +17,7 @@ struct SettingsHotkeyRecorderView: View {
         HStack(spacing: 5) {
             if conflict {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.orange)
+                .foregroundStyle(SaumPalette.warning)
                     .help(L10n.string("settings.hotkeys.conflict", language: language))
             }
             ShortcutRecorderControl(

@@ -29,7 +29,6 @@ public final class AppState {
 
         public var id: String { rawValue }
     }
-
     public enum ProcessSortMode: String, CaseIterable, Identifiable {
         case cpu
         case ram
@@ -196,10 +195,11 @@ public final class AppState {
     public var focusedPortID: String?
     public var selectedPortsSection: PortsSubSection = .ports
     public var hideExpectedSystemPorts = true
-    enum SettingsSection { case general, monitoring, menuBar, appearance, notch, clipboard }
-    var selectedSettingsSection: SettingsSection = .general {
+    enum SettingsSection: String { case general, monitoring, menuBar, appearance, notch, clipboard }
+    var selectedSettingsSection: SettingsSection = UserDefaults.standard.string(forKey: "settings.selectedSection").flatMap(SettingsSection.init(rawValue:)) ?? .general {
         didSet {
             guard selectedSettingsSection != oldValue else { return }
+            if !suppressPreferencesPersistence { UserDefaults.standard.set(selectedSettingsSection.rawValue, forKey: "settings.selectedSection") }
             onSettingsSectionChanged?(selectedSettingsSection)
         }
     }

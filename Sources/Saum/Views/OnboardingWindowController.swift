@@ -141,46 +141,12 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 /// Unfolds once cleanly on appear (zero idle wakeup loop) and responds to click.
 struct WelcomeEdgeHorizon: View {
     let reduceMotion: Bool
-    @Environment(\.colorScheme) private var colorScheme
     @State private var expanded = false
 
     var body: some View {
         ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(white: 0.14),
-                            Color(white: 0.08)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RadialGradient(
-                        colors: [
-                            Color.accentColor.opacity(expanded ? 0.22 : 0.12),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.5, y: 0.15),
-                        startRadius: 10,
-                        endRadius: 200
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                )
-                .overlay(
-                    VStack(spacing: 0) {
-                        LinearGradient(
-                            colors: [.white.opacity(0.06), .white.opacity(0.28), .white.opacity(0.06)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(height: 1)
-                        Spacer()
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                )
+                .fill(Color(nsColor: .controlBackgroundColor))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.5)
@@ -230,10 +196,8 @@ struct WelcomeEdgeHorizon: View {
             .frame(width: expanded ? 174 : 126, height: expanded ? 27 : 22)
             .background(Color.black, in: shape)
             .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
         }
         .frame(width: 468, height: 66)
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 14, y: 6)
         .contentShape(Rectangle())
         .onTapGesture {
             if reduceMotion {

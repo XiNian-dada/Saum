@@ -6,6 +6,7 @@ struct SettingsClipboardSection: View {
     @Bindable var state: AppState
     @State private var bundleID = ""
     @State private var confirmsClearAll = false
+    @State private var confirmsClearUnpinned = false
     @State private var excludedAppDetails: [String: ExcludedAppDetails] = [:]
 
     private struct ExcludedAppDetails {
@@ -17,6 +18,18 @@ struct SettingsClipboardSection: View {
         generalSection
         privacySection
         storageSection
+            .confirmationDialog(
+                state.t("settings.clipboard.clear_unpinned_confirm.title"),
+                isPresented: $confirmsClearUnpinned,
+                titleVisibility: .visible
+            ) {
+                Button(state.t("settings.clipboard.clear_unpinned_confirm.confirm"), role: .destructive) {
+                    AppDelegate.sharedDelegate.clipboardMonitor?.clearUnpinned()
+                }
+                Button(state.t("settings.clipboard.clear_confirm.cancel"), role: .cancel) {}
+            } message: {
+                Text(state.t("settings.clipboard.clear_unpinned_confirm.message"))
+            }
             .confirmationDialog(
                 state.t("settings.clipboard.clear_confirm.title"),
                 isPresented: $confirmsClearAll,
@@ -33,11 +46,9 @@ struct SettingsClipboardSection: View {
 
     private var generalSection: some View {
         Section(state.t("settings.clipboard.section.general")) {
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(state.t("settings.clipboard.enable"), isOn: setting(\.clipboardHistoryEnabled))
+            Toggle(isOn: setting(\.clipboardHistoryEnabled)) {
+                Text(state.t("settings.clipboard.enable"))
                 Text(state.t("settings.clipboard.enable.subtitle"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             Picker(state.t("settings.clipboard.max_items"), selection: setting(\.clipboardMaxItems)) {
@@ -49,18 +60,16 @@ struct SettingsClipboardSection: View {
             }
             .pickerStyle(.menu)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(state.t("settings.clipboard.store_images"), isOn: setting(\.clipboardStoreImages))
+            Toggle(isOn: setting(\.clipboardStoreImages)) {
+                Text(state.t("settings.clipboard.store_images"))
                 Text(state.t("settings.clipboard.store_images.subtitle"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Toggle(state.t("settings.clipboard.auto_paste"), isOn: setting(\.clipboardAutoPaste))
-                Text(state.t("settings.clipboard.auto_paste.subtitle"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Toggle(isOn: setting(\.clipboardAutoPaste)) {
+                    Text(state.t("settings.clipboard.auto_paste"))
+                    Text(state.t("settings.clipboard.auto_paste.subtitle"))
+                }
                 if state.prefs.clipboardAutoPaste && !ClipboardPanelController.canSynthesizePaste {
                     HStack(spacing: 8) {
                         Label(
@@ -83,19 +92,20 @@ struct SettingsClipboardSection: View {
 
     private var privacySection: some View {
         Section(state.t("settings.clipboard.section.privacy")) {
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(state.t("settings.clipboard.ignore_concealed"), isOn: setting(\.clipboardIgnoreConcealed))
+            Toggle(isOn: setting(\.clipboardIgnoreConcealed)) {
+                Text(state.t("settings.clipboard.ignore_concealed"))
                 Text(state.t("settings.clipboard.ignore_concealed.subtitle"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(state.t("settings.clipboard.excluded_apps"))
                     .font(.subheadline.weight(.medium))
                 HStack(spacing: 8) {
-                    TextField(state.t("settings.clipboard.excluded_apps.placeholder"), text: $bundleID)
+                    TextField(text: $bundleID, prompt: Text(state.t("settings.clipboard.excluded_apps.placeholder"))) {
+                        Text(state.t("settings.clipboard.excluded_apps"))
+                    }
                         .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
                         .onSubmit(addBundleID)
                     Button(state.t("settings.clipboard.excluded_apps.add"), action: addBundleID)
                         .disabled(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -147,7 +157,7 @@ struct SettingsClipboardSection: View {
             }
 
             Button(state.t("settings.clipboard.clear_unpinned"), role: .destructive) {
-                AppDelegate.sharedDelegate.clipboardMonitor?.clearUnpinned()
+                confirmsClearUnpinned = true
             }
 
             Button(state.t("settings.clipboard.clear_all"), role: .destructive) {
