@@ -135,9 +135,12 @@ struct PortsLogsTabView: View {
             : state.selectedPortsSection
 
         VStack(spacing: 12) {
-            TextField(state.t("common.filter"), text: $search)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
+            PopoverSearchField(
+                text: $search,
+                placeholder: state.t("common.filter"),
+                clearLabel: state.t("processes.clear_search"),
+                focused: $searchFocused
+            )
             Picker(state.t("tab.ports"), selection: Binding(
                 get: { activeSection },
                 set: { next in
@@ -478,7 +481,7 @@ struct PortsLogsTabView: View {
 
                                 StatusBadge(
                                     text: SaumFormat.bytes(log.sizeBytes),
-                                    color: SaumPalette.warning
+                                    color: Color.readableSecondary
                                 )
 
                                 Button(state.t("logs.reveal")) {

@@ -12,6 +12,7 @@ struct PowerFlowView: View {
     let adapterRatedFormat: String
     let batteryTitle: String
     let systemTitle: String
+    let language: AppLanguage
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -68,12 +69,12 @@ struct PowerFlowView: View {
             } else if isDischargingMode {
                 singleCircuit(
                     sourceIcon: "battery.75",
-                    sourceColor: SaumPalette.warning,
+                    sourceColor: Color.readableSecondary,
                     sourceValue: "\(telemetry.chargePercent)%",
                     sourceNumericValue: Double(telemetry.chargePercent),
                     sourceCaption: batteryTitle,
-                    pulseColor: SaumPalette.warning,
-                    nsPulseColor: .systemOrange,
+                    pulseColor: SaumPalette.neutral,
+                    nsPulseColor: .secondaryLabelColor,
                     systemWatts: liveDischargeWatts
                 )
                 .transition(reduceMotion ? .opacity : .appleCardSwap)
@@ -84,7 +85,7 @@ struct PowerFlowView: View {
                 singleCircuit(
                     sourceIcon: "powerplug.fill",
                     sourceColor: .primary,
-                    sourceValue: liveInputW.map { String(format: "%.0f\u{00A0}W", $0) } ?? "—",
+                    sourceValue: liveInputW.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—",
                     sourceNumericValue: liveInputW?.rounded(),
                     sourceCaption: adapterSourceCaption(hasLiveInput: liveInputW != nil),
                     pulseColor: SaumPalette.info,
@@ -129,7 +130,7 @@ struct PowerFlowView: View {
             sourceTile(
                 icon: "powerplug.fill",
                 iconColor: .primary,
-                value: liveAdapterW.map { String(format: "%.0f\u{00A0}W", $0) } ?? "—",
+                value: liveAdapterW.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—",
                 numericValue: liveAdapterW?.rounded(),
                 caption: adapterSourceCaption(hasLiveInput: liveAdapterW != nil),
                 height: 108
@@ -269,7 +270,7 @@ struct PowerFlowView: View {
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
                 if let watts {
-                    Text(String(format: "%.1f\u{00A0}W", watts))
+                    Text(L10n.format("overview.power_fmt", language: language, watts))
                         .font(.callout.bold())
                         .monospacedDigit()
                         .appleNumericRoll(value: (watts * 10).rounded() / 10)
@@ -315,7 +316,7 @@ struct PowerFlowView: View {
                     .lineLimit(1)
             }
             if let watts {
-                Text(String(format: "%.1f\u{00A0}W", watts))
+                Text(L10n.format("overview.power_fmt", language: language, watts))
                     .font(.title3.bold())
                     .monospacedDigit()
                     .appleNumericRoll(value: (watts * 10).rounded() / 10)

@@ -94,8 +94,6 @@ final class TabSlidingPillNSView: NSView {
 
         if animated {
             let fromPos = pillLayer.presentation()?.position ?? pillLayer.position
-            let travelSteps = abs(targetX - fromPos.x) / max(itemWidth, 1)
-            let stretchX = min(1.12, 1.0 + 0.035 * max(1.0, travelSteps))
 
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -104,27 +102,12 @@ final class TabSlidingPillNSView: NSView {
             pillLayer.position = CGPoint(x: targetX, y: targetY)
             CATransaction.commit()
 
-            let spring = CASpringAnimation(keyPath: "position.x")
-            spring.fromValue = fromPos.x
-            spring.toValue = targetX
-            spring.mass = 1.0
-            spring.stiffness = 420.0
-            spring.damping = 27.0
-            spring.initialVelocity = 0.0
-            spring.duration = spring.settlingDuration
-            pillLayer.add(spring, forKey: "slidePill")
-
-            // Subtle Liquid Glass gelatin stretch along travel axis (pure GPU layer transform).
-            let stretch = CAKeyframeAnimation(keyPath: "transform.scale.x")
-            stretch.values = [1.0, stretchX, 0.988, 1.0]
-            stretch.keyTimes = [0.0, 0.28, 0.72, 1.0]
-            stretch.timingFunctions = [
-                CAMediaTimingFunction(name: .easeOut),
-                CAMediaTimingFunction(name: .easeInEaseOut),
-                CAMediaTimingFunction(name: .easeOut)
-            ]
-            stretch.duration = 0.28
-            pillLayer.add(stretch, forKey: "slidePillStretch")
+            let slide = CABasicAnimation(keyPath: "position.x")
+            slide.fromValue = fromPos.x
+            slide.toValue = targetX
+            slide.duration = 0.22
+            slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pillLayer.add(slide, forKey: "slidePill")
         } else {
             pillLayer.removeAnimation(forKey: "slidePill")
             pillLayer.removeAnimation(forKey: "slidePillStretch")
@@ -367,4 +350,3 @@ final class AppKitTabDeckNSView: NSView {
         return host
     }
 }
-

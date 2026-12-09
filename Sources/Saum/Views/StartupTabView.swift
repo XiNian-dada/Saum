@@ -39,9 +39,12 @@ struct StartupTabView: View {
         let items = visibleItems
 
         VStack(spacing: 14) {
-            TextField(state.t("common.filter"), text: $search)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
+            PopoverSearchField(
+                text: $search,
+                placeholder: state.t("common.filter"),
+                clearLabel: state.t("processes.clear_search"),
+                focused: $searchFocused
+            )
             SurfaceCard(padding: 12) {
                 HStack {
                     Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues)
@@ -202,7 +205,7 @@ struct StartupTabView: View {
                                 itemPendingToggle = item
                             }
                         } else {
-                            Button("\(state.t("startup.disable"))…", role: .destructive) {
+                            Button(state.t("startup.disable_with_ellipsis"), role: .destructive) {
                                 itemPendingToggle = item
                             }
                         }
@@ -418,13 +421,13 @@ struct StartupTabView: View {
     private func problemBadge(for item: StartupItem) -> (text: String, color: Color)? {
         switch item.issue {
         case .crashLoop(let runs, let exitCode):
-            return (state.f("startup.badge.crash_loop_fmt", runs, exitCode), .red)
+            return (state.f("startup.badge.crash_loop_fmt", runs, exitCode), SaumPalette.critical)
         case .brokenPlist:
-            return (state.t("startup.badge.broken"), .orange)
+            return (state.t("startup.badge.broken"), SaumPalette.warning)
         case .missingExecutable:
-            return (state.t("startup.badge.missing"), .orange)
+            return (state.t("startup.badge.missing"), SaumPalette.warning)
         case .nonZeroExit(let code):
-            return code == -9 ? nil : (state.f("startup.badge.exit_fmt", code), .orange)
+            return code == -9 ? nil : (state.f("startup.badge.exit_fmt", code), SaumPalette.warning)
         case .none:
             return nil
         }
