@@ -201,7 +201,7 @@ struct NotchNotificationRowView: View {
                     .padding(.leading, 44)
                     .task(id: copied) {
                         guard copied else { return }
-                        try? await Task.sleep(for: .milliseconds(250))
+                        try? await Task.sleep(for: .milliseconds(850))
                         guard !Task.isCancelled else { return }
                         onDismiss()
                     }
@@ -299,10 +299,7 @@ struct NotchNotificationRowView: View {
                 }
             }
             .frame(width: 34, height: 34)
-            .modifier(ErrorShakeEffect(
-                progress: (!reduceMotion && alertSettled && (item.severity == .warning || item.severity == .critical)) ? 1 : 0,
-                amplitude: 3.8
-            ))
+            .symbolEffect(.bounce, value: alertSettled && !reduceMotion)
             .onAppear {
                 guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
                 withAnimation(.linear(duration: 0.44).delay(0.11)) {

@@ -6,6 +6,7 @@ import SwiftUI
 
 @MainActor
 final class NotchGesturePanel: NSPanel {
+    var allowsKeyboardFocus = false
     var onVerticalSwipeDelta: ((CGFloat) -> Void)?
     var onHorizontalDayStep: ((Int) -> Void)?
     var interceptsHorizontalScrollProvider: (() -> Bool)?
@@ -21,6 +22,8 @@ final class NotchGesturePanel: NSPanel {
     private var rubberBandAccumulatedPull: CGFloat = 0
     private var verticalAccumulatedY: CGFloat = 0
     private var verticalConsumedInGesture = false
+
+    override var canBecomeKey: Bool { allowsKeyboardFocus }
 
     func resetRubberBand() {
         rubberBandAccumulatedPull = 0

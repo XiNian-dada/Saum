@@ -239,6 +239,7 @@ extension NotchIslandController {
             if isPointerInsideIsland {
                 isPointerInsideIsland = false
                 handlePointerExitedIsland()
+                syncPanelMousePassThrough()
             }
             if !p.ignoresMouseEvents {
                 p.ignoresMouseEvents = true
@@ -264,6 +265,7 @@ extension NotchIslandController {
 
         if effectiveInside != isPointerInsideIsland {
             isPointerInsideIsland = effectiveInside
+            syncPanelMousePassThrough()
             if effectiveInside {
                 handlePointerEnteredIsland()
             } else {
@@ -303,8 +305,11 @@ extension NotchIslandController {
     func syncPanelMousePassThrough() {
         if let gesturePanel = panel as? NotchGesturePanel {
             let open = model.phase == .expanded || model.phase == .nowPlaying || model.phase == .dropShelf || model.phase == .mirror
-            gesturePanel.escapeHotkey.sync(active: open && isSurfaceActive && !isPreviewSurface
-                && !appState.suppressPreferencesPersistence && settingsPreview == nil) { [weak self] in
+            let eligible = open && isSurfaceActive && !isPreviewSurface
+                && !appState.suppressPreferencesPersistence && settingsPreview == nil
+            gesturePanel.allowsKeyboardFocus = eligible
+            let pointerInside = isPointInsideIsland(NSEvent.mouseLocation, currentlyInside: isPointerInsideIsland)
+            gesturePanel.escapeHotkey.sync(active: eligible, pointerInside: pointerInside) { [weak self] in
                 self?.collapse(userInitiated: true)
             }
         }
@@ -467,8 +472,18 @@ extension NotchIslandController {
         cardShrinkAnchorRect = nil
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
+        let expiredNotificationIDs = notificationQueue.pruneExpired(now: Date())
+        for id in expiredNotificationIDs {
+            notificationIcons.removeValue(forKey: id)
+            axBannerByNotificationID.removeValue(forKey: id)
+        }
         // Deliver notifications accepted during the peripheral card's minimum reading time.
         if showingPeripheralNotice, !notificationQueue.isEmpty {
+            revealNotificationStack()
+            return
+        }
+        if [.expanded, .nowPlaying, .dropShelf, .mirror, .airPodsShowcase].contains(previousPhase),
+           !notificationQueue.isEmpty {
             revealNotificationStack()
             return
         }

@@ -902,7 +902,7 @@
 "notch.weather.tip.cloudy_midday" = "Calm overcast skies — take a midday break";
 "notch.weather.tip.cloudy_evening" = "Calm weather tonight — take it easy";
 "notch.weather.sample_city" = "Shanghai";
-"notch.weather.a11y_fmt" = "%@, currently %d degrees, high %d, low %d";
+"notch.weather.a11y_fmt" = "%@, currently %@, high %@, low %@";
 
 
 /* System Event Animations (Battery Milestones, Bluetooth HID, Volume HUD, Network, Timer) */

@@ -8,7 +8,6 @@ struct NotchBatteryMilestoneGlyph: View {
     let reduceMotion: Bool
     @State private var settled = false
     @State private var sheenProgress: CGFloat = 0
-    @State private var shakeProgress: CGFloat = 0
 
     static let appleGreen = Color(red: 0.22, green: 0.86, blue: 0.44)
     static let appleAmber = Color(red: 1.0, green: 0.65, blue: 0.16)
@@ -87,7 +86,7 @@ struct NotchBatteryMilestoneGlyph: View {
         .frame(width: 42, height: 22)
         .scaleEffect(active ? 1.0 : 0.94)
         .opacity(active ? 1.0 : 0.72)
-        .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : shakeProgress, amplitude: 2.6))
+        .symbolEffect(.bounce, value: !reduceMotion && settled && notice.kind == .critical10)
         .onAppear {
             guard !reduceMotion else {
                 settled = true
@@ -99,10 +98,6 @@ struct NotchBatteryMilestoneGlyph: View {
             if isPositiveMilestone {
                 withAnimation(.easeInOut(duration: 0.54).delay(0.24)) {
                     sheenProgress = 1.0
-                }
-            } else if case .critical10 = notice.kind {
-                withAnimation(.linear(duration: 0.36).delay(0.14)) {
-                    shakeProgress = 1.0
                 }
             }
         }
@@ -222,7 +217,7 @@ struct NotchMiniBatteryRing: View {
         ) {
             Text(verbatim: "\(percent)")
                 .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(1)
                 .lineLimit(1)
                 .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
                 .appleNumericRoll(value: Double(percent))
@@ -248,7 +243,6 @@ struct NotchNetworkGlyph: View {
     let compact: Bool
     let reduceMotion: Bool
     @State private var phase: CGFloat = 0
-    @State private var shake: CGFloat = 0
 
     var body: some View {
         let stageWidth: CGFloat = compact ? 24 : 42
@@ -265,7 +259,6 @@ struct NotchNetworkGlyph: View {
             case .wentOffline:
                 WiFiSignalCanvas(progress: activePhase, isOffline: true)
                     .frame(width: compact ? 18 : 22, height: 18)
-                    .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : shake, amplitude: 2.6))
             case .restoredOnline(.wiredEthernet):
                 Image(systemName: "cable.connector.horizontal")
                     .symbolRenderingMode(.hierarchical)
@@ -294,9 +287,6 @@ struct NotchNetworkGlyph: View {
             case .wentOffline:
                 withAnimation(.easeOut(duration: 0.40).delay(0.08)) {
                     phase = 1.0
-                }
-                withAnimation(.linear(duration: 0.36).delay(0.14)) {
-                    shake = 1.0
                 }
             case .restoredOnline(.wiredEthernet):
                 withAnimation(.spring(duration: 0.38, bounce: 0.16).delay(0.08)) {

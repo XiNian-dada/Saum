@@ -137,6 +137,7 @@ final class NotchIslandController {
     let isPreviewSurface: Bool
     let isEmbeddedShowcase: Bool
     var remindedEventIDs: Set<String> = []
+    var remindedEventOrder = OrderedUniqueFIFO<String>(capacity: 96)
     var dismissedCountdownEventIDs: Set<String> = []
     /// True while the user has enabled Notch Island (keeps `screenObserver` alive across clamshell / hot-plug).
     var isStarted = false
@@ -574,7 +575,8 @@ final class NotchIslandController {
     }
 
     func presentFocusStyleHUD(_ hud: NotchFocusHUD, duration: Duration) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .expanded,
+        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .usbConnection,
+              model.phase != .dropShelf, model.phase != .airPodsShowcase, model.phase != .expanded,
               model.phase != .nowPlaying, model.phase != .mirror,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }
         if model.phase == .systemEvent, case .timerComplete = model.systemEvent { return }
@@ -609,6 +611,7 @@ final class NotchIslandController {
         }
         deactivateSurface()
         remindedEventIDs.removeAll(keepingCapacity: false)
+        remindedEventOrder.removeAll()
         dismissedCountdownEventIDs.removeAll(keepingCapacity: false)
     }
 

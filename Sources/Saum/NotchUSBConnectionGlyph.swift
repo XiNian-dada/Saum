@@ -80,7 +80,6 @@ private struct USBFlashDriveScene: View {
 
     @State private var insertion: CGFloat
     @State private var ledGreen: Bool
-    @State private var shakeProgress: CGFloat = 0
     @State private var warningBadgeVisible: Bool
 
     init(kind: USBConnectionNotice.Kind, reduceMotion: Bool) {
@@ -118,15 +117,14 @@ private struct USBFlashDriveScene: View {
             insertion: reduceMotion ? targetInsertion : insertion,
             kind: kind,
             ledGreen: ledGreen || (reduceMotion && kind == .volumeReady),
+            reduceMotion: reduceMotion,
             warningBadgeVisible: warningBadgeVisible || (reduceMotion && kind == .unsafeRemoval)
         )
-        .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : shakeProgress, amplitude: 3.4))
         .onChange(of: kind, initial: true) { oldKind, newKind in
             if reduceMotion {
                 insertion = targetInsertion
                 ledGreen = (newKind == .volumeReady)
                 warningBadgeVisible = (newKind == .unsafeRemoval)
-                shakeProgress = 0
                 return
             }
 
@@ -168,11 +166,6 @@ private struct USBFlashDriveScene: View {
                 withAnimation(.spring(duration: 0.42, bounce: 0.22).delay(isFirstAppear ? 0.14 : 0.06)) {
                     warningBadgeVisible = true
                 }
-                shakeProgress = 0
-                withAnimation(.linear(duration: 0.52).delay(isFirstAppear ? 0.14 : 0.06)) {
-                    shakeProgress = 1.0
-                }
-
             default:
                 break
             }
@@ -184,6 +177,7 @@ private struct USBFlashDriveCanvas: View, Animatable {
     var insertion: CGFloat
     let kind: USBConnectionNotice.Kind
     let ledGreen: Bool
+    let reduceMotion: Bool
     let warningBadgeVisible: Bool
 
     nonisolated var animatableData: CGFloat {
@@ -311,9 +305,10 @@ private struct USBFlashDriveCanvas: View, Animatable {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(Self.appleOrange)
+                    .symbolEffect(.bounce, value: warningBadgeVisible && !reduceMotion)
                     .padding(1.2)
                     .background(Circle().fill(Color.black))
-                    .scaleEffect(warningBadgeVisible ? 1.0 : 0.45)
+                    .scaleEffect(warningBadgeVisible ? 1.0 : 0.94)
                     .opacity(warningBadgeVisible ? 1.0 : 0.0)
                     .position(x: driveCenterX + 4.5, y: 5.0)
             }

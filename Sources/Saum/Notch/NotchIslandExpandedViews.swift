@@ -369,7 +369,7 @@ extension NotchIslandSurfaceView {
 
     @ViewBuilder
     var footerTimerControl: some View {
-        let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
+        let amber = SaumPalette.warning
         if let timer = model.activeTimer {
             let tint = timer.isBreak ? SaumPalette.normal : amber
             HStack(spacing: 5) {
@@ -401,7 +401,6 @@ extension NotchIslandSurfaceView {
                 .accessibilityLabel(appState.t("notch.timer.add_5m"))
 
                 Button {
-                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                     onToggleTimerPause()
                 } label: {
                     Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
@@ -417,7 +416,6 @@ extension NotchIslandSurfaceView {
                 .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
 
                 Button {
-                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                     onCancelTimer()
                 } label: {
                     Image(systemName: "xmark")
@@ -525,7 +523,6 @@ extension NotchIslandSurfaceView {
                         .truncationMode(.middle)
                         .frame(maxWidth: 64)
                     Button {
-                        performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                         onStopKeepAwake()
                     } label: {
                         Image(systemName: "xmark")

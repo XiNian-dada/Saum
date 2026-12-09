@@ -213,7 +213,6 @@ extension NotchIslandController {
 
     func nextNowPlayingTrack() {
         guard isSurfaceActive else { return }
-        performNotchHaptic(.alignment)
         model.nowPlayingSkipDirection = 1
         if isPreviewSurface {
             cyclePreviewMusicTrack()
@@ -224,7 +223,6 @@ extension NotchIslandController {
 
     func previousNowPlayingTrack() {
         guard isSurfaceActive else { return }
-        performNotchHaptic(.alignment)
         model.nowPlayingSkipDirection = -1
         if isPreviewSurface {
             cyclePreviewMusicTrack()
