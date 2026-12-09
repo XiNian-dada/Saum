@@ -327,6 +327,9 @@ extension MenuBarOverflowController {
                 if !Task.isCancelled { self.restoreForwardingReveal() }
                 return
             }
+            if destination == nil {
+                self.dismissShelfForNativeReveal()
+            }
             let baselineOnScreenIDs = Self.currentOnScreenWindowIDs(excludingPID: getpid())
             @MainActor
             func waitForInterface() async -> Bool {
@@ -562,6 +565,23 @@ extension MenuBarOverflowController {
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return [] }
         return value as? [AXUIElement] ?? []
     }
+    static func expectedWindowOrigin(
+        for frame: CGRect,
+        at anchor: PanelAnchor,
+        content: CGRect? = nil,
+        centered: Bool = false
+    ) -> CGPoint {
+        let visible = content ?? frame
+        var point = MenuBarOverflowPlanner.panelOrigin(
+            at: anchor.point,
+            size: visible.size,
+            visibleBounds: anchor.visibleBounds,
+            centered: centered
+        )
+        point.x -= visible.minX - frame.minX
+        point.y -= visible.minY - frame.minY
+        return point
+    }
     static func place(_ window: AXUIElement, at anchor: PanelAnchor, content: CGRect? = nil, centered: Bool = false) -> Bool {
         var writable = DarwinBoolean(false)
         guard let frame = axRect(of: window),
@@ -569,10 +589,7 @@ extension MenuBarOverflowController {
               writable.boolValue else { return false }
         let visible = content ?? frame
         guard !visible.isEmpty else { return false }
-        var point = MenuBarOverflowPlanner.panelOrigin(at: anchor.point, size: visible.size,
-                                                      visibleBounds: anchor.visibleBounds, centered: centered)
-        point.x -= visible.minX - frame.minX
-        point.y -= visible.minY - frame.minY
+        var point = expectedWindowOrigin(for: frame, at: anchor, content: visible, centered: centered)
         guard let value = AXValueCreate(.cgPoint, &point),
               AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value) == .success,
               let moved = axRect(of: window) else { return false }
@@ -676,7 +693,14 @@ extension MenuBarOverflowController {
                 self.showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
                 return
             }
-            self.activateViaReveal(item: item, initialWindow: fresh, initialAXTarget: target, isRightClick: false, destination: destination)
+            self.activateViaReveal(
+                item: item,
+                initialWindow: fresh,
+                initialAXTarget: target,
+                isRightClick: false,
+                destination: destination,
+                retryMirror: false
+            )
         }
     }
     static func visiblePanelContent(of window: AXUIElement, frame: CGRect) -> CGRect {

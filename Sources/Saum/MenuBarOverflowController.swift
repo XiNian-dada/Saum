@@ -391,6 +391,30 @@ final class MenuBarOverflowController {
         }
     }
 
+    /// Fades out and removes the overflow shelf without cancelling an active top-bar reveal or
+    /// native-interface close watcher (used when handing off to a top-bar-anchored native menu).
+    func dismissShelfForNativeReveal() {
+        guard !isSettingsPreview else { return }
+        removeDismissalMonitors()
+        guard let panel, dismissalID == nil else { return }
+        let id = UUID()
+        dismissalID = id
+        inlineMenu?.cancelTracking()
+        idleTask?.cancel()
+        idleTask = nil
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        guard panel.isVisible, let layer = panel.contentView?.layer else {
+            removePanel(panel)
+            return
+        }
+        panel.ignoresMouseEvents = true
+        animatePanel(panel, layer: layer, showing: false) { [weak self, weak panel] in
+            guard let self, let panel, self.panel === panel, self.dismissalID == id else { return }
+            self.removePanel(panel)
+        }
+    }
+
     func removePanel(_ panel: NSPanel) {
         removeDismissalMonitors()
         panel.orderOut(nil)
@@ -402,7 +426,7 @@ final class MenuBarOverflowController {
     }
 
     func releaseIdleResources() {
-        guard panel == nil else { return }
+        guard panel == nil, forwardingReveal == nil else { return }
         yieldVisibilityTask?.cancel()
         yieldVisibilityTask = nil
         nativeInterfaceWatchTask?.cancel()

@@ -1,7 +1,10 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import OSLog
 import SaumCore
+
+private let overflowHandoffLog = Logger(subsystem: "com.leeinx.saum", category: "OverflowHandoff")
 
 extension MenuBarOverflowController {
     /// Places a newly opened native status-item panel beneath the overflow shelf while keeping any
@@ -20,9 +23,10 @@ extension MenuBarOverflowController {
         postClickRestoreTask?.cancel()
         postClickRestoreTask = Task { [weak self] in
             defer { if !Task.isCancelled { self?.postClickRestoreTask = nil } }
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(900))
+            let deadline = ContinuousClock.now.advanced(by: .milliseconds(1200))
             var trackedID: UInt32? = initialTrackedID
             var trackedPID: pid_t?
+            var loggedUnmatched = false
 
             while !Task.isCancelled, let self {
                 if let (id, pid, frame) = Self.openedInterface(
@@ -35,6 +39,11 @@ extension MenuBarOverflowController {
                     if trackedID == nil {
                         trackedID = id
                         self.rememberNativeWindow(id, pid: pid)
+                        let frameDesc = Self.formatRect(frame)
+                        let destDesc = destination.map { Self.formatAnchor($0) } ?? "nil"
+                        overflowHandoffLog.debug(
+                            "opened id=\(id, privacy: .public) pid=\(pid, privacy: .public) frame=\(frameDesc, privacy: .public) dest=\(destDesc, privacy: .public)"
+                        )
                     }
                     trackedPID = pid
 
@@ -51,42 +60,83 @@ extension MenuBarOverflowController {
                         return
                     }
 
-                    if frame.height > 40, primaryPIDs.contains(pid), Self.hasAccessibilityPermission,
-                       let window = Self.movableStatusPanel(of: pid, matching: frame) {
-                        let content = Self.visiblePanelContent(of: window, frame: frame)
-                        if Self.place(window, at: destination, content: content, centered: true) {
+                    if frame.height > 40, primaryPIDs.contains(pid), Self.hasAccessibilityPermission {
+                        if let window = Self.movableStatusPanel(of: pid, matching: frame) {
                             if self.forwardingReveal != nil {
                                 self.watchNativePanelUntilClosed(windowID: id, ownerPID: pid)
                             }
-                            var placedFrame = Self.axRect(of: window)
-                            // Re-verify briefly in case the owning app resizes or runs a post-open layout pass.
-                            for delayMs in [35, 85, 160] {
-                                try? await Task.sleep(for: .milliseconds(delayMs))
+                            let axBefore = Self.axRect(of: window)
+                            let content = Self.visiblePanelContent(of: window, frame: axBefore ?? frame)
+                            let placed = Self.place(window, at: destination, content: content, centered: true)
+                            let axAfter = Self.axRect(of: window)
+                            let beforeDesc = Self.formatRect(axBefore)
+                            let contentDesc = Self.formatRect(content)
+                            let afterDesc = Self.formatRect(axAfter)
+                            let msg = "place pid=\(pid) ok=\(placed) before=\(beforeDesc) content=\(contentDesc) after=\(afterDesc)"
+                            overflowHandoffLog.debug("\(msg, privacy: .public)")
+
+                            // Keep re-anchoring to the true computed destination while the owning app's
+                            // open/height animation finishes (e.g. BetterDisplay opens a 66pt stub and
+                            // expands to 827pt ~450-550ms later, re-anchoring to its NSStatusItem on resize).
+                            let settleDeadline = ContinuousClock.now.advanced(by: .milliseconds(760))
+                            var lastHeight = axAfter?.height ?? frame.height
+                            var stableSince = ContinuousClock.now
+                            while !Task.isCancelled, ContinuousClock.now < settleDeadline {
+                                try? await Task.sleep(for: .milliseconds(20))
                                 guard !Task.isCancelled,
-                                      !CGEventSource.buttonState(.combinedSessionState, button: .left),
                                       Self.isWindowOnScreen(id, ownerPID: pid),
                                       let settled = Self.axRect(of: window) else { return }
-                                let movedOrResized = placedFrame.map {
-                                    abs(settled.minX - $0.minX) > 6 || abs(settled.minY - $0.minY) > 6
-                                        || abs(settled.width - $0.width) > 6 || abs(settled.height - $0.height) > 6
-                                } ?? false
-                                if movedOrResized,
-                                   Self.place(
-                                       window,
-                                       at: destination,
-                                       content: Self.visiblePanelContent(of: window, frame: settled),
-                                       centered: true
-                                   ) {
-                                    placedFrame = Self.axRect(of: window)
+                                if CGEventSource.buttonState(.combinedSessionState, button: .left) { continue }
+                                let settledContent = Self.visiblePanelContent(of: window, frame: settled)
+                                let expected = Self.expectedWindowOrigin(
+                                    for: settled,
+                                    at: destination,
+                                    content: settledContent,
+                                    centered: true
+                                )
+                                let offTarget = abs(settled.minX - expected.x) > 4 || abs(settled.minY - expected.y) > 4
+                                let heightChanged = abs(settled.height - lastHeight) > 2
+                                if offTarget || heightChanged {
+                                    lastHeight = settled.height
+                                    stableSince = .now
+                                    if offTarget {
+                                        let retryOK = Self.place(
+                                            window,
+                                            at: destination,
+                                            content: settledContent,
+                                            centered: true
+                                        )
+                                        let retried = Self.axRect(of: window)
+                                        let driftedDesc = Self.formatRect(settled)
+                                        let retriedDesc = Self.formatRect(retried)
+                                        overflowHandoffLog.debug(
+                                            "settle drifted=\(driftedDesc, privacy: .public) ok=\(retryOK, privacy: .public) after=\(retriedDesc, privacy: .public)"
+                                        )
+                                    }
+                                } else {
+                                    let quietWindow: Duration = settled.height > 140 ? .milliseconds(220) : .milliseconds(560)
+                                    if stableSince.duration(to: .now) >= quietWindow { return }
                                 }
                             }
                             return
+                        } else if !loggedUnmatched {
+                            loggedUnmatched = true
+                            let panelCount = Self.statusPanels(of: pid).count
+                            overflowHandoffLog.debug(
+                                "movableStatusPanel nil pid=\(pid, privacy: .public) frame=\(Self.formatRect(frame), privacy: .public) statusPanels=\(panelCount, privacy: .public)"
+                            )
                         }
                     }
                 }
 
                 if ContinuousClock.now >= deadline {
+                    let idDesc = trackedID.map(String.init) ?? "nil"
+                    let pidDesc = trackedPID.map(String.init) ?? "nil"
+                    overflowHandoffLog.debug(
+                        "deadline id=\(idDesc, privacy: .public) pid=\(pidDesc, privacy: .public) reveal=\(self.forwardingReveal != nil, privacy: .public)"
+                    )
                     if let trackedID, let trackedPID, self.forwardingReveal != nil {
+                        self.dismissShelfForNativeReveal()
                         self.watchNativePanelUntilClosed(windowID: trackedID, ownerPID: trackedPID)
                     } else {
                         self.endReveal()
@@ -96,6 +146,15 @@ extension MenuBarOverflowController {
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
+    }
+
+    private static func formatRect(_ rect: CGRect?) -> String {
+        guard let rect else { return "nil" }
+        return "(\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width))x\(Int(rect.height)))"
+    }
+
+    private static func formatAnchor(_ anchor: PanelAnchor) -> String {
+        "pt=(\(Int(anchor.point.x)),\(Int(anchor.point.y))) vis=\(formatRect(anchor.visibleBounds))"
     }
 
     /// Guards against a delayed app layout pass snapping a freshly placed panel back to the left edge.
@@ -135,7 +194,12 @@ extension MenuBarOverflowController {
             guard let rect = axRect(of: window) else { return false }
             return abs(rect.width - frame.width) <= 48 && abs(rect.height - frame.height) <= 48
         }
-        return similarSize.count == 1 ? similarSize.first : nil
+        if similarSize.count == 1 { return similarSize.first }
+        let sameOrigin = panels.filter { window in
+            guard let rect = axRect(of: window) else { return false }
+            return abs(rect.minX - frame.minX) <= 16 && abs(rect.minY - frame.minY) <= 16
+        }
+        return sameOrigin.count == 1 ? sameOrigin.first : nil
     }
 
     private static func isWindowOnScreen(_ windowID: CGWindowID, ownerPID: pid_t) -> Bool {
