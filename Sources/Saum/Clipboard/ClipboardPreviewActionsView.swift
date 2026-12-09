@@ -39,12 +39,17 @@ struct ClipboardPreviewActionsView: View {
     @State private var activeTransformTask: Task<Void, Never>?
     @State private var activeTransformID = UUID()
     @State private var isTransforming = false
+    @State private var cachedTransformKey: String?
+    @State private var cachedTextTransforms: [ClipboardTextTransform] = []
+
+    private var transformInput: String { item.textContent ?? item.previewText }
+
+    private var transformRequestID: String {
+        "\(item.id.uuidString):\(transformInput.utf8.count):\(item.isPayloadDeferred)"
+    }
 
     private var availableTextTransforms: [ClipboardTextTransform] {
-        ClipboardTextTransformer.availableTransforms(
-            for: item.textContent ?? item.previewText,
-            isPayloadDeferred: item.isPayloadDeferred
-        )
+        cachedTransformKey == transformRequestID ? cachedTextTransforms : []
     }
 
     var body: some View {
@@ -105,6 +110,28 @@ struct ClipboardPreviewActionsView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.updatesFrequently)
             }
+        }
+        .task(id: transformRequestID) {
+            let key = transformRequestID
+            let input = transformInput
+            let deferred = item.isPayloadDeferred
+            let transforms: [ClipboardTextTransform]
+            if input.utf8.count > 16_384 {
+                transforms = await Task.detached(priority: .userInitiated) {
+                    ClipboardTextTransformer.availableTransforms(
+                        for: input,
+                        isPayloadDeferred: deferred
+                    )
+                }.value
+            } else {
+                transforms = ClipboardTextTransformer.availableTransforms(
+                    for: input,
+                    isPayloadDeferred: deferred
+                )
+            }
+            guard !Task.isCancelled, key == transformRequestID else { return }
+            cachedTextTransforms = transforms
+            cachedTransformKey = key
         }
         .task(id: isRecognizing) {
             guard isRecognizing else { return }

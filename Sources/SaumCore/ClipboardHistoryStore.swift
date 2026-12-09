@@ -290,25 +290,78 @@ public actor ClipboardHistoryStore {
     }
 
     private func prune(maxUnpinnedCount: Int, maxImageDiskBytes: Int) throws {
-        let items = try rows("SELECT payload, rtf_data, html_data FROM items ORDER BY last_used_at ASC, id")
-        var count = items.filter { !$0.isPinned }.count
-        for item in items where count > maxUnpinnedCount && !item.isPinned {
-            try execute("DELETE FROM items WHERE id = ?", values: [.text(item.id.uuidString)])
-            count -= 1
+        let maximumCount = Int64(max(0, maxUnpinnedCount))
+        let countStatement = try prepare("SELECT COUNT(*) FROM items WHERE pinned = 0")
+        guard sqlite3_step(countStatement) == SQLITE_ROW else {
+            sqlite3_finalize(countStatement)
+            throw failure()
+        }
+        let unpinnedCount = sqlite3_column_int64(countStatement, 0)
+        sqlite3_finalize(countStatement)
+        let excessCount = max(0, unpinnedCount - maximumCount)
+        if excessCount > 0 {
+            var ids: [String] = []
+            do {
+                let statement = try prepare(
+                    "SELECT id FROM items WHERE pinned = 0 ORDER BY last_used_at ASC, id ASC LIMIT ?"
+                )
+                defer { sqlite3_finalize(statement) }
+                try bind([.int(excessCount)], to: statement)
+                while true {
+                    let result = sqlite3_step(statement)
+                    if result == SQLITE_DONE { break }
+                    guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else {
+                        throw failure()
+                    }
+                    ids.append(String(cString: value))
+                }
+            }
+            for id in ids {
+                try execute("DELETE FROM items WHERE id = ?", values: [.text(id)])
+            }
         }
 
-        let remainingItems = try rows("SELECT payload, rtf_data, html_data FROM items ORDER BY last_used_at ASC, id")
+        var imageItems: [(id: String, isPinned: Bool, filename: String)] = []
+        do {
+            let imageStatement = try prepare("""
+            SELECT id, pinned, blob_filename FROM items
+            WHERE blob_filename IS NOT NULL
+            ORDER BY last_used_at ASC, id ASC
+            """)
+            defer { sqlite3_finalize(imageStatement) }
+            while true {
+                let result = sqlite3_step(imageStatement)
+                if result == SQLITE_DONE { break }
+                guard result == SQLITE_ROW,
+                      let idValue = sqlite3_column_text(imageStatement, 0),
+                      let filenameValue = sqlite3_column_text(imageStatement, 2) else {
+                    throw failure()
+                }
+                imageItems.append((
+                    id: String(cString: idValue),
+                    isPinned: sqlite3_column_int(imageStatement, 1) != 0,
+                    filename: String(cString: filenameValue)
+                ))
+            }
+        }
+
         var sizes: [String: Int64] = [:]
         for url in blobFiles() {
-            sizes[url.lastPathComponent] = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            sizes[url.lastPathComponent] = Int64(
+                (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            )
         }
-        var references = Dictionary(grouping: remainingItems.compactMap(\.imageBlobFilename), by: { $0 }).mapValues(\.count)
-        var bytes = references.reduce(Int64(0)) { $0 + (sizes[$1.key] ?? 0) }
-        for item in remainingItems where bytes > Int64(maxImageDiskBytes) && !item.isPinned && item.imageBlobFilename != nil {
-            try execute("DELETE FROM items WHERE id = ?", values: [.text(item.id.uuidString)])
-            if let name = item.imageBlobFilename {
-                references[name, default: 0] -= 1
-                if references[name] == 0 { bytes -= sizes[name] ?? 0 }
+        var references = Dictionary(grouping: imageItems.map(\.filename), by: { $0 })
+            .mapValues(\.count)
+        var bytes = references.reduce(Int64(0)) { total, entry in
+            total + (sizes[entry.key] ?? 0)
+        }
+        let maximumImageBytes = Int64(max(0, maxImageDiskBytes))
+        for item in imageItems where bytes > maximumImageBytes && !item.isPinned {
+            try execute("DELETE FROM items WHERE id = ?", values: [.text(item.id)])
+            references[item.filename, default: 0] -= 1
+            if references[item.filename] == 0 {
+                bytes -= sizes[item.filename] ?? 0
             }
         }
     }
@@ -322,8 +375,28 @@ public actor ClipboardHistoryStore {
     }
 
     private func removeOrphanBlobs() throws {
-        let references = Set(try rows("SELECT payload, rtf_data, html_data FROM items").compactMap(\.imageBlobFilename))
-        for url in blobFiles() where !references.contains(url.lastPathComponent) {
+        let files = blobFiles()
+        guard !files.isEmpty else { return }
+
+        var references: Set<String> = []
+        do {
+            let statement = try prepare(
+                "SELECT DISTINCT blob_filename FROM items WHERE blob_filename IS NOT NULL"
+            )
+            defer { sqlite3_finalize(statement) }
+            while true {
+                let result = sqlite3_step(statement)
+                if result == SQLITE_DONE { break }
+                guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else {
+                    throw failure()
+                }
+                references.insert(String(cString: value))
+            }
+        }
+
+        let orphanedFiles = files.filter { !references.contains($0.lastPathComponent) }
+        guard !orphanedFiles.isEmpty else { return }
+        for url in orphanedFiles {
             try FileManager.default.removeItem(at: url)
         }
     }
