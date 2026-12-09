@@ -1,0 +1,9 @@
+"NSScreenCaptureUsageDescription" = "启用菜单栏扩展栏后，Saum 会使用屏幕录制权限预览被隐藏的菜单栏图标。";
+"NSCalendarsUsageDescription" = "启用日历功能后，Saum 会访问日历以显示即将开始的日程。";
+"NSCalendarsFullAccessUsageDescription" = "启用日历功能后，Saum 会访问日历以显示即将开始的日程。";
+"NSLocationUsageDescription" = "启用自动天气定位后，Saum 会单次获取位置以确定所在城市。";
+"NSLocationWhenInUseUsageDescription" = "启用自动天气定位后，Saum 会单次获取位置以确定所在城市。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "启用自动天气定位后，Saum 会单次获取位置以确定所在城市。";
+"NSAppleEventsUsageDescription" = "使用音乐播放控制时，Saum 会与受支持的音乐 App 通信。";
+"NSBluetoothAlwaysUsageDescription" = "启用受支持的设备事件功能后，Saum 会监听附近设备事件。";
+"NSCameraUsageDescription" = "仅在打开镜像视图时，Saum 才会显示本地相机预览。";
