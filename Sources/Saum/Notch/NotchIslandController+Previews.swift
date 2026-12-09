@@ -60,7 +60,7 @@ extension NotchIslandController {
         case .privacyCamera, .privacyMic, .privacyScreenRecording:
             .milliseconds(2400)
         case .timerComplete, .processExited: .milliseconds(4200)
-        case .dropShelf, .nowPlaying: .seconds(4)
+        case .dropShelf, .nowPlaying, .downloadProgress, .downloadComplete: .seconds(4)
         case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect,
              .headphonesConnect, .airPodsConnect, .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsPro1CaseOpen,
              .airPodsGen4CaseOpen, .airPodsGen3CaseOpen, .airPodsGen1_2CaseOpen, .airPodsMaxShowcase,
@@ -444,6 +444,8 @@ extension NotchIslandController {
             model.dropShelfItems = [sample1, sample2]
             model.dropShelfIcons = [sample1.id: NSWorkspace.shared.icon(for: .pdf), sample2.id: NSWorkspace.shared.icon(for: .png)]
             openDropShelf(targeted: false)
+        case .downloadProgress, .downloadComplete:
+            previewDownload(completed: effect == .downloadComplete)
         case .nowPlaying:
             let cover = NotchNowPlayingArtworkFactory.previewCover(variant: 0)
             model.nowPlayingTrack = Self.makePreviewNowPlayingTrack(variant: 0)

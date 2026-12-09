@@ -152,6 +152,10 @@ extension NotchIslandSurfaceView {
                             .help(statusTip)
                             .accessibilityLabel(statusTip)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        } else if model.showsDownloadWings, let item = model.activeDownload {
+                            NotchDownloadWingView(item: item, showsValue: false)
+                                .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
+                                .onTapGesture(perform: onOpenDownload)
                         } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
                             let concentricRadius = max(5.0, min(7.5, bottomRadius - artConcentricInset))
                             NotchRestingArtworkBadge(
@@ -254,6 +258,10 @@ extension NotchIslandSurfaceView {
                                 .scaleEffect(badgeHoverScale)
                                 .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        } else if model.showsDownloadWings, let item = model.activeDownload {
+                            NotchDownloadWingView(item: item, showsValue: true)
+                                .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
+                                .onTapGesture(perform: onOpenDownload)
                         } else if model.showsNowPlayingSpectrumOnRightEar {
                             let track = model.nowPlayingTrack
                             let playing = track?.isPlaying == true

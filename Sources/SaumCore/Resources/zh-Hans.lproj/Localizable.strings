@@ -656,6 +656,13 @@
 
 "settings.section.notch" = "灵动半岛";
 "settings.notch.enable" = "启用灵动半岛";
+"settings.notch.downloads" = "下载监控";
+"settings.notch.preview.downloadProgress" = "下载进度";
+"settings.notch.preview.downloadComplete" = "下载完成";
+"notch.download.open_folder" = "打开下载文件夹";
+"notch.download.complete" = "下载完成 · 点按在访达中显示";
+"notch.download.percent_fmt" = "已下载 %d%%";
+"notch.download.downloading" = "正在下载";
 "settings.notch.enable.subtitle" = "悬停微放大、点按展开，支持日程倒计时与系统状态";
 "settings.notch.atoll_conflict" = "检测到 Atoll 正在运行：为避免刘海区域重叠显示，建议先退出 Atoll 再启用 Saum 灵动半岛。";
 "settings.notch.no_hardware_notch" = "当前未检测到带物理刘海的显示器，灵动半岛已自动休眠隐藏；接入带刘海屏幕或打开笔记本屏幕时将自动恢复。";

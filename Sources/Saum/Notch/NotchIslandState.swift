@@ -74,6 +74,7 @@ enum NotchIslandPhase: Equatable {
     case dropShelf
     /// Sanctioned, zero-polling Now Playing music controller card (Apple Music & Spotify).
     case nowPlaying
+    case downloadProgress
     /// Local pre-meeting front-camera mirror anchored directly beneath the hardware notch.
     case mirror
     /// Full breathing-room minimalist expanded peninsula.
@@ -101,6 +102,7 @@ enum NotchPreviewEffect: String, CaseIterable {
     case processExited
     case dropShelf
     case nowPlaying
+    case downloadProgress, downloadComplete
 
     var titleKey: String {
         switch self {
@@ -177,6 +179,9 @@ final class NotchIslandModel {
     var volumeState: NotchVolumeState?
     var volumeBoundaryImpulse: Int = 0
     var systemEvent: NotchSystemEventPayload?
+    var activeDownload: DownloadProgressItem?
+    var activeDownloadCount = 0
+    var downloadCardItem: DownloadProgressItem?
     var systemEventWingWidth: CGFloat?
     var systemEventDetailsRevealed = false
     var activeTimer: NotchTimerState?
@@ -288,11 +293,16 @@ final class NotchIslandModel {
     }
 
     var hasLeftEarContent: Bool {
-        hasScheduleBadge || hasTimerBadge || hasKeepAwakeBadge || showsNowPlayingArtworkOnLeftEar
+        showsDownloadWings || hasScheduleBadge || hasTimerBadge || hasKeepAwakeBadge || showsNowPlayingArtworkOnLeftEar
     }
 
     var hasRightEarContent: Bool {
-        showsPrivacyDotOnRightEar || showsCapsLockOnRightEar || showsFocusOnRightEar || showsNowPlayingSpectrumOnRightEar
+        showsDownloadWings || showsPrivacyDotOnRightEar || showsCapsLockOnRightEar || showsFocusOnRightEar || showsNowPlayingSpectrumOnRightEar
+    }
+
+    var showsDownloadWings: Bool {
+        activeDownload != nil && !hasScheduleBadge && !hasTimerBadge && !hasKeepAwakeBadge && nowPlayingTrack == nil
+            && !showsPrivacyDotOnRightEar && !showsCapsLockOnRightEar && !showsFocusOnRightEar
     }
 
     func restingLayout(isHovering: Bool) -> NotchRestingLayout {
@@ -311,7 +321,7 @@ final class NotchIslandModel {
         switch phase {
         case .expanded, .dropShelf, .nowPlaying, .mirror: return 11
         case .airPodsShowcase: return airPodsShowcaseMorphing ? 10 : 11
-        case .notificationStack: return 11
+        case .notificationStack, .downloadProgress: return 11
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
         case .focusHUD, .volumeHUD: return 8
         case .collapsed, .hoverPeek: return restingLayout(isHovering: phase == .hoverPeek).earRadius
@@ -324,7 +334,7 @@ final class NotchIslandModel {
         switch phase {
         case .expanded, .dropShelf:
             return NotchWidthTier.wide.width(forNotchWidth: notchWidth, maxWidth: maxW)
-        case .nowPlaying, .mirror, .notificationStack, .volumeHUD:
+        case .nowPlaying, .mirror, .notificationStack, .volumeHUD, .downloadProgress:
             return NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: maxW)
         case .schedulePeek:
             return NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
@@ -387,6 +397,8 @@ final class NotchIslandModel {
     /// Logical island height in points for the current presentation phase.
     var currentHeight: CGFloat {
         switch phase {
+        case .downloadProgress:
+            return notchHeight + (downloadCardItem?.phase == .completed ? 74 : 112)
         case .expanded:
             // Top bar lives directly in the left/right ears flanking the hardware notch (zero wasted top void).
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
@@ -481,10 +493,11 @@ final class NotchIslandModel {
         static let schedulePeek = Self(rawValue: 1 << 7)
         static let notifications = Self(rawValue: 1 << 8)
         static let expandedControls = Self(rawValue: 1 << 9)
+        static let download = Self(rawValue: 1 << 10)
 
         static let allTransients: Self = [
             .usb, .audio, .airPodsShowcase, .weather, .volume,
-            .systemEvent, .focusHUD, .schedulePeek, .notifications
+            .systemEvent, .focusHUD, .schedulePeek, .notifications, .download
         ]
     }
 
@@ -545,6 +558,9 @@ final class NotchIslandModel {
         }
         if effective.contains(.focusHUD) {
             focusHUD = nil
+        }
+        if effective.contains(.download) {
+            downloadCardItem = nil
         }
         if effective.contains(.schedulePeek) {
             previewEvent = nil

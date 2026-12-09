@@ -62,6 +62,9 @@ struct NotchIslandSurfaceView: View {
     var onDismissAirPodsShowcase: () -> Void = {}
     var onAirPodsShowcaseFrontAligned: () -> Void = {}
     var onActivateProcessApp: (Int32) -> Void = { _ in }
+    var onRevealDownload: (DownloadProgressItem) -> Void = { _ in }
+    var onOpenDownloadFolder: (DownloadProgressItem) -> Void = { _ in }
+    var onOpenDownload: () -> Void = {}
     var onCollapse: () -> Void = {}
 
     var earRadius: CGFloat {
@@ -72,7 +75,7 @@ struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .expanded, .dropShelf, .nowPlaying, .mirror: return 24
         case .airPodsShowcase: return model.airPodsShowcaseMorphing ? 17 : 24
-        case .notificationStack: return 20
+        case .notificationStack, .downloadProgress: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek:
             if model.hasCollapsedChinContent { return 15 }
@@ -96,7 +99,7 @@ struct NotchIslandSurfaceView: View {
             model.hasCollapsedChinContent ? .resting : .flush
         case .hoverPeek, .focusHUD, .volumeHUD, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
             .peek
-        case .schedulePeek, .notificationStack:
+        case .schedulePeek, .notificationStack, .downloadProgress:
             .card
         case .expanded, .dropShelf, .nowPlaying, .mirror, .airPodsShowcase:
             .sheet
@@ -107,6 +110,8 @@ struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .nowPlaying:
             return nil
+        case .downloadProgress:
+            return model.downloadCardItem?.phase == .completed ? SaumPalette.normal : nil
         case .usbConnection:
             guard let device = model.usbNotice else { return nil }
             switch device.kind {
@@ -460,6 +465,13 @@ struct NotchIslandSurfaceView: View {
                         .offset(y: rubberStretch * 0.35)
                         .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                     }
+                case .downloadProgress:
+                    if let item = model.downloadCardItem {
+                        NotchDownloadCardView(item: item, activeCount: model.activeDownloadCount, reduceMotion: reduceMotion,
+                            language: appState.language, earRadius: earRadius, notchHeight: model.notchHeight,
+                            onReveal: { onRevealDownload(item) }, onOpenFolder: { onOpenDownloadFolder(item) }, onCollapse: onCollapse)
+                            .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                    }
                 case .mirror:
                     if let mirrorController {
                         NotchMirrorView(
@@ -540,7 +552,7 @@ struct NotchIslandSurfaceView: View {
                         break
                     }
                     onCollapse()
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
+                case .downloadProgress, .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
                     break
                 }
             }

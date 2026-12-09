@@ -656,6 +656,13 @@
 
 "settings.section.notch" = "Notch Island";
 "settings.notch.enable" = "Enable Notch Island";
+"settings.notch.downloads" = "Download Monitor";
+"settings.notch.preview.downloadProgress" = "Download Progress";
+"settings.notch.preview.downloadComplete" = "Download Complete";
+"notch.download.open_folder" = "Open Downloads folder";
+"notch.download.complete" = "Download complete · Click to reveal in Finder";
+"notch.download.percent_fmt" = "%d%% downloaded";
+"notch.download.downloading" = "Downloading";
 "settings.notch.enable.subtitle" = "Hover peek & click to expand with schedule countdown and status";
 "settings.notch.atoll_conflict" = "Atoll is currently running. Quit Atoll before enabling Saum Notch Island to prevent overlapping overlays.";
 "settings.notch.no_hardware_notch" = "No display with a hardware notch is currently active. Notch Island is sleeping automatically and will resume when a notched display is connected.";

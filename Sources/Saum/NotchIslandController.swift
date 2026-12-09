@@ -44,6 +44,9 @@ final class NotchIslandController {
     let networkMonitor = NotchNetworkMonitor()
     let bluetoothHIDMonitor = NotchBluetoothHIDMonitor()
     let nowPlayingMonitor = NotchNowPlayingMonitor()
+    let downloadMonitor = NotchDownloadMonitor()
+    var downloadDismissTask: Task<Void, Never>?
+    var pendingCompletedDownload: DownloadProgressItem?
     let airPodsProximityMonitor = AirPodsProximityMonitor()
     let audioRoutingController = NotchAudioRoutingController()
     let mirrorController = NotchMirrorSessionController()
@@ -364,6 +367,7 @@ final class NotchIslandController {
             } else {
                 if isSurfaceActive {
                     syncUSBMonitor()
+                    syncDownloadMonitorState()
                     syncAudioMonitor()
                     syncWeatherMonitor()
                     syncSystemEventMonitors()
