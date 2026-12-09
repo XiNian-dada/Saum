@@ -134,34 +134,42 @@ struct SettingsView: View {
         let isChecking = (state.updateCheckState == .checking)
 
         Section {
-            LabeledContent(state.t("settings.updates.current_version")) {
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
-                        Text(verbatim: "Saum \(installed.displayVersion) (\(installed.buildNumber))")
-                            .font(.callout.weight(.medium))
+            HStack(spacing: 14) {
+                ReleaseFlowerEmblemView(codename: installed.codename, size: 58)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(verbatim: "Saum \(installed.displayVersion)")
+                            .font(.headline)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
                         if installed.version.isPrerelease {
                             StatusBadge(text: state.t("settings.updates.prerelease_badge"), color: SaumPalette.warning)
                         }
                     }
-
-                    Button {
-                        state.checkForUpdates(userInitiated: true)
-                    } label: {
-                        if isChecking {
-                            HStack(spacing: 5) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text(state.t("settings.updates.checking"))
-                            }
-                        } else {
-                            Text(state.t("settings.updates.check_now"))
-                        }
-                    }
-                    .disabled(isChecking)
+                    Text(verbatim: "\(state.t("settings.updates.current_version")) · v\(installed.version.semanticVersion) (\(installed.buildNumber))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    state.checkForUpdates(userInitiated: true)
+                } label: {
+                    if isChecking {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(state.t("settings.updates.checking"))
+                        }
+                    } else {
+                        Text(state.t("settings.updates.check_now"))
+                    }
+                }
+                .disabled(isChecking)
             }
+            .padding(.vertical, 4)
 
             Picker(state.t("settings.updates.channel"), selection: $state.prefs.updateChannel) {
                 Text(state.t("settings.updates.channel.stable")).tag(UpdateChannel.stable)
