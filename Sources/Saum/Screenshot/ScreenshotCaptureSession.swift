@@ -34,7 +34,6 @@ enum ScreenshotCaptureSession {
         excludingBundleID: String? = Bundle.main.bundleIdentifier
     ) async throws -> CapturedDisplay {
         guard CGPreflightScreenCaptureAccess() else {
-            _ = CGRequestScreenCaptureAccess()
             throw ScreenshotCaptureError.permissionDenied
         }
 

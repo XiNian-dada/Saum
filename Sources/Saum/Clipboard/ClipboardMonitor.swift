@@ -164,11 +164,37 @@ final class ClipboardMonitor {
         }
     }
 
-    func delete(id: UUID) {
+    func delete(id: UUID, undoManager: UndoManager?) {
         Task { [weak self] in
             guard let self else { return }
-            try? await store.delete(id: id)
+            guard let item = try? await store.loadFullItem(id: id) else { return }
+            let imageData: Data?
+            if let filename = item.imageBlobFilename {
+                imageData = await store.loadImageData(blobFilename: filename)
+            } else {
+                imageData = nil
+            }
+            do {
+                try await store.delete(id: id)
+            } catch {
+                return
+            }
             await refreshFromStore()
+            undoManager?.registerUndo(withTarget: self) { monitor in
+                monitor.restoreDeletedItem(item, imageData: imageData)
+            }
+        }
+    }
+
+    private func restoreDeletedItem(_ item: ClipboardItem, imageData: Data?) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await store.upsert(item, imageData: imageData, maxUnpinnedCount: currentPrefs.clipboardMaxItems)
+                await refreshFromStore()
+            } catch {
+                return
+            }
         }
     }
 

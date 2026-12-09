@@ -169,7 +169,7 @@ enum ScreenshotAnnotationRenderer {
             ? CGColor(gray: 0, alpha: 1)
             : CGColor(gray: 1, alpha: 1)
         let attributes: [CFString: Any] = [
-            kCTFontAttributeName: CTFontCreateWithName(".SFNS-Bold" as CFString, fontSize, nil),
+            kCTFontAttributeName: NSFont.systemFont(ofSize: fontSize, weight: .bold) as CTFont,
             kCTForegroundColorAttributeName: foreground
         ]
         let line = CTLineCreateWithAttributedString(
@@ -507,7 +507,7 @@ enum ScreenshotAnnotationRenderer {
         let drawRect = CGRect(x: annotation.startPoint.x, y: annotation.startPoint.y, width: maxWidth, height: maxHeight)
         let color = cgColor(for: annotation.color)
         let attributes: [CFString: Any] = [
-            kCTFontAttributeName: CTFontCreateWithName(".SFNS-Semibold" as CFString, annotation.fontSize, nil),
+            kCTFontAttributeName: NSFont.systemFont(ofSize: annotation.fontSize, weight: .semibold) as CTFont,
             kCTForegroundColorAttributeName: color
         ]
         let text = CFAttributedStringCreate(nil, trimmed as CFString, attributes as CFDictionary)!

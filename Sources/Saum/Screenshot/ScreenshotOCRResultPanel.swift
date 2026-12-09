@@ -71,6 +71,9 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         ] {
             let button = NSButton(title: L10n.string(key, language: language), target: self, action: action)
             button.bezelStyle = .accessoryBarAction
+            if key == "screenshot.ocr.copy_all" {
+                button.keyEquivalent = "\r"
+            }
             if key == "screenshot.ocr.open_url" {
                 openButton = button
                 button.isHidden = result.firstURL == nil
@@ -113,7 +116,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             return true
         }
         if commandSelector == #selector(NSResponder.insertNewline(_:)),
-           !NSEvent.modifierFlags.contains(.shift) {
+           NSEvent.modifierFlags.contains(.command), !NSEvent.modifierFlags.contains(.shift) {
             copyAll()
             return true
         }
@@ -177,7 +180,8 @@ private final class ScreenshotOCRPanel: NSPanel {
             onDismiss?()
             return true
         }
-        if [36, 76].contains(event.keyCode), !event.modifierFlags.contains(.shift) {
+        if [36, 76].contains(event.keyCode), event.modifierFlags.contains(.command),
+           !event.modifierFlags.contains(.shift) {
             onCopyAll?()
             return true
         }

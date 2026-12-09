@@ -215,6 +215,7 @@
 "feedback.dismiss" = "Dismiss Message";
 "processes.clear_search" = "Clear Search";
 "common.cancel" = "Cancel";
+"common.ok" = "OK";
 "common.expanded" = "Expanded";
 "common.collapsed" = "Collapsed";
 
@@ -1187,6 +1188,20 @@
 "screenshot.action.stow" = "Stow in Notch";
 "screenshot.action.cancel" = "Cancel";
 "screenshot.permission.required" = "Screen Recording permission is required to capture screenshots.";
+"screenshot.permission.continue" = "Continue";
+"screenshot.recording.save_failed" = "Unable to save recording";
+"screenshot.action.open_settings" = "Open System Settings…";
+"screenshot.color.red" = "Red";
+"screenshot.color.orange" = "Orange";
+"screenshot.color.yellow" = "Yellow";
+"screenshot.color.green" = "Green";
+"screenshot.color.blue" = "Blue";
+"screenshot.color.white" = "White";
+"screenshot.color.black" = "Black";
+"screenshot.stroke.title" = "Line Width";
+"screenshot.stroke.thin" = "Thin";
+"screenshot.stroke.medium" = "Medium";
+"screenshot.stroke.thick" = "Thick";
 "notch.drop.screenshot_stowed" = "Screenshot copied & stowed";
 
 /* Software Updates */
@@ -1340,7 +1355,7 @@
 "screenshot.scroll.auto_unavailable" = "Accessibility permission required for auto-scroll (manual scroll still works)";
 "screenshot.scroll.preview_toggle" = "Show or Hide Live Stitched Preview";
 "screenshot.scroll.stitching" = "Stitching…";
-"screenshot.tool.mosaic.brush_hint" = "Mosaic (hold Option for freehand brush)";
+"screenshot.tool.mosaic.brush_hint" = "Mosaic (5; hold Option for freehand brush)";
 "screenshot.tool.step" = "Step Number";
 "clipboard.action.copy_only" = "Copy Only";
 "clipboard.clear.cancel" = "Cancel";

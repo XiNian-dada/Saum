@@ -215,6 +215,7 @@
 "feedback.dismiss" = "关闭提示";
 "processes.clear_search" = "清除搜索";
 "common.cancel" = "取消";
+"common.ok" = "好";
 "common.expanded" = "已展开";
 "common.collapsed" = "已收起";
 
@@ -1187,6 +1188,20 @@
 "screenshot.action.stow" = "收进半岛";
 "screenshot.action.cancel" = "取消";
 "screenshot.permission.required" = "需要「屏幕录制」权限才能进行框选截图。";
+"screenshot.permission.continue" = "继续";
+"screenshot.recording.save_failed" = "无法保存录屏";
+"screenshot.action.open_settings" = "打开系统设置…";
+"screenshot.color.red" = "红色";
+"screenshot.color.orange" = "橙色";
+"screenshot.color.yellow" = "黄色";
+"screenshot.color.green" = "绿色";
+"screenshot.color.blue" = "蓝色";
+"screenshot.color.white" = "白色";
+"screenshot.color.black" = "黑色";
+"screenshot.stroke.title" = "线宽";
+"screenshot.stroke.thin" = "细";
+"screenshot.stroke.medium" = "中";
+"screenshot.stroke.thick" = "粗";
 "notch.drop.screenshot_stowed" = "截图已复制并收进半岛";
 
 /* Software Updates */
@@ -1340,7 +1355,7 @@
 "screenshot.scroll.auto_unavailable" = "需要辅助功能权限以自动滚动（仍可手动滚动拼接）";
 "screenshot.scroll.preview_toggle" = "显示或隐藏实时拼接预览";
 "screenshot.scroll.stitching" = "正在拼接…";
-"screenshot.tool.mosaic.brush_hint" = "马赛克（按住 Option 可自由涂抹）";
+"screenshot.tool.mosaic.brush_hint" = "马赛克（5；按住 Option 可自由涂抹）";
 "screenshot.tool.step" = "步骤序号";
 "clipboard.action.copy_only" = "仅复制";
 "clipboard.clear.cancel" = "取消";

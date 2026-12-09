@@ -8,9 +8,11 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     private var image: NSImage?
     private var originalSize = NSSize.zero
     private var zoom: CGFloat = 1
+    private var language: AppLanguage = .system
 
     func present(image: NSImage, at rect: NSRect, language: AppLanguage) {
         self.image = image
+        self.language = language
         originalSize = rect.size
         let panel = ScreenshotReferencePanel(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
         panel.level = .floating
@@ -24,8 +26,17 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         panel.onCopy = { [weak self] in self?.copyImage() }
         panel.onDismiss = { [weak self] in self?.close() }
         panel.onScroll = { [weak self] event in self?.scroll(event) }
+        panel.onZoom = { [weak self] delta in self?.changeZoom(by: delta) }
+        panel.onResetZoom = { [weak self] in self?.setZoom(1) }
+        panel.onSave = { [weak self] in self?.saveImage() }
         let view = ScreenshotPinnedImageView(frame: CGRect(origin: .zero, size: rect.size))
         view.image = image
+        view.onCopy = { [weak self] in self?.copyImage() }
+        view.onSave = { [weak self] in self?.saveImage() }
+        view.onClose = { [weak self] in self?.close() }
+        view.copyTitle = L10n.string("screenshot.pin.copy", language: language)
+        view.saveTitle = L10n.string("screenshot.action.save", language: language)
+        view.closeTitle = L10n.string("screenshot.pin.close", language: language)
         view.imageScaling = .scaleAxesIndependently
         view.wantsLayer = true
         view.layer?.cornerRadius = 3
@@ -45,11 +56,12 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             ("xmark", "screenshot.pin.close", #selector(close))
         ]
         for (symbol, key, action) in specs {
-            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(), target: self, action: action)
+            let title = L10n.string(key, language: language)
+            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title) ?? NSImage(), target: self, action: action)
             button.isBordered = false
             button.contentTintColor = .white
-            button.toolTip = L10n.string(key, language: language)
-            button.setAccessibilityLabel(L10n.string(key, language: language))
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
             controls.addArrangedSubview(button)
         }
         controls.translatesAutoresizingMaskIntoConstraints = false
@@ -73,16 +85,44 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
 
     @objc private func resetOpacity() { panel?.alphaValue = 1 }
 
+    private func changeZoom(by delta: CGFloat) {
+        setZoom(zoom + delta)
+    }
+
+    private func setZoom(_ value: CGFloat) {
+        zoom = min(3, max(0.25, value))
+        guard let panel else { return }
+        let size = NSSize(width: originalSize.width * zoom, height: originalSize.height * zoom)
+        panel.setFrame(NSRect(x: panel.frame.midX - size.width / 2, y: panel.frame.midY - size.height / 2,
+                              width: size.width, height: size.height), display: true)
+    }
+
+    @objc private func saveImage() {
+        guard let image, let data = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: data),
+              let pngData = bitmap.representation(using: .png, properties: [:]) else { return }
+        let savePanel = NSSavePanel()
+        savePanel.allowedContentTypes = [.png]
+        savePanel.nameFieldStringValue = ScreenshotOverlayWindowController.defaultScreenshotFilename()
+        guard savePanel.runModal() == .OK, let url = savePanel.url else { return }
+        do {
+            try pngData.write(to: url, options: .atomic)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = L10n.string("screenshot.action.save", language: language)
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: L10n.string("common.ok", language: language))
+            alert.runModal()
+        }
+    }
+
     private func scroll(_ event: NSEvent) {
         guard let panel else { return }
         let delta = event.scrollingDeltaY
         if event.modifierFlags.contains(.option) {
             panel.alphaValue = min(1, max(0.3, panel.alphaValue + delta * 0.005))
         } else {
-            zoom = min(3, max(0.25, zoom * exp(delta * 0.005)))
-            let size = NSSize(width: originalSize.width * zoom, height: originalSize.height * zoom)
-            let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
-            panel.setFrame(NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height), display: true)
+            changeZoom(by: delta * 0.005)
         }
     }
 
@@ -104,10 +144,35 @@ final class ScreenshotReferencePanel: NSPanel {
     var onCopy: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onScroll: ((NSEvent) -> Void)?
+    var onZoom: ((CGFloat) -> Void)?
+    var onResetZoom: (() -> Void)?
+    var onSave: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let command = modifiers.contains(.command) && !modifiers.contains(.control)
+        if command, let key = event.charactersIgnoringModifiers?.lowercased() {
+            switch key {
+            case "+", "=":
+                onZoom?(0.1)
+                return true
+            case "-":
+                onZoom?(-0.1)
+                return true
+            case "0":
+                onResetZoom?()
+                return true
+            case "w":
+                onDismiss?()
+                return true
+            case "s":
+                onSave?()
+                return true
+            default: break
+            }
+        }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "c" {
             onCopy?()
@@ -131,11 +196,21 @@ final class ScreenshotReferencePanel: NSPanel {
         }
         super.sendEvent(event)
     }
+
+    override func magnify(with event: NSEvent) { onZoom?(event.magnification) }
+
+    override func cancelOperation(_ sender: Any?) { onDismiss?() }
 }
 
 @MainActor
 private final class ScreenshotPinnedImageView: NSImageView {
     weak var controls: NSView?
+    var onCopy: (() -> Void)?
+    var onSave: (() -> Void)?
+    var onClose: (() -> Void)?
+    var copyTitle = ""
+    var saveTitle = ""
+    var closeTitle = ""
     private var hoverTracking: NSTrackingArea?
 
     override func viewDidChangeBackingProperties() {
@@ -153,4 +228,18 @@ private final class ScreenshotPinnedImageView: NSImageView {
 
     override func mouseEntered(with event: NSEvent) { controls?.isHidden = false }
     override func mouseExited(with event: NSEvent) { controls?.isHidden = true }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: copyTitle, action: #selector(copyImage), keyEquivalent: "")
+        menu.addItem(withTitle: saveTitle, action: #selector(saveImage), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: closeTitle, action: #selector(closePin), keyEquivalent: "")
+        menu.items.forEach { $0.target = self }
+        return menu
+    }
+
+    @objc private func copyImage() { onCopy?() }
+    @objc private func saveImage() { onSave?() }
+    @objc private func closePin() { onClose?() }
 }

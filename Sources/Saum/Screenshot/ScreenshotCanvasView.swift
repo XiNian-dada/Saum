@@ -18,6 +18,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     let capture: ScreenshotCaptureSession.CapturedDisplay
     let language: AppLanguage
+    let isStowEnabled: Bool
 
     var selectionRect: CGRect? {
         didSet {
@@ -74,7 +75,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var trackingArea: NSTrackingArea?
 
     lazy var toolbarView: ScreenshotToolbarView = {
-        let view = ScreenshotToolbarView(language: language)
+        let view = ScreenshotToolbarView(language: language, isStowEnabled: isStowEnabled)
         view.isHidden = true
         view.onSelectTool = { [weak self] tool in
             guard let self else { return }
@@ -112,9 +113,15 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    init(frame: NSRect, capture: ScreenshotCaptureSession.CapturedDisplay, language: AppLanguage) {
+    init(
+        frame: NSRect,
+        capture: ScreenshotCaptureSession.CapturedDisplay,
+        language: AppLanguage,
+        isStowEnabled: Bool
+    ) {
         self.capture = capture
         self.language = language
+        self.isStowEnabled = isStowEnabled
         super.init(frame: frame)
         wantsLayer = true
         addSubview(toolbarView)
@@ -644,6 +651,9 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
         // Esc
         if keyCode == 53 {
+            if let editor = activeTextField?.currentEditor() as? NSTextView, editor.hasMarkedText() {
+                return false
+            }
             handleEscape()
             return true
         }
