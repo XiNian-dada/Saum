@@ -87,6 +87,7 @@ extension SettingsView {
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchAirPodsCaseOpenPopup)
 
             Section(state.t("settings.notch.group.system_hud")) {
+                Toggle(state.t("settings.notch.downloads"), isOn: $state.prefs.notchShowDownloads)
                 Toggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
                 Toggle(state.t("settings.notch.brightness_hud"), isOn: $state.prefs.notchShowBrightnessHUD)
                 Toggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
@@ -299,6 +300,7 @@ extension SettingsView {
     private static let notchPreviewCategories: [NotchPreviewCategory] = [
         NotchPreviewCategory("settings.notch.preview.island", [.hover, .expand, .collapse]),
         NotchPreviewCategory("settings.notch.preview.music", [.nowPlaying]),
+        NotchPreviewCategory("settings.notch.downloads", [.downloadProgress, .downloadComplete]),
         NotchPreviewCategory("settings.notch.preview.timer", [.timerComplete, .processExited, .dropShelf]),
         NotchPreviewCategory("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert]),
         NotchPreviewCategory("settings.notch.preview.agenda", [.schedule, .countdown]),

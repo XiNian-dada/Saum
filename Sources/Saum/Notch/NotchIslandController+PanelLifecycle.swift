@@ -85,6 +85,7 @@ extension NotchIslandController {
         focusMonitor.setLanguage(appState.language)
         focusMonitor.start()
         syncUSBMonitor()
+        syncDownloadMonitorState()
         syncAudioMonitor()
         syncWeatherMonitor()
         syncSystemEventMonitors()
@@ -110,6 +111,7 @@ extension NotchIslandController {
 
     func deactivateSurface() {
         isSurfaceActive = false
+        syncDownloadMonitorState()
         isPointerInsideIsland = false
         cachedOtherScreenFrames = []
         cancelDetailsRevealTask()
@@ -284,7 +286,11 @@ extension NotchIslandController {
         p.onRubberBandChange = { [weak self] stretch, isDiscreteWheel in
             self?.handleRubberBandChange(stretch, isDiscreteWheel: isDiscreteWheel)
         }
-        p.onDirectNotchClick = { [weak self] in self?.handleDirectNotchTap() }
+        p.onDirectNotchClick = { [weak self] in
+            guard let self else { return }
+            if model.isResting, model.showsDownloadWings { openActiveDownload() }
+            else { handleDirectNotchTap() }
+        }
         p.onLocalEscape = { [weak self] in self?.collapse(userInitiated: true) }
         p.onRightClickDismiss = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
@@ -381,6 +387,9 @@ extension NotchIslandController {
             },
             onAirPodsShowcaseFrontAligned: { [weak self] in self?.handleAirPodsShowcaseFrontAligned() },
             onActivateProcessApp: { [weak self] pid in self?.activateProcessApp(pid: pid) },
+            onRevealDownload: { [weak self] item in self?.revealDownloadInFinder(item) },
+            onOpenDownloadFolder: { [weak self] item in self?.openDownloadFolder(item) },
+            onOpenDownload: { [weak self] in self?.openActiveDownload() },
             onCollapse: { [weak self] in self?.collapse(userInitiated: true) }
         )
     }

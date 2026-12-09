@@ -156,6 +156,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowLyrics: Bool = false
     public var notchShowCollapsedLyrics: Bool = false
     public var notchShowNowPlaying: Bool = true
+    public var notchShowDownloads: Bool = true
     public var notchShowNetworkStatus: Bool = true
     public var notchShowWeatherGreeting: Bool = false
     public var weatherLocationMode: WeatherLocationMode = .manual
@@ -301,6 +302,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&notchShowLyrics, forKey: .notchShowLyrics, diagnostics: diagnostics)
         c.decodeLossy(&notchShowCollapsedLyrics, forKey: .notchShowCollapsedLyrics, diagnostics: diagnostics)
         c.decodeLossy(&notchShowNowPlaying, forKey: .notchShowNowPlaying, diagnostics: diagnostics)
+        c.decodeLossy(&notchShowDownloads, forKey: .notchShowDownloads, diagnostics: diagnostics)
         c.decodeLossy(&notchShowNetworkStatus, forKey: .notchShowNetworkStatus, diagnostics: diagnostics)
         c.decodeLossy(&notchShowWeatherGreeting, forKey: .notchShowWeatherGreeting, diagnostics: diagnostics)
         c.decodeLossy(&weatherLocationMode, forKey: .weatherLocationMode, diagnostics: diagnostics)

@@ -30,7 +30,8 @@ extension NotchIslandController {
                     if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
                         self.handleDirectNotchTap()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .systemEvent:
+                case .downloadProgress, .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror,
+                     .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .systemEvent:
                     break
                 }
             }
@@ -333,6 +334,7 @@ extension NotchIslandController {
     // MARK: - Two-Stage Hover Peek -> Click Expand State Machine (Debounced & Anti-Jitter)
 
     func handlePointerEnteredIsland() {
+        if model.isResting, model.showsDownloadWings { openActiveDownload() }
         hoverLeaveTask?.cancel()
         hoverLeaveTask = nil
 
@@ -365,6 +367,8 @@ extension NotchIslandController {
                 hudDismissTask?.cancel()
                 hudDismissTask = nil
             }
+        case .downloadProgress:
+            downloadDismissTask?.cancel()
         case .weatherGreeting, .systemEvent, .usbConnection, .audioConnection:
             if model.phase == .audioConnection { model.audioDetailsRevealed = true }
             hudDismissTask?.cancel()
@@ -396,6 +400,8 @@ extension NotchIslandController {
             if !model.isPersistentSchedulePeek {
                 schedulePreviewAutoDismiss(afterSeconds: 1.6)
             }
+        case .downloadProgress:
+            scheduleDownloadDismiss()
         case .weatherGreeting:
             scheduleWeatherAutoDismiss(afterSeconds: 1.6)
         case .systemEvent:
@@ -465,6 +471,7 @@ extension NotchIslandController {
     }
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
+        downloadDismissTask?.cancel()
         stopMirrorIfNeeded()
         (panel as? NotchGesturePanel)?.escapeHotkey.unregister()
         let previousPhase = model.phase
@@ -568,6 +575,7 @@ extension NotchIslandController {
         syncNowPlayingTick()
         syncNowPlayingLyricsIfNeeded()
         syncPanelMousePassThrough()
+        presentPendingDownload()
     }
 
     func stepDay(by delta: Int, haptic: Bool = false) {

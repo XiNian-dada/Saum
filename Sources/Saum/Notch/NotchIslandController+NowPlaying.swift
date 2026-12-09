@@ -24,7 +24,8 @@ extension NotchIslandController {
         case .systemEvent:
             if case .timerComplete = model.systemEvent { break }
             collapse(userInitiated: true)
-        case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
+        case .downloadProgress, .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror,
+             .usbConnection, .audioConnection, .airPodsShowcase:
             break
         }
     }

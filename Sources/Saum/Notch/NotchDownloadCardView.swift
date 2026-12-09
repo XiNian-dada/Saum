@@ -1,0 +1,120 @@
+import SwiftUI
+import SaumCore
+
+struct NotchDownloadCardView: View {
+    let item: DownloadProgressItem
+    let activeCount: Int
+    let reduceMotion: Bool
+    let language: AppLanguage
+    let earRadius: CGFloat
+    let notchHeight: CGFloat
+    let onReveal: () -> Void
+    let onOpenFolder: () -> Void
+    let onCollapse: () -> Void
+    @State private var shimmer = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: item.phase == .completed ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(item.phase == .completed ? SaumPalette.normal : NotchInk.primary)
+                    .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.tail)
+                    Text(status).font(NotchType.callout).foregroundStyle(NotchInk.tertiary)
+                        .lineLimit(1).contentTransition(.opacity)
+                }
+                Spacer(minLength: 4)
+                Button(action: onOpenFolder) {
+                    Image(systemName: "folder").font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.string("notch.download.open_folder", language: language))
+            }
+            if item.phase == .downloading {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.12))
+                        if let fraction = item.fraction {
+                            Capsule().fill(Color.white.opacity(0.88)).frame(width: geometry.size.width * fraction)
+                        } else {
+                            Capsule().fill(Color.white.opacity(0.45)).frame(width: geometry.size.width * 0.34)
+                                .offset(x: reduceMotion ? 0 : (shimmer ? geometry.size.width * 0.66 : 0))
+                        }
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 3)
+                HStack {
+                    Text(item.formattedSizeSummary)
+                    Spacer()
+                    Text(item.formattedSpeed ?? "")
+                    if activeCount > 1 { Text("+\(activeCount - 1)") }
+                }
+                .font(NotchType.caption.monospacedDigit())
+                .foregroundStyle(NotchInk.tertiary)
+            }
+        }
+        .padding(.horizontal, earRadius + 16)
+        .padding(.top, notchHeight + 12)
+        .padding(.bottom, 17)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { if item.phase == .completed { onReveal() } }
+        .task(id: animatesIndeterminateProgress) {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { shimmer = false }
+            guard animatesIndeterminateProgress else { return }
+            withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) { shimmer = true }
+        }
+    }
+
+    private var animatesIndeterminateProgress: Bool {
+        item.phase == .downloading && item.fraction == nil && !reduceMotion
+    }
+
+    private var status: String {
+        if item.phase == .completed { return L10n.string("notch.download.complete", language: language) }
+        if let percent = item.percentInt {
+            return String(format: L10n.string("notch.download.percent_fmt", language: language), percent)
+        }
+        return L10n.string("notch.download.downloading", language: language)
+    }
+}
+
+struct NotchDownloadWingView: View {
+    let item: DownloadProgressItem
+    let showsValue: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        if showsValue {
+            Text(item.percentInt.map { "\($0)%" } ?? item.formattedSpeed ?? item.formattedSizeSummary)
+                .font(NotchType.micro).monospacedDigit().lineLimit(1)
+        } else {
+            ZStack {
+                Circle().stroke(NotchInk.quaternary.opacity(pulse ? 0.75 : 1), lineWidth: 1.5)
+                if let fraction = item.fraction {
+                    Circle().trim(from: 0, to: fraction).stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                Image(systemName: "arrow.down.to.line").font(.system(size: 10, weight: .medium))
+                    .scaleEffect(item.fraction == nil && !reduceMotion && pulse ? 0.9 : 1)
+            }
+            .frame(width: 18, height: 18)
+            .task(id: shouldPulse) {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { pulse = false }
+                guard shouldPulse else { return }
+                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { pulse = true }
+            }
+        }
+    }
+
+    private var shouldPulse: Bool { item.phase == .downloading && item.fraction == nil && !reduceMotion && !showsValue }
+}
