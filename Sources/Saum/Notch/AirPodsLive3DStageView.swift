@@ -15,10 +15,17 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         var currentModel: AirPodsModel?
+        var pendingModel: AirPodsModel?
         var rig: AirPods3DSceneRig?
         weak var sceneView: SCNView?
         weak var progressStore: AirPodsMorphProgressStore?
         var onAlignedToFront: (() -> Void)?
+        var latestTargetPose = AirPodsCasePose(lidOpen: false, leftLifted: false, rightLifted: false)
+        var latestReduceMotion = false
+        var latestAlignToFront = false
+        var loadGeneration = 0
+        var loadTask: Task<Void, Never>?
+        var detachedLoadTask: Task<AirPodsSceneKitBuilder.DetachedRigComponents, Never>?
 
         var poseTimer: Timer?
         var alignTimer: Timer?
@@ -345,10 +352,10 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coord.sceneView = view
         coord.progressStore = progressStore
         coord.onAlignedToFront = onAlignedToFront
-        installRig(into: view, coordinator: coord)
-        if !reduceMotion && alignToFront {
-            coord.beginFrontAlignment(with: targetPose)
-        }
+        coord.latestTargetPose = targetPose
+        coord.latestReduceMotion = reduceMotion
+        coord.latestAlignToFront = alignToFront
+        requestRigLoad(into: view, coordinator: coord)
         return view
     }
 
@@ -357,9 +364,16 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coord.sceneView = nsView
         coord.progressStore = progressStore
         coord.onAlignedToFront = onAlignedToFront
+        coord.latestTargetPose = targetPose
+        coord.latestReduceMotion = reduceMotion
+        coord.latestAlignToFront = alignToFront
 
-        if coord.currentModel != model {
-            installRig(into: nsView, coordinator: coord)
+        if coord.currentModel != model, coord.pendingModel != model {
+            requestRigLoad(into: nsView, coordinator: coord)
+        }
+        guard coord.rig != nil else {
+            nsView.isPlaying = false
+            return
         }
 
         if reduceMotion {
@@ -413,6 +427,12 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coordinator.isAligningToFront = false
         coordinator.hasAlignedToFront = false
         coordinator.onAlignedToFront = nil
+        coordinator.loadGeneration &+= 1
+        coordinator.loadTask?.cancel()
+        coordinator.loadTask = nil
+        coordinator.detachedLoadTask?.cancel()
+        coordinator.detachedLoadTask = nil
+        coordinator.pendingModel = nil
         coordinator.rig?.pivotNode.removeAllActions()
         coordinator.rig = nil
         coordinator.currentModel = nil
@@ -428,16 +448,18 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coordinator.hasAlignedToFront = false
         coordinator.isOpening = false
 
+        guard let model = coordinator.pendingModel ?? coordinator.currentModel else { return }
         let rig = AirPodsSceneKitBuilder.buildRig(for: model)
         coordinator.currentModel = model
+        coordinator.pendingModel = nil
         coordinator.rig = rig
 
-        if reduceMotion {
-            rig.pivotNode.eulerAngles = alignToFront ? SCNVector3Zero : SCNVector3(0.14, -0.28, 0)
+        if coordinator.latestReduceMotion {
+            rig.pivotNode.eulerAngles = coordinator.latestAlignToFront ? SCNVector3Zero : SCNVector3(0.14, -0.28, 0)
             coordinator.snapPose(
-                lidOpen: targetPose.lidOpen ? 1 : 0,
-                leftLift: targetPose.leftLifted ? 1 : 0,
-                rightLift: targetPose.rightLifted ? 1 : 0
+                lidOpen: coordinator.latestTargetPose.lidOpen ? 1 : 0,
+                leftLift: coordinator.latestTargetPose.leftLifted ? 1 : 0,
+                rightLift: coordinator.latestTargetPose.rightLifted ? 1 : 0
             )
             view.scene = rig.scene
             view.isPlaying = false
@@ -459,6 +481,39 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                     duration: 0.52
                 )
             }
+        }
+        if coordinator.latestAlignToFront && !coordinator.latestReduceMotion {
+            coordinator.beginFrontAlignment(with: coordinator.latestTargetPose)
+        }
+    }
+
+    private func requestRigLoad(into view: SCNView, coordinator: Coordinator) {
+        coordinator.loadGeneration &+= 1
+        let generation = coordinator.loadGeneration
+        coordinator.loadTask?.cancel()
+        coordinator.detachedLoadTask?.cancel()
+        coordinator.pendingModel = model
+        coordinator.rig?.pivotNode.removeAllActions()
+        coordinator.stopTimers()
+        coordinator.rig = nil
+        coordinator.currentModel = nil
+
+        let model = self.model
+        let detachedTask = Task.detached(priority: .userInitiated) {
+            AirPodsSceneKitBuilder.loadTemplate(for: model)
+        }
+        coordinator.detachedLoadTask = detachedTask
+        coordinator.loadTask = Task { @MainActor [weak coordinator, weak view] in
+            let template = await detachedTask.value
+            AirPodsSceneKitBuilder.cacheTemplate(template, for: model)
+            guard !Task.isCancelled,
+                  let coordinator,
+                  let view,
+                  coordinator.loadGeneration == generation,
+                  coordinator.pendingModel == model else { return }
+            coordinator.detachedLoadTask = nil
+            self.installRig(into: view, coordinator: coordinator)
+            coordinator.loadTask = nil
         }
     }
 }

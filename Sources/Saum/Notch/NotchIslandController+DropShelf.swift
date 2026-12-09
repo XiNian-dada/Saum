@@ -1,8 +1,115 @@
 import AppKit
+import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
 import SaumCore
 import UniformTypeIdentifiers
+
+private enum DropShelfWorkKind: Equatable {
+    case fileMetadata
+    case clipboardImage
+}
+
+@MainActor
+private enum DropShelfWorkRegistry {
+    private static var entries: [UUID: (owner: ObjectIdentifier, kind: DropShelfWorkKind, task: Task<Void, Never>)] = [:]
+    static func register(_ task: Task<Void, Never>, id: UUID, owner: ObjectIdentifier, kind: DropShelfWorkKind) {
+        if kind == .clipboardImage {
+            cancel(owner: owner, kind: .clipboardImage)
+        }
+        entries[id] = (owner, kind, task)
+    }
+    static func cancel(owner: ObjectIdentifier, kind: DropShelfWorkKind? = nil) {
+        let matchingIDs = entries.compactMap { id, entry in
+            entry.owner == owner && (kind == nil || entry.kind == kind) ? id : nil
+        }
+        for id in matchingIDs { entries.removeValue(forKey: id)?.task.cancel() }
+    }
+    static func remove(_ id: UUID) { entries.removeValue(forKey: id) }
+}
+
+private enum RawClipboardImageFormat: Sendable {
+    case encoded(NotchDropClipboardPlanner.ImageFormat)
+    case tiff
+}
+
+private struct RawClipboardImage: Sendable {
+    let data: Data
+    let format: RawClipboardImageFormat
+}
+
+private struct PreparedClipboardImage: Sendable {
+    let fileSizeBytes: Int64
+    let thumbnailData: Data
+    let fileName: String
+    let url: URL
+    let contentHash: String
+    let createdAt: Date
+}
+
+private func prepareClipboardImage(_ raw: RawClipboardImage, stagingDirectory: URL, language: AppLanguage, now: Date) -> PreparedClipboardImage? {
+    guard !Task.isCancelled,
+          raw.data.count >= NotchDropClipboardPlanner.minClipboardImageBytes,
+          raw.data.count <= NotchDropClipboardPlanner.maxClipboardImageBytes,
+          let source = CGImageSourceCreateWithData(raw.data as CFData, nil),
+          CGImageSourceGetCount(source) > 0,
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          !Task.isCancelled else { return nil }
+    let data: Data
+    let outputFormat: NotchDropClipboardPlanner.ImageFormat
+    switch raw.format {
+    case .encoded(let format):
+        data = raw.data
+        outputFormat = format
+    case .tiff:
+        let converted = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(converted, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        data = converted as Data
+        outputFormat = .png
+    }
+    guard !Task.isCancelled,
+          data.count >= NotchDropClipboardPlanner.minClipboardImageBytes,
+          data.count <= NotchDropClipboardPlanner.maxClipboardImageBytes,
+          let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceThumbnailMaxPixelSize: 136,
+              kCGImageSourceShouldCacheImmediately: true
+          ] as CFDictionary) else { return nil }
+    let thumbnailOutput = NSMutableData()
+    guard let thumbnailDestination = CGImageDestinationCreateWithData(thumbnailOutput, UTType.png.identifier as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(thumbnailDestination, thumbnail, nil)
+    guard CGImageDestinationFinalize(thumbnailDestination), !Task.isCancelled else { return nil }
+    let hash = NotchDropClipboardPlanner.contentFingerprint(for: data)
+    var fileName = NotchDropClipboardPlanner.suggestedFileName(format: outputFormat, at: now, language: language)
+    var destinationURL = stagingDirectory.appendingPathComponent(fileName, isDirectory: false)
+    do {
+        try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destinationURL.path) {
+            fileName = NotchDropClipboardPlanner.suggestedFileName(
+                format: outputFormat,
+                at: now,
+                language: language,
+                collisionSuffix: String(hash.prefix(6))
+            )
+            destinationURL = stagingDirectory.appendingPathComponent(fileName, isDirectory: false)
+        }
+        guard !Task.isCancelled else { return nil }
+        try data.write(to: destinationURL, options: .atomic)
+    } catch {
+        return nil
+    }
+    return PreparedClipboardImage(
+        fileSizeBytes: Int64(data.count),
+        thumbnailData: thumbnailOutput as Data,
+        fileName: fileName,
+        url: destinationURL,
+        contentHash: hash,
+        createdAt: now
+    )
+}
+
 
 extension NotchIslandController {
     // MARK: - Notch Drop Shelf (Zero-Overhead File Drop Tray)
@@ -98,81 +205,115 @@ extension NotchIslandController {
         }
     }
 
-    func handleDroppedFiles(_ urls: [URL], fromDragDrop: Bool = true) {
+    func handleDroppedFiles(_ urls: [URL], fromDragDrop: Bool = true, requireExisting: Bool = false) {
         guard isSurfaceActive, appState.prefs.notchDropShelfEnabled else { return }
+        let candidates = NotchDropShelfQueue.effectiveIncomingURLs(urls)
+        guard !candidates.isEmpty else { return }
         dropUntargetTask?.cancel()
         dropUntargetTask = nil
         dropReleaseCleanupTask?.cancel()
         dropReleaseCleanupTask = nil
         sensorDropTargeted = false
         panelDropTargeted = false
-        let incoming: [NotchDropItem] = urls.map { url in
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .localizedNameKey])
-            return NotchDropItem(
-                url: url,
-                fileName: values?.localizedName ?? url.lastPathComponent,
-                isDirectory: values?.isDirectory ?? false,
-                fileSizeBytes: values?.fileSize.map(Int64.init)
-            )
-        }
-        let result = dropShelfQueue.addReturningEvicted(incoming)
-        deleteManagedTempFiles(result.evicted)
-        guard result.addedCount > 0 else { return }
-        performDropShelfHaptic()
-        syncDropShelfModel()
-        if model.phase != .dropShelf {
-            openDropShelf(targeted: false)
-        } else {
-            withAnimation(notchAnimation(SaumMotion.Notch.micro)) {
-                model.isDropTargeted = false
-                model.dropShelfStatusMessage = nil
+        let taskID = UUID()
+        let owner = ObjectIdentifier(self)
+        let task = Task.detached(priority: .utility) { [weak self] in
+            var incoming: [NotchDropItem] = []
+            incoming.reserveCapacity(candidates.count)
+            for url in candidates {
+                guard !Task.isCancelled else { break }
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .localizedNameKey])
+                if requireExisting && values == nil { continue }
+                incoming.append(NotchDropItem(
+                    url: url,
+                    fileName: values?.localizedName ?? url.lastPathComponent,
+                    isDirectory: values?.isDirectory ?? false,
+                    fileSizeBytes: values?.fileSize.map(Int64.init)
+                ))
+            }
+            await MainActor.run {
+                DropShelfWorkRegistry.remove(taskID)
+                guard !Task.isCancelled, let self, self.isSurfaceActive,
+                      self.appState.prefs.notchDropShelfEnabled, !incoming.isEmpty else { return }
+                let result = self.dropShelfQueue.addReturningEvicted(incoming)
+                self.deleteManagedTempFiles(result.evicted)
+                guard result.addedCount > 0 else { return }
+                self.performDropShelfHaptic()
+                self.syncDropShelfModel()
+                if self.model.phase != .dropShelf {
+                    self.openDropShelf(targeted: false)
+                } else {
+                    withAnimation(self.notchAnimation(SaumMotion.Notch.micro)) {
+                        self.model.isDropTargeted = false
+                        self.model.dropShelfStatusMessage = nil
+                    }
+                }
             }
         }
+        DropShelfWorkRegistry.register(task, id: taskID, owner: owner, kind: .fileMetadata)
     }
-
     /// Pastes local files or image data (PNG, JPEG, GIF, HEIC, WebP, or TIFF converted losslessly to PNG)
     /// from the system pasteboard into the Drop Shelf. Deduplicates repeated pastes of the same image bytes
     /// and stages temporary image files cleanly under `$TMPDIR/SaumDropShelfClipboard`.
     @discardableResult
     func pasteFromClipboardToDropShelf(from pasteboard: NSPasteboard = .general) -> Bool {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchDropShelfEnabled else { return false }
-
-        // 1. Prefer existing local file URLs (e.g., copied from Finder) without creating duplicate temp copies.
         if let urls = pasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL] {
-            let existing = urls.filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
-            if !existing.isEmpty {
-                handleDroppedFiles(existing, fromDragDrop: false)
-                return true
-            }
+        ) as? [URL], urls.contains(where: \.isFileURL) {
+            handleDroppedFiles(urls.filter(\.isFileURL), fromDragDrop: false, requireExisting: true)
+            return true
         }
-        if let paths = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
-            let existing = paths
-                .map { URL(fileURLWithPath: $0) }
-                .filter { FileManager.default.fileExists(atPath: $0.path) }
-            if !existing.isEmpty {
-                handleDroppedFiles(existing, fromDragDrop: false)
-                return true
-            }
+        if let paths = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String], !paths.isEmpty {
+            handleDroppedFiles(paths.map { URL(fileURLWithPath: $0) }, fromDragDrop: false, requireExisting: true)
+            return true
         }
-
-        // 2. Otherwise extract image payload from pasteboard (preserving lossless PNG/GIF/JPEG/HEIC/WebP bytes,
-        //    and converting uncompressed macOS TIFF clipboard captures into compact lossless PNG).
-        guard let extracted = Self.extractImagePayload(from: pasteboard),
-              extracted.data.count >= NotchDropClipboardPlanner.minClipboardImageBytes,
-              extracted.data.count <= NotchDropClipboardPlanner.maxClipboardImageBytes,
-              let decodedImage = NSImage(data: extracted.data),
-              decodedImage.size.width >= 1,
-              decodedImage.size.height >= 1 else {
+        guard let raw = Self.extractImagePayload(from: pasteboard),
+              raw.data.count >= NotchDropClipboardPlanner.minClipboardImageBytes,
+              raw.data.count <= NotchDropClipboardPlanner.maxClipboardImageBytes else {
             showDropShelfTransientStatus(appState.t("notch.drop.paste_empty"))
             return false
         }
+        let stagingDirectory = Self.clipboardStagingDirectory
+        let language = appState.language
+        let now = Date()
+        let owner = ObjectIdentifier(self)
+        if case .encoded = raw.format, raw.data.count <= 256 * 1024 {
+            DropShelfWorkRegistry.cancel(owner: owner, kind: .clipboardImage)
+            let prepared = prepareClipboardImage(raw, stagingDirectory: stagingDirectory, language: language, now: now)
+            return applyPreparedClipboardImage(prepared)
+        }
+        let taskID = UUID()
+        let task = Task.detached(priority: .utility) { [weak self] in
+            let prepared = prepareClipboardImage(raw, stagingDirectory: stagingDirectory, language: language, now: now)
+            await MainActor.run {
+                DropShelfWorkRegistry.remove(taskID)
+                guard let self, !Task.isCancelled, self.isSurfaceActive,
+                      self.isPreviewSurface || self.appState.prefs.notchDropShelfEnabled else {
+                    if let prepared { try? FileManager.default.removeItem(at: prepared.url) }
+                    return
+                }
+                _ = self.applyPreparedClipboardImage(prepared)
+            }
+        }
+        DropShelfWorkRegistry.register(task, id: taskID, owner: owner, kind: .clipboardImage)
+        return true
+    }
 
-        let hash = NotchDropClipboardPlanner.contentFingerprint(for: extracted.data)
-        if let existing = dropShelfQueue.existingItem(matchingContentHash: hash),
+    private func applyPreparedClipboardImage(_ prepared: PreparedClipboardImage?) -> Bool {
+        guard let prepared else {
+            showDropShelfTransientStatus(appState.t("notch.drop.paste_empty"))
+            return false
+        }
+        guard let thumbnail = NSImage(data: prepared.thumbnailData) else {
+            try? FileManager.default.removeItem(at: prepared.url)
+            showDropShelfTransientStatus(appState.t("notch.drop.paste_empty"))
+            return false
+        }
+        if let existing = dropShelfQueue.existingItem(matchingContentHash: prepared.contentHash),
            FileManager.default.fileExists(atPath: existing.url.path) {
+            try? FileManager.default.removeItem(at: prepared.url)
             let promoted = dropShelfQueue.addReturningEvicted([existing])
             deleteManagedTempFiles(promoted.evicted)
             model.dropShelfStatusMessage = nil
@@ -180,66 +321,21 @@ extension NotchIslandController {
             performDropShelfHaptic()
             return true
         }
-
-        let stagingDir = Self.clipboardStagingDirectory
-        let fm = FileManager.default
-        do {
-            try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
-        } catch {
-            showDropShelfTransientStatus(appState.t("notch.drop.paste_empty"))
-            return false
-        }
-
-        let now = Date()
-        var fileName = NotchDropClipboardPlanner.suggestedFileName(
-            format: extracted.format,
-            at: now,
-            language: appState.language
-        )
-        var destURL = stagingDir.appendingPathComponent(fileName, isDirectory: false)
-        if fm.fileExists(atPath: destURL.path) {
-            fileName = NotchDropClipboardPlanner.suggestedFileName(
-                format: extracted.format,
-                at: now,
-                language: appState.language,
-                collisionSuffix: String(hash.prefix(6))
-            )
-            destURL = stagingDir.appendingPathComponent(fileName, isDirectory: false)
-        }
-
-        do {
-            try extracted.data.write(to: destURL, options: .atomic)
-        } catch {
-            showDropShelfTransientStatus(appState.t("notch.drop.paste_empty"))
-            return false
-        }
-
         let item = NotchDropItem(
-            url: destURL,
-            fileName: fileName,
-            isDirectory: false,
-            fileSizeBytes: Int64(extracted.data.count),
-            addedAt: now,
-            isManagedTempFile: true,
-            contentHash: hash
+            url: prepared.url, fileName: prepared.fileName, isDirectory: false,
+            fileSizeBytes: prepared.fileSizeBytes, addedAt: prepared.createdAt,
+            isManagedTempFile: true, contentHash: prepared.contentHash
         )
-
-        // Pre-render a crisp square preview thumbnail immediately so Frame 0 never flashes a generic icon.
-        let previewThumb = Self.makeSquareThumbnail(from: decodedImage, pixelSide: 136)
-        model.dropShelfIcons[item.id] = previewThumb
+        model.dropShelfIcons[item.id] = thumbnail
         model.dropShelfThumbnailIDs.insert(item.id)
-
         let result = dropShelfQueue.addReturningEvicted([item])
         deleteManagedTempFiles(result.evicted)
         performDropShelfHaptic()
         model.dropShelfStatusMessage = nil
         syncDropShelfModel()
-        if model.phase != .dropShelf {
-            openDropShelf(targeted: false)
-        }
+        if model.phase != .dropShelf { openDropShelf(targeted: false) }
         return true
     }
-
     /// Stages a captured screenshot PNG into `$TMPDIR/SaumDropShelfClipboard`, pre-renders its Drop Shelf
     /// thumbnail immediately, and reveals the Drop Shelf when Notch Island Drop Shelf is enabled.
     @discardableResult
@@ -385,9 +481,9 @@ extension NotchIslandController {
         }
     }
 
-    static func extractImagePayload(
+    private static func extractImagePayload(
         from pasteboard: NSPasteboard
-    ) -> (data: Data, format: NotchDropClipboardPlanner.ImageFormat)? {
+    ) -> RawClipboardImage? {
         let directCandidates: [(NSPasteboard.PasteboardType, NotchDropClipboardPlanner.ImageFormat)] = [
             (.png, .png),
             (NSPasteboard.PasteboardType("com.compuserve.gif"), .gif),
@@ -399,21 +495,13 @@ extension NotchIslandController {
             if let data = pasteboard.data(forType: type),
                data.count >= NotchDropClipboardPlanner.minClipboardImageBytes,
                data.count <= NotchDropClipboardPlanner.maxClipboardImageBytes {
-                return (data, format)
+                return RawClipboardImage(data: data, format: .encoded(format))
             }
         }
         if let tiffData = pasteboard.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: tiffData),
-           let pngData = rep.representation(using: .png, properties: [:]),
-           !pngData.isEmpty {
-            return (pngData, .png)
-        }
-        if let img = NSImage(pasteboard: pasteboard),
-           let tiffData = img.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiffData),
-           let pngData = rep.representation(using: .png, properties: [:]),
-           !pngData.isEmpty {
-            return (pngData, .png)
+           tiffData.count >= NotchDropClipboardPlanner.minClipboardImageBytes,
+           tiffData.count <= NotchDropClipboardPlanner.maxClipboardImageBytes {
+            return RawClipboardImage(data: tiffData, format: .tiff)
         }
         return nil
     }
@@ -538,6 +626,7 @@ extension NotchIslandController {
     }
 
     func cancelDropShelfThumbnailTasks() {
+        DropShelfWorkRegistry.cancel(owner: ObjectIdentifier(self))
         for task in dropShelfThumbnailTasks.values {
             task.cancel()
         }

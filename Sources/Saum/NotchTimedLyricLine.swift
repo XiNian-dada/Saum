@@ -81,6 +81,7 @@ struct NotchTimedLyricLine: View {
     let accentNSColor: NSColor
     let reduceMotion: Bool
     var availableWidth: CGFloat = 364
+    @Environment(\.displayScale) private var displayScale
 
     static func estimatedIsMultiline(words: [SongLyrics.Word], maxWidth: CGFloat = 364) -> Bool {
         LyricLineLayout.compute(words: words, maxWidth: max(120, maxWidth)).canvasHeight > 40
@@ -92,7 +93,7 @@ struct NotchTimedLyricLine: View {
 
     var body: some View {
         let initialLayout = NotchLyricLayoutCache.lyric(words: words, width: max(120, availableWidth))
-        let highlightColor = Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor))
+        let highlightColor = NotchLyricHighlightColor.resolve(accentNSColor)
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = scrub ?? track.estimatedElapsed(at: timeline.date)
@@ -107,8 +108,8 @@ struct NotchTimedLyricLine: View {
         }
     }
 
-    private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: Color) {
-        let font = Font.system(size: layout.fontSize, weight: .bold)
+    private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: NSColor) {
+        let font = NSFont.systemFont(ofSize: layout.fontSize, weight: .bold)
         let originXOffset = (size.width - layout.containerWidth) * 0.5
         let auraColor = Color.white
         let crestColor = Color.white
@@ -139,6 +140,7 @@ struct NotchTimedLyricLine: View {
                 aheadFeather: aheadFeather,
                 rect: entry.rect,
                 font: font,
+                displayScale: displayScale,
                 auraColor: auraColor,
                 crestColor: crestColor,
                 highlightColor: highlightColor,
@@ -165,13 +167,14 @@ struct NotchCompactTimedLyricLine: View {
     let track: NowPlayingTrack
     let accentNSColor: NSColor
     let reduceMotion: Bool
+    @Environment(\.displayScale) private var displayScale
 
     private var shouldRunDisplayLink: Bool {
         track.isPlaying && !reduceMotion && !words.isEmpty
     }
 
     var body: some View {
-        let highlightColor = Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor))
+        let highlightColor = NotchLyricHighlightColor.resolve(accentNSColor)
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
@@ -184,13 +187,13 @@ struct NotchCompactTimedLyricLine: View {
         .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.24), value: track.isPlaying)
     }
 
-    private func drawCompactLine(ctx: GraphicsContext, size: CGSize, elapsed: TimeInterval, highlightColor: Color) {
+    private func drawCompactLine(ctx: GraphicsContext, size: CGSize, elapsed: TimeInterval, highlightColor: NSColor) {
         let layout = NotchLyricLayoutCache.compact(
             words: words,
             width: max(80, size.width),
             height: size.height
         )
-        let font = Font.system(size: layout.fontSize, weight: .semibold)
+        let font = NSFont.systemFont(ofSize: layout.fontSize, weight: .semibold)
         let auraColor = Color.white
         let crestColor = Color.white
 
@@ -245,6 +248,7 @@ struct NotchCompactTimedLyricLine: View {
                     aheadFeather: aheadFeather,
                     rect: entry.rect,
                     font: font,
+                    displayScale: displayScale,
                     auraColor: auraColor,
                     crestColor: crestColor,
                     highlightColor: highlightColor,
@@ -367,6 +371,7 @@ private func matchingRowWave(for rect: CGRect, in waves: [LyricRowWave]) -> Lyri
 /// Shared flash-free per-syllable optical bloom painter used by both expanded and collapsed single-line lyrics.
 /// Every syllable on a visual row samples the exact same continuous horizontal wave `[waveX, waveX + aheadFeather]`,
 /// ensuring zero progress snap-back and seamless optical handoff across character boundaries.
+@MainActor
 private func drawSyllable(
     ctx: GraphicsContext,
     size: CGSize,
@@ -375,10 +380,11 @@ private func drawSyllable(
     rowWave: LyricRowWave?,
     aheadFeather: CGFloat,
     rect: CGRect,
-    font: Font,
+    font: NSFont,
+    displayScale: CGFloat,
     auraColor: Color,
     crestColor: Color,
-    highlightColor: Color,
+    highlightColor: NSColor,
     liftPoints: CGFloat,
     sustainScaleFactor: CGFloat,
     auraBaseRadius: CGFloat,
@@ -405,27 +411,50 @@ private func drawSyllable(
         wordCtx.translateBy(x: -cx, y: -cy)
     }
 
-    // Vertically center each resolved glyph on `rect.midY` so CJK (PingFang SC) and Latin glyphs
-    // share the exact optical vertical center of SwiftUI `Text` with zero handoff shift.
-    let drawPoint = CGPoint(x: rect.minX, y: rect.midY)
-    let dim = wordCtx.resolve(
-        Text(verbatim: word.text)
-            .font(font)
-            .foregroundStyle(.white.opacity(0.34))
+    guard let glyph = NotchLyricGlyphCache.images(
+        text: word.text, font: font, color: highlightColor, scale: displayScale
+    ) else {
+        let fallbackFont: Font = font.fontDescriptor.symbolicTraits.contains(.bold)
+            ? .system(size: font.pointSize, weight: .bold)
+            : .system(size: font.pointSize, weight: .semibold)
+        let fallback = ctx.resolve(
+            Text(verbatim: word.text).font(fallbackFont)
+                .foregroundStyle(motion.fill >= 0.999 ? Color(nsColor: highlightColor) : .white.opacity(0.34))
+        )
+        ctx.draw(fallback, at: CGPoint(x: rect.minX, y: rect.midY), anchor: .leading)
+        return
+    }
+
+    // Match the previous leading anchor's centered baseline while drawing cached device-scale glyphs.
+    let glyphRect = CGRect(
+        x: rect.minX - 1,
+        y: rect.midY - glyph.size.height * 0.5,
+        width: glyph.size.width,
+        height: glyph.size.height
     )
+    let drawDim = { wordCtx.draw(glyph.dim, in: glyphRect) }
+    let drawLit = { (context: inout GraphicsContext, opacity: Double) in
+        if opacity < 0.999 {
+            context.drawLayer { layer in
+                layer.opacity = opacity
+                layer.draw(glyph.lit, in: glyphRect)
+            }
+        } else {
+            context.draw(glyph.lit, in: glyphRect)
+        }
+    }
 
     if reduceMotion {
         if motion.fill >= 0.999 {
-            let lit = wordCtx.resolve(Text(verbatim: word.text).font(font).foregroundStyle(highlightColor))
-            wordCtx.draw(lit, at: drawPoint, anchor: .leading)
+            drawLit(&wordCtx, 1.0)
         } else {
-            wordCtx.draw(dim, at: drawPoint, anchor: .leading)
+            drawDim()
         }
         return
     }
 
     guard let wave = rowWave else {
-        wordCtx.draw(dim, at: drawPoint, anchor: .leading)
+        drawDim()
         return
     }
 
@@ -434,18 +463,14 @@ private func drawSyllable(
 
     // 1. Strictly ahead of the wave front + subtle feather: pure dim glyph.
     if rect.minX >= fadeEndX {
-        wordCtx.draw(dim, at: drawPoint, anchor: .leading)
+        drawDim()
         return
     }
 
     // 2. Strictly behind the wave front (fully illuminated syllable).
     if rect.maxX <= solidX {
         let glowAmt = min(1.15, max(0, motion.glow))
-        let lit = wordCtx.resolve(
-            Text(verbatim: word.text)
-                .font(font)
-                .foregroundStyle(highlightColor.opacity(0.95 + 0.05 * min(1, glowAmt)))
-        )
+        let litOpacity = 0.95 + 0.05 * min(1, glowAmt)
         if glowAmt > 0.02, auraAlpha > 0, auraLayerOpacity > 0 {
             wordCtx.drawLayer { auraLayer in
                 auraLayer.blendMode = .plusLighter
@@ -455,7 +480,7 @@ private func drawSyllable(
                     x: 0, y: 0
                 ))
                 auraLayer.opacity = auraLayerOpacity
-                auraLayer.draw(lit, at: drawPoint, anchor: .leading)
+                drawLit(&auraLayer, litOpacity)
             }
         }
         if glowAmt > 0.02, coreHaloAlpha > 0 {
@@ -465,23 +490,17 @@ private func drawSyllable(
                     radius: coreHaloBaseRadius + coreHaloGlowRadius * CGFloat(glowAmt),
                     x: 0, y: 0
                 ))
-                coreLayer.draw(lit, at: drawPoint, anchor: .leading)
+                drawLit(&coreLayer, litOpacity)
             }
         } else {
-            wordCtx.draw(lit, at: drawPoint, anchor: .leading)
+            drawLit(&wordCtx, litOpacity)
         }
         return
     }
 
     // 3. Straddling `[solidX, fadeEndX]` — covers BOTH the actively singing character AND the
     //    leading edge of the upcoming character with one identical continuous gradient mask.
-    wordCtx.draw(dim, at: drawPoint, anchor: .leading)
-
-    let lit = wordCtx.resolve(
-        Text(verbatim: word.text)
-            .font(font)
-            .foregroundStyle(highlightColor)
-    )
+    drawDim()
     let activeGlow = min(1.15, max(motion.glow, wave.glow))
     let fullCanvasRect = CGRect(origin: .zero, size: size)
 
@@ -495,7 +514,7 @@ private func drawSyllable(
                     x: 0, y: 0
                 ))
                 inner.opacity = auraLayerOpacity
-                inner.draw(lit, at: drawPoint, anchor: .leading)
+                inner.draw(glyph.lit, in: glyphRect)
 
                 inner.blendMode = .destinationIn
                 inner.fill(
@@ -518,7 +537,7 @@ private func drawSyllable(
                 x: 0, y: 0
             ))
         }
-        layer.draw(lit, at: drawPoint, anchor: .leading)
+        layer.draw(glyph.lit, in: glyphRect)
 
         layer.blendMode = .destinationIn
         layer.fill(

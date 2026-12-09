@@ -83,9 +83,7 @@ extension NotchIslandController {
         if model.phase == .audioConnection, model.audioNotice?.id == notice.id {
             applyUpdatedNoticeToActiveAudioCard(notice)
         } else if var pending = pendingAudio, pending.notice.id == notice.id {
-            if notice.placement != pending.steps.last {
-                pending.steps.append(notice.placement)
-            }
+            pending.steps = boundedPlacementSteps(pending.steps, adding: notice.placement)
             pendingAudio = (notice, pending.initialPose, pending.steps, pending.receivedAt)
         } else if notice.previousPlacement != nil {
             receiveAudioEvent(notice)
@@ -117,10 +115,26 @@ extension NotchIslandController {
         let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(reduceMotion ? nil : SaumMotion.Notch.content) {
             if isNewPlacementStep {
-                model.audioPlacementSteps.append(notice.placement)
+                model.audioPlacementSteps = boundedPlacementSteps(
+                    model.audioPlacementSteps,
+                    adding: notice.placement
+                )
             }
             model.audioNotice = notice
         }
+    }
+
+    private func boundedPlacementSteps(
+        _ current: [NotchAudioNotice.Placement],
+        adding placement: NotchAudioNotice.Placement
+    ) -> [NotchAudioNotice.Placement] {
+        guard current.last != placement else { return current }
+        var steps = current
+        steps.append(placement)
+        if steps.count > 8 {
+            steps.removeFirst(steps.count - 8)
+        }
+        return steps
     }
 
     func removeAudioEvent(id: String) {

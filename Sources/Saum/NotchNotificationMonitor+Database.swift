@@ -118,6 +118,8 @@ extension NotchNotificationMonitor {
         dbReadTask = nil
         dbPendingRescan = false
         dbHighWaterRecID = nil
+        localizedAppCache.removeAll(keepingCapacity: false)
+        localizedAppCacheOrder.removeAll(keepingCapacity: false)
         dbDirSource?.cancel()
         dbDirSource = nil
         dbFileSource?.cancel()
@@ -148,12 +150,12 @@ extension NotchNotificationMonitor {
                 if self.dbPendingRescan { needsCommitCheck = true }
                 self.dbPendingRescan = false
                 let rows = await self.dbReader.read(generation: generation) {
-                    Self.readNewRecords(dbPath: dbPath, afterRecID: sinceID)
+                    Self.readAndParseNewRecords(dbPath: dbPath, afterRecID: sinceID)
                 }
                 guard !Task.isCancelled, let rows else { return }
                 for row in rows {
                     self.dbHighWaterRecID = row.recID
-                    if let data = row.data { self.deliverRecord(row, data: data) }
+                    if let item = row.item { self.deliverRecord(item) }
                 }
                 if rows.count == Self.dbPageSize { continue }
                 if !self.dbPendingRescan && !needsCommitCheck { break }
@@ -164,47 +166,67 @@ extension NotchNotificationMonitor {
         }
     }
 
-    func deliverRecord(_ row: RawDBRecord, data: Data) {
-        let localURL: URL? = row.appIdentifier.flatMap { bid in
-            bid.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
+    func deliverRecord(_ parsedItem: NotchNotificationItem) {
+        let bundleID = parsedItem.bundleIdentifier
+        let appInfo = bundleID.flatMap { localizedAppInfo(for: $0) }
+        let item = localizedNotificationItem(
+            parsedItem,
+            localizedName: appInfo?.name,
+            isInstalledLocally: appInfo?.url != nil
+        )
+        let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+        let cached = iconCache[key]
+        // Text can be shown with the built-in placeholder, keeping cold icon loading off the UI executor.
+        onNotificationReceived?(item, cached, nil)
+        if cached == nil {
+            loadNotificationIcon(for: item, key: key, knownURL: appInfo?.url)
         }
-        let localInstalled: Bool? = row.appIdentifier.flatMap { bid in
-            bid.isEmpty ? nil : (localURL != nil)
+    }
+
+    private func localizedAppInfo(for bundleID: String) -> LocalizedAppInfo {
+        let key = bundleID.lowercased()
+        if let cached = localizedAppCache[key] { return cached }
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        let name = url.map {
+            FileManager.default.displayName(atPath: $0.path)
+                .replacingOccurrences(of: ".app", with: "")
         }
-        if var item = UserNotedRecordParser.parseRecordPayload(
-            recordID: row.recID,
-            appIdentifier: row.appIdentifier,
-            data: data,
-            deliveredTimestamp: row.deliveredDate,
-            isInstalledLocally: localInstalled
-        ) {
-            if let localURL {
-                let localizedAppName = FileManager.default.displayName(atPath: localURL.path)
-                    .replacingOccurrences(of: ".app", with: "")
-                if !localizedAppName.isEmpty && localizedAppName != item.appName {
-                    item = NotchNotificationItem(
-                        id: item.id,
-                        source: item.source,
-                        bundleIdentifier: item.bundleIdentifier,
-                        appName: localizedAppName,
-                        title: item.title,
-                        subtitle: item.subtitle,
-                        body: item.body,
-                        isMirroredFromPhone: item.isMirroredFromPhone,
-                        severity: item.severity,
-                        receivedAt: item.receivedAt,
-                        expiresAt: item.expiresAt,
-                        fingerprint: item.fingerprint
-                    )
-                }
-            }
-            let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
-            let cached = iconCache[key]
-            // Text can be shown with the built-in placeholder; cold app discovery and icon loading
-            // must not hold up notification delivery or run on the database/UI executor.
-            onNotificationReceived?(item, cached, nil)
-            if cached == nil { loadNotificationIcon(for: item, key: key, knownURL: localURL) }
+        let result = LocalizedAppInfo(url: url, name: name)
+        localizedAppCache[key] = result
+        localizedAppCacheOrder.append(key)
+        if localizedAppCacheOrder.count > Self.maxLocalizedAppCacheEntries {
+            let evicted = localizedAppCacheOrder.removeFirst()
+            localizedAppCache.removeValue(forKey: evicted)
         }
+        return result
+    }
+
+    private func localizedNotificationItem(
+        _ item: NotchNotificationItem,
+        localizedName: String?,
+        isInstalledLocally: Bool
+    ) -> NotchNotificationItem {
+        let fallbackName = item.appName
+        let appName = localizedName.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName
+        let thirdPartyBundle = item.bundleIdentifier.map { identifier in
+            !identifier.isEmpty
+                && !identifier.lowercased().hasPrefix("com.apple.")
+                && !identifier.lowercased().hasPrefix("_system_center_")
+        } ?? false
+        return NotchNotificationItem(
+            id: item.id,
+            source: item.source,
+            bundleIdentifier: item.bundleIdentifier,
+            appName: appName,
+            title: item.title,
+            subtitle: item.subtitle,
+            body: item.body,
+            isMirroredFromPhone: item.isMirroredFromPhone || (!isInstalledLocally && thirdPartyBundle),
+            severity: item.severity,
+            receivedAt: item.receivedAt,
+            expiresAt: item.expiresAt,
+            fingerprint: item.fingerprint
+        )
     }
 
     func loadNotificationIcon(
@@ -266,6 +288,11 @@ extension NotchNotificationMonitor {
         let appIdentifier: String?
         let data: Data?
         let deliveredDate: Double?
+    }
+
+    struct ParsedDBRecord: Sendable {
+        let recID: Int64
+        let item: NotchNotificationItem?
     }
 
     final class DBReader: Sendable {
@@ -355,6 +382,23 @@ extension NotchNotificationMonitor {
             results.append(RawDBRecord(recID: recID, appIdentifier: identifier, data: data, deliveredDate: delivered))
         }
         return results
+    }
+
+    nonisolated static func readAndParseNewRecords(
+        dbPath: String,
+        afterRecID: Int64
+    ) -> [ParsedDBRecord] {
+        readNewRecords(dbPath: dbPath, afterRecID: afterRecID).map { row in
+            let item = row.data.flatMap { data in
+                UserNotedRecordParser.parseRecordPayload(
+                    recordID: row.recID,
+                    appIdentifier: row.appIdentifier,
+                    data: data,
+                    deliveredTimestamp: row.deliveredDate
+                )
+            }
+            return ParsedDBRecord(recID: row.recID, item: item)
+        }
     }
 
     nonisolated static func locateUserNotedDatabasePath() -> String? {

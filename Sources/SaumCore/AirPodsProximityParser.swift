@@ -86,15 +86,21 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
     public static func parse(manufacturerData data: Data, rssi: Int) -> AirPodsProximityPacket? {
         // Minimum: 2 bytes company ID (0x4C, 0x00) + 9 bytes proximity payload (indices 0...8).
         guard data.count >= 11 else { return nil }
-        let bytes = [UInt8](data)
-        guard bytes[0] == 0x4C, bytes[1] == 0x00 else { return nil }
+        let companyIndex = data.startIndex
+        guard data[companyIndex] == 0x4C,
+              data[data.index(after: companyIndex)] == 0x00 else { return nil }
 
         // Apple Continuity payload starts at index 2: [0x07, length, prefix, modelLo, modelHi, status, budsBat, chargeAndCase, lid, ...]
-        let p = Array(bytes[2...])
-        guard p.count >= 9, p[0] == 0x07, p[1] >= 0x10 else { return nil }
+        let payloadStart = data.index(companyIndex, offsetBy: 2)
+        func payloadByte(_ offset: Int) -> UInt8 {
+            data[data.index(payloadStart, offsetBy: offset)]
+        }
+        guard payloadByte(0) == 0x07, payloadByte(1) >= 0x10 else { return nil }
 
-        let leProductID = UInt16(p[3]) | (UInt16(p[4]) << 8)
-        let beProductID = (UInt16(p[3]) << 8) | UInt16(p[4])
+        let productLow = payloadByte(3)
+        let productHigh = payloadByte(4)
+        let leProductID = UInt16(productLow) | (UInt16(productHigh) << 8)
+        let beProductID = (UInt16(productLow) << 8) | UInt16(productHigh)
         let resolvedModel: AirPodsModel
         let resolvedProductID: UInt16
         if let m = AirPodsModel(appleProductID: leProductID) {
@@ -107,7 +113,7 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
             return nil
         }
 
-        let status = p[5]
+        let status = payloadByte(5)
         let flipped = (status & 0x20) == 0
         let primaryInEar = (status & 0x02) != 0
         let secondaryInEar = (status & 0x08) != 0
@@ -118,13 +124,13 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
         // AirPods Continuity beacons. Ignore 0x40 and derive in-case state reliably per ear below.
         let caseSeatedBit = (status & 0x04) != 0
 
-        let budsByte = p[6]
+        let budsByte = payloadByte(6)
         let highNibble = Int((budsByte >> 4) & 0x0F)
         let lowNibble = Int(budsByte & 0x0F)
         let leftRaw = flipped ? highNibble : lowNibble
         let rightRaw = flipped ? lowNibble : highNibble
 
-        let chargeCaseByte = p[7]
+        let chargeCaseByte = payloadByte(7)
         let chargeNibble = (chargeCaseByte >> 4) & 0x0F
         let leftCharging = (chargeNibble & (flipped ? 0x01 : 0x02)) != 0
         let rightCharging = (chargeNibble & (flipped ? 0x02 : 0x01)) != 0
@@ -138,7 +144,7 @@ public struct AirPodsProximityPacket: Sendable, Equatable {
         let leftInCase = !leftInEar && (leftCharging || (caseSeatedBit && leftPercent != nil))
         let rightInCase = !rightInEar && (rightCharging || (caseSeatedBit && rightPercent != nil))
 
-        let lidByte = p[8]
+        let lidByte = payloadByte(8)
         let lidCounter = lidByte & 0x07
         // Require the case itself to be awake and reporting battery so buds-only broadcasts with a closed
         // pocketed case can never falsely trigger a lid-open showcase.

@@ -40,8 +40,9 @@ final class AirPodsProximityMonitor {
         refreshPairedCatalog(force: true)
         installSleepObservers()
 
-        let bridge = BLEScannerBridge { [weak self] packet in
+        let bridge = BLEScannerBridge { [weak self] packet, acknowledge in
             Task { @MainActor [weak self] in
+                defer { acknowledge() }
                 self?.handlePacket(packet)
             }
         }
@@ -227,12 +228,83 @@ final class AirPodsProximityMonitor {
 
 /// Off-main-thread `CBCentralManager` bridge that parses Apple Continuity `0x07` packets on a serial BLE queue.
 private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unchecked Sendable {
+    private struct CoreState: Equatable {
+        let model: AirPodsModel
+        let leftPercent: Int?
+        let rightPercent: Int?
+        let casePercent: Int?
+        let leftCharging: Bool
+        let rightCharging: Bool
+        let caseCharging: Bool
+        let leftInEar: Bool
+        let rightInEar: Bool
+        let leftInCase: Bool
+        let rightInCase: Bool
+        let isLidOpen: Bool
+        let lidOpenCounter: UInt8
+
+        init(_ packet: AirPodsProximityPacket) {
+            model = packet.model
+            leftPercent = packet.leftPercent
+            rightPercent = packet.rightPercent
+            casePercent = packet.casePercent
+            leftCharging = packet.leftCharging
+            rightCharging = packet.rightCharging
+            caseCharging = packet.caseCharging
+            leftInEar = packet.leftInEar
+            rightInEar = packet.rightInEar
+            leftInCase = packet.leftInCase
+            rightInCase = packet.rightInCase
+            isLidOpen = packet.isLidOpen
+            lidOpenCounter = packet.lidOpenCounter
+        }
+    }
+
+    private struct EdgeState: Equatable {
+        let model: AirPodsModel
+        let isLidOpen: Bool
+        let lidOpenCounter: UInt8
+        let leftInEar: Bool
+        let rightInEar: Bool
+        let leftInCase: Bool
+        let rightInCase: Bool
+
+        init(_ packet: AirPodsProximityPacket) {
+            model = packet.model
+            isLidOpen = packet.isLidOpen
+            lidOpenCounter = packet.lidOpenCounter
+            leftInEar = packet.leftInEar
+            rightInEar = packet.rightInEar
+            leftInCase = packet.leftInCase
+            rightInCase = packet.rightInCase
+        }
+
+        init(_ state: CoreState) {
+            model = state.model
+            isLidOpen = state.isLidOpen
+            lidOpenCounter = state.lidOpenCounter
+            leftInEar = state.leftInEar
+            rightInEar = state.rightInEar
+            leftInCase = state.leftInCase
+            rightInCase = state.rightInCase
+        }
+    }
+
+    private static let deliveryInterval: TimeInterval = 0.22
+    private static let maxPendingTransitions = 4
     private let queue = DispatchQueue(label: "com.leeinx.saum.airpods-ble", qos: .utility)
-    private let onPacket: @Sendable (AirPodsProximityPacket) -> Void
+    private let onPacket: @Sendable (AirPodsProximityPacket, @escaping @Sendable () -> Void) -> Void
     private var central: CBCentralManager?
     private var wantsScan = false
+    private var pendingTransitions: [AirPodsProximityPacket] = []
+    private var pendingTelemetry: AirPodsProximityPacket?
+    private var lastDeliveredState: CoreState?
+    private var lastDeliveryTime: DispatchTime?
+    private var deliveryInFlight = false
+    private var deliveryGeneration = 0
+    private var throttleWorkItem: DispatchWorkItem?
 
-    init(onPacket: @escaping @Sendable (AirPodsProximityPacket) -> Void) {
+    init(onPacket: @escaping @Sendable (AirPodsProximityPacket, @escaping @Sendable () -> Void) -> Void) {
         self.onPacket = onPacket
         super.init()
     }
@@ -255,6 +327,7 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         queue.async { [weak self] in
             guard let self else { return }
             self.wantsScan = false
+            self.clearPendingDelivery()
             if self.central?.isScanning == true {
                 self.central?.stopScan()
             }
@@ -275,6 +348,7 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         queue.async { [weak self] in
             guard let self else { return }
             self.wantsScan = false
+            self.clearPendingDelivery()
             if self.central?.isScanning == true {
                 self.central?.stopScan()
             }
@@ -308,6 +382,98 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         let rssiValue = RSSI.intValue
         guard rssiValue < 0, rssiValue >= -78 else { return }
         guard let packet = AirPodsProximityPacket.parse(manufacturerData: data, rssi: rssiValue) else { return }
-        onPacket(packet)
+        enqueueForDelivery(packet)
+    }
+
+    private func enqueueForDelivery(_ packet: AirPodsProximityPacket) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard wantsScan else { return }
+        let edge = EdgeState(packet)
+        let lastQueuedEdge = pendingTransitions.last.map(EdgeState.init)
+            ?? pendingTelemetry.map(EdgeState.init)
+            ?? lastDeliveredState.map(EdgeState.init)
+        if lastQueuedEdge != edge {
+            pendingTelemetry = nil
+            pendingTransitions.append(packet)
+            if pendingTransitions.count > Self.maxPendingTransitions {
+                pendingTransitions.removeFirst(pendingTransitions.count - Self.maxPendingTransitions)
+            }
+        } else if !pendingTransitions.isEmpty {
+            pendingTransitions[pendingTransitions.count - 1] = packet
+        } else {
+            pendingTelemetry = packet
+        }
+        guard !deliveryInFlight else { return }
+        if !pendingTransitions.isEmpty || (pendingTelemetry.map(CoreState.init) != lastDeliveredState) {
+            throttleWorkItem?.cancel()
+            throttleWorkItem = nil
+            deliverPending()
+        } else {
+            schedulePendingDeliveryIfNeeded()
+        }
+    }
+
+    private func schedulePendingDeliveryIfNeeded() {
+        guard wantsScan, (!pendingTransitions.isEmpty || pendingTelemetry != nil), !deliveryInFlight else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        let elapsed = lastDeliveryTime.map {
+            Double(now &- $0.uptimeNanoseconds) / 1_000_000_000
+        } ?? Self.deliveryInterval
+        let remaining = max(0, Self.deliveryInterval - elapsed)
+        guard throttleWorkItem == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.throttleWorkItem = nil
+            self.deliverPending()
+        }
+        throttleWorkItem = item
+        queue.asyncAfter(deadline: .now() + remaining, execute: item)
+    }
+
+    private func deliverPending() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard wantsScan, !deliveryInFlight else { return }
+        let packet: AirPodsProximityPacket
+        if !pendingTransitions.isEmpty {
+            packet = pendingTransitions.removeFirst()
+        } else if let telemetry = pendingTelemetry {
+            pendingTelemetry = nil
+            packet = telemetry
+        } else {
+            return
+        }
+        deliveryInFlight = true
+        deliveryGeneration &+= 1
+        let generation = deliveryGeneration
+        lastDeliveredState = CoreState(packet)
+        lastDeliveryTime = .now()
+        onPacket(packet) { [weak self] in
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self, self.deliveryGeneration == generation else { return }
+                self.deliveryInFlight = false
+                if !self.pendingTransitions.isEmpty
+                    || (self.pendingTelemetry.map(CoreState.init) != self.lastDeliveredState
+                        && self.pendingTelemetry != nil) {
+                    self.throttleWorkItem?.cancel()
+                    self.throttleWorkItem = nil
+                    self.deliverPending()
+                } else {
+                    self.schedulePendingDeliveryIfNeeded()
+                }
+            }
+        }
+    }
+
+    private func clearPendingDelivery() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        deliveryGeneration &+= 1
+        deliveryInFlight = false
+        pendingTransitions.removeAll()
+        pendingTelemetry = nil
+        lastDeliveredState = nil
+        lastDeliveryTime = nil
+        throttleWorkItem?.cancel()
+        throttleWorkItem = nil
     }
 }

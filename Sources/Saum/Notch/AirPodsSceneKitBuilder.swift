@@ -218,6 +218,9 @@ final class AirPods3DSceneRig {
 }
 
 enum AirPodsSceneKitBuilder {
+    @MainActor private static var templateByModel: [AirPodsModel: DetachedRigComponents] = [:]
+    @MainActor private static var templateOrder: [AirPodsModel] = []
+
     struct DetachedRigComponents: @unchecked Sendable {
         let model: AirPodsModel
         let isOverEar: Bool
@@ -295,7 +298,72 @@ enum AirPodsSceneKitBuilder {
 
     @MainActor
     static func buildRig(for model: AirPodsModel) -> AirPods3DSceneRig {
-        makeRig(from: buildDetachedComponents(for: model))
+        if let template = templateByModel[model] {
+            return makeRig(from: cloneTemplate(template))
+        }
+        return makeRig(from: buildDetachedComponents(for: model))
+    }
+
+    nonisolated static func loadTemplate(for model: AirPodsModel) -> DetachedRigComponents {
+        buildDetachedComponents(for: model)
+    }
+
+    @MainActor
+    static func cacheTemplate(_ template: DetachedRigComponents, for model: AirPodsModel) {
+        templateByModel[model] = template
+        templateOrder.removeAll { $0 == model }
+        templateOrder.append(model)
+        while templateOrder.count > 4 {
+            templateByModel[templateOrder.removeFirst()] = nil
+        }
+    }
+
+    @MainActor
+    private static func cloneTemplate(_ template: DetachedRigComponents) -> DetachedRigComponents {
+        guard template.usesBundledAsset else { return buildEmptyFallbackComponents(for: template.model) }
+
+        let scene = SCNScene()
+        scene.lightingEnvironment.contents = template.scene.lightingEnvironment.contents
+        scene.lightingEnvironment.intensity = template.scene.lightingEnvironment.intensity
+        let root = template.scene.rootNode.clone()
+        scene.rootNode.addChildNode(root)
+        guard let rootOffsetNode = root.childNode(withName: "saum.rootOffset", recursively: true),
+              let pivotNode = root.childNode(withName: "saum.pivot", recursively: true),
+              let modelRoot = root.childNode(withName: "modelRoot", recursively: true) else {
+            return buildEmptyFallbackComponents(for: template.model)
+        }
+
+        let dummy = SCNNode()
+        let lidPivotNode = modelRoot.childNode(withName: "lidPivot", recursively: true) ?? dummy
+        let budsContainerNode = modelRoot.childNode(withName: "budsContainer", recursively: true) ?? dummy
+        let leftBudNode = modelRoot.childNode(withName: "leftBud", recursively: true) ?? dummy
+        let rightBudNode = modelRoot.childNode(withName: "rightBud", recursively: true) ?? dummy
+        let ledNode = modelRoot.childNode(withName: "led", recursively: true) ?? dummy
+        let ledMaterial = (template.ledMaterial.copy() as? SCNMaterial) ?? SCNMaterial()
+        ledNode.geometry?.materials = [ledMaterial]
+        let ledPreservesDiffuseTexture = ledMaterial.diffuse.contents is Data
+            || ledMaterial.diffuse.contents is NSImage
+            || (ledMaterial.diffuse.contents.map { CFGetTypeID($0 as CFTypeRef) == CGImage.typeID } ?? false)
+        return DetachedRigComponents(
+            model: template.model,
+            isOverEar: template.isOverEar,
+            usesBundledAsset: true,
+            spec: template.spec,
+            scene: scene,
+            rootOffsetNode: rootOffsetNode,
+            pivotNode: pivotNode,
+            lidPivotNode: lidPivotNode,
+            budsContainerNode: budsContainerNode,
+            leftBudNode: leftBudNode,
+            rightBudNode: rightBudNode,
+            ledNode: ledNode,
+            ledMaterial: ledMaterial,
+            ledPreservesDiffuseTexture: ledPreservesDiffuseTexture,
+            seamY: template.seamY,
+            closedLidAngle: template.closedLidAngle,
+            openLidAngle: template.openLidAngle,
+            baseRootOffsetY: template.baseRootOffsetY
+        )
     }
 
     @MainActor
@@ -345,7 +413,9 @@ enum AirPodsSceneKitBuilder {
         let isSingleUnit = !model.hasChargingCase
         let scene = SCNScene()
         let rootOffsetNode = SCNNode()
+        rootOffsetNode.name = "saum.rootOffset"
         let pivotNode = SCNNode()
+        pivotNode.name = "saum.pivot"
         rootOffsetNode.addChildNode(pivotNode)
         scene.rootNode.addChildNode(rootOffsetNode)
         scene.rootNode.addChildNode(makeCameraNode())
@@ -387,9 +457,11 @@ enum AirPodsSceneKitBuilder {
         scene.lightingEnvironment.intensity = 1.08
 
         let rootOffsetNode = SCNNode()
+        rootOffsetNode.name = "saum.rootOffset"
         scene.rootNode.addChildNode(rootOffsetNode)
 
         let pivotNode = SCNNode()
+        pivotNode.name = "saum.pivot"
         rootOffsetNode.addChildNode(pivotNode)
 
         modelRoot.removeFromParentNode()

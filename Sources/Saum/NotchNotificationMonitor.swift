@@ -34,6 +34,29 @@ final class NotchNotificationMonitor {
     var axPendingElement: AXUIElement?
     var seenBannerUUIDs: [String: Date] = [:]
     var axGeneration = 0
+    var iconCaptureTask: Task<Void, Never>?
+    var activeIconCaptureIdentity: String?
+    var activeIconCaptureGeneration: Int?
+    var pendingIconCapture: IconCaptureRequest?
+
+    struct IconCaptureRequest {
+        let identity: String
+        let itemID: String
+        let iconKey: String
+        let bannerElement: AXUIElement
+        let ncPID: pid_t
+        let generation: Int
+        let fallbackFrame: CGRect?
+    }
+
+    static let maxLocalizedAppCacheEntries = 128
+    var localizedAppCache: [String: LocalizedAppInfo] = [:]
+    var localizedAppCacheOrder: [String] = []
+
+    struct LocalizedAppInfo {
+        let url: URL?
+        let name: String?
+    }
 
     // MARK: Scheme B (usernoted WAL DispatchSource) state
     let dbReader = DBReader()
@@ -209,6 +232,9 @@ final class NotchNotificationMonitor {
         onAXSubscriptionChanged?(false)
         axDebounceTask?.cancel()
         axDebounceTask = nil
+        iconCaptureTask?.cancel()
+        iconCaptureTask = nil
+        pendingIconCapture = nil
         axPendingRescan = false
         axPendingElement = nil
         seenBannerUUIDs.removeAll(keepingCapacity: false)
@@ -287,34 +313,39 @@ final class NotchNotificationMonitor {
             var value: CFTypeRef?
             if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &value) == .success,
                let wins = value as? [AXUIElement] {
-                for w in wins.prefix(8) {
-                    let wSub = Self.axStringAttribute(w, kAXSubroleAttribute)
-                    // Prioritize NotificationCenter system dialog overlay; skip desktop widget windows (`AXUnknown`).
-                    if wSub == (kAXSystemDialogSubrole as String) || wSub == "AXNotificationCenterBanner" || wSub == "AXNotificationCenterAlert" {
-                        windowsToCheck.append(w)
-                    } else if let frame = Self.axWindowFrame(w),
-                              frame.width >= 200, frame.width <= 520, frame.height >= 42, frame.height <= 260,
-                              !Self.isDesktopWidgetWindow(w) {
-                        windowsToCheck.append(w)
+                for window in wins.prefix(8) {
+                    let windowSubrole = Self.axStringAttribute(window, kAXSubroleAttribute)
+                    if windowSubrole == (kAXSystemDialogSubrole as String)
+                        || windowSubrole == "AXNotificationCenterBanner"
+                        || windowSubrole == "AXNotificationCenterAlert" {
+                        windowsToCheck.append(window)
+                    } else if let frame = Self.axWindowFrame(window),
+                              frame.width >= 200, frame.width <= 520,
+                              frame.height >= 42, frame.height <= 260 {
+                        windowsToCheck.append(window)
                     }
                 }
             }
         }
 
         var bannerNodes: [AXUIElement] = []
-        for win in windowsToCheck {
-            // If Notification Center's sidebar widgets panel is expanded/visible, the user opened the drawer manually.
-            if Self.isNotificationSidebarOpen(in: win) {
+        for window in windowsToCheck {
+            let scan = Self.scanAXWindow(window)
+            if scan.isSidebarOpen { continue }
+            if let frame = Self.axWindowFrame(window),
+               frame.width >= 200, frame.width <= 520,
+               frame.height >= 42, frame.height <= 260,
+               scan.containsDesktopWidget {
                 continue
             }
-            let nested = Self.findBannerElements(in: win)
-            if !nested.isEmpty {
-                bannerNodes.append(contentsOf: nested)
-            } else if let frame = Self.axWindowFrame(win),
-                      frame.width >= 200, frame.width <= 520, frame.height >= 42, frame.height <= 260,
-                      !Self.isDesktopWidgetWindow(win) {
-                // Legacy macOS 14 standalone small banner window fallback
-                bannerNodes.append(win)
+            if !scan.bannerNodes.isEmpty {
+                bannerNodes.append(contentsOf: scan.bannerNodes)
+            } else if let frame = Self.axWindowFrame(window),
+                      frame.width >= 200, frame.width <= 520,
+                      frame.height >= 42, frame.height <= 260,
+                      !scan.containsDesktopWidget {
+                // Legacy macOS 14 standalone small banner window fallback.
+                bannerNodes.append(window)
             }
         }
 
@@ -347,106 +378,117 @@ final class NotchNotificationMonitor {
             loadNotificationIcon(for: item, key: iconKey, knownURL: nil, fallbackAppName: fallbackName)
         }
 
-        // If no local Mac icon exists (common for iPhone mirrored apps) and Screen Recording is granted,
-        // wait briefly for macOS's banner slide-in animation to settle, re-read its final AX rect on @MainActor,
-        // and crop just the 38pt icon.
+        // Capture is serialized and the latest pending banner replaces older requests.
         if localIcon == nil && CGPreflightScreenCaptureAccess() {
-            let itemID = item.id
-            let ncPID = watchedNCPID
-            let generation = axGeneration
-            let fallbackFrame = Self.axWindowFrame(bannerEl)
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(220))
-                guard let self, self.axGeneration == generation else { return }
-                let settledFrame = Self.axWindowFrame(bannerEl) ?? fallbackFrame
-                guard let bannerFrame = settledFrame else { return }
-                guard let cropped = await Self.captureBannerIcon(ncPID: ncPID, expectedFrame: bannerFrame) else { return }
-                guard self.axGeneration == generation else { return }
-                self.cacheIcon(cropped, forKey: Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName))
-                self.onIconUpdated?(itemID, cropped)
-            }
+            let identity = extracted.identifier.flatMap { $0.isEmpty ? nil : $0 } ?? item.id
+            let request = IconCaptureRequest(
+                identity: identity,
+                itemID: item.id,
+                iconKey: iconKey,
+                bannerElement: bannerEl,
+                ncPID: watchedNCPID,
+                generation: axGeneration,
+                fallbackFrame: Self.axWindowFrame(bannerEl)
+            )
+            scheduleIconCapture(request)
         }
     }
 
-    /// Recursively locates macOS 15/26 `AXNotificationCenterBanner` / `AXNotificationCenterAlert` nodes
-    /// inside NotificationCenter's full-screen `AXSystemDialog` overlay window.
-    static func findBannerElements(in root: AXUIElement) -> [AXUIElement] {
-        var found: [AXUIElement] = []
+    private func scheduleIconCapture(_ request: IconCaptureRequest) {
+        guard request.generation == axGeneration else { return }
+        if (activeIconCaptureIdentity == request.identity
+            && activeIconCaptureGeneration == request.generation)
+            || pendingIconCapture?.identity == request.identity {
+            return
+        }
+        guard activeIconCaptureIdentity == nil else {
+            pendingIconCapture = request
+            return
+        }
+        startIconCapture(request)
+    }
+
+    private func startIconCapture(_ request: IconCaptureRequest) {
+        activeIconCaptureIdentity = request.identity
+        activeIconCaptureGeneration = request.generation
+        iconCaptureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled, let self,
+                  self.axGeneration == request.generation else {
+                self?.finishIconCapture(request)
+                return
+            }
+            guard self.iconCache[request.iconKey] == nil else {
+                self.finishIconCapture(request)
+                return
+            }
+            let frame = Self.axWindowFrame(request.bannerElement) ?? request.fallbackFrame
+            if let frame,
+               let image = await Self.captureBannerIcon(ncPID: request.ncPID, expectedFrame: frame),
+               !Task.isCancelled,
+               self.axGeneration == request.generation {
+                self.cacheIcon(image, forKey: request.iconKey)
+                self.onIconUpdated?(request.itemID, image)
+            }
+            self.finishIconCapture(request)
+        }
+    }
+
+    private func finishIconCapture(_ request: IconCaptureRequest) {
+        guard activeIconCaptureIdentity == request.identity else { return }
+        iconCaptureTask = nil
+        activeIconCaptureIdentity = nil
+        activeIconCaptureGeneration = nil
+        guard let pending = pendingIconCapture,
+              pending.generation == axGeneration else {
+            pendingIconCapture = nil
+            return
+        }
+        pendingIconCapture = nil
+        startIconCapture(pending)
+    }
+
+    private struct AXWindowScan {
+        var bannerNodes: [AXUIElement] = []
+        var containsDesktopWidget = false
+        var isSidebarOpen = false
+    }
+
+    /// Reads each node's identifier, subrole, frame and child list at most once per window scan.
+    private static func scanAXWindow(_ window: AXUIElement) -> AXWindowScan {
+        var result = AXWindowScan()
         var visited = 0
-        let maxNodes = 80
-        let maxDepth = 7
-
         func walk(_ node: AXUIElement, depth: Int) {
-            guard depth <= maxDepth, visited < maxNodes else { return }
+            guard depth <= 7, visited < 80, !result.isSidebarOpen else { return }
             visited += 1
-
-            let sub = axStringAttribute(node, kAXSubroleAttribute)
-            if sub == "AXNotificationCenterBanner" || sub == "AXNotificationCenterAlert" {
-                found.append(node)
+            let identifier = axStringAttribute(node, kAXIdentifierAttribute)
+            if identifier?.hasPrefix("widget-local:") == true {
+                result.containsDesktopWidget = true
+            }
+            if identifier == "widgets-overlay-view",
+               let frame = axWindowFrame(node), frame.width > 80, frame.height > 80 {
+                result.isSidebarOpen = true
                 return
             }
-
-            let ident = axStringAttribute(node, kAXIdentifierAttribute) ?? ""
-            if ident.hasPrefix("widget-local:") || ident == "widgets-overlay-view" {
+            let subrole = axStringAttribute(node, kAXSubroleAttribute)
+            if subrole == "AXNotificationCenterBanner" || subrole == "AXNotificationCenterAlert" {
+                result.bannerNodes.append(node)
                 return
             }
-
+            if identifier == "widgets-overlay-view" || identifier?.hasPrefix("widget-local:") == true {
+                return
+            }
             var childrenRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &childrenRef) == .success,
                let children = childrenRef as? [AXUIElement] {
                 for child in children {
-                    if visited >= maxNodes { break }
+                    if visited >= 80 || result.isSidebarOpen { break }
                     walk(child, depth: depth + 1)
                 }
             }
         }
-
-        walk(root, depth: 0)
-        return found
-    }
-
-    /// Detects desktop widget windows hosted by `NotificationCenter` (`widget-local:*`) so they are never treated as alerts.
-    static func isDesktopWidgetWindow(_ window: AXUIElement) -> Bool {
-        var visited = 0
-        func check(_ node: AXUIElement, depth: Int) -> Bool {
-            guard depth <= 3, visited < 16 else { return false }
-            visited += 1
-            if let ident = axStringAttribute(node, kAXIdentifierAttribute), ident.hasPrefix("widget-local:") {
-                return true
-            }
-            var chRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &chRef) == .success,
-               let ch = chRef as? [AXUIElement] {
-                for c in ch {
-                    if check(c, depth: depth + 1) { return true }
-                }
-            }
-            return false
-        }
-        return check(window, depth: 0)
-    }
-
-    /// Detects when the user manually pulled open the Notification Center sidebar (`widgets-overlay-view` has non-zero size).
-    static func isNotificationSidebarOpen(in window: AXUIElement) -> Bool {
-        var visited = 0
-        func check(_ node: AXUIElement, depth: Int) -> Bool {
-            guard depth <= 5, visited < 32 else { return false }
-            visited += 1
-            if axStringAttribute(node, kAXIdentifierAttribute) == "widgets-overlay-view",
-               let frame = axWindowFrame(node),
-               frame.width > 80 && frame.height > 80 {
-                return true
-            }
-            var chRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &chRef) == .success,
-               let ch = chRef as? [AXUIElement] {
-                for c in ch {
-                    if check(c, depth: depth + 1) { return true }
-                }
-            }
-            return false
-        }
-        return check(window, depth: 0)
+        walk(window, depth: 0)
+        return result
     }
 
     static func extractAXBanner(from root: AXUIElement) -> NotificationCenterAXParser.ExtractedBanner {

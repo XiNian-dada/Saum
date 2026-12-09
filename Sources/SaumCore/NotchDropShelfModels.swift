@@ -59,6 +59,22 @@ public struct NotchDropShelfQueue: Equatable, Sendable {
     public var count: Int { items.count }
     public var urls: [URL] { items.map(\.url) }
 
+    /// Returns only the incoming URLs that can survive the queue's front-insert FIFO cap.
+    /// `addReturningEvicted` keeps the first `maxItems` unique paths from each batch.
+    public static func effectiveIncomingURLs(_ urls: [URL]) -> [URL] {
+        guard !urls.isEmpty else { return [] }
+        var seenPaths: Set<String> = []
+        var effective: [URL] = []
+        effective.reserveCapacity(min(urls.count, Self.maxItems))
+        for url in urls {
+            let standardized = url.standardizedFileURL
+            guard seenPaths.insert(standardized.path).inserted else { continue }
+            effective.append(standardized)
+            if effective.count == Self.maxItems { break }
+        }
+        return effective
+    }
+
     /// Finds an already-stowed item matching the given clipboard content fingerprint.
     public func existingItem(matchingContentHash hash: String) -> NotchDropItem? {
         items.first { $0.contentHash == hash }

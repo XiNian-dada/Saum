@@ -32,6 +32,21 @@ final class NotchDropShelfTests: XCTestCase {
         XCTAssertTrue(queue.isEmpty)
     }
 
+    func testEffectiveIncomingURLsMatchesFrontInsertionCapAndPathDeduplication() {
+        let urls = [
+            URL(fileURLWithPath: "/tmp/first.txt"),
+            URL(fileURLWithPath: "/tmp/./first.txt"),
+            URL(fileURLWithPath: "/tmp/second.txt")
+        ] + (3...15).map { URL(fileURLWithPath: "/tmp/file-\($0).txt") }
+
+        let effective = NotchDropShelfQueue.effectiveIncomingURLs(urls)
+
+        XCTAssertEqual(effective.count, NotchDropShelfQueue.maxItems)
+        XCTAssertEqual(effective.first?.path, "/tmp/first.txt")
+        XCTAssertEqual(effective.last?.path, "/tmp/file-12.txt")
+        XCTAssertEqual(Set(effective.map(\.path)).count, effective.count)
+    }
+
     func testDropShelfPreferenceDefaultsOnAndRespectsExplicitOff() throws {
         let legacyJSON = #"{"notchIslandEnabled":true}"#
         let prefs = try JSONDecoder().decode(UserPreferences.self, from: Data(legacyJSON.utf8))

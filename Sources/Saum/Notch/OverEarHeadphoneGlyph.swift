@@ -38,27 +38,8 @@ struct OverEarHeadphoneGlyph: View, Animatable {
                     .frame(width: 30, height: 26)
             }
 
-            OverEarHeadphoneCanvas(model: model)
+            OverEarHeadphoneCanvas(model: model, sweepPulse: sweepPulse, progress: unit)
                 .frame(width: 28, height: 26)
-                .overlay {
-                    if sweepPulse > 0.03 {
-                        Rectangle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [.clear, Color.white.opacity(0.45 * sweepPulse), .clear],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: 8, height: 30)
-                            .rotationEffect(.degrees(20))
-                            .offset(x: -16 + 32 * unit)
-                            .mask {
-                                OverEarHeadphoneCanvas(model: model)
-                                    .frame(width: 28, height: 26)
-                            }
-                    }
-                }
                 .rotation3DEffect(.degrees(yawDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
                 .offset(y: settleY)
         }
@@ -70,6 +51,8 @@ struct OverEarHeadphoneGlyph: View, Animatable {
 
 private struct OverEarHeadphoneCanvas: View {
     let model: AirPodsModel
+    let sweepPulse: CGFloat
+    let progress: CGFloat
 
     var body: some View {
         Canvas { ctx, size in
@@ -83,6 +66,24 @@ private struct OverEarHeadphoneCanvas: View {
             default:
                 drawBeatsOverEar(in: ctx, size: size)
             }
+
+            guard sweepPulse > 0.03 else { return }
+            var sheenContext = ctx
+            sheenContext.blendMode = .sourceAtop
+            sheenContext.translateBy(
+                x: size.width * 0.5 - 16 + 32 * progress,
+                y: size.height * 0.5
+            )
+            sheenContext.rotate(by: .degrees(20))
+            let sheenRect = CGRect(x: -4, y: -15, width: 8, height: 30)
+            sheenContext.fill(
+                Path(sheenRect),
+                with: .linearGradient(
+                    Gradient(colors: [.clear, Color.white.opacity(0.45 * sweepPulse), .clear]),
+                    startPoint: CGPoint(x: sheenRect.minX, y: 0),
+                    endPoint: CGPoint(x: sheenRect.maxX, y: 0)
+                )
+            )
         }
     }
 

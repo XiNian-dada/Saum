@@ -145,11 +145,22 @@ extension NotchIslandController {
             return
         }
         guard nowPlayingTickTask == nil else { return }
+        var lastDesktopSampleAt = ContinuousClock.now
         nowPlayingTickTask = Task { [weak self] in
             while !Task.isCancelled {
                 let desktop = self?.model.nowPlayingTrack?.source.usesAccessibility == true
                 let isExpanded = self?.model.phase == .nowPlaying
-                try? await Task.sleep(for: desktop ? .milliseconds(isExpanded ? 200 : 250) : .seconds(1))
+                let isPlaying = self?.model.nowPlayingTrack?.isPlaying == true
+                let tickInterval: Duration
+                if desktop, isExpanded, isPlaying {
+                    tickInterval = .milliseconds(200)
+                } else if desktop, isExpanded {
+                    // A paused desktop player only needs an occasional fallback sample to notice resume.
+                    tickInterval = .seconds(2)
+                } else {
+                    tickInterval = .seconds(1)
+                }
+                try? await Task.sleep(for: tickInterval)
                 guard !Task.isCancelled, let self else { return }
                 guard isSurfaceActive, let current = model.nowPlayingTrack else {
                     nowPlayingTickTask = nil
@@ -167,16 +178,26 @@ extension NotchIslandController {
                     nowPlayingTickTask = nil
                     return
                 }
-                if desktop && !isPreviewSurface && !appState.suppressPreferencesPersistence {
-                    nowPlayingMonitor.sampleDesktopPlayers()
-                }
-                if model.phase == .nowPlaying {
-                    let now = Date()
-                    if current.isPlaying && Int(current.estimatedElapsed(at: now)) != Int(current.estimatedElapsed(at: model.clockTick)) {
-                        model.clockTick = now
+                let isDesktop = current.source.usesAccessibility
+                if isDesktop && !isPreviewSurface && !appState.suppressPreferencesPersistence {
+                    let sampleInterval: Duration = current.isPlaying ? .seconds(1) : .seconds(2)
+                    let now = ContinuousClock.now
+                    if lastDesktopSampleAt.duration(to: now) >= sampleInterval {
+                        lastDesktopSampleAt = now
+                        nowPlayingMonitor.sampleDesktopPlayers()
                     }
                 }
+                if model.phase == .nowPlaying {
+                    updateNowPlayingClockIfNeeded(current)
+                }
             }
+        }
+    }
+
+    private func updateNowPlayingClockIfNeeded(_ track: NowPlayingTrack) {
+        let now = Date()
+        if track.isPlaying && Int(track.estimatedElapsed(at: now)) != Int(track.estimatedElapsed(at: model.clockTick)) {
+            model.clockTick = now
         }
     }
 

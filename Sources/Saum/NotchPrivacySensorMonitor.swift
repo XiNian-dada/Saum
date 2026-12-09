@@ -35,6 +35,8 @@ final class NotchPrivacySensorMonitor {
 
     private var launchObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
+    private var cachedPIDBundles: [pid_t: String] = [:]
+    private var screenRecordingProbeCount: UInt64 = 0
 
     private var screenRecordingProbeInFlight = false
     private var hasSeededScreenRecording = false
@@ -68,6 +70,13 @@ final class NotchPrivacySensorMonitor {
         confirmedScreenRecordingSourceName = nil
         pendingScreenRecordingActivation = false
         pendingScreenRecordingDeactivation = false
+        screenRecordingProbeCount = 0
+        cachedPIDBundles = Dictionary(
+            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { app in
+                guard app.processIdentifier > 0, let bid = app.bundleIdentifier, !bid.isEmpty else { return nil }
+                return (app.processIdentifier, bid)
+            }
+        )
 
         audioDevicesBlock = { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -116,10 +125,20 @@ final class NotchPrivacySensorMonitor {
         let wsCenter = NSWorkspace.shared.notificationCenter
         let handleWorkspaceEvent: @Sendable (Notification) -> Void = { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let isLaunch = note.name == NSWorkspace.didLaunchApplicationNotification
+            let isTerminate = note.name == NSWorkspace.didTerminateApplicationNotification
             let bid = app?.bundleIdentifier?.lowercased() ?? ""
             let name = app?.localizedName?.lowercased() ?? ""
             MainActor.assumeIsolated {
                 guard let self, self.isRunning, self.generation == gen else { return }
+                if let app {
+                    if isLaunch,
+                       app.processIdentifier > 0, let bundleID = app.bundleIdentifier, !bundleID.isEmpty {
+                        self.cachedPIDBundles[app.processIdentifier] = bundleID
+                    } else if isTerminate {
+                        self.cachedPIDBundles.removeValue(forKey: app.processIdentifier)
+                    }
+                }
                 if Self.isScreenCaptureRelatedApp(bundleID: bid, name: name) {
                     self.requestFastScreenRecordingCheck()
                 }
@@ -180,6 +199,7 @@ final class NotchPrivacySensorMonitor {
         confirmedScreenRecordingSourceName = nil
         lastCamOrMicActiveAt = nil
         pendingScreenRecordingDeactivation = false
+        cachedPIDBundles.removeAll(keepingCapacity: false)
 
         let wsCenter = NSWorkspace.shared.notificationCenter
         if let obs = launchObserver {
@@ -264,11 +284,15 @@ final class NotchPrivacySensorMonitor {
         fastProbeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-            await self.performScreenRecordingProbe(isInitialBaseline: !self.hasSeededScreenRecording, generation: gen)
+            await self.performScreenRecordingProbe(
+                isInitialBaseline: !self.hasSeededScreenRecording, generation: gen, forceProcessCommandScan: true
+            )
         }
     }
 
-    private func performScreenRecordingProbe(isInitialBaseline: Bool, generation gen: Int) async {
+    private func performScreenRecordingProbe(
+        isInitialBaseline: Bool, generation gen: Int, forceProcessCommandScan: Bool = false
+    ) async {
         guard isRunning, self.generation == gen, !screenRecordingProbeInFlight else { return }
         screenRecordingProbeInFlight = true
         defer { screenRecordingProbeInFlight = false }
@@ -288,12 +312,12 @@ final class NotchPrivacySensorMonitor {
         }
 
         let origin = Self.targetDisplayOrigin()
-        let pidBundles: [pid_t: String] = Dictionary(
-            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { app in
-                guard app.processIdentifier > 0, let bid = app.bundleIdentifier, !bid.isEmpty else { return nil }
-                return (app.processIdentifier, bid)
-            }
-        )
+        screenRecordingProbeCount &+= 1
+        let shouldScanProcessCommands = isInitialBaseline
+            || forceProcessCommandScan
+            || confirmedScreenRecordingActive
+            || screenRecordingProbeCount.isMultiple(of: 5)
+        let pidBundles = cachedPIDBundles
         let axTrusted = AXIsProcessTrusted()
 
         let result = await Task.detached(priority: .utility) {
@@ -304,7 +328,8 @@ final class NotchPrivacySensorMonitor {
                 checkAXExtras: axTrusted,
                 cameraActive: hw.cameraActive,
                 microphoneActive: hw.microphoneActive,
-                allowAudioVideoModuleFallback: allowFallback
+                allowAudioVideoModuleFallback: allowFallback,
+                scanProcessCommands: shouldScanProcessCommands
             )
         }.value
 
@@ -349,7 +374,9 @@ final class NotchPrivacySensorMonitor {
                     screenRecordingConfirmTask = Task { [weak self] in
                         try? await Task.sleep(for: .milliseconds(700))
                         guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-                        await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen)
+                        await self.performScreenRecordingProbe(
+                            isInitialBaseline: false, generation: gen, forceProcessCommandScan: true
+                        )
                     }
                 }
             } else {
@@ -374,7 +401,9 @@ final class NotchPrivacySensorMonitor {
             screenRecordingConfirmTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-                await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen)
+                await self.performScreenRecordingProbe(
+                    isInitialBaseline: false, generation: gen, forceProcessCommandScan: true
+                )
             }
         }
 
@@ -389,11 +418,12 @@ final class NotchPrivacySensorMonitor {
         }
     }
 
-    private static func isScreenCaptureRelatedApp(bundleID: String, name: String) -> Bool {
+    nonisolated private static func isScreenCaptureRelatedApp(bundleID: String, name: String) -> Bool {
         bundleID == "com.apple.screencaptureui"
             || bundleID == "com.apple.screensharing.menuextra"
             || bundleID == "com.apple.screensharingagent"
             || name == "screencaptureui"
+            || name == "screencapture"
             || name == "ssmenuagent"
             || name == "screensharingagent"
             || name == "screen sharing"
@@ -432,7 +462,8 @@ final class NotchPrivacySensorMonitor {
         checkAXExtras: Bool,
         cameraActive: Bool,
         microphoneActive: Bool,
-        allowAudioVideoModuleFallback: Bool
+        allowAudioVideoModuleFallback: Bool,
+        scanProcessCommands: Bool
     ) -> ScreenRecordingDetectionResult {
         var statusWindows: [ScreenRecordingWindowSample] = []
         if let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
@@ -461,10 +492,27 @@ final class NotchPrivacySensorMonitor {
             }
         }
 
+        let hasWindowCandidate = statusWindows.contains { window in
+            guard window.isOnscreen, window.layer == MenuBarOverflowPlanner.statusWindowLayer,
+                  window.bounds.height >= 14.0, window.bounds.height <= 48.0,
+                  window.bounds.width >= 12.0, window.bounds.width <= 220.0,
+                  Double(window.bounds.minY) >= displayTopMinY - 6.0,
+                  Double(window.bounds.minY) <= displayTopMinY + 12.0 else { return false }
+            let owner = window.ownerName.lowercased()
+            let bundleID = window.bundleID?.lowercased() ?? ""
+            if isScreenCaptureRelatedApp(bundleID: bundleID, name: owner) { return true }
+            let isControlCenter = bundleID == "com.apple.controlcenter" || owner.contains("controlcenter")
+                || owner.contains("control center") || owner.contains("控制中心")
+            guard isControlCenter else { return false }
+            let title = window.windowTitle.lowercased()
+            return ["screen", "capture", "record", "录制", "屏幕"].contains { title.contains($0) }
+        }
         let axExtras = checkAXExtras ? readControlCenterAXExtras(bundleIDsByPID: bundleIDsByPID) : []
-        let cliCommands = ProcessMonitor.commandLines(matchingProcessNames: ["screencapture"])
+        let cliCommands = scanProcessCommands || hasWindowCandidate
+            ? ProcessMonitor.commandLines(matchingProcessNames: ["screencapture"])
+            : []
 
-        return ScreenRecordingDetector.detect(
+        let detection = ScreenRecordingDetector.detect(
             statusWindows: statusWindows,
             displayTopMinY: displayTopMinY,
             displayMinX: displayMinX,
@@ -474,6 +522,7 @@ final class NotchPrivacySensorMonitor {
             microphoneActive: microphoneActive,
             allowAudioVideoModuleFallback: allowAudioVideoModuleFallback
         )
+        return detection
     }
 
     nonisolated private static func readControlCenterAXExtras(bundleIDsByPID: [pid_t: String]) -> [ScreenRecordingAXExtraSample] {
