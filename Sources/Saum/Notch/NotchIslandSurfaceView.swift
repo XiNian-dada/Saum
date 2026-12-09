@@ -110,7 +110,7 @@ struct NotchIslandSurfaceView: View {
     var semanticAmbientTint: Color? {
         switch model.phase {
         case .nowPlaying:
-            return nil
+            return Color(nsColor: model.nowPlayingAccentColor)
         case .downloadProgress:
             return model.downloadCardItem?.phase == .completed ? SaumPalette.normal : nil
         case .usbConnection:
@@ -662,53 +662,56 @@ struct NotchIslandSurfaceView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
             }
         }
-        return Button {
-            guard device.kind == .volumeReady, let url = device.volumeURL, !previewMusic else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } label: {
-            VStack(spacing: 0) {
-                if let layout = model.usbLayout, layout.usesWings {
-                    let usableWing = max(0, layout.wing - earRadius)
-                    HStack(spacing: 0) {
-                        glyph
-                            .frame(width: 42, height: 22)
-                            .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
-                            .frame(width: usableWing)
-                        Color.clear.frame(width: model.notchWidth)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 4.5) { indicator; caption }.fixedSize()
-                            indicator
-                        }
-                        .padding(.horizontal, 6)
+        let isClickable = (device.kind == .volumeReady && !previewMusic)
+        return VStack(spacing: 0) {
+            if let layout = model.usbLayout, layout.usesWings {
+                let usableWing = max(0, layout.wing - earRadius)
+                HStack(spacing: 0) {
+                    glyph
+                        .frame(width: 42, height: 22)
+                        .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
                         .frame(width: usableWing)
+                    Color.clear.frame(width: model.notchWidth)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4.5) { indicator; caption }.fixedSize()
+                        indicator
                     }
-                    .padding(.horizontal, earRadius)
-                    .frame(height: model.notchHeight)
-                    detail
-                        .padding(.horizontal, earRadius + 14)
-                        .padding(.top, 5)
-                        .padding(.bottom, 10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                } else {
-                    VStack(spacing: 4) {
-                        HStack(spacing: 5) { glyph; indicator; caption }
-                        detail
-                    }
-                    .padding(.horizontal, earRadius + 12)
-                    .padding(.top, model.notchHeight + 4)
+                    .padding(.horizontal, 6)
+                    .frame(width: usableWing)
+                }
+                .padding(.horizontal, earRadius)
+                .frame(height: model.notchHeight)
+                detail
+                    .padding(.horizontal, earRadius + 14)
+                    .padding(.top, 5)
                     .padding(.bottom, 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                VStack(spacing: 4) {
+                    HStack(spacing: 5) { glyph; indicator; caption }
+                    detail
                 }
+                .padding(.horizontal, earRadius + 12)
+                .padding(.top, model.notchHeight + 4)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        .buttonStyle(.plain)
-        .disabled(device.kind != .volumeReady || previewMusic)
         .foregroundStyle(.white)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard isClickable, let url = device.volumeURL else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text([status, usage, device.kind == .unsafeRemoval ? appState.t("notch.usb.eject_first") : nil]
             .compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityAddTraits(device.kind == .volumeReady && !previewMusic ? .isButton : [])
+        .accessibilityAddTraits(isClickable ? .isButton : [])
+        .accessibilityAction {
+            guard isClickable, let url = device.volumeURL else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
     }
 
 }

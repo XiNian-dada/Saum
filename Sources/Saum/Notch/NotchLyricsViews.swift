@@ -431,42 +431,39 @@ private struct NotchRailLyricRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            // Keep a single structurally-stable Button tree across Next -> Active -> Previous so
-            // flipping `interactive` never destroys/re-creates `content` or causes a crossfade dip,
-            // while seekable rows remain native keyboard-focusable / VoiceOver buttons.
-            Button {
-                if let seekTime {
+            // Keep a single structurally-stable view tree across Next -> Active -> Previous without
+            // `.disabled(true)` dimming, while seekable rows remain keyboard-focusable and VoiceOver-activatable.
+            content
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if let seekTime { onSeekToTime(seekTime) }
+                }
+                .focusable(interactive)
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    guard let seekTime else { return .ignored }
                     onSeekToTime(seekTime)
+                    return .handled
                 }
-            } label: {
-                content
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        isHovered = interactive && hovering
+                .onHover { hovering in
+                    isHovered = interactive && hovering
+                }
+                .accessibilityLabel(Text(verbatim: text))
+                .accessibilityHint(
+                    seekTime.map {
+                        Text(verbatim: "\(L10n.string("notch.music.progress", language: language)): \(NowPlayingTrack.formatClock($0))")
+                    } ?? Text(verbatim: "")
+                )
+                .accessibilityAddTraits(interactive ? .isButton : [])
+                .accessibilityAction {
+                    if let seekTime { onSeekToTime(seekTime) }
+                }
+                .contextMenu {
+                    Button(L10n.string("notch.lyrics.copy", language: language)) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
                     }
-            }
-            .buttonStyle(NotchLyricRowButtonStyle())
-            .disabled(!interactive)
-            .accessibilityLabel(Text(verbatim: text))
-            .accessibilityHint(
-                seekTime.map {
-                    Text(verbatim: "\(L10n.string("notch.music.progress", language: language)): \(NowPlayingTrack.formatClock($0))")
-                } ?? Text(verbatim: "")
-            )
-            .accessibilityRemoveTraits(interactive ? [] : .isButton)
-            .contextMenu {
-                Button(L10n.string("notch.lyrics.copy", language: language)) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
                 }
-            }
         }
-    }
-}
-
-private struct NotchLyricRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
     }
 }
 
