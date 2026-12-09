@@ -89,7 +89,7 @@ final class ScrollingCaptureHUDController {
             let result = await captureSession.finish()
             self.tearDownLiveUI()
             if let result {
-                self.writePNGToPasteboard(result.pngData, image: result.image)
+                self.writePNGToPasteboard(result.pngData)
                 let message = String(
                     format: L10n.string("screenshot.scroll.copied", language: self.language),
                     result.pixelWidth,
@@ -356,13 +356,10 @@ final class ScrollingCaptureHUDController {
         }
     }
 
-    private func writePNGToPasteboard(_ pngData: Data, image: NSImage) {
+    private func writePNGToPasteboard(_ pngData: Data) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setData(pngData, forType: .png)
-        if let tiff = image.tiffRepresentation {
-            pasteboard.setData(tiff, forType: .tiff)
-        }
     }
 
     @objc private func handleToggleAutoScroll() { session?.toggleAutoScroll() }

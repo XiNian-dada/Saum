@@ -17,6 +17,58 @@ struct MosaicCacheKey: Hashable, Sendable {
     let rect: CGRect
 }
 
+struct ScreenshotMosaicCache {
+    static let maximumEntries = 64
+    static let maximumBytes = 16 * 1024 * 1024
+
+    private(set) var images: [MosaicCacheKey: CGImage] = [:]
+    private var recency: [MosaicCacheKey] = []
+    private var totalBytes = 0
+
+    init() {}
+
+    init(images: [MosaicCacheKey: CGImage]) {
+        for (key, image) in images { insert(image, for: key) }
+    }
+
+    mutating func removeAll() {
+        images.removeAll(keepingCapacity: false)
+        recency.removeAll(keepingCapacity: false)
+        totalBytes = 0
+    }
+
+    mutating func image(for key: MosaicCacheKey) -> CGImage? {
+        guard let image = images[key] else { return nil }
+        recency.removeAll { $0 == key }
+        recency.append(key)
+        return image
+    }
+
+    mutating func insert(_ image: CGImage, for key: MosaicCacheKey) {
+        let (pixels, overflow) = image.width.multipliedReportingOverflow(by: image.height)
+        let (bytes, byteOverflow) = pixels.multipliedReportingOverflow(by: 4)
+        guard !overflow, !byteOverflow, bytes <= Self.maximumBytes else { return }
+        if let previous = images.removeValue(forKey: key) {
+            totalBytes -= Self.byteCost(previous)
+            recency.removeAll { $0 == key }
+        }
+        while images.count >= Self.maximumEntries || totalBytes + bytes > Self.maximumBytes {
+            guard let oldest = recency.first, let evicted = images.removeValue(forKey: oldest) else { break }
+            totalBytes -= Self.byteCost(evicted)
+            recency.removeFirst()
+        }
+        images[key] = image
+        recency.append(key)
+        totalBytes += bytes
+    }
+
+    private static func byteCost(_ image: CGImage) -> Int {
+        let (pixels, overflow) = image.width.multipliedReportingOverflow(by: image.height)
+        let (bytes, byteOverflow) = pixels.multipliedReportingOverflow(by: 4)
+        return overflow || byteOverflow ? Self.maximumBytes : bytes
+    }
+}
+
 enum ScreenshotAnnotationRenderer {
     static func draw(
         _ annotations: [ScreenshotAnnotation],
@@ -28,7 +80,9 @@ enum ScreenshotAnnotationRenderer {
         selectionOrigin: CGPoint = .zero,
         uncachedMosaicID: UUID? = nil,
         activeMosaicBacking: CGImage? = nil,
-        mosaicCache: inout [MosaicCacheKey: CGImage]
+        mosaicCache: inout ScreenshotMosaicCache,
+        incrementalPenID: UUID? = nil,
+        incrementalPenPath: CGPath? = nil
     ) {
         guard selectionSize.width > 0, selectionSize.height > 0 else { return }
 
@@ -43,7 +97,11 @@ enum ScreenshotAnnotationRenderer {
             case .rectangle:
                 drawRectangle(annotation, in: ctx)
             case .pen:
-                drawPen(annotation, in: ctx)
+                if annotation.id == incrementalPenID, let incrementalPenPath {
+                    drawPen(annotation, path: incrementalPenPath, in: ctx)
+                } else {
+                    drawPen(annotation, in: ctx)
+                }
             case .mosaic:
                 drawMosaic(
                     annotation,
@@ -65,6 +123,34 @@ enum ScreenshotAnnotationRenderer {
                 break
             }
         }
+    }
+
+    static func draw(
+        _ annotations: [ScreenshotAnnotation],
+        in ctx: CGContext,
+        baseImage: CGImage?,
+        cropPixelRect: CGRect,
+        selectionSize: CGSize,
+        scale: CGFloat,
+        selectionOrigin: CGPoint = .zero,
+        uncachedMosaicID: UUID? = nil,
+        activeMosaicBacking: CGImage? = nil,
+        mosaicCache: inout [MosaicCacheKey: CGImage]
+    ) {
+        var boundedCache = ScreenshotMosaicCache(images: mosaicCache)
+        draw(
+            annotations,
+            in: ctx,
+            baseImage: baseImage,
+            cropPixelRect: cropPixelRect,
+            selectionSize: selectionSize,
+            scale: scale,
+            selectionOrigin: selectionOrigin,
+            uncachedMosaicID: uncachedMosaicID,
+            activeMosaicBacking: activeMosaicBacking,
+            mosaicCache: &boundedCache
+        )
+        mosaicCache = boundedCache.images
     }
 
     private static func cgColor(for preset: ScreenshotColorPreset) -> CGColor {
@@ -177,6 +263,23 @@ enum ScreenshotAnnotationRenderer {
         ctx.restoreGState()
     }
 
+    private static func drawPen(_ annotation: ScreenshotAnnotation, path: CGPath, in ctx: CGContext) {
+        let points = annotation.points
+        guard points.count >= 3, let last = points.last else {
+            drawPen(annotation, in: ctx)
+            return
+        }
+        ctx.saveGState()
+        ctx.setStrokeColor(cgColor(for: annotation.color))
+        ctx.setLineWidth(annotation.lineWidth)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.addPath(path)
+        ctx.addLine(to: last)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
     private static func drawPen(_ annotation: ScreenshotAnnotation, in ctx: CGContext) {
         let pts = annotation.points.isEmpty ? [annotation.startPoint, annotation.endPoint] : annotation.points
         guard let first = pts.first else { return }
@@ -224,7 +327,7 @@ enum ScreenshotAnnotationRenderer {
         selectionOrigin: CGPoint,
         shouldCache: Bool,
         activeMosaicBacking: CGImage?,
-        mosaicCache: inout [MosaicCacheKey: CGImage]
+        mosaicCache: inout ScreenshotMosaicCache
     ) {
         let selectionBounds = CGRect(origin: .zero, size: selectionSize)
         let rawRect: CGRect
@@ -295,7 +398,7 @@ enum ScreenshotAnnotationRenderer {
             return
         }
 
-        if shouldCache, let pixelated = mosaicCache[cacheKey] {
+        if shouldCache, let pixelated = mosaicCache.image(for: cacheKey) {
             drawPixelated(pixelated, in: localRect, context: ctx)
             ctx.restoreGState()
             return
@@ -328,12 +431,7 @@ enum ScreenshotAnnotationRenderer {
                     tinyCtx.interpolationQuality = .medium
                     tinyCtx.draw(patch, in: CGRect(x: 0, y: 0, width: cols, height: rows))
                     if let pixelated = tinyCtx.makeImage() {
-                        if shouldCache {
-                            if mosaicCache.count >= 64, let oldestKey = mosaicCache.keys.first {
-                                mosaicCache.removeValue(forKey: oldestKey)
-                            }
-                            mosaicCache[cacheKey] = pixelated
-                        }
+                        if shouldCache { mosaicCache.insert(pixelated, for: cacheKey) }
                         drawPixelated(pixelated, in: localRect, context: ctx)
                         ctx.restoreGState()
                         return

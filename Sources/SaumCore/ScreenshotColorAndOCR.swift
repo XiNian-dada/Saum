@@ -171,15 +171,30 @@ public enum ScreenshotOCRFormatter {
             return $0.text < $1.text
         }
         var lines: [[RecognizedTextBox]] = []
+        var prefixMinimumAnchorY: [CGFloat] = []
         for box in sorted {
-            if let index = lines.lastIndex(where: { line in
-                guard let anchor = line.first?.boundingBox else { return false }
+            var matchingIndex: Int?
+            for index in lines.indices.reversed() {
+                let line = lines[index]
+                guard let anchor = line.first?.boundingBox else { continue }
                 let overlap = min(anchor.maxY, box.boundingBox.maxY) - max(anchor.minY, box.boundingBox.minY)
-                return overlap >= min(anchor.height, box.boundingBox.height) * 0.5
-            }) {
-                lines[index].append(box)
+                if overlap >= min(anchor.height, box.boundingBox.height) * 0.5 {
+                    matchingIndex = index
+                    break
+                }
+                if anchor.minY > box.boundingBox.maxY,
+                   index == 0 || prefixMinimumAnchorY[index - 1] > box.boundingBox.maxY {
+                    break
+                }
+            }
+            if let matchingIndex {
+                lines[matchingIndex].append(box)
             } else {
                 lines.append([box])
+                let anchorMinY = box.boundingBox.minY
+                prefixMinimumAnchorY.append(
+                    min(prefixMinimumAnchorY.last ?? .greatestFiniteMagnitude, anchorMinY)
+                )
             }
         }
         var output = ""

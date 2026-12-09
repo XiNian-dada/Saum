@@ -268,18 +268,33 @@ public struct ScrollingScreenshotStitcher: Sendable {
         let maximumShift = Int(Double(height) * 0.80)
         guard maximumShift >= 4 else { return nil }
 
-        var coarse: [(shift: Int, difference: Double)] = []
+        var coarse: [(shift: Int, projectionDifference: Double)] = []
         for shift in stride(from: 4, through: maximumShift, by: 4) {
             let start = max(stickyTop, shift + stickyTop)
             guard stickyBottom - start >= 16 else { continue }
             let rows = start..<stickyBottom
             guard verticalVariation(previous, rows: rows) >= 2 else { continue }
-            let difference = meanDifference(previous, current, matchingPreviousRows: rows, shift: shift, rowStep: 2, columnStep: 4)
-            coarse.append((shift, difference))
+            coarse.append((shift, projectedDifference(previous, current, rows: rows, shift: shift)))
         }
-        coarse.sort { $0.difference < $1.difference }
-        let candidates = coarse.prefix(3)
-        guard !candidates.isEmpty else { return nil }
+        coarse.sort { $0.projectionDifference < $1.projectionDifference }
+        let shortlist = coarse.prefix(16)
+        guard !shortlist.isEmpty else { return nil }
+
+        var exactCoarse: [(shift: Int, difference: Double)] = []
+        for candidate in shortlist {
+            let rows = max(stickyTop, candidate.shift + stickyTop)..<stickyBottom
+            let difference = meanDifference(
+                previous,
+                current,
+                matchingPreviousRows: rows,
+                shift: candidate.shift,
+                rowStep: 2,
+                columnStep: 4
+            )
+            exactCoarse.append((candidate.shift, difference))
+        }
+        exactCoarse.sort { $0.difference < $1.difference }
+        let candidates = exactCoarse.prefix(3)
 
         var bestShift: Int?
         var bestDifference = Double.infinity
@@ -300,6 +315,23 @@ public struct ScrollingScreenshotStitcher: Sendable {
         }
         guard bestDifference <= 16 else { return nil }
         return bestShift
+    }
+
+    private func projectedDifference(
+        _ lhs: FrameSignature,
+        _ rhs: FrameSignature,
+        rows: Range<Int>,
+        shift: Int
+    ) -> Double {
+        let sampleCount = min(rows.count, 16)
+        guard sampleCount > 0 else { return .infinity }
+        var difference = 0.0
+        for sample in 0..<sampleCount {
+            let row = rows.lowerBound + sample * rows.count / sampleCount
+            let currentRow = row - shift
+            difference += lhs.rowProjectionDifference(at: row, from: rhs, row: currentRow)
+        }
+        return difference / Double(sampleCount)
     }
 
     private func interiorRows(height: Int) -> Range<Int> {
@@ -360,6 +392,19 @@ struct FrameSignature: Sendable {
     let columns: Int
     let luma: [UInt8]
     let rowVariationPrefix: [Int]
+    let rowProjections: [UInt64]
+
+    func rowProjectionDifference(at row: Int, from other: FrameSignature, row otherRow: Int) -> Double {
+        let lhs = rowProjections[row]
+        let rhs = other.rowProjections[otherRow]
+        var difference = 0
+        for shift in stride(from: 0, to: 64, by: 8) {
+            let lhsValue = Int((lhs >> shift) & 0xFF)
+            let rhsValue = Int((rhs >> shift) & 0xFF)
+            difference += abs(lhsValue - rhsValue)
+        }
+        return Double(difference)
+    }
 
     init?(image: CGImage, ignoredRightPixels: Int) {
         let width = image.width
@@ -398,7 +443,22 @@ struct FrameSignature: Sendable {
             )
         }
         var rowVariationPrefix = [Int](repeating: 0, count: height + 1)
-        for row in 1..<height {
+        var rowProjections = [UInt64](repeating: 0, count: height)
+        let bandWidth = max(columns / 8, 1)
+        for row in 0..<height {
+            var projection: UInt64 = 0
+            for band in 0..<8 {
+                let start = band * bandWidth
+                let end = band == 7 ? columns : min(start + bandWidth, columns)
+                guard start < end else { continue }
+                var total = 0
+                for column in start..<end {
+                    total += Int(values[row * columns + column])
+                }
+                projection |= UInt64(total / (end - start)) << (band * 8)
+            }
+            rowProjections[row] = projection
+            guard row > 0 else { continue }
             var rowVariation = 0
             for column in 0..<columns {
                 rowVariation += abs(Int(values[row * columns + column]) - Int(values[(row - 1) * columns + column]))
@@ -409,5 +469,6 @@ struct FrameSignature: Sendable {
         self.columns = columns
         luma = values
         self.rowVariationPrefix = rowVariationPrefix
+        self.rowProjections = rowProjections
     }
 }

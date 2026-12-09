@@ -179,6 +179,8 @@ public struct ScreenshotAnnotation: Identifiable, Equatable, Sendable {
 
 /// Value-type undo/redo stack for screenshot annotations.
 public struct ScreenshotAnnotationHistory: Equatable, Sendable {
+    public static let maxUndoDepth = 64
+
     public private(set) var items: [ScreenshotAnnotation] = []
     private var undoStack: [[ScreenshotAnnotation]] = []
     private var redoStack: [[ScreenshotAnnotation]] = []
@@ -198,14 +200,14 @@ public struct ScreenshotAnnotationHistory: Equatable, Sendable {
     }
 
     public mutating func push(_ annotation: ScreenshotAnnotation) {
-        undoStack.append(items)
+        appendUndoSnapshot()
         redoStack.removeAll()
         items.append(annotation)
     }
 
     public mutating func replace(_ newItems: [ScreenshotAnnotation]) {
         guard newItems != items else { return }
-        undoStack.append(items)
+        appendUndoSnapshot()
         redoStack.removeAll()
         items = newItems
     }
@@ -214,6 +216,7 @@ public struct ScreenshotAnnotationHistory: Equatable, Sendable {
     public mutating func undo() -> Bool {
         guard let previous = undoStack.popLast() else { return false }
         redoStack.append(items)
+        Self.trimOldestSnapshots(in: &redoStack)
         items = previous
         return true
     }
@@ -222,15 +225,26 @@ public struct ScreenshotAnnotationHistory: Equatable, Sendable {
     public mutating func redo() -> Bool {
         guard let next = redoStack.popLast() else { return false }
         undoStack.append(items)
+        Self.trimOldestSnapshots(in: &undoStack)
         items = next
         return true
     }
 
     public mutating func clear() {
         guard !items.isEmpty else { return }
-        undoStack.append(items)
+        appendUndoSnapshot()
         redoStack.removeAll()
         items.removeAll()
+    }
+
+    private mutating func appendUndoSnapshot() {
+        undoStack.append(items)
+        Self.trimOldestSnapshots(in: &undoStack)
+    }
+
+    private static func trimOldestSnapshots(in stack: inout [[ScreenshotAnnotation]]) {
+        let excess = stack.count - maxUndoDepth
+        if excess > 0 { stack.removeFirst(excess) }
     }
 }
 

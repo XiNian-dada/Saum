@@ -118,4 +118,13 @@ final class ScreenshotColorAndOCRTests: XCTestCase {
         XCTAssertEqual(ScreenshotOCRFormatter.format([]), "")
         XCTAssertEqual(ScreenshotOCRFormatter.format([box(" \n\t", 0.1, 0.8)]), "")
     }
+
+    func testOCRFormattingDenseNonOverlappingRowsPreservesOrder() {
+        let boxes = (0 ..< 400).map { index in
+            box("row\(index)", 0.1, 0.998 - CGFloat(index) * 0.002, height: 0.0015)
+        }
+
+        let expected = (0 ..< 400).map { "row\($0)" }.joined(separator: "\n")
+        XCTAssertEqual(ScreenshotOCRFormatter.format(boxes), expected)
+    }
 }

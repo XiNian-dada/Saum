@@ -57,6 +57,23 @@ final class ScreenshotAnnotationTests: XCTestCase {
         XCTAssertEqual(history.items, [first, third])
     }
 
+    func testAnnotationHistoryCapsUndoDepthAndPreservesNewestSnapshots() {
+        var history = ScreenshotAnnotationHistory()
+        for index in 0 ..< ScreenshotAnnotationHistory.maxUndoDepth + 6 {
+            history.push(ScreenshotAnnotation(kind: .step, stepNumber: index + 1))
+        }
+
+        var undoCount = 0
+        while history.undo() { undoCount += 1 }
+        XCTAssertEqual(undoCount, ScreenshotAnnotationHistory.maxUndoDepth)
+        XCTAssertEqual(history.items.count, 6)
+
+        var redoCount = 0
+        while history.redo() { redoCount += 1 }
+        XCTAssertEqual(redoCount, ScreenshotAnnotationHistory.maxUndoDepth)
+        XCTAssertEqual(history.items.count, ScreenshotAnnotationHistory.maxUndoDepth + 6)
+    }
+
     func testSelectionGeometryNormalizationAndHitTest() {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let rect = ScreenshotSelectionGeometry.normalizedRect(

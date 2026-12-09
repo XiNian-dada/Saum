@@ -22,7 +22,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var selectionRect: CGRect? {
         didSet {
             if oldValue != selectionRect {
-                mosaicCache.removeAll(keepingCapacity: false)
+                mosaicCache.removeAll()
                 activeMosaicBacking = nil
             }
             if let old = oldValue, let current = selectionRect, old.origin != current.origin {
@@ -46,9 +46,16 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var colorScrollDelta: CGFloat = 0
     var hoveredWindowRect: CGRect?
     var history = ScreenshotAnnotationHistory()
-    var activeDraft: ScreenshotAnnotation?
+    var activeDraft: ScreenshotAnnotation? {
+        didSet {
+            if activeDraft == nil {
+                activePenPath = nil
+            }
+        }
+    }
+    var activePenPath: CGMutablePath?
     var activeMosaicBacking: CGImage?
-    var mosaicCache: [MosaicCacheKey: CGImage] = [:]
+    var mosaicCache = ScreenshotMosaicCache()
 
     var annotations: [ScreenshotAnnotation] { history.items }
 
@@ -128,7 +135,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         inlineToastTask?.cancel()
         inlineToastTask = nil
         inlineToast?.removeFromSuperview()
-        mosaicCache.removeAll(keepingCapacity: false)
+        activeDraft = nil
+        mosaicCache.removeAll()
         activeMosaicBacking = nil
         tearDownColorPicker()
         activeTextField?.delegate = nil
@@ -241,7 +249,9 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             selectionOrigin: selection.origin,
             uncachedMosaicID: activeDraft?.kind == .mosaic ? activeDraft?.id : nil,
             activeMosaicBacking: activeMosaicBacking,
-            mosaicCache: &mosaicCache
+            mosaicCache: &mosaicCache,
+            incrementalPenID: activeDraft?.kind == .pen ? activeDraft?.id : nil,
+            incrementalPenPath: activePenPath
         )
         ctx.restoreGState()
 
@@ -466,6 +476,11 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
                 points: initialPoints,
                 stepNumber: ScreenshotAnnotation.nextStepNumber(in: history.items)
             )
+            if currentTool == .pen {
+                let path = CGMutablePath()
+                path.move(to: localPoint)
+                activePenPath = path
+            }
             needsDisplay = true
         }
     }
@@ -511,9 +526,11 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
                 if let last = draft.points.last {
                     if hypot(localPoint.x - last.x, localPoint.y - last.y) >= 1.5 {
                         draft.points.append(localPoint)
+                        appendActivePenPath(to: draft.points)
                     }
                 } else {
                     draft.points.append(localPoint)
+                    appendActivePenPath(to: draft.points)
                 }
             }
             activeDraft = draft
@@ -567,6 +584,17 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
                 updateToolbarState()
             }
             needsDisplay = true
+        }
+    }
+
+    private func appendActivePenPath(to points: [CGPoint]) {
+        guard points.count >= 3, let path = activePenPath else { return }
+        let firstIndex = points.count == 3 ? 1 : points.count - 1
+        for index in firstIndex ..< points.count {
+            let control = points[index - 1]
+            let next = points[index]
+            let midpoint = CGPoint(x: (control.x + next.x) * 0.5, y: (control.y + next.y) * 0.5)
+            path.addQuadCurve(to: midpoint, control: control)
         }
     }
 

@@ -13,6 +13,7 @@ final class ScrollingAndRecordingTests: XCTestCase {
         XCTAssertEqual(signature.columns, 256)
         XCTAssertEqual(signature.luma.count, 256 * 32)
         XCTAssertEqual(signature.rowVariationPrefix.count, 33)
+        XCTAssertEqual(signature.rowProjections.count, 32)
         XCTAssertEqual(signature.luma[0], 0)
         XCTAssertEqual(signature.luma[31 * signature.columns], 155)
 
@@ -165,6 +166,38 @@ final class ScrollingAndRecordingTests: XCTestCase {
             let expected = try expectedRGB(x: point.x, y: point.y)
             XCTAssertEqual([actual.0, actual.1, actual.2], [expected.0, expected.1, expected.2])
         }
+    }
+
+    func testLargeStepScrollKeepsExpectedHeightAndPixels() throws {
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(try makeImage(height: 600) { x, y in hashedRGB(x: x, y: y) })
+        XCTAssertEqual(
+            stitcher.append(try makeImage(height: 600) { x, y in hashedRGB(x: x, y: y + 400) }),
+            .appended(deltaPixels: 400, totalWidth: 160, totalHeight: 1_000, frameCount: 2)
+        )
+        let stitched = try XCTUnwrap(stitcher.finalize())
+        XCTAssertEqual(stitched.height, 1_000)
+        for y in [20, 500, 900] {
+            let actual = try rgb(stitched, x: 40, y: y)
+            let expected = hashedRGB(x: 40, y: y)
+            XCTAssertEqual([actual.0, actual.1, actual.2], [expected.0, expected.1, expected.2])
+        }
+    }
+
+    func testRepeatedRowsStillAppendAndStaticFramesDoNotGrow() throws {
+        let repeatedFrame = try makeImage { x, y in repeatedContentRGB(x: x, y: y) }
+        var stitcher = ScrollingScreenshotStitcher()
+        _ = stitcher.append(repeatedFrame)
+        XCTAssertEqual(
+            stitcher.append(try makeImage { x, y in repeatedContentRGB(x: x, y: y + 60) }),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+        XCTAssertEqual(try XCTUnwrap(stitcher.finalize()).height, 260)
+
+        var staticStitcher = ScrollingScreenshotStitcher()
+        _ = staticStitcher.append(repeatedFrame)
+        XCTAssertEqual(staticStitcher.append(repeatedFrame), .unchanged(consecutiveUnchanged: 1))
+        XCTAssertEqual(staticStitcher.totalPixelHeight, 200)
     }
 
     func testUnchangedFramesReachBottomWithoutGrowing() throws {
@@ -356,9 +389,10 @@ final class ScrollingAndRecordingTests: XCTestCase {
         startY: Int,
         scrollbarVariant: Int = 0,
         stickyHeader: Bool = false,
-        floatingBottomButton: Bool = false
+        floatingBottomButton: Bool = false,
+        height: Int = 200
     ) throws -> CGImage {
-        try makeImage { x, y in
+        try makeImage(height: height) { x, y in
             if stickyHeader, y < 24 {
                 return rgbValues(x: x, y: 7)
             }
@@ -407,6 +441,19 @@ final class ScrollingAndRecordingTests: XCTestCase {
             }
         }
         return try XCTUnwrap(context.makeImage())
+    }
+
+    private func repeatedContentRGB(x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
+        if y % 101 < 5 {
+            return (UInt8(240 - x % 16), UInt8(x % 32), UInt8(200 + x % 32))
+        }
+        let value = UInt8((y % 32) * 7)
+        return (value, UInt8((Int(value) + x) % 256), UInt8((Int(value) + x * 3) % 256))
+    }
+
+    private func hashedRGB(x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
+        let value = (y * 7_919 + x * 104_729 + y * x * 31) % 65_521
+        return (UInt8(value % 256), UInt8((value / 7) % 256), UInt8((value / 29) % 256))
     }
 
     private func rgbValues(x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
