@@ -113,6 +113,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var hotkeyToggleCollapsedLyrics: Bool = true
     public var hotkeyCaptureScreenshot: Bool = true
     public var hotkeyToggleClipboard: Bool = true
+    public var hotkeyToggleCleaningMode: Bool = false
     public var customHotkeys: [GlobalHotkeyAction: CustomHotkeyBinding]? = [:]
 
     public var clipboardHistoryEnabled: Bool = false
@@ -257,6 +258,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&hotkeyToggleCollapsedLyrics, forKey: .hotkeyToggleCollapsedLyrics, diagnostics: diagnostics)
         c.decodeLossy(&hotkeyCaptureScreenshot, forKey: .hotkeyCaptureScreenshot, diagnostics: diagnostics)
         c.decodeLossy(&hotkeyToggleClipboard, forKey: .hotkeyToggleClipboard, diagnostics: diagnostics)
+        c.decodeLossy(&hotkeyToggleCleaningMode, forKey: .hotkeyToggleCleaningMode, diagnostics: diagnostics)
         c.decodeLossy(&customHotkeys, forKey: .customHotkeys, diagnostics: diagnostics)
 
         c.decodeLossy(&clipboardHistoryEnabled, forKey: .clipboardHistoryEnabled, diagnostics: diagnostics)
