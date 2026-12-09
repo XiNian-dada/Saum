@@ -1445,3 +1445,10 @@
 "clipboard.transform.base64_decode" = "Decode Base64";
 "clipboard.transform.uppercase" = "UPPERCASE";
 "clipboard.transform.lowercase" = "lowercase";
+"clipboard.store_error.title" = "Clipboard history unavailable";
+"clipboard.store_error.load_failed" = "Could not refresh clipboard history. Existing contents are retained until a successful retry.";
+"clipboard.store_error.delete_failed" = "Could not delete this item. It may still remain on disk.";
+"clipboard.store_error.clear_unpinned_failed" = "Could not clear unpinned history. These items may still remain on disk.";
+"clipboard.store_error.clear_all_failed" = "Could not clear clipboard history. Your saved data may still remain on disk.";
+"clipboard.store_error.retry" = "Retry";
+"clipboard.store_error.dismiss" = "Dismiss";

@@ -40,13 +40,20 @@ struct ClipboardPanelView: View {
             if !appState.prefs.clipboardHistoryEnabled {
                 disabledView
             } else {
-                searchField
-                filters
-                HStack(spacing: 12) {
-                    itemList
-                    preview
+                if let storeError = monitor.storeError {
+                    storeErrorBanner(storeError)
                 }
-                footer
+                if monitor.items.isEmpty, !monitor.hasVerifiedStoreContents {
+                    storeErrorEmptyState
+                } else {
+                    searchField
+                    filters
+                    HStack(spacing: 12) {
+                        itemList
+                        preview
+                    }
+                    footer
+                }
             }
         }
         .padding(16)
@@ -223,6 +230,53 @@ struct ClipboardPanelView: View {
             }
         }
         .frame(height: 28)
+    }
+
+    private func storeErrorBanner(_ error: ClipboardStoreFailure) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(SaumPalette.warning)
+                .accessibilityHidden(true)
+            Text(appState.t(error.localizationKey))
+                .font(.system(size: 11, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(appState.t("clipboard.store_error.retry")) {
+                monitor.retryStoreOperation()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button(appState.t("clipboard.store_error.dismiss")) {
+                monitor.dismissStoreError()
+            }
+            .buttonStyle(.plain)
+            .controlSize(.small)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(SaumPalette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+
+    private var storeErrorEmptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 24))
+                .foregroundStyle(SaumPalette.warning)
+                .accessibilityHidden(true)
+            Text(appState.t("clipboard.store_error.title"))
+                .font(.system(size: 12, weight: .medium))
+                .multilineTextAlignment(.center)
+            Button(appState.t("clipboard.store_error.retry")) {
+                monitor.retryStoreOperation()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
     }
 
     private var itemList: some View {
