@@ -56,7 +56,8 @@ final class NotchIslandController {
     var nowPlayingTickTask: Task<Void, Never>?
     var batteryMilestoneTracker = BatteryMilestoneTracker()
     var pendingWeather: (notice: WeatherGreetingNotice, receivedAt: ContinuousClock.Instant)?
-    var pendingSystemEvent: (payload: NotchSystemEventPayload, receivedAt: ContinuousClock.Instant)?
+    var pendingSystemEvents: [NotchSystemEventQueue.Kind: (payload: NotchSystemEventPayload, receivedAt: ContinuousClock.Instant)] = [:]
+    var systemEventQueue = NotchSystemEventQueue()
     var timerTickTask: Task<Void, Never>?
     var keepAwakeTickTask: Task<Void, Never>?
     var countdownHintTask: Task<Void, Never>?

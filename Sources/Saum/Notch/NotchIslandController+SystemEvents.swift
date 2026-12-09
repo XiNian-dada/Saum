@@ -171,7 +171,7 @@ extension NotchIslandController {
                 syncPanelMousePassThrough()
             }
             if !appState.prefs.notchShowPrivacyIndicators {
-                if case .privacy = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                removePendingSystemEvent(.privacy)
                 if model.phase == .systemEvent, case .privacy = model.systemEvent { collapse() }
             }
         }
@@ -181,7 +181,7 @@ extension NotchIslandController {
         } else {
             networkMonitor.stop()
             if !appState.prefs.notchShowNetworkStatus {
-                if case .network = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                removePendingSystemEvent(.network)
                 if model.phase == .systemEvent, case .network = model.systemEvent { collapse() }
             }
         }
@@ -191,14 +191,15 @@ extension NotchIslandController {
         } else {
             bluetoothHIDMonitor.stop()
             if !appState.prefs.notchShowBluetoothPeripherals {
-                if case .bluetooth = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+                removePendingSystemEvent(.bluetooth)
                 if model.phase == .systemEvent, case .bluetooth = model.systemEvent { collapse() }
             }
         }
 
         if !appState.prefs.notchShowBatteryMilestones {
             batteryMilestoneTracker.reset()
-            if case .battery = pendingSystemEvent?.payload { pendingSystemEvent = nil }
+            removePendingSystemEvent(.battery)
+            removePendingSystemEvent(.lowBattery)
             if model.phase == .systemEvent, case .battery = model.systemEvent { collapse() }
         }
 
@@ -315,47 +316,6 @@ extension NotchIslandController {
             ?? notices.first(where: { $0.kind != .camera || !shouldSuppressCameraPrivacyNotice() }) {
             receiveSystemEvent(.privacy(primary))
         }
-    }
-
-    func receiveSystemEvent(_ payload: NotchSystemEventPayload, forceImmediate: Bool = false) {
-        guard isSurfaceActive else { return }
-        let canInterruptImmediately: Bool = {
-            if forceImmediate { return true }
-            if case .timerComplete = payload {
-                return model.phase != .expanded
-            }
-            if case .listeningMode = payload {
-                if model.phase == .systemEvent, case .listeningMode = model.systemEvent {
-                    return settingsPreview == nil
-                }
-            }
-            return settingsPreview == nil
-                && [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase)
-        }()
-        if canInterruptImmediately {
-            showSystemEvent(payload)
-        } else {
-            pendingSystemEvent = (payload, .now)
-        }
-    }
-
-    @discardableResult
-    func showNextPendingSystemEvent() -> Bool {
-        guard let pending = pendingSystemEvent else { return false }
-        pendingSystemEvent = nil
-        let maxAge: Duration = {
-            if case .timerComplete = pending.payload {
-                return NotchTransientQueuePolicy.timerCompleteMaxAge
-            }
-            return NotchTransientQueuePolicy.systemEventMaxAge
-        }()
-        guard NotchTransientQueuePolicy.isFresh(
-            receivedAt: pending.receivedAt,
-            now: .now,
-            maxAge: maxAge
-        ) else { return false }
-        showSystemEvent(pending.payload)
-        return true
     }
 
     func showSystemEvent(_ payload: NotchSystemEventPayload) {
