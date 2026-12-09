@@ -156,7 +156,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowLyrics: Bool = false
     public var notchShowCollapsedLyrics: Bool = false
     public var notchShowNowPlaying: Bool = true
-    public var notchShowDownloads: Bool = true
+    public var notchShowDownloads: Bool = false
     public var notchShowNetworkStatus: Bool = true
     public var notchShowWeatherGreeting: Bool = false
     public var weatherLocationMode: WeatherLocationMode = .manual

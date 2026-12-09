@@ -4,7 +4,8 @@ import SaumCore
 
 extension NotchIslandController {
     func syncDownloadMonitorState() {
-        guard isSurfaceActive, !isPreviewSurface, appState.prefs.notchShowDownloads else {
+        guard isSurfaceActive, !isPreviewSurface, !appState.suppressPreferencesPersistence,
+              appState.prefs.notchShowDownloads else {
             downloadMonitor.stop()
             downloadDismissTask?.cancel()
             downloadDismissTask = nil

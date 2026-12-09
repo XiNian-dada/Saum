@@ -4,9 +4,9 @@ import SaumCore
 
 @MainActor
 final class NotchDownloadMonitor {
-    private let queue = DispatchQueue(label: "com.saum.download-monitor", qos: .utility)
     private var source: DispatchSourceFileSystemObject?
-    private var debounce: DispatchWorkItem?
+    private var debounceTask: Task<Void, Never>?
+    private var scanTask: Task<Void, Never>?
     private var sampleTask: Task<Void, Never>?
     private var tracker = DownloadDirectoryDiffTracker()
     private var directoryURL: URL?
@@ -24,12 +24,19 @@ final class NotchDownloadMonitor {
         seeded = false
         let descriptor = open(url.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
-        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
-            eventMask: [.write, .rename, .extend], queue: queue)
+        // Run the lightweight O_EVTONLY notification source on DispatchQueue.main so Swift 6
+        // MainActor-isolated handlers never trip executor assertions; directory reads run detached off-main.
+        let watcher = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor,
+            eventMask: [.write, .rename, .extend],
+            queue: .main
+        )
         watcher.setEventHandler { [weak self] in
-            Task { @MainActor [weak self] in self?.scheduleScan() }
+            self?.scheduleScan()
         }
-        watcher.setCancelHandler { close(descriptor) }
+        watcher.setCancelHandler {
+            close(descriptor)
+        }
         source = watcher
         watcher.resume()
         scheduleScan()
@@ -39,8 +46,10 @@ final class NotchDownloadMonitor {
         generation = UUID()
         scanning = false
         scanAgain = false
-        debounce?.cancel()
-        debounce = nil
+        debounceTask?.cancel()
+        debounceTask = nil
+        scanTask?.cancel()
+        scanTask = nil
         sampleTask?.cancel()
         sampleTask = nil
         source?.cancel()
@@ -48,12 +57,13 @@ final class NotchDownloadMonitor {
     }
 
     private func scheduleScan() {
-        debounce?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in self?.scan() }
+        debounceTask?.cancel()
+        let token = generation
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, let self, self.generation == token, self.source != nil else { return }
+            self.scan()
         }
-        debounce = work
-        queue.asyncAfter(deadline: .now() + .milliseconds(180), execute: work)
     }
 
     private func scan() {
@@ -64,16 +74,16 @@ final class NotchDownloadMonitor {
         }
         scanning = true
         let token = generation
-        queue.async { [weak self] in
-            let entries = Self.readEntries(in: directoryURL)
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == token, self.source != nil else { return }
-                self.scanning = false
-                self.receive(entries)
-                if self.scanAgain {
-                    self.scanAgain = false
-                    self.scan()
-                }
+        scanTask = Task { [weak self] in
+            let entries = await Task.detached(priority: .utility) {
+                Self.readEntries(in: directoryURL)
+            }.value
+            guard !Task.isCancelled, let self, self.generation == token, self.source != nil else { return }
+            self.scanning = false
+            self.receive(entries)
+            if self.scanAgain {
+                self.scanAgain = false
+                self.scan()
             }
         }
     }
@@ -104,9 +114,11 @@ final class NotchDownloadMonitor {
     }
 
     nonisolated private static func readEntries(in directory: URL) -> [DownloadEntrySnapshot] {
-        guard let urls = try? FileManager.default.contentsOfDirectory(at: directory,
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: directory,
             includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]) else { return [] }
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
         return urls.compactMap { url in
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey, .contentModificationDateKey])
             var metadata: [String: Any]?
@@ -114,11 +126,15 @@ final class NotchDownloadMonitor {
                let data = try? Data(contentsOf: url.appendingPathComponent("Info.plist")) {
                 metadata = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
             }
-            return DownloadEntrySnapshot(fileName: url.lastPathComponent, url: url,
-                byteSize: Int64(values?.fileSize ?? 0), isDirectory: values?.isDirectory ?? false,
+            return DownloadEntrySnapshot(
+                fileName: url.lastPathComponent,
+                url: url,
+                byteSize: Int64(values?.fileSize ?? 0),
+                isDirectory: values?.isDirectory ?? false,
                 modifiedAt: values?.contentModificationDate ?? .now,
                 safariBytesSoFar: (metadata?["DownloadEntryProgressBytesSoFar"] as? NSNumber)?.int64Value,
-                safariTotalBytes: (metadata?["DownloadEntryProgressTotalToLoad"] as? NSNumber)?.int64Value)
+                safariTotalBytes: (metadata?["DownloadEntryProgressTotalToLoad"] as? NSNumber)?.int64Value
+            )
         }
     }
 }
