@@ -584,8 +584,8 @@ private struct NotchNowPlayingScrubberRow: View {
                     barHeight: isEngaged ? SaumSeam.engagedHeight : SaumSeam.standardHeight,
                     trackOpacity: isEngaged ? SaumSeam.engagedTrackOpacity : SaumSeam.trackOpacity,
                     leadingColor: Color.white.opacity(isEngaged ? 0.96 : 0.84),
-                    trailingColor: accentColor.opacity(isEngaged ? 0.95 : 0.85),
-                    gleamIntensity: isEngaged ? 1.0 : 0.72
+                    trailingColor: Color.white.opacity(isEngaged ? 0.96 : 0.84),
+                    gleamIntensity: 0
                 )
                 .frame(height: 16)
                 .overlay(alignment: .leading) {

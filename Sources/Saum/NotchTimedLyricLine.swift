@@ -32,6 +32,15 @@ private enum NotchLyricLayoutCache {
 
     private static var lyricEntries: [LyricEntry] = []
     private static var compactEntries: [CompactEntry] = []
+    private static var fonts: [String: NSFont] = [:]
+
+    static func font(size: CGFloat, weight: NSFont.Weight) -> NSFont {
+        let key = "\(size)-\(weight.rawValue)"
+        if let cached = fonts[key] { return cached }
+        let font = NSFont.systemFont(ofSize: size, weight: weight)
+        fonts[key] = font
+        return font
+    }
 
     static func lyric(words: [SongLyrics.Word], width: CGFloat) -> LyricLineLayout {
         let keyWidth = Int(width.rounded())
@@ -109,7 +118,7 @@ struct NotchTimedLyricLine: View {
     }
 
     private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: NSColor) {
-        let font = NSFont.systemFont(ofSize: layout.fontSize, weight: .bold)
+        let font = NotchLyricLayoutCache.font(size: layout.fontSize, weight: .bold)
         let originXOffset = (size.width - layout.containerWidth) * 0.5
         let auraColor = Color.white
         let crestColor = Color.white
@@ -193,7 +202,7 @@ struct NotchCompactTimedLyricLine: View {
             width: max(80, size.width),
             height: size.height
         )
-        let font = NSFont.systemFont(ofSize: layout.fontSize, weight: .semibold)
+        let font = NotchLyricLayoutCache.font(size: layout.fontSize, weight: .semibold)
         let auraColor = Color.white
         let crestColor = Color.white
 

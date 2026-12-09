@@ -146,7 +146,7 @@ extension NotchIslandController {
         volumePreviewTask?.cancel()
         volumePreviewTask = nil
         pendingWeather = nil
-        pendingSystemEvent = nil
+        clearPendingSystemEvents()
         pendingAudio = nil
         pendingAirPodsHandoffNotice = nil
         airPodsMorphStartedAt = nil
@@ -285,6 +285,7 @@ extension NotchIslandController {
             self?.handleRubberBandChange(stretch, isDiscreteWheel: isDiscreteWheel)
         }
         p.onDirectNotchClick = { [weak self] in self?.handleDirectNotchTap() }
+        p.onLocalEscape = { [weak self] in self?.collapse(userInitiated: true) }
         p.onRightClickDismiss = { [weak self] in
             guard let self, self.isSurfaceActive else { return }
             if self.model.phase == .notificationStack {

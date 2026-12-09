@@ -1,12 +1,17 @@
 import SwiftUI
 import SaumCore
 
+enum NotchBatteryRingMetrics {
+    static let standardSize: CGFloat = 24
+}
+
 /// Shared circular battery level ring for Notch Island cards and peripheral badges,
 /// using unified semantic battery thresholds (`HealthLevel.battery`).
 struct NotchBatteryRingView<Center: View>: View {
+    static var standardSize: CGFloat { 24 }
     let percent: Int
     var isCharging: Bool = false
-    var size: CGFloat = 24
+    var size: CGFloat = NotchBatteryRingMetrics.standardSize
     var lineWidth: CGFloat = 2.0
     var trackOpacity: Double = 0.20
     var progressOverride: CGFloat? = nil

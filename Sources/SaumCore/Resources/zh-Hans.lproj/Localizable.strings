@@ -914,7 +914,7 @@
 "notch.weather.tip.cloudy_midday" = "多云温和，午间记得休息";
 "notch.weather.tip.cloudy_evening" = "天气平稳，晚间注意休息";
 "notch.weather.sample_city" = "上海";
-"notch.weather.a11y_fmt" = "%@，当前 %d 度，最高 %d 度，最低 %d 度";
+"notch.weather.a11y_fmt" = "%@，当前 %@，最高 %@，最低 %@";
 
 
 /* System Event Animations (Battery Milestones, Bluetooth HID, Volume HUD, Network, Timer) */
