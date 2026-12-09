@@ -21,6 +21,7 @@ struct PopoverPinButton: View {
                 .foregroundStyle(pinned ? Color.accentColor : .secondary)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .help(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .onChange(of: state.isPopoverOpen) { _, open in
             if !open {

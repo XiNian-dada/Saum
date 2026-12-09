@@ -14,6 +14,7 @@ enum SaumMotion {
     static let metric: Animation = .spring(duration: 0.36, bounce: 0.0)
     static let numericRoll: Animation = .snappy(duration: 0.28, extraBounce: 0.04)
     static let gentle: Animation = .spring(duration: 0.24, bounce: 0.06)
+    static let disclosure: Animation = .easeOut(duration: 0.20)
 }
 
 extension AnyTransition {
@@ -173,7 +174,7 @@ struct StatusBadge: View {
     var body: some View {
         let isHighContrast = (colorSchemeContrast == .increased)
         Text(text)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.subheadline.weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(color)
             .padding(.horizontal, 8.5)
@@ -205,64 +206,33 @@ struct HealthPill: View {
         return SaumPalette.normal
     }
 
+    private var statusText: String {
+        if criticalCount > 0 && warningCount > 0 {
+            return "\(state.f("health.critical_short_fmt", criticalCount)) · \(state.f("health.warning_short_fmt", warningCount))"
+        }
+        if criticalCount > 0 { return state.f("health.critical_count", criticalCount) }
+        if warningCount > 0 { return state.f("health.warning_count", warningCount) }
+        return state.t("health.healthy")
+    }
+
+    private var statusSymbol: String {
+        if criticalCount > 0 { return "exclamationmark.octagon.fill" }
+        if warningCount > 0 { return "exclamationmark.triangle.fill" }
+        return "checkmark.circle.fill"
+    }
+
     var body: some View {
         let isHighContrast = (colorSchemeContrast == .increased)
         let content = HStack(spacing: 6) {
-            if !hasAlerts {
-                HStack(spacing: 4.5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SaumPalette.normal)
-                        .contentTransition(.symbolEffect(.replace))
-                    Text(state.t("health.healthy"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SaumPalette.normal)
-                }
-            } else if criticalCount > 0 && warningCount > 0 {
-                HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.octagon.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SaumPalette.critical)
-                    Text(state.f("health.critical_short_fmt", criticalCount))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SaumPalette.critical)
-                        .appleNumericRoll(value: Double(criticalCount))
-                }
-                Text("·")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.readableSecondary.opacity(0.65))
-                HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SaumPalette.warning)
-                    Text(state.f("health.warning_short_fmt", warningCount))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SaumPalette.warning)
-                        .appleNumericRoll(value: Double(warningCount))
-                }
-            } else if criticalCount > 0 {
-                HStack(spacing: 4.5) {
-                    Image(systemName: "exclamationmark.octagon.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SaumPalette.critical)
-                        .contentTransition(.symbolEffect(.replace))
-                    Text(state.f("health.critical_count", criticalCount))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SaumPalette.critical)
-                        .appleNumericRoll(value: Double(criticalCount))
-                }
-            } else {
-                HStack(spacing: 4.5) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SaumPalette.warning)
-                        .contentTransition(.symbolEffect(.replace))
-                    Text(state.f("health.warning_count", warningCount))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SaumPalette.warning)
-                        .appleNumericRoll(value: Double(warningCount))
-                }
-            }
+            Image(systemName: statusSymbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(containerColor)
+                .contentTransition(.symbolEffect(.replace))
+            Text(statusText)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.readableSecondary)
+                .contentTransition(.opacity)
+                .monospacedDigit()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4.5)
@@ -280,6 +250,7 @@ struct HealthPill: View {
             )
         )
         .contentShape(Capsule())
+        .clipShape(Capsule())
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: criticalCount)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: warningCount)
 
@@ -314,11 +285,7 @@ struct AnimatedGaugeBar: View {
             if clampedProgress > 0.001 {
                 Rectangle()
                     .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.84), tint],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
+                        tint
                     )
                     .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
                     .animation(reduceMotion ? nil : SaumMotion.metric, value: clampedProgress)
@@ -339,99 +306,6 @@ enum CompactPillTone {
     case prominent
     case destructive
     case positive
-}
-
-struct CompactPillButtonStyle: ButtonStyle {
-    let tone: CompactPillTone
-    var fullWidth: Bool = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        CompactPillButtonBody(
-            configuration: configuration,
-            tone: tone,
-            fullWidth: fullWidth
-        )
-    }
-}
-
-private struct CompactPillButtonBody: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isEnabled) private var isEnabled
-
-    let configuration: ButtonStyle.Configuration
-    let tone: CompactPillTone
-    let fullWidth: Bool
-
-    private var isHighContrast: Bool {
-        colorSchemeContrast == .increased
-    }
-
-    var body: some View {
-        configuration.label
-            .font(.callout.weight(tone == .neutral ? .medium : .semibold))
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5.5)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 26)
-            .background {
-                ZStack {
-                    Capsule().fill(backgroundColor)
-                    HoverHighlightBackdrop(
-                        cornerRadius: 0,
-                        isCapsule: true,
-                        hoverColor: (tone == .prominent || tone == .destructive) ? .white : .labelColor,
-                        hoverAlpha: (tone == .prominent || tone == .destructive) ? 0.16 : 0.09
-                    )
-                }
-            }
-            .overlay {
-                if let borderColor {
-                    Capsule()
-                        .strokeBorder(borderColor, lineWidth: (isHighContrast || tone == .positive) ? 1.0 : 0.75)
-                }
-            }
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-            .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1.0) : 0.45)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
-    }
-
-    private var foregroundColor: Color {
-        switch tone {
-        case .neutral:
-            return .primary
-        case .prominent, .destructive:
-            return .white
-        case .positive:
-            return SaumPalette.normal
-        }
-    }
-
-    private var backgroundColor: Color {
-        switch tone {
-        case .neutral:
-            return Color.primary.opacity(isHighContrast ? 0.14 : 0.10)
-        case .prominent:
-            return Color.accentColor.opacity(isHighContrast ? 0.96 : 0.88)
-        case .destructive:
-            return SaumPalette.critical.opacity(isHighContrast ? 0.96 : 0.90)
-        case .positive:
-            return SaumPalette.normal.opacity(isHighContrast ? 0.30 : 0.18)
-        }
-    }
-
-    private var borderColor: Color? {
-        switch tone {
-        case .neutral:
-            return Color.primary.opacity(isHighContrast ? 0.48 : 0.22)
-        case .positive:
-            return SaumPalette.normal.opacity(isHighContrast ? 0.85 : 0.55)
-        case .prominent, .destructive:
-            return Color.white.opacity(isHighContrast ? 0.45 : (colorScheme == .dark ? 0.18 : 0.28))
-        }
-    }
 }
 
 /// Pure CoreAnimation `CALayer` hover highlight using `NSTrackingArea` —
@@ -707,8 +581,22 @@ extension View {
         #endif
     }
 
+    @ViewBuilder
     func compactPillButton(_ tone: CompactPillTone = .neutral, fullWidth: Bool = false) -> some View {
-        buttonStyle(CompactPillButtonStyle(tone: tone, fullWidth: fullWidth))
+        switch tone {
+        case .prominent:
+            frame(maxWidth: fullWidth ? .infinity : nil)
+                .saumGlassButton(prominent: true)
+        case .destructive:
+            frame(maxWidth: fullWidth ? .infinity : nil)
+                .buttonStyle(.borderedProminent)
+                .tint(SaumPalette.critical)
+                .controlSize(.regular)
+        case .neutral, .positive:
+            frame(maxWidth: fullWidth ? .infinity : nil)
+                .saumGlassButton()
+                .tint(tone == .positive ? SaumPalette.normal : nil)
+        }
     }
 
     @ViewBuilder

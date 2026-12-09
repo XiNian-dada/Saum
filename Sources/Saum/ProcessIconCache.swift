@@ -57,7 +57,7 @@ final class ProcessIconCache {
     private static let pointSize = NSSize(width: 18, height: 18)
     private let cache = LRUCache<String, NSImage>(capacity: 128)
     private var pending: [String: Task<CGImage?, Never>] = [:]
-    private let fallback = NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage(size: pointSize)
+    private let fallback = NSWorkspace.shared.icon(forFile: "/bin/sh")
 
     private init() {}
 
