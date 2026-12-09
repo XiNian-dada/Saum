@@ -450,7 +450,7 @@ final class NotchWeatherMonitor {
             let presence = currentPresenceContext()
             if !presence.isUserVisiblyPresent {
                 Self.log.notice(
-                    "Deferring weather check until user is present (asleep=\(presence.isDisplayAsleep), locked=\(presence.isScreenLocked), console=\(presence.isConsoleActive), idle=\(Int(presence.userIdleSeconds))s)"
+                    "Weather check deferred (asleep=\(presence.isDisplayAsleep), locked=\(presence.isScreenLocked), console=\(presence.isConsoleActive), idle=\(Int(presence.userIdleSeconds))s)"
                 )
                 if !presence.isDisplayAsleep && !presence.isScreenLocked && presence.isConsoleActive {
                     armReturnActivityMonitor()
@@ -812,7 +812,7 @@ final class NotchWeatherMonitor {
 }
 
 /// Thin `NSObject` CoreLocation delegate bridge isolating callbacks cleanly onto `@MainActor`.
-private final class LocationDelegateBridge: NSObject, CLLocationManagerDelegate, @unchecked Sendable {
+private final class LocationDelegateBridge: NSObject, CLLocationManagerDelegate, Sendable {
     private let onAuthorizationChange: @Sendable @MainActor (CLAuthorizationStatus) -> Void
     private let onLocationResolved: @Sendable @MainActor (CLLocation?) -> Void
 
@@ -827,23 +827,21 @@ private final class LocationDelegateBridge: NSObject, CLLocationManagerDelegate,
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
         let callback = onAuthorizationChange
-        Task { @MainActor in
-            callback(status)
-        }
+        Task { @MainActor in callback(status) }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let best = locations.last
-        let callback = onLocationResolved
-        Task { @MainActor in
-            callback(best)
+        let best = locations.last.flatMap { location -> CLLocation? in
+            guard CLLocationCoordinate2DIsValid(location.coordinate) else { return nil }
+            let coordinates = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
+            return CLLocation(latitude: coordinates.latitude, longitude: coordinates.longitude)
         }
+        let callback = onLocationResolved
+        Task { @MainActor in callback(best) }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         let callback = onLocationResolved
-        Task { @MainActor in
-            callback(nil)
-        }
+        Task { @MainActor in callback(nil) }
     }
 }

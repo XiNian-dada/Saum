@@ -200,45 +200,28 @@ public enum WeatherCondition: String, Codable, Sendable, Equatable {
 
     public static func fromWMOCode(_ code: Int) -> WeatherCondition {
         switch code {
-        case 0:
-            return .clear
-        case 1, 2:
-            return .partlyCloudy
-        case 3:
-            return .cloudy
-        case 45, 48:
-            return .fog
-        case 51, 53, 55, 56, 57:
-            return .drizzle
-        case 61, 63, 65, 66, 67, 80, 81, 82:
-            return .rain
-        case 71, 73, 75, 77, 85, 86:
-            return .snow
-        case 95, 96, 99:
-            return .thunderstorm
-        default:
-            return .cloudy
+        case 0: return .clear
+        case 1, 2: return .partlyCloudy
+        case 3: return .cloudy
+        case 45, 48: return .fog
+        case 51, 53, 55, 56, 57: return .drizzle
+        case 61, 63, 65, 66, 67, 80, 81, 82: return .rain
+        case 71, 73, 75, 77, 85, 86: return .snow
+        case 95, 96, 99: return .thunderstorm
+        default: return .cloudy
         }
     }
 
     public func symbolName(isDay: Bool) -> String {
         switch self {
-        case .clear:
-            return isDay ? "sun.max.fill" : "moon.stars.fill"
-        case .partlyCloudy:
-            return isDay ? "cloud.sun.fill" : "cloud.moon.fill"
-        case .cloudy:
-            return "cloud.fill"
-        case .fog:
-            return "cloud.fog.fill"
-        case .drizzle:
-            return "cloud.drizzle.fill"
-        case .rain:
-            return "cloud.rain.fill"
-        case .snow:
-            return "cloud.snow.fill"
-        case .thunderstorm:
-            return "cloud.bolt.rain.fill"
+        case .clear: return isDay ? "sun.max.fill" : "moon.stars.fill"
+        case .partlyCloudy: return isDay ? "cloud.sun.fill" : "cloud.moon.fill"
+        case .cloudy: return "cloud.fill"
+        case .fog: return "cloud.fog.fill"
+        case .drizzle: return "cloud.drizzle.fill"
+        case .rain: return "cloud.rain.fill"
+        case .snow: return "cloud.snow.fill"
+        case .thunderstorm: return "cloud.bolt.rain.fill"
         }
     }
 
@@ -573,6 +556,19 @@ public enum WeatherGreetingComposer {
     }
 }
 
+/// City-level privacy shared by automatic location intake and every forecast request.
+public enum WeatherCoordinatePrivacy {
+    /// Clamps to geographic bounds, rounds to a fixed 0.05° grid (~5.5 km latitude), and normalizes signed zero.
+    public static func quantizeToCityGrid(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
+        func quantize(_ value: Double, limit: Double) -> Double {
+            let clamped = min(max(value, -limit), limit)
+            let rounded = (clamped * 20).rounded() / 20
+            return rounded == 0 ? 0 : rounded
+        }
+        return (quantize(latitude, limit: 90), quantize(longitude, limit: 180))
+    }
+}
+
 /// Pure URL builders and strict JSON parsers for Open-Meteo (zero API key, HTTPS-only).
 public enum OpenMeteoParser {
     public static func buildForecastURL(latitude: Double, longitude: Double) -> URL? {
@@ -580,13 +576,14 @@ public enum OpenMeteoParser {
               (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude) else {
             return nil
         }
+        let coordinates = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: latitude, longitude: longitude)
         var components = URLComponents()
         components.scheme = "https"
         components.host = "api.open-meteo.com"
         components.path = "/v1/forecast"
         components.queryItems = [
-            URLQueryItem(name: "latitude", value: String(format: "%.4f", latitude)),
-            URLQueryItem(name: "longitude", value: String(format: "%.4f", longitude)),
+            URLQueryItem(name: "latitude", value: String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), coordinates.latitude)),
+            URLQueryItem(name: "longitude", value: String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), coordinates.longitude)),
             URLQueryItem(name: "current", value: "temperature_2m,apparent_temperature,weather_code,is_day"),
             URLQueryItem(name: "hourly", value: "precipitation_probability,weather_code"),
             URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"),
