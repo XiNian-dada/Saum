@@ -158,7 +158,7 @@ public struct SMCSampleOptions: OptionSet, Sendable, Equatable {
     ]
 }
 
-/// Result of a selective AppleSMC probe; unrequested domains remain `nil`.
+/// Result of a selective AppleSMC probe. Unrequested domains remain `nil`.
 public struct SMCSelectiveSnapshot: Sendable, Equatable {
     public let thermalPower: SMCThermalPowerSnapshot
     public let batteryControl: SMCBatteryControlState?
@@ -529,7 +529,6 @@ public struct SMCClient: Sendable {
         guard geteuid() == 0 else { throw SMCError.notPrivileged }
         let conn = try openConnection()
         defer { IOServiceClose(conn) }
-
         let dischargeKey = keyExists("CHIE", on: conn) ? "CHIE" : (keyExists("CH0I", on: conn) ? "CH0I" : nil)
         guard let dischargeKey else { throw SMCError.unsupportedType("CHIE/CH0I") }
         let dischargeValue: [UInt8] = dischargeKey == "CHIE" ? [enabled ? 0x08 : 0x00] : [enabled ? 0x01 : 0x00]
@@ -554,6 +553,8 @@ public struct SMCClient: Sendable {
                 },
                 writeDischarge: { try self.writeKey(dischargeKey, bytes: dischargeValue, on: conn) },
                 readbackVerify: { try self.readKey(dischargeKey, on: conn).bytes == dischargeValue },
+                disableDischarge: { try self.writeKey(dischargeKey, bytes: [0x00], on: conn) },
+                verifyDischargeDisabled: { try self.readKey(dischargeKey, on: conn).bytes == [0x00] },
                 rollbackVerify: { state in
                     guard try self.readKey(chargingKey, on: conn).bytes == state.primary else { return false }
                     if let companionKey, let bytes = state.companion { return try self.readKey(companionKey, on: conn).bytes == bytes }
@@ -567,7 +568,6 @@ public struct SMCClient: Sendable {
             )
         }
     }
-
     private func writeChargingAllowed(_ allowed: Bool, on conn: io_connect_t) throws {
         if keyExists("CHTE", on: conn) {
             try writeKey("CHTE", bytes: allowed ? [0x00, 0x00, 0x00, 0x00] : [0x01, 0x00, 0x00, 0x00], on: conn)

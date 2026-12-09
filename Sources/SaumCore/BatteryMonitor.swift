@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import IOKit
 
@@ -269,7 +270,11 @@ public enum BatteryMonitor {
         }
         guard installed else { return .absent }
 
-        let chargePercent = dict["CurrentCapacity"] as? Int ?? 0
+        // AppleSmartBattery reports CurrentCapacity as percent, with raw mAh in AppleRawCurrentCapacity.
+        // NSNumber booleans and integral floating-point values can bridge to Int, so reject their CF types first.
+        guard let rawCapacity = dict["CurrentCapacity"], let number = rawCapacity as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(), !CFNumberIsFloatType(number),
+              let chargePercent = rawCapacity as? Int, (0...100).contains(chargePercent) else { return .transientError }
         let externalConnected = (dict["ExternalConnected"] as? Bool) ?? ((dict["ExternalConnected"] as? Int ?? 0) != 0)
         let isCharging = (dict["IsCharging"] as? Bool) ?? ((dict["IsCharging"] as? Int ?? 0) != 0)
         let fullyCharged = (dict["FullyCharged"] as? Bool) ?? ((dict["FullyCharged"] as? Int ?? 0) != 0)
