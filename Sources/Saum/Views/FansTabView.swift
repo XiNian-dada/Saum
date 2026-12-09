@@ -130,7 +130,7 @@ struct FansTabView: View {
         SurfaceCard(padding: 14) {
             HStack(spacing: 10) {
                 Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(SaumPalette.warning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))
                         .font(.callout.weight(.semibold))
@@ -157,10 +157,10 @@ struct FansTabView: View {
     }
 
     private var manualWarningBanner: some View {
-        SurfaceCard(padding: 14, tint: .orange) {
+        SurfaceCard(padding: 14, tint: SaumPalette.warning) {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(SaumPalette.warning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.t("fans.manual_banner.title"))
                         .font(.callout.weight(.semibold))
@@ -185,12 +185,12 @@ struct FansTabView: View {
                     Text(state.t(state.isFanCurveDrivingFans ? "fans.mode_status.saum_curve" :
                                  (state.hasManualFans ? "fans.mode_status.manual" : "fans.mode_status.auto")))
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(state.hasManualFans && !state.isFanCurveDrivingFans ? SaumPalette.warning : .primary)
+                        .foregroundStyle(Color.primary)
 
                     Spacer()
 
                     if let temp = state.vitals?.socPeakTempC {
-                        Text(state.f("fans.soc_temp_fmt", temp))
+                        Text(state.f("fans.soc_temp_fmt", PopoverTemperatureFormatter.format(temp)))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(temp >= 95 ? SaumPalette.critical : (temp >= 75 ? SaumPalette.warning : Color.readableSecondary))
                             .monospacedDigit()
@@ -222,7 +222,7 @@ struct FansTabView: View {
     private func fanColumn(_ fan: FanInfo) -> some View {
         let span = max(1.0, fan.maxRPM - fan.minRPM)
         let progress = max(0.0, min(1.0, (fan.actualRPM - fan.minRPM) / span))
-        let tint: Color = fan.mode == .manual ? .orange : .accentColor
+        let tint: Color = fan.mode == .manual ? Color.primary : .accentColor
 
         return VStack(alignment: .leading, spacing: 6) {
             if fan.mode == .manual {
@@ -244,7 +244,7 @@ struct FansTabView: View {
                         Text(state.t("fans.actual_label"))
                             .font(.caption)
                             .foregroundStyle(Color.readableSecondary)
-                        Text(String(format: "%.0f RPM", fan.actualRPM))
+                        Text(state.f("unit.rpm_fmt", fan.actualRPM))
                             .font(.callout.weight(.semibold))
                             .monospacedDigit()
                             .appleNumericRoll(value: fan.actualRPM.rounded())
@@ -255,11 +255,11 @@ struct FansTabView: View {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(state.t("fans.target_label"))
                             .font(.caption)
-                            .foregroundStyle(SaumPalette.warning)
-                        Text(String(format: "%.0f RPM", fan.targetRPM))
+                            .foregroundStyle(Color.readableSecondary)
+                        Text(state.f("unit.rpm_fmt", fan.targetRPM))
                             .font(.callout.weight(.semibold))
                             .monospacedDigit()
-                            .foregroundStyle(SaumPalette.warning)
+                            .foregroundStyle(Color.readableSecondary)
                             .appleNumericRoll(value: fan.targetRPM.rounded())
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -285,7 +285,7 @@ struct FansTabView: View {
                         .font(.callout.weight(.medium))
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
-                    Text(String(format: "%.0f RPM", fan.actualRPM))
+                    Text(state.f("unit.rpm_fmt", fan.actualRPM))
                         .font(.title3.weight(.semibold))
                         .monospacedDigit()
                         .appleNumericRoll(value: fan.actualRPM.rounded())
@@ -384,7 +384,7 @@ struct FansTabView: View {
                                         : state.f("fans.control.active_rpm_fmt", rpm)
                                 )
                                 .font(.callout.weight(.semibold))
-                                .foregroundStyle(hasPendingManualChanges ? SaumPalette.warning : Color.primary)
+                                .foregroundStyle(Color.primary)
                                 .monospacedDigit()
                                 Spacer()
                                 Text(isAtMin ? state.t("fans.control.min_manual") : String(format: "%.0f%%", pct))
@@ -402,7 +402,7 @@ struct FansTabView: View {
                                 ),
                                 in: range.lowerBound...max(range.lowerBound + 1, range.upperBound),
                                 step: 25
-                            )
+                            ).accessibilityLabel(state.t("fans.control.all_target")).labelsHidden()
                             Text(syncedScaleNote(range: range))
                                 .font(.caption)
                                 .foregroundStyle(Color.readableSecondary)
@@ -425,10 +425,10 @@ struct FansTabView: View {
                                             Text(
                                                 fanPending
                                                     ? state.f("fans.control.pending_rpm_fmt", currentDraft)
-                                                    : String(format: "%.0f RPM", currentDraft)
+                                                    : state.f("fans.control.active_rpm_fmt", currentDraft)
                                             )
                                             .font(.callout.weight(.semibold))
-                                            .foregroundStyle(fanPending ? SaumPalette.warning : Color.primary)
+                                            .foregroundStyle(Color.primary)
                                             .monospacedDigit()
                                             if isAtMin {
                                                 Text("(\(state.t("fans.control.min_manual")))")
@@ -447,7 +447,7 @@ struct FansTabView: View {
                                         ),
                                         in: fan.minRPM...max(fan.minRPM + 1, fan.maxRPM),
                                         step: 50
-                                    )
+                                    ).accessibilityLabel(fan.localizedName(totalFans: state.fans.count, language: state.language)).labelsHidden()
                                 }
                             }
                         }
@@ -563,27 +563,26 @@ struct FansTabView: View {
                         SaumHairlineDivider()
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(state.f("fans.curve.start_temp_fmt", state.prefs.fanCurveStartTempC)).font(.callout).monospacedDigit()
-                            Slider(value: Binding(
-                                get: { state.prefs.fanCurveStartTempC },
-                                set: {
-                                    state.prefs.fanCurveStartTempC = $0
-                                    state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveHighTempC, $0 + 5)
-                                }
-                            ), in: 50...85, step: 1)
+                            Text(state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(state.prefs.fanCurveStartTempC))).font(.callout).monospacedDigit()
+                            Slider(value: Binding(get: { state.prefs.fanCurveStartTempC }, set: {
+                                state.prefs.fanCurveStartTempC = $0
+                                state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveHighTempC, $0 + 5)
+                            }), in: 50...85, step: 1)
+                                .accessibilityLabel(state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(state.prefs.fanCurveStartTempC))).labelsHidden()
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(state.f("fans.curve.high_temp_fmt", max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC))).font(.callout).monospacedDigit()
-                            Slider(value: Binding(
-                                get: { max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC) },
-                                set: { state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveStartTempC + 5, $0) }
-                            ), in: 60...100, step: 1)
+                            let highTemp = max(state.prefs.fanCurveStartTempC + 5, state.prefs.fanCurveHighTempC)
+                            Text(state.f("fans.curve.high_temp_fmt", PopoverTemperatureFormatter.format(highTemp))).font(.callout).monospacedDigit()
+                            Slider(value: Binding(get: { highTemp }, set: {
+                                state.prefs.fanCurveHighTempC = max(state.prefs.fanCurveStartTempC + 5, $0)
+                            }), in: 60...100, step: 1)
+                                .accessibilityLabel(state.f("fans.curve.high_temp_fmt", PopoverTemperatureFormatter.format(highTemp))).labelsHidden()
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.f("fans.curve.high_pct_fmt", state.prefs.fanCurveHighPercent)).font(.callout).monospacedDigit()
                             Slider(value: $state.prefs.fanCurveHighPercent, in: 35...100, step: 5)
+                                .accessibilityLabel(state.f("fans.curve.high_pct_fmt", state.prefs.fanCurveHighPercent)).labelsHidden()
                         }
-
                         Text(state.t("fans.curve.hysteresis_note"))
                             .font(.subheadline)
                             .foregroundStyle(Color.readableSecondary)

@@ -87,6 +87,7 @@ extension SettingsView {
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchAirPodsCaseOpenPopup)
 
             Section(state.t("settings.notch.group.system_hud")) {
+                Toggle(state.t("settings.notch.downloads"), isOn: $state.prefs.notchShowDownloads)
                 Toggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
                 Toggle(state.t("settings.notch.brightness_hud"), isOn: $state.prefs.notchShowBrightnessHUD)
                 Toggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
@@ -200,6 +201,7 @@ extension SettingsView {
                                 ? "settings.notch.perm.calendar.granted"
                                 : "settings.notch.perm.calendar.missing"),
                             granted: state.calendarAccessStatus == .authorized,
+                            actionTitle: state.t("onboarding.permissions.continue"),
                             action: { state.onRequestCalendarAccess?() }
                         )
                     }
@@ -254,16 +256,33 @@ extension SettingsView {
         }
 
         Section {
-            Button {
-                isNotchPreviewExpanded.toggle()
+            DisclosureGroup(isExpanded: $isNotchPreviewExpanded) {
+                Group {
+                    Text(state.t(state.hasHardwareNotchScreen ? "settings.notch.preview_hint" : "settings.notch.no_hardware_notch"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ForEach(Self.notchPreviewCategories) { category in
+                        SettingsNotchPreviewRowView(
+                            categoryTitle: state.t(category.titleKey),
+                            items: category.effects.map { effect in
+                                SettingsNotchPreviewItem(
+                                    effect: effect,
+                                    title: state.t(effect.titleKey),
+                                    helpText: effect == .usbUnsafeRemoval
+                                        ? state.t("settings.notch.preview.usbUnsafeRemoval.help")
+                                        : nil
+                                )
+                            },
+                            isDisabled: !state.hasHardwareNotchScreen,
+                            onTrigger: { effect in state.onPreviewNotchEffect?(effect) }
+                        )
+                        .equatable()
+                    }
+                }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isNotchPreviewExpanded ? 90 : 0))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isNotchPreviewExpanded)
-                        .frame(width: 12)
                     Label(state.t("settings.notch.preview_menu"), systemImage: "play.circle")
                     Spacer(minLength: 8)
                     Text(state.f("settings.notch.preview.count_fmt", NotchPreviewEffect.allCases.count))
@@ -274,36 +293,6 @@ extension SettingsView {
                         .padding(.vertical, 2)
                         .background(Color.primary.opacity(0.06), in: Capsule())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(.isHeader)
-
-            if isNotchPreviewExpanded {
-                Text(state.t(state.hasHardwareNotchScreen ? "settings.notch.preview_hint" : "settings.notch.no_hardware_notch"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                ForEach(Self.notchPreviewCategories) { category in
-                    SettingsNotchPreviewRowView(
-                        categoryTitle: state.t(category.titleKey),
-                        items: category.effects.map { effect in
-                            SettingsNotchPreviewItem(
-                                effect: effect,
-                                title: state.t(effect.titleKey),
-                                helpText: effect == .usbUnsafeRemoval
-                                    ? state.t("settings.notch.preview.usbUnsafeRemoval.help")
-                                    : nil
-                            )
-                        },
-                        isDisabled: !state.hasHardwareNotchScreen,
-                        onTrigger: { effect in
-                            state.onPreviewNotchEffect?(effect)
-                        }
-                    )
-                    .equatable()
-                }
             }
         }
     }
@@ -311,6 +300,7 @@ extension SettingsView {
     private static let notchPreviewCategories: [NotchPreviewCategory] = [
         NotchPreviewCategory("settings.notch.preview.island", [.hover, .expand, .collapse]),
         NotchPreviewCategory("settings.notch.preview.music", [.nowPlaying]),
+        NotchPreviewCategory("settings.notch.downloads", [.downloadProgress, .downloadComplete]),
         NotchPreviewCategory("settings.notch.preview.timer", [.timerComplete, .processExited, .dropShelf]),
         NotchPreviewCategory("settings.notch.notifications", [.notification, .notificationPair, .notificationBurst, .alert]),
         NotchPreviewCategory("settings.notch.preview.agenda", [.schedule, .countdown]),

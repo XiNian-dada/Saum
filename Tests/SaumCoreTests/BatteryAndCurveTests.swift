@@ -41,112 +41,31 @@ final class BatteryAndCurveTests: XCTestCase {
             supportsDischargeControl: true
         )
     }
-    func testBatteryChargeControllerLimitAndHysteresis() {
-        // Disabled limit returns .none
-        let t85 = makeTelemetry(chargePercent: 85)
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: t85,
-                limitEnabled: false,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: false,
-                isDischargeActive: false
-            ),
-            .none
-        )
-        // Above limit & not inhibited -> pauseCharging
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: t85,
-                limitEnabled: true,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: false,
-                isDischargeActive: false
-            ),
-            .pauseCharging
-        )
-        // Between limit and hysteresis (79% with limit 80, hyst 2 -> resume <= 78) stays paused
-        let t79Paused = makeTelemetry(chargePercent: 79, isChargingInhibitedSMC: true)
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: t79Paused,
-                limitEnabled: true,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: false,
-                isDischargeActive: false
-            ),
-            .none
-        )
-        // At or below hysteresis (78%) while inhibited -> allowCharging
-        let t78Paused = makeTelemetry(chargePercent: 78, isChargingInhibitedSMC: true)
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: t78Paused,
-                limitEnabled: true,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: false,
-                isDischargeActive: false
-            ),
-            .allowCharging
+    private func batteryDecision(
+        _ telemetry: BatteryTelemetry, limitEnabled: Bool = true, topUp: Bool = false, discharge: Bool = false
+    ) -> BatteryChargeController.Action {
+        BatteryChargeController.decide(
+            telemetry: telemetry, limitEnabled: limitEnabled, limitPercent: 80, hysteresis: 2,
+            isTopUpActive: topUp, isDischargeActive: discharge
         )
     }
+    func testBatteryChargeControllerLimitAndHysteresis() {
+        let t85 = makeTelemetry(chargePercent: 85)
+        XCTAssertEqual(batteryDecision(t85, limitEnabled: false), .none)
+        XCTAssertEqual(batteryDecision(t85), .pauseCharging)
+        // Resume at 78% for limit 80 with hysteresis 2, but remain paused at 79%.
+        XCTAssertEqual(batteryDecision(makeTelemetry(chargePercent: 79, isChargingInhibitedSMC: true)), .none)
+        XCTAssertEqual(batteryDecision(makeTelemetry(chargePercent: 78, isChargingInhibitedSMC: true)), .allowCharging)
+    }
     func testBatteryTopUpAndDischargeSafetyGuards() {
-        // TopUp active at 90% while inhibited -> allowCharging
         let t90Paused = makeTelemetry(chargePercent: 90, isChargingInhibitedSMC: true)
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: t90Paused,
-                limitEnabled: true,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: true,
-                isDischargeActive: false
-            ),
-            .allowCharging
-        )
-        // TopUp reaches 100% -> completeTopUp
+        XCTAssertEqual(batteryDecision(t90Paused, topUp: true), .allowCharging)
         let t100 = makeTelemetry(chargePercent: 100, isFullyCharged: true)
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: t100,
-                limitEnabled: true,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: true,
-                isDischargeActive: false
-            ),
-            .completeTopUp
-        )
-        // Discharge drops to 15% floor -> auto completeDischarge (allowCharging = true since 15 < 80)
+        XCTAssertEqual(batteryDecision(t100, topUp: true), .completeTopUp)
         let t15 = makeTelemetry(chargePercent: 15, isAdapterInhibitedSMC: true)
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: t15,
-                limitEnabled: true,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: false,
-                isDischargeActive: true
-            ),
-            .completeDischarge(allowCharging: true)
-        )
-        // Discharge unplugged -> auto completeDischarge
+        XCTAssertEqual(batteryDecision(t15, discharge: true), .completeDischarge(allowCharging: true))
         let tUnplugged = makeTelemetry(chargePercent: 90, isExternalConnected: false, isAdapterInhibitedSMC: true)
-        XCTAssertEqual(
-            BatteryChargeController.decide(
-                telemetry: tUnplugged,
-                limitEnabled: true,
-                limitPercent: 80,
-                hysteresis: 2,
-                isTopUpActive: false,
-                isDischargeActive: true
-            ),
-            .completeDischarge(allowCharging: false)
-        )
+        XCTAssertEqual(batteryDecision(tUnplugged, discharge: true), .completeDischarge(allowCharging: false))
     }
     func testCurveUsesEachFansRange() {
         func fan(_ index: Int, maximum: Double) -> FanInfo {
@@ -612,20 +531,10 @@ final class BatteryAndCurveTests: XCTestCase {
         let zeroControl = SMCBatteryControlState(chargingInhibited: false, dischargeActive: false, supportsChargeControl: false, supportsDischargeControl: false)
 
         // Missing BatteryInstalled key is treated as incomplete/transient, not permanent absence.
-        let incomplete = BatteryMonitor.parseTelemetryResult(
-            from: [:],
-            preloadedThermalPower: zeroThermal,
-            preloadedControlState: zeroControl
-        )
-        XCTAssertEqual(incomplete, .transientError)
+        XCTAssertEqual(BatteryMonitor.parseTelemetryResult(from: [:]), .transientError)
 
         // Explicit BatteryInstalled = false means definitively absent.
-        let explicitAbsent = BatteryMonitor.parseTelemetryResult(
-            from: ["BatteryInstalled": false],
-            preloadedThermalPower: zeroThermal,
-            preloadedControlState: zeroControl
-        )
-        XCTAssertEqual(explicitAbsent, .absent)
+        XCTAssertEqual(BatteryMonitor.parseTelemetryResult(from: ["BatteryInstalled": false]), .absent)
 
         // Valid dictionary produces .present with parsed fields.
         let valid = BatteryMonitor.parseTelemetryResult(
@@ -648,7 +557,53 @@ final class BatteryAndCurveTests: XCTestCase {
             XCTFail("Expected .present battery telemetry, got \(valid)")
         }
     }
-
+    func testMalformedBatteryCapacityPreservesSnapshotAndSkipsChargingPolicy() {
+        let malformed: [Any?] = [
+            nil, "80", 55.5, 55.0, 0.0, 1.0, 100.0, Float(55), true, false, NSNull(), -1, 101,
+            NSNumber(value: true), NSNumber(value: false), NSNumber(value: 55.0), NSNumber(value: 55.5),
+            NSNumber(value: 0.0), NSNumber(value: 1.0), NSNumber(value: 100.0)
+        ]
+        let previous = makeTelemetry(chargePercent: 85, isChargingInhibitedSMC: true)
+        XCTAssertEqual(batteryDecision(makeTelemetry(chargePercent: 0, isChargingInhibitedSMC: true)), .allowCharging)
+        let zeroThermal = SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil)
+        let control = SMCBatteryControlState(chargingInhibited: true, dischargeActive: false, supportsChargeControl: true, supportsDischargeControl: true)
+        for rawCapacity in malformed {
+            var properties: [String: Any] = ["BatteryInstalled": true, "ExternalConnected": true]
+            properties["CurrentCapacity"] = rawCapacity
+            let result = BatteryMonitor.parseTelemetryResult(from: properties, preloadedThermalPower: zeroThermal, preloadedControlState: control)
+            XCTAssertEqual(result, .transientError, "Rejected capacity: \(String(describing: rawCapacity))")
+            for cached in [nil, previous] {
+                var tracker = BatteryPresenceTracker(initialPresence: cached == nil ? .unknown : .present)
+                let resolution = tracker.record(result, previousTelemetry: cached)
+                XCTAssertEqual(resolution.telemetry, cached)
+                XCTAssertFalse(resolution.shouldPublish)
+                XCTAssertFalse(resolution.isFreshPresent)
+                // Match AppState's fresh-only enforcement boundary, including an initial read with no cached snapshot.
+                var actions: [BatteryChargeController.Action] = []
+                if resolution.isFreshPresent, let telemetry = resolution.telemetry {
+                    actions.append(batteryDecision(telemetry))
+                }
+                XCTAssertTrue(actions.isEmpty)
+            }
+            XCTAssertEqual(batteryDecision(previous), .none)
+        }
+    }
+    func testBatteryCapacityAcceptsIntegerPercentageEdgesWithoutUsingRawMah() {
+        let zeroThermal = SMCThermalPowerSnapshot(socPeakTempC: nil, batteryTempC: nil, systemPowerW: nil, adapterPowerW: nil, batteryPowerW: nil)
+        let control = SMCBatteryControlState(chargingInhibited: true, dischargeActive: false, supportsChargeControl: true, supportsDischargeControl: true)
+        for rawCapacity in [0, 100, NSNumber(value: 0), NSNumber(value: 1), NSNumber(value: 80), NSNumber(value: 100)] as [Any] {
+            let result = BatteryMonitor.parseTelemetryResult(
+                from: ["BatteryInstalled": true, "CurrentCapacity": rawCapacity, "AppleRawCurrentCapacity": 5400, "MaxCapacity": 100],
+                preloadedThermalPower: zeroThermal, preloadedControlState: control
+            )
+            guard case .present(let telemetry) = result else {
+                XCTFail("Expected valid percentage: \(rawCapacity)")
+                continue
+            }
+            XCTAssertEqual(telemetry.chargePercent, rawCapacity as? Int)
+            XCTAssertEqual(telemetry.rawCurrentCapacityMah, 5400)
+        }
+    }
     func testSelectiveSMCSnapshotRespectsEmptyAndFanOnlyOptions() {
         let client = SMCClient()
         let empty = client.readSelectiveSnapshot(options: [])

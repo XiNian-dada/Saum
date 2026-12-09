@@ -29,7 +29,6 @@ public final class AppState {
 
         public var id: String { rawValue }
     }
-
     public enum ProcessSortMode: String, CaseIterable, Identifiable {
         case cpu
         case ram
@@ -158,6 +157,7 @@ public final class AppState {
             }
         }
     }
+    var temporarilyRevealedTabs: Set<Tab> = []
     public var processSortMode: ProcessSortMode = .cpu {
         didSet {
             guard processSortMode != oldValue else { return }
@@ -196,10 +196,11 @@ public final class AppState {
     public var focusedPortID: String?
     public var selectedPortsSection: PortsSubSection = .ports
     public var hideExpectedSystemPorts = true
-    enum SettingsSection { case general, monitoring, menuBar, appearance, notch, clipboard }
-    var selectedSettingsSection: SettingsSection = .general {
+    enum SettingsSection: String { case general, monitoring, menuBar, appearance, notch, clipboard }
+    var selectedSettingsSection: SettingsSection = UserDefaults.standard.string(forKey: "settings.selectedSection").flatMap(SettingsSection.init(rawValue:)) ?? .general {
         didSet {
             guard selectedSettingsSection != oldValue else { return }
+            if !suppressPreferencesPersistence { UserDefaults.standard.set(selectedSettingsSection.rawValue, forKey: "settings.selectedSection") }
             onSettingsSectionChanged?(selectedSettingsSection)
         }
     }
@@ -420,13 +421,9 @@ public final class AppState {
     // MARK: - Computed Properties
 
     public var visibleTabs: [Tab] {
-        var list: [Tab] = [.overview]
-        if prefs.showProcessesTab { list.append(.processes) }
-        if prefs.showBatteryTab { list.append(.battery) }
-        if prefs.showFansTab { list.append(.fans) }
-        if prefs.showStartupTab { list.append(.startup) }
-        if prefs.showPortsTab { list.append(.ports) }
-        return list
+        let configured: [Tab?] = [.overview, prefs.showProcessesTab ? .processes : nil, prefs.showBatteryTab ? .battery : nil,
+            prefs.showFansTab ? .fans : nil, prefs.showStartupTab ? .startup : nil, prefs.showPortsTab ? .ports : nil]
+        return SessionTabVisibility.tabs(ordered: Tab.allCases, configured: configured.compactMap { $0 }, temporarilyRevealed: temporarilyRevealedTabs)
     }
 
     public var helperIsReady: Bool {
@@ -555,6 +552,8 @@ public final class AppState {
 
     func releaseClosedUICaches() {
         guard !isPopoverOpen else { return }
+        temporarilyRevealedTabs.removeAll()
+        if !visibleTabs.contains(selectedTab) { selectedTab = visibleTabs.first ?? .overview }
         cancelPendingForegroundRefreshTasks()
         inFlightTreeRebuildTask?.cancel()
         inFlightTreeRebuildTask = nil
@@ -654,13 +653,13 @@ public final class AppState {
         case .listeningPort(let id, _, _, _, _, _):
             inspectListeningPort(id: id)
         case .largeLog:
-            prefs.showPortsTab = true
+            temporarilyRevealedTabs.insert(.ports)
             selectedPortsSection = .logs
             selectedTab = .ports
         case .none:
             switch anomaly.category {
             case .cpu:
-                prefs.showProcessesTab = true
+                temporarilyRevealedTabs.insert(.processes)
                 selectedTab = .processes
                 processSortMode = .cpu
             case .memory:
@@ -668,22 +667,22 @@ public final class AppState {
             case .disk:
                 inspectDiskCaches()
             case .startup:
-                prefs.showStartupTab = true
+                temporarilyRevealedTabs.insert(.startup)
                 selectedTab = .startup
                 showOnlyStartupIssues = true
             case .network:
-                prefs.showPortsTab = true
+                temporarilyRevealedTabs.insert(.ports)
                 selectedPortsSection = .ports
                 selectedTab = .ports
             case .logs:
-                prefs.showPortsTab = true
+                temporarilyRevealedTabs.insert(.ports)
                 selectedPortsSection = .logs
                 selectedTab = .ports
             case .fans:
-                prefs.showFansTab = true
+                temporarilyRevealedTabs.insert(.fans)
                 selectedTab = .fans
             case .battery:
-                prefs.showBatteryTab = true
+                temporarilyRevealedTabs.insert(.battery)
                 selectedTab = .battery
             }
         }
@@ -695,13 +694,13 @@ public final class AppState {
     }
 
     public func inspectMemoryConsumers() {
-        prefs.showProcessesTab = true
+        temporarilyRevealedTabs.insert(.processes)
         processSortMode = .ram
         selectedTab = .processes
     }
 
     public func inspectDiskCaches() {
-        prefs.showPortsTab = true
+        temporarilyRevealedTabs.insert(.ports)
         prefs.showCacheScannerInPorts = true
         selectedPortsSection = .caches
         selectedTab = .ports
@@ -711,7 +710,7 @@ public final class AppState {
     }
 
     public func inspectStartupItem(id: String) {
-        prefs.showStartupTab = true
+        temporarilyRevealedTabs.insert(.startup)
         if let item = startupItems.first(where: { $0.id == id }) {
             showOnlyStartupIssues = item.issue.hasProblem
         }
@@ -720,7 +719,7 @@ public final class AppState {
     }
 
     public func inspectListeningPort(id: String) {
-        prefs.showPortsTab = true
+        temporarilyRevealedTabs.insert(.ports)
         if let port = listeningPorts.first(where: { $0.id == id }), port.isExpectedSystemService {
             hideExpectedSystemPorts = false
         }
@@ -871,7 +870,7 @@ public final class AppState {
     }
 
     public func inspectProcessTree(pid: Int32) {
-        prefs.showProcessesTab = true
+        temporarilyRevealedTabs.insert(.processes)
         focusedProcessPID = pid
         processViewMode = .tree
         selectedTab = .processes

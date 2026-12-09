@@ -17,7 +17,6 @@
 "settings.language.en" = "English";
 "settings.menubar" = "菜单栏显示";
 "settings.menubar.compact" = "CPU + 内存";
-"settings.menubar.dot" = "仅图标";
 "settings.runaway_threshold" = "高 CPU 持续时间";
 "settings.runaway_threshold.1m" = "1 分钟";
 "settings.runaway_threshold.3m" = "3 分钟";
@@ -74,11 +73,12 @@
 "processes.col.name" = "进程";
 "processes.empty" = "没有匹配的进程。";
 "processes.count_summary_fmt" = "匹配 %d 个 · 全部 %d 个";
+"processes.pid_label_fmt" = "PID %@";
 "processes.root_sys" = "系统/root";
 "processes.hot_fmt" = "持续 %@";
 "processes.children_fmt" = "%d 子进程";
 "processes.reveal_finder" = "在访达中显示";
-"processes.terminate" = "终止进程 (SIGTERM)";
+"processes.terminate" = "退出";
 "processes.force_quit" = "强制退出 (SIGKILL)";
 "processes.force_quit_short" = "强制退出";
 "processes.quitting" = "正在退出…";
@@ -124,6 +124,7 @@
 "startup.reveal_plist" = "在访达中显示配置文件";
 "startup.enable" = "启用";
 "startup.disable" = "禁用";
+"startup.disable_with_ellipsis" = "禁用…";
 "startup.confirm.enable_title" = "启用自启项？";
 "startup.confirm.disable_title" = "禁用自启项？";
 "startup.confirm.enable_action" = "启用 %@";
@@ -148,6 +149,14 @@
 "logs.title" = "大日志文件 (~/Library/Logs ≥ 50 MB)";
 "logs.empty" = "未发现膨胀日志文件。";
 "logs.reveal" = "定位";
+
+"unit.rpm_fmt" = "%.0f RPM";
+"unit.capacity_fmt" = "%d mAh（%@）";
+"unit.capacity_health_fmt" = "%d mAh（%.0f%%）";
+"unit.current_fmt" = "%.2f A";
+"unit.voltage_fmt" = "%.2f V";
+"unit.power_fmt" = "%.2f W";
+"unit.power_integer_fmt" = "%d W";
 
 "fans.not_present" = "当前 Mac 未检测到可控的 SMC 风扇。";
 "fans.name.left" = "左风扇";
@@ -206,6 +215,7 @@
 "feedback.dismiss" = "关闭提示";
 "processes.clear_search" = "清除搜索";
 "common.cancel" = "取消";
+"common.ok" = "好";
 "common.expanded" = "已展开";
 "common.collapsed" = "已收起";
 
@@ -358,7 +368,9 @@
 "overview.battery_discharging" = "放电中";
 "overview.battery_on_battery" = "使用电池";
 "overview.battery_ac" = "电源供电";
-"overview.soc_temp_fmt" = "芯片 %.0f°C";
+"overview.battery_temp_cycles_fmt" = "%@ · %d 次循环";
+"overview.battery_cycles_fmt" = "%d 次循环";
+"overview.soc_temp_fmt" = "芯片 %@";
 "overview.power_fmt" = "%.1f W";
 
 "battery.not_present" = "当前 Mac 未检测到内置电池。";
@@ -419,12 +431,12 @@
 "battery.msg.limit_requires_helper" = "开启自动限充需先安装免密 SMC 助手，避免后台弹窗要密码。";
 "battery.unsupported" = "当前机型未暴露受支持的 SMC 充放电控制键。";
 
-"fans.soc_temp_fmt" = "芯片峰值 %.0f°C";
+"fans.soc_temp_fmt" = "芯片峰值 %@";
 "fans.curve.title" = "极简温控自动曲线";
 "fans.curve.enable" = "启用温控曲线";
 "fans.curve.requires_helper" = "需先在上方安装免密 SMC 助手才可自动调速。";
-"fans.curve.start_temp_fmt" = "起转温度：%.0f°C";
-"fans.curve.high_temp_fmt" = "满档温度：%.0f°C";
+"fans.curve.start_temp_fmt" = "起转温度：%@";
+"fans.curve.high_temp_fmt" = "满档温度：%@";
 "fans.curve.high_pct_fmt" = "目标高档转速：%.0f%%";
 "fans.curve.hysteresis_note" = "温度回落至起转温度 - 5°C 以下自动恢复系统控制。";
 "fans.helper.upgrade" = "升级助手";
@@ -558,18 +570,18 @@
 "settings.shelf.style.desc.append" = "保留现有菜单栏图标顺序，仅收纳被刘海遮挡或超出右侧保留区的图标。";
 "settings.shelf.style.desc.clean" = "自动将 Saum 对齐至系统图标旁并隐藏其余第三方图标，菜单栏仅保留系统图标与 Saum，所有第三方应用统一收进扩展栏。";
 "settings.shelf.clean_ready" = "简洁菜单栏已生效：菜单栏仅保留系统图标与 Saum，第三方图标已收入扩展栏";
-"settings.shelf.clean_needs_align" = "隐藏推杆位置已偏移，点击「重新对齐」即可自动归位至系统图标左侧";
+"settings.shelf.clean_needs_align" = "隐藏推杆位置已偏移，点按「重新对齐」即可自动归位至系统图标左侧";
 "settings.shelf.realign" = "重新对齐";
 "settings.shelf.desc.off" = "关闭菜单栏收纳。轻按图标正常打开主面板。";
-"settings.shelf.desc.yield" = "用力点按或右键点击菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
-"settings.shelf.desc.bartender" = "用力点按或右键点击 Saum 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
+"settings.shelf.desc.yield" = "用力点按或右键点按菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
+"settings.shelf.desc.bartender" = "用力点按或右键点按 Saum 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
 "settings.shelf.auto_hide" = "闲置后收起";
 "settings.shelf.auto_restore" = "自动恢复";
 "settings.shelf.restore.5s" = "5 秒";
 "settings.shelf.restore.8s" = "8 秒";
 "settings.shelf.restore.15s" = "15 秒";
 "settings.shelf.restore.manual" = "手动";
-"settings.shelf.hide_barrier" = "启用隐藏推杆";
+"settings.shelf.hide_barrier" = "隐藏左侧图标";
 "settings.shelf.hide_barrier.subtitle" = "隐藏左侧菜单栏图标，避免与刘海重叠";
 "settings.shelf.hide_barrier.help" = "零系统权限。可防止左侧菜单栏图标与刘海或 Atoll 等工具重叠。";
 "settings.shelf.barrier_ready" = "⇤ 推杆已就绪（位于 Saum 左侧），常态自动隐藏左侧图标";
@@ -644,7 +656,14 @@
 
 "settings.section.notch" = "灵动半岛";
 "settings.notch.enable" = "启用灵动半岛";
-"settings.notch.enable.subtitle" = "悬停微放大、点击展开，支持日程倒计时与系统状态";
+"settings.notch.downloads" = "下载监控";
+"settings.notch.preview.downloadProgress" = "下载进度";
+"settings.notch.preview.downloadComplete" = "下载完成";
+"notch.download.open_folder" = "打开下载文件夹";
+"notch.download.complete" = "下载完成 · 点按在访达中显示";
+"notch.download.percent_fmt" = "已下载 %d%%";
+"notch.download.downloading" = "正在下载";
+"settings.notch.enable.subtitle" = "悬停微放大、点按展开，支持日程倒计时与系统状态";
 "settings.notch.atoll_conflict" = "检测到 Atoll 正在运行：为避免刘海区域重叠显示，建议先退出 Atoll 再启用 Saum 灵动半岛。";
 "settings.notch.no_hardware_notch" = "当前未检测到带物理刘海的显示器，灵动半岛已自动休眠隐藏；接入带刘海屏幕或打开笔记本屏幕时将自动恢复。";
 "settings.notch.hover_expand" = "悬停自动展开";
@@ -745,7 +764,7 @@
 "settings.notch.notif_mode.ax" = "系统横幅（辅助功能）";
 "settings.notch.notif_mode.db" = "通知中心（完全磁盘访问）";
 "settings.notch.notif_desc.saum" = "零额外权限，仅在灵动半岛弹出 Saum 告警；多条连发时纵向扩展并自动加速消退。";
-"settings.notch.notif_desc.ax" = "事件驱动监听系统横幅，毫秒级同步显示并支持点击直达；悬停暂停，移开即收起。";
+"settings.notch.notif_desc.ax" = "事件驱动监听系统横幅，毫秒级同步显示并支持点按直达；悬停暂停，移开即收起。";
 "settings.notch.notif_desc.db" = "监听通知中心数据库，即使关闭系统右上角横幅也能在灵动半岛弹出并解析应用图标。";
 "settings.notch.notif.other_devices" = "包含其他设备通知";
 "settings.notch.notif.other_devices.subtitle" = "允许来自手机（iPhone 镜像）等其他设备的通知在半岛弹出";
@@ -753,7 +772,7 @@
 "settings.notch.notif.hide_preview" = "隐藏通知正文";
 "settings.notch.notif.hide_preview.subtitle" = "默认隐藏详细内容，鼠标悬停在半岛上时展开";
 "settings.notch.perm.notif_ax" = "辅助功能（横幅监听）";
-"settings.notch.perm.notif_ax.granted" = "已就绪，可即时捕获系统横幅并转发点击";
+"settings.notch.perm.notif_ax.granted" = "已就绪，可即时捕获系统横幅并转发点按";
 "settings.notch.perm.notif_ax.missing" = "授权后可即时监听系统横幅并在半岛响应";
 "settings.notch.perm.notif_db" = "完全磁盘访问（通知库）";
 "settings.notch.perm.notif_db.granted" = "已就绪，可监听通知中心并支持关闭原生横幅";
@@ -902,7 +921,7 @@
 "notch.weather.tip.cloudy_midday" = "多云温和，午间记得休息";
 "notch.weather.tip.cloudy_evening" = "天气平稳，晚间注意休息";
 "notch.weather.sample_city" = "上海";
-"notch.weather.a11y_fmt" = "%@，当前 %d 度，最高 %d 度，最低 %d 度";
+"notch.weather.a11y_fmt" = "%@，当前 %@，最高 %@，最低 %@";
 
 
 /* System Event Animations (Battery Milestones, Bluetooth HID, Volume HUD, Network, Timer) */
@@ -1066,6 +1085,7 @@
 "notch.music.paused" = "已暂停";
 "settings.section.profiles" = "电源与温控情景";
 "settings.profiles.subtitle" = "一键联动切换电池限充、风扇曲线与灵动半岛静音隐私策略。";
+"settings.network.limit_fmt" = "%d MB/s";
 "profile.balanced.title" = "日常均衡";
 "profile.balanced.subtitle" = "80% 限充 · 系统风扇";
 "profile.quietMeeting.title" = "安静会议";
@@ -1102,7 +1122,7 @@
 "onboarding.menubar.subtitle" = "勾选需要常驻的实时指标或切换收纳策略，上方菜单栏将即时演练真实效果。";
 "onboarding.menubar.metrics" = "菜单栏实时指标";
 "onboarding.menubar.stage.live_hint" = "即时生效 · 所见即所得";
-"onboarding.menubar.stage.yield_hint" = "右键或点击即可收缩让位，为长应用菜单留出空间";
+"onboarding.menubar.stage.yield_hint" = "右键或点按即可收缩让位，为长应用菜单留出空间";
 "onboarding.notch.title" = "探索灵动半岛";
 "onboarding.notch.subtitle" = "收起时隐于硬件刘海之中，仅在需要时以微动效浮现；点选下方标签可同步真机预览。";
 "onboarding.notch.tab.music" = "音乐";
@@ -1114,10 +1134,12 @@
 "onboarding.permissions.subtitle" = "不授权也可直接使用全部核心监控。每一项系统权限仅对应下方所列的特定增强能力。";
 "onboarding.permissions.optional_badge" = "可选";
 "onboarding.permissions.screen.reason" = "仅用于在扩展菜单栏中预览被隐藏的第三方菜单栏图标。";
-"onboarding.permissions.accessibility.reason" = "用于点击扩展栏隐藏图标、识别桌面音乐播放器与镜像系统通知。";
+"onboarding.permissions.accessibility.reason" = "用于点按扩展栏隐藏图标、识别桌面音乐播放器与镜像系统通知。";
 "onboarding.permissions.calendar.reason" = "仅在灵动半岛中温和提醒即将开始的日程与会议倒计时。";
 "onboarding.permissions.location.reason" = "按需单次获取所在城市天气与突变预警，不常驻后台追踪位置。";
 "onboarding.permissions.reassurance" = "授权后返回此窗口将自动更新状态；也可随时在「设置」中调整。";
+"onboarding.permissions.deferred" = "权限默认关闭。启用需要权限的功能时，Saum 会说明用途并再请求访问。";
+"onboarding.permissions.continue" = "继续";
 "onboarding.ready.title" = "一切就绪";
 "onboarding.ready.subtitle" = "Saum 已就位于屏幕菜单栏边缘，随时为你静默守护系统脉搏。";
 "onboarding.ready.login_hint" = "每次开机自动静默常驻，空闲占用接近零。";
@@ -1173,6 +1195,20 @@
 "screenshot.action.stow" = "收进半岛";
 "screenshot.action.cancel" = "取消";
 "screenshot.permission.required" = "需要「屏幕录制」权限才能进行框选截图。";
+"screenshot.permission.continue" = "继续";
+"screenshot.recording.save_failed" = "无法保存录屏";
+"screenshot.action.open_settings" = "打开系统设置…";
+"screenshot.color.red" = "红色";
+"screenshot.color.orange" = "橙色";
+"screenshot.color.yellow" = "黄色";
+"screenshot.color.green" = "绿色";
+"screenshot.color.blue" = "蓝色";
+"screenshot.color.white" = "白色";
+"screenshot.color.black" = "黑色";
+"screenshot.stroke.title" = "线宽";
+"screenshot.stroke.thin" = "细";
+"screenshot.stroke.medium" = "中";
+"screenshot.stroke.thick" = "粗";
 "notch.drop.screenshot_stowed" = "截图已复制并收进半岛";
 
 /* Software Updates */
@@ -1207,6 +1243,14 @@
 "notch.event.action_hint" = "执行该提醒操作";
 
 "settings.hotkeys.toggle_clipboard" = "显示或隐藏剪贴板历史";
+"settings.hotkeys.toggle_cleaning_mode" = "开启 / 退出清洁模式";
+"cleaning.title" = "清洁模式";
+"cleaning.start" = "开始清洁模式";
+"cleaning.unlock_hint" = "长按 Esc 2 秒解锁";
+"cleaning.emergency_hint" = "紧急解锁：Control–Option–Command–Esc";
+"cleaning.full_detail" = "已获辅助功能权限，可使用全局输入锁。进入时确认事件拦截可用，否则降级为屏幕与本地输入锁。";
+"cleaning.local_detail" = "已锁定屏幕与本地输入；授权辅助功能可同时锁定媒体键与全局快捷键。";
+"cleaning.authorize" = "授权辅助功能…";
 "settings.tab.clipboard" = "剪贴板";
 "settings.clipboard.section.general" = "通用";
 "settings.clipboard.enable" = "剪贴板历史";
@@ -1226,6 +1270,9 @@
 "settings.clipboard.section.storage" = "存储";
 "settings.clipboard.open_panel" = "打开剪贴板历史";
 "settings.clipboard.clear_unpinned" = "清除未固定的记录";
+"settings.clipboard.clear_unpinned_confirm.title" = "清除未固定的记录？";
+"settings.clipboard.clear_unpinned_confirm.message" = "未固定的剪贴板记录将被删除，已固定的记录会保留。";
+"settings.clipboard.clear_unpinned_confirm.confirm" = "清除未固定记录";
 "settings.clipboard.clear_all" = "清除全部历史";
 "settings.clipboard.clear_confirm.title" = "清除剪贴板历史？";
 "settings.clipboard.clear_confirm.message" = "所有保存的记录（包括已固定的记录）都将被删除。此操作无法撤销。";
@@ -1323,7 +1370,7 @@
 "screenshot.scroll.auto_unavailable" = "需要辅助功能权限以自动滚动（仍可手动滚动拼接）";
 "screenshot.scroll.preview_toggle" = "显示或隐藏实时拼接预览";
 "screenshot.scroll.stitching" = "正在拼接…";
-"screenshot.tool.mosaic.brush_hint" = "马赛克（按住 Option 可自由涂抹）";
+"screenshot.tool.mosaic.brush_hint" = "马赛克（5；按住 Option 可自由涂抹）";
 "screenshot.tool.step" = "步骤序号";
 "clipboard.action.copy_only" = "仅复制";
 "clipboard.clear.cancel" = "取消";
@@ -1355,8 +1402,9 @@
 "menu.copy" = "拷贝";
 "menu.paste" = "粘贴";
 "menu.select_all" = "全选";
+"menu.settings" = "设置…";
 "processes.copy_pid" = "拷贝 PID";
-"quick.awake.off" = "关闭防休眠";
+"quick.awake.off" = "停止保持唤醒";
 "quick.charge_limit" = "电池充电上限";
 "quick.dashboard" = "打开主面板";
 "quick.notch" = "灵动半岛";
@@ -1412,3 +1460,10 @@
 "clipboard.transform.base64_decode" = "Base64 解码";
 "clipboard.transform.uppercase" = "转为大写";
 "clipboard.transform.lowercase" = "转为小写";
+"clipboard.store_error.title" = "剪贴板历史暂不可用";
+"clipboard.store_error.load_failed" = "无法重新加载剪贴板历史；成功重试前将保留现有显示内容。";
+"clipboard.store_error.delete_failed" = "无法删除此项目，它可能仍保留在磁盘中。";
+"clipboard.store_error.clear_unpinned_failed" = "无法清除未固定的历史记录，这些项目可能仍保留在磁盘中。";
+"clipboard.store_error.clear_all_failed" = "无法清除剪贴板历史，已保存的数据可能仍保留在磁盘中。";
+"clipboard.store_error.retry" = "重试";
+"clipboard.store_error.dismiss" = "忽略";

@@ -39,7 +39,6 @@ struct NotchVolumeHUDStrip: View {
     let totalHeight: CGFloat
     let reduceMotion: Bool
 
-    @State private var muteShake: CGFloat = 0
     @State private var rubberStretch: CGFloat = 1.0
     @State private var barThicknessBoost: CGFloat = 0.0
     @State private var boundaryTask: Task<Void, Never>?
@@ -80,7 +79,6 @@ struct NotchVolumeHUDStrip: View {
                             isMuted: isMuted,
                             reduceMotion: reduceMotion
                         )
-                        .modifier(ErrorShakeEffect(progress: reduceMotion ? 0 : muteShake, amplitude: 2.6))
                     case .keyboardBacklight:
                         Image(systemName: state.symbolName)
                             .symbolRenderingMode(.palette)
@@ -136,13 +134,6 @@ struct NotchVolumeHUDStrip: View {
             .frame(width: wing, alignment: .trailing)
         }
         .frame(height: totalHeight)
-        .onChange(of: state.isMuted) { _, muted in
-            guard muted, state.kind == .volume, !reduceMotion else { return }
-            muteShake = 0
-            withAnimation(.linear(duration: 0.34)) {
-                muteShake = 1
-            }
-        }
         .onChange(of: state.effectiveLevel) { _, _ in
             guard !reduceMotion else { return }
             withAnimation(.spring(duration: 0.16, bounce: 0.18)) {
@@ -446,4 +437,3 @@ struct VolumeSpeakerCanvas: View, Animatable {
         }
     }
 }
-

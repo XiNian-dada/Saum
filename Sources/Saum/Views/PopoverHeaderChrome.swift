@@ -18,9 +18,13 @@ struct PopoverPinButton: View {
             if !pinned { popover?.performClose(nil) }
         } label: {
             Image(systemName: pinned ? "pin.fill" : "pin")
-                .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(pinned ? Color.accentColor : Color.primary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
+        .controlSize(.regular)
+        .accessibilityLabel(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .help(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .onChange(of: state.isPopoverOpen) { _, open in
             if !open {

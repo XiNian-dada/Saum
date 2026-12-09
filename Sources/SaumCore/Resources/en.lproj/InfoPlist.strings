@@ -1,0 +1,9 @@
+"NSScreenCaptureUsageDescription" = "Saum uses screen recording to show previews of hidden menu bar icons when the overflow bar is enabled.";
+"NSCalendarsUsageDescription" = "Saum accesses your calendar to show upcoming events when calendar features are enabled.";
+"NSCalendarsFullAccessUsageDescription" = "Saum accesses your calendar to show upcoming events when calendar features are enabled.";
+"NSLocationUsageDescription" = "Saum uses your location once to determine your city when automatic weather location is enabled.";
+"NSLocationWhenInUseUsageDescription" = "Saum uses your location once to determine your city when automatic weather location is enabled.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Saum uses your location once to determine your city when automatic weather location is enabled.";
+"NSAppleEventsUsageDescription" = "Saum communicates with supported music apps when you use playback controls.";
+"NSBluetoothAlwaysUsageDescription" = "Saum listens for nearby supported device events when that feature is enabled.";
+"NSCameraUsageDescription" = "Saum displays a local camera preview only when you open the Mirror view.";

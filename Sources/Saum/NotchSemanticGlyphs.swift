@@ -298,17 +298,16 @@ struct NotchHUDGlyph: View {
 }
 
 /// Simple, intuitive geometric battery morph: smooth green charge fill + lightning bolt on AC connect,
-/// calm amber fill settle on switching to battery power.
+/// calm neutral fill settle on switching to battery power.
 private struct NotchPowerBatteryGlyph: View {
     let connected: Bool
     let active: Bool
 
     private static let chargeGreen = Color(red: 0.22, green: 0.86, blue: 0.42)
-    private static let batteryAmber = Color(red: 1.0, green: 0.68, blue: 0.24)
 
     var body: some View {
         let fillFraction: CGFloat = connected ? (active ? 0.96 : 0.32) : (active ? 0.62 : 0.88)
-        let fillColor = connected ? Self.chargeGreen : Self.batteryAmber
+        let fillColor = connected ? Self.chargeGreen : SaumPalette.neutral
 
         HStack(spacing: 1.2) {
             ZStack(alignment: .leading) {
@@ -323,7 +322,7 @@ private struct NotchPowerBatteryGlyph: View {
 
                 if connected {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 7.2, weight: .black))
+                        .font(NotchType.micro.weight(.black))
                         .foregroundStyle(Color.black.opacity(0.90))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .scaleEffect(active ? 1.0 : 0.55)

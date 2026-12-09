@@ -107,6 +107,48 @@ final class NotchWeatherTests: XCTestCase {
         XCTAssertLessThanOrEqual(tracker.deliveredKeys.count, 24)
     }
 
+    func testCityGridQuantizationRemovesPreciseCoordinatesAndIsIdempotent() {
+        let coordinates = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: 37.7749295, longitude: -122.4194155)
+        XCTAssertEqual(coordinates.latitude, 37.75)
+        XCTAssertEqual(coordinates.longitude, -122.40)
+        let repeated = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: coordinates.latitude, longitude: coordinates.longitude)
+        XCTAssertEqual(repeated.latitude, coordinates.latitude)
+        XCTAssertEqual(repeated.longitude, coordinates.longitude)
+    }
+
+    func testCityGridQuantizationClampsCoordinatesAndNormalizesSignedZero() {
+        let upper = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: 95, longitude: -185)
+        XCTAssertEqual(upper.latitude, 90)
+        XCTAssertEqual(upper.longitude, -180)
+        let lower = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: -95, longitude: 185)
+        XCTAssertEqual(lower.latitude, -90)
+        XCTAssertEqual(lower.longitude, 180)
+        let zero = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: -0.001, longitude: -0.0)
+        XCTAssertEqual(zero.latitude, 0)
+        XCTAssertEqual(zero.longitude, 0)
+        XCTAssertEqual(zero.latitude.sign, .plus)
+        XCTAssertEqual(zero.longitude.sign, .plus)
+    }
+
+    func testForecastURLAlwaysUsesCityGridWithTwoDecimalPlaces() throws {
+        for (latitude, longitude, expectedLatitude, expectedLongitude) in [
+            (37.7749295, -122.4194155, "37.75", "-122.40"),
+            (31.2304, 121.4737, "31.25", "121.45"),
+            (90, -180, "90.00", "-180.00"),
+            (-90, 180, "-90.00", "180.00"),
+            (-0.001, -0.0, "0.00", "0.00")
+        ] {
+            let url = try XCTUnwrap(OpenMeteoParser.buildForecastURL(latitude: latitude, longitude: longitude))
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            let items = try XCTUnwrap(components.queryItems)
+            XCTAssertEqual(items.first { $0.name == "latitude" }?.value, expectedLatitude)
+            XCTAssertEqual(items.first { $0.name == "longitude" }?.value, expectedLongitude)
+        }
+        XCTAssertNil(OpenMeteoParser.buildForecastURL(latitude: 95, longitude: -185))
+        XCTAssertNil(OpenMeteoParser.buildForecastURL(latitude: .nan, longitude: 0))
+        XCTAssertNil(OpenMeteoParser.buildForecastURL(latitude: 0, longitude: .infinity))
+    }
+
     func testOpenMeteoForecastAndGeocodingParsers() throws {
         let forecastJSON = """
         {

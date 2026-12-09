@@ -187,7 +187,7 @@ struct NotchSystemEventCard: View {
                 .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                 .foregroundStyle(tint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .minimumScaleFactor(0.85)
 
         case .privacy(let notice):
             let activeTint: Color = switch notice.kind {
@@ -210,14 +210,14 @@ struct NotchSystemEventCard: View {
                 .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                 .foregroundStyle(isBreak ? SaumPalette.normal : SaumPalette.warning)
                 .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .minimumScaleFactor(0.85)
 
         case .processExited(let notice):
             Text(verbatim: SaumFormat.duration(notice.elapsedSeconds, language: language))
                 .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(SaumPalette.normal)
                 .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .minimumScaleFactor(0.85)
 
         case .keepAwakeReleased(let notice):
             switch notice.reason {
@@ -240,7 +240,7 @@ struct NotchSystemEventCard: View {
                     .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(SaumPalette.normal)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+                    .minimumScaleFactor(0.85)
             }
 
         case .listeningMode(let notice):
@@ -265,7 +265,7 @@ struct NotchSystemEventCard: View {
                 .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                 .foregroundStyle(style)
                 .lineLimit(1)
-                .minimumScaleFactor(0.76)
+                .minimumScaleFactor(0.85)
                 .id(notice.mode)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 .animation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.34, bounce: 0.14), value: notice.mode)
@@ -308,7 +308,7 @@ struct NotchSystemEventCard: View {
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+                    .minimumScaleFactor(0.85)
 
                 if !compact {
                     Spacer(minLength: 4)
@@ -348,7 +348,7 @@ struct NotchSystemEventCard: View {
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .minimumScaleFactor(0.84)
+                    .minimumScaleFactor(0.85)
 
                 if !compact, let appPID = notice.appToActivatePID {
                     Spacer(minLength: 4)
@@ -380,7 +380,7 @@ struct NotchSystemEventCard: View {
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+                    .minimumScaleFactor(0.85)
 
                 if !compact,
                    case .processExited(_, _, let appPID, _) = notice.reason,
@@ -403,7 +403,7 @@ struct NotchSystemEventCard: View {
                 .foregroundStyle(.white.opacity(0.94))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .minimumScaleFactor(0.86)
+                    .minimumScaleFactor(0.85)
         }
     }
 

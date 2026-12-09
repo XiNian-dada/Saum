@@ -14,11 +14,14 @@ private enum ClipboardImageCaptureLimits {
 @Observable
 final class ClipboardMonitor {
     private(set) var items: [ClipboardItem] = []
+    private(set) var storeError: ClipboardStoreFailure?
+    private(set) var hasVerifiedStoreContents = false
     private(set) var isMonitoring = false
     private(set) var diskUsageBytes: Int64 = 0
 
     private var currentPrefs = UserPreferences()
     private let store: ClipboardHistoryStore
+    private let operationCoordinator: ClipboardOperationCoordinator
     private let thumbnailCache = LRUCache<String, NSImage>(capacity: 24)
     private let previewCache = LRUCache<String, NSImage>(capacity: 6)
     private let panelPayloadCache = LRUCache<UUID, ClipboardItem>(capacity: 16)
@@ -35,6 +38,7 @@ final class ClipboardMonitor {
 
     init(store: ClipboardHistoryStore = ClipboardHistoryStore()) {
         self.store = store
+        operationCoordinator = ClipboardOperationCoordinator(store: store)
     }
 
     func sync(prefs: UserPreferences, isBenchMode: Bool) {
@@ -78,6 +82,8 @@ final class ClipboardMonitor {
                 startTimer()
                 startTask = nil
             } catch {
+                operationCoordinator.recordLoadFailure()
+                applyOperationState()
                 if self.monitorGeneration == generation {
                     stop()
                 }
@@ -164,29 +170,62 @@ final class ClipboardMonitor {
         }
     }
 
-    func delete(id: UUID) {
+    func delete(id: UUID, undoManager: UndoManager?) {
         Task { [weak self] in
             guard let self else { return }
-            try? await store.delete(id: id)
-            await refreshFromStore()
+            let item: ClipboardItem?
+            do {
+                item = try await store.loadFullItem(id: id)
+            } catch {
+                operationCoordinator.recordLoadFailure()
+                applyOperationState()
+                return
+            }
+            let imageData: Data?
+            if let filename = item?.imageBlobFilename {
+                imageData = await store.loadImageData(blobFilename: filename)
+            } else {
+                imageData = nil
+            }
+            let result = await operationCoordinator.delete(id: id, limit: fetchLimit)
+            applyOperationState()
+            if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
+            if result.mutationSucceeded, let item,
+               item.imageBlobFilename == nil || imageData != nil {
+                undoManager?.registerUndo(withTarget: self) { monitor in monitor.restoreDeletedItem(item, imageData: imageData) }
+            }
+        }
+    }
+
+    private func restoreDeletedItem(_ item: ClipboardItem, imageData: Data?) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await store.upsert(item, imageData: imageData, maxUnpinnedCount: currentPrefs.clipboardMaxItems)
+                await refreshFromStore()
+            } catch {
+                return
+            }
         }
     }
 
     func clearUnpinned() {
         Task { [weak self] in
             guard let self else { return }
-            try? await store.clearUnpinned()
-            releaseThumbnailCache()
-            await refreshFromStore()
+            let result = await operationCoordinator.clearUnpinned(limit: fetchLimit)
+            if result.mutationSucceeded { releaseThumbnailCache() }
+            applyOperationState()
+            if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
         }
     }
 
     func clearAll() {
         Task { [weak self] in
             guard let self else { return }
-            try? await store.clearAll()
-            releaseThumbnailCache()
-            await refreshFromStore()
+            let result = await operationCoordinator.clearAll(limit: fetchLimit)
+            if result.mutationSucceeded { releaseThumbnailCache() }
+            applyOperationState()
+            if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
         }
     }
 
@@ -198,13 +237,39 @@ final class ClipboardMonitor {
 
     func refreshFromStore() async {
         guard storeOpened else { return }
-        do {
-            let fetchLimit = max(500, currentPrefs.clipboardMaxItems + 200)
-            items = try await store.loadRecentSummaries(limit: fetchLimit)
-            diskUsageBytes = await store.diskUsageBytes()
-        } catch {
-            items = []
+        let succeeded = await operationCoordinator.load(limit: fetchLimit)
+        applyOperationState()
+        if succeeded { diskUsageBytes = await store.diskUsageBytes() }
+    }
+
+    func retryStoreOperation() {
+        if storeOpened {
+            Task { [weak self] in
+                guard let self else { return }
+                let result = await operationCoordinator.retryFailedOperation(limit: fetchLimit)
+                if result.mutationSucceeded { releaseThumbnailCache() }
+                applyOperationState()
+                if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
+            }
+        } else {
+            sync(prefs: currentPrefs, isBenchMode: false)
         }
+    }
+
+    func dismissStoreError() {
+        operationCoordinator.dismissStoreError()
+        applyOperationState()
+    }
+
+    private var fetchLimit: Int {
+        max(500, currentPrefs.clipboardMaxItems + 200)
+    }
+
+    private func applyOperationState() {
+        let state = operationCoordinator.state
+        items = state.items
+        storeError = state.storeError
+        hasVerifiedStoreContents = state.hasVerifiedStoreContents
     }
 
     func imageData(filename: String) async -> Data? {

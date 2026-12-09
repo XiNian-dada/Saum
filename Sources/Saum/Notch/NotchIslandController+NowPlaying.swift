@@ -24,7 +24,8 @@ extension NotchIslandController {
         case .systemEvent:
             if case .timerComplete = model.systemEvent { break }
             collapse(userInitiated: true)
-        case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
+        case .downloadProgress, .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror,
+             .usbConnection, .audioConnection, .airPodsShowcase:
             break
         }
     }
@@ -213,7 +214,6 @@ extension NotchIslandController {
 
     func nextNowPlayingTrack() {
         guard isSurfaceActive else { return }
-        performNotchHaptic(.alignment)
         model.nowPlayingSkipDirection = 1
         if isPreviewSurface {
             cyclePreviewMusicTrack()
@@ -224,7 +224,6 @@ extension NotchIslandController {
 
     func previousNowPlayingTrack() {
         guard isSurfaceActive else { return }
-        performNotchHaptic(.alignment)
         model.nowPlayingSkipDirection = -1
         if isPreviewSurface {
             cyclePreviewMusicTrack()

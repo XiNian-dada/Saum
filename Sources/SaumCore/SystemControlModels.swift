@@ -10,6 +10,7 @@ public enum GlobalHotkeyAction: String, Codable, CaseIterable, Identifiable, Sen
     case toggleCollapsedLyrics
     case captureScreenshot
     case toggleClipboardHistory
+    case toggleCleaningMode
 
     public var id: String { rawValue }
 
@@ -22,6 +23,7 @@ public enum GlobalHotkeyAction: String, Codable, CaseIterable, Identifiable, Sen
         case .toggleCollapsedLyrics: return 4
         case .captureScreenshot: return 5
         case .toggleClipboardHistory: return 6
+        case .toggleCleaningMode: return 7
         }
     }
 
@@ -34,6 +36,7 @@ public enum GlobalHotkeyAction: String, Codable, CaseIterable, Identifiable, Sen
         case .toggleCollapsedLyrics: return 37 // L
         case .captureScreenshot: return 0 // A
         case .toggleClipboardHistory: return 9
+        case .toggleCleaningMode: return 40
         }
     }
 
@@ -51,6 +54,7 @@ public enum GlobalHotkeyAction: String, Codable, CaseIterable, Identifiable, Sen
         case .toggleCollapsedLyrics: return "⌥⌘L"
         case .captureScreenshot: return "⌥⌘A"
         case .toggleClipboardHistory: return "⌥⌘V"
+        case .toggleCleaningMode: return "⌥⌘K"
         }
     }
 
@@ -62,6 +66,7 @@ public enum GlobalHotkeyAction: String, Codable, CaseIterable, Identifiable, Sen
         case .toggleCollapsedLyrics: return "settings.hotkeys.toggle_collapsed_lyrics"
         case .captureScreenshot: return "settings.hotkeys.capture_screenshot"
         case .toggleClipboardHistory: return "settings.hotkeys.toggle_clipboard"
+        case .toggleCleaningMode: return "settings.hotkeys.toggle_cleaning_mode"
         }
     }
 }

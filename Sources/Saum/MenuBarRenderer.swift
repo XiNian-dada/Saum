@@ -31,8 +31,6 @@ enum MeterGlyph: String, Hashable, Sendable {
 enum MenuBarRenderer {
     enum StatusTone: Int, Equatable, Hashable, Sendable {
         case monochrome = 0
-        case green = 1
-        case cyan = 2
         case orange = 3
         case red = 4
     }
@@ -96,6 +94,7 @@ enum MenuBarRenderer {
         let alertSummary: AlertSummary?
         let items: [MetricItem]
         let isDarkAppearance: Bool
+        let appearanceName: String
         let scale: CGFloat
     }
 
@@ -113,7 +112,7 @@ enum MenuBarRenderer {
 
     /// Matches macOS `NSFont.menuBarFont(ofSize: 0)` (`13pt`, `capHeight = 9.16`) with tabular digits.
     private static let textFont = NSFont.monospacedDigitSystemFont(ofSize: 13.0, weight: .medium)
-    private static let stackedRateFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+    private static let stackedRateFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
     private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
     private static let valueWidths: [ValueFormat: CGFloat] = {
         var map: [ValueFormat: CGFloat] = [
@@ -155,27 +154,25 @@ enum MenuBarRenderer {
         ctx.restoreGState()
     }
 
-    private static func resolveColor(for itemTone: StatusTone, isDark: Bool, primaryColorKey: Int, primaryColor: NSColor) -> (key: Int, color: NSColor) {
-        let key = itemTone.rawValue * 2 + (isDark ? 1 : 0)
+    private static func resolveColor(
+        for itemTone: StatusTone,
+        isDark: Bool,
+        primaryColorKey: Int,
+        primaryColor: NSColor,
+        appearance: NSAppearance = NSApp.effectiveAppearance
+    ) -> (key: Int, color: NSColor) {
         switch itemTone {
         case .monochrome:
             return (primaryColorKey, primaryColor)
-        case .green:
-            return (key, isDark
-                ? NSColor(srgbRed: 0.22, green: 0.85, blue: 0.45, alpha: 1)
-                : NSColor(srgbRed: 0.09, green: 0.44, blue: 0.22, alpha: 1))
-        case .cyan:
-            return (key, isDark
-                ? NSColor(srgbRed: 0.32, green: 0.78, blue: 0.98, alpha: 1)
-                : NSColor(srgbRed: 0.06, green: 0.38, blue: 0.66, alpha: 1))
-        case .orange:
-            return (key, isDark
-                ? NSColor(srgbRed: 1.0, green: 0.65, blue: 0.18, alpha: 1)
-                : NSColor(srgbRed: 0.62, green: 0.29, blue: 0.0, alpha: 1))
-        case .red:
-            return (key, isDark
-                ? NSColor(srgbRed: 1.0, green: 0.36, blue: 0.35, alpha: 1)
-                : NSColor(srgbRed: 0.72, green: 0.11, blue: 0.13, alpha: 1))
+        case .orange, .red:
+            let base: NSColor = (itemTone == .orange) ? .systemOrange : .systemRed
+            var color = base
+            appearance.performAsCurrentDrawingAppearance {
+                color = NSColor(cgColor: base.cgColor) ?? base
+            }
+            let hcBit = appearance.name.rawValue.contains("HighContrast") ? 2 : 0
+            let key = (itemTone.rawValue << 2) | (isDark ? 1 : 0) | hcBit
+            return (key, color)
         }
     }
 
@@ -189,10 +186,9 @@ enum MenuBarRenderer {
     ) -> NSImage {
         let activeAlerts = (alertSummary?.isEmpty == false) ? alertSummary : nil
         let hasSemanticTint = (activeAlerts != nil) || (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
+        let effectiveAppearance = appearance ?? NSApp.effectiveAppearance
         let isDark: Bool = {
-            guard hasSemanticTint else { return false }
-            let effective = appearance ?? NSApp.effectiveAppearance
-            let match = effective.bestMatch(from: [.darkAqua, .aqua])
+            let match = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
             return match == .darkAqua
         }()
 
@@ -202,6 +198,7 @@ enum MenuBarRenderer {
             alertSummary: activeAlerts,
             items: items,
             isDarkAppearance: isDark,
+            appearanceName: effectiveAppearance.name.rawValue,
             scale: scale
         )
         if key == lastKey, let cached = lastImage {
@@ -218,7 +215,13 @@ enum MenuBarRenderer {
         let primaryColorKey: Int = hasSemanticTint ? (isDark ? 1 : 0) : 0
         let primaryColor: NSColor = (primaryColorKey == 1) ? .white : .black
 
-        let statusTint = resolveColor(for: tone, isDark: isDark, primaryColorKey: primaryColorKey, primaryColor: primaryColor)
+        let statusTint = resolveColor(
+            for: tone,
+            isDark: isDark,
+            primaryColorKey: primaryColorKey,
+            primaryColor: primaryColor,
+            appearance: effectiveAppearance
+        )
         let textAttrs: [NSAttributedString.Key: Any] = [
             .font: textFont,
             .foregroundColor: primaryColor
@@ -242,7 +245,13 @@ enum MenuBarRenderer {
 
         if let alerts = activeAlerts {
             if alerts.criticalCount > 0 {
-                let tint = resolveColor(for: .red, isDark: isDark, primaryColorKey: primaryColorKey, primaryColor: primaryColor)
+                let tint = resolveColor(
+                    for: .red,
+                    isDark: isDark,
+                    primaryColorKey: primaryColorKey,
+                    primaryColor: primaryColor,
+                    appearance: effectiveAppearance
+                )
                 let sym = cachedSymbol(.symbol("exclamationmark.octagon.fill"), role: 4, colorKey: tint.key, color: tint.color, scale: scale)
                 let attrs: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.criticalCount)", attributes: attrs))
@@ -251,7 +260,13 @@ enum MenuBarRenderer {
                 preparedAlertSegments.append(PreparedAlertSegment(symbol: sym, line: line, textWidth: w))
             }
             if alerts.warningCount > 0 {
-                let tint = resolveColor(for: .orange, isDark: isDark, primaryColorKey: primaryColorKey, primaryColor: primaryColor)
+                let tint = resolveColor(
+                    for: .orange,
+                    isDark: isDark,
+                    primaryColorKey: primaryColorKey,
+                    primaryColor: primaryColor,
+                    appearance: effectiveAppearance
+                )
                 let sym = cachedSymbol(.symbol("exclamationmark.triangle.fill"), role: 4, colorKey: tint.key, color: tint.color, scale: scale)
                 let attrs: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(alerts.warningCount)", attributes: attrs))
@@ -298,7 +313,13 @@ enum MenuBarRenderer {
         var preparedItems: [PreparedMetric] = []
         preparedItems.reserveCapacity(items.count)
         for item in items {
-            let itemTint = resolveColor(for: item.symbolTone, isDark: isDark, primaryColorKey: primaryColorKey, primaryColor: primaryColor)
+            let itemTint = resolveColor(
+                for: item.symbolTone,
+                isDark: isDark,
+                primaryColorKey: primaryColorKey,
+                primaryColor: primaryColor,
+                appearance: effectiveAppearance
+            )
             // Keep slot width invariant across every icon style of a given metric so switching icons in Settings
             // never shifts the status bar anchor.
             let slotW: CGFloat = switch item.metric {
@@ -395,7 +416,13 @@ enum MenuBarRenderer {
                 cornerHeight: pillRect.height / 2.0,
                 transform: nil
             )
-            let pillTone = resolveColor(for: alerts.criticalCount > 0 ? .red : .orange, isDark: isDark, primaryColorKey: primaryColorKey, primaryColor: primaryColor).color
+            let pillTone = resolveColor(
+                for: alerts.criticalCount > 0 ? .red : .orange,
+                isDark: isDark,
+                primaryColorKey: primaryColorKey,
+                primaryColor: primaryColor,
+                appearance: effectiveAppearance
+            ).color
             ctx.saveGState()
             ctx.addPath(pillPath)
             ctx.setFillColor(pillTone.withAlphaComponent(isDark ? 0.20 : 0.12).cgColor)

@@ -190,10 +190,10 @@ extension AppState {
                 if smcOptions.contains(.batteryTempAndPower) {
                     lastBatteryPowerSampleAt = now
                 }
-
                 if let batResult = hw.2 {
                     lastBatteryHardwareSampleAt = now
                     batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
+                    if case .transientError = batResult { await stopForcedDischargeForInvalidTelemetryIfNeeded() }
                 }
                 if let readFans = hw.0.fans {
                     lastFansHardwareSampleAt = now
@@ -247,10 +247,10 @@ extension AppState {
             recomputeTelemetryAnomalies()
         } while pendingVitalsRefresh && isPopoverOpen && !Task.isCancelled
     }
-
     @discardableResult
     func applySampledBattery(_ result: BatteryReadResult, forcePublish: Bool) -> Bool {
         let resolution = batteryPresenceTracker.record(result, previousTelemetry: latestSampledBattery)
+        if case .transientError = result { return false }
         let batteryChanged = latestSampledBattery != resolution.telemetry
         latestSampledBattery = resolution.telemetry
         updateActiveBatteryOverrideFlag()

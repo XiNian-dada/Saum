@@ -410,7 +410,7 @@ private struct NotchRailLyricRow: View {
                 .multilineTextAlignment(.center)
                 .lineSpacing(1.5)
                 .lineLimit(isActive ? 2 : 1)
-                .minimumScaleFactor(0.84)
+                .minimumScaleFactor(0.85)
                 .truncationMode(.tail)
                 .foregroundStyle((isActive && words.isEmpty) ? highlightColor : .white)
                 .padding(.horizontal, 4)
@@ -431,25 +431,38 @@ private struct NotchRailLyricRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            // Keep a single structurally-stable view tree across Next -> Active -> Previous so
-            // flipping `interactive` never destroys/re-creates `content` or causes a crossfade dip.
+            // Keep a single structurally-stable view tree across Next -> Active -> Previous without
+            // `.disabled(true)` dimming, while seekable rows remain keyboard-focusable and VoiceOver-activatable.
             content
                 .contentShape(Rectangle())
+                .onTapGesture {
+                    if let seekTime { onSeekToTime(seekTime) }
+                }
+                .focusable(interactive)
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    guard let seekTime else { return .ignored }
+                    onSeekToTime(seekTime)
+                    return .handled
+                }
+                .onHover { hovering in
+                    isHovered = interactive && hovering
+                }
+                .accessibilityLabel(Text(verbatim: text))
+                .accessibilityHint(
+                    seekTime.map {
+                        Text(verbatim: "\(L10n.string("notch.music.progress", language: language)): \(NowPlayingTrack.formatClock($0))")
+                    } ?? Text(verbatim: "")
+                )
+                .accessibilityAddTraits(interactive ? .isButton : [])
+                .accessibilityAction {
+                    if let seekTime { onSeekToTime(seekTime) }
+                }
                 .contextMenu {
                     Button(L10n.string("notch.lyrics.copy", language: language)) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(text, forType: .string)
                     }
                 }
-                .onTapGesture {
-                    if let seekTime {
-                        onSeekToTime(seekTime)
-                    }
-                }
-                .onHover { hovering in
-                    isHovered = interactive && hovering
-                }
-                .accessibilityAddTraits(interactive ? .isButton : [])
         }
     }
 }
@@ -595,7 +608,7 @@ struct NotchCollapsedLyricStripView: View {
                     .font(NotchType.callout.weight(.semibold))
                     .foregroundStyle(lyricHighlightColor.opacity(track.isPlaying ? 0.94 : 0.56))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.86)
+                    .minimumScaleFactor(0.85)
                     .truncationMode(.tail)
                     .padding(.bottom, 2)
                     .frame(maxWidth: .infinity, alignment: .center)

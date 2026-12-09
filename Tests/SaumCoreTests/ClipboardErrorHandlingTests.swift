@@ -1,0 +1,199 @@
+import XCTest
+@testable import SaumCore
+
+@MainActor
+final class ClipboardErrorHandlingTests: XCTestCase {
+    func testFailedDeleteAndReloadPreserveItemsAndWarnThatDeletionMayRemainOnDisk() async throws {
+        let items = try makeItems()
+        let store = MockClipboardHistoryStore(items: items, deleteShouldFail: true)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+        await store.failNextLoads(1)
+
+        let result = await coordinator.delete(id: items[0].id)
+
+        XCTAssertFalse(result.mutationSucceeded)
+        XCTAssertFalse(result.loadSucceeded)
+        XCTAssertEqual(coordinator.state.items, items)
+        XCTAssertEqual(coordinator.state.storeError, .deleteFailed)
+    }
+
+    func testFailedClearUnpinnedAndReloadPreserveItems() async throws {
+        let items = try makeItems()
+        let store = MockClipboardHistoryStore(items: items, clearUnpinnedShouldFail: true)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+        await store.failNextLoads(1)
+
+        let result = await coordinator.clearUnpinned()
+
+        XCTAssertFalse(result.mutationSucceeded)
+        XCTAssertFalse(result.loadSucceeded)
+        XCTAssertEqual(coordinator.state.items, items)
+        XCTAssertEqual(coordinator.state.storeError, .clearUnpinnedFailed)
+    }
+
+    func testFailedClearAllAndReloadPreserveItems() async throws {
+        let items = try makeItems()
+        let store = MockClipboardHistoryStore(items: items, clearAllShouldFail: true)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+        await store.failNextLoads(1)
+
+        let result = await coordinator.clearAll()
+
+        XCTAssertFalse(result.mutationSucceeded)
+        XCTAssertFalse(result.loadSucceeded)
+        XCTAssertEqual(coordinator.state.items, items)
+        XCTAssertEqual(coordinator.state.storeError, .clearAllFailed)
+    }
+
+    func testFailedClearAllWithSuccessfulReloadStillSurfacesMutationError() async throws {
+        let items = try makeItems()
+        let store = MockClipboardHistoryStore(items: items, clearAllShouldFail: true)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+
+        let result = await coordinator.clearAll()
+
+        XCTAssertFalse(result.mutationSucceeded)
+        XCTAssertTrue(result.loadSucceeded)
+        XCTAssertEqual(coordinator.state.items, items)
+        XCTAssertEqual(coordinator.state.storeError, .clearAllFailed)
+        XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+
+        let retryStillFailing = await coordinator.retryFailedOperation()
+        XCTAssertFalse(retryStillFailing.mutationSucceeded)
+        XCTAssertEqual(coordinator.state.storeError, .clearAllFailed)
+    }
+
+    func testSuccessfulClearAllWithFailedReloadShowsVerifiedMutationAndLoadWarning() async throws {
+        let items = try makeItems()
+        let store = MockClipboardHistoryStore(items: items)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+        await store.failNextLoads(1)
+
+        let result = await coordinator.clearAll()
+
+        XCTAssertTrue(result.mutationSucceeded)
+        XCTAssertFalse(result.loadSucceeded)
+        XCTAssertTrue(coordinator.state.items.isEmpty)
+        XCTAssertEqual(coordinator.state.storeError, .loadFailed)
+        XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+    }
+
+    func testFailedRefreshRetainsItemsUntilRetrySucceeds() async throws {
+        let initial = try makeItems()
+        let replacement = try makeItems(prefix: "updated")
+        let store = MockClipboardHistoryStore(items: initial)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(initial, into: coordinator)
+        await store.replaceItems(replacement)
+        await store.failNextLoads(1)
+
+        let failedLoad = await coordinator.load()
+        XCTAssertFalse(failedLoad)
+        XCTAssertEqual(coordinator.state.items, initial)
+        XCTAssertEqual(coordinator.state.storeError, .loadFailed)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+
+        let retrySucceeded = await coordinator.load()
+        XCTAssertTrue(retrySucceeded)
+        XCTAssertEqual(coordinator.state.items, replacement)
+        XCTAssertNil(coordinator.state.storeError)
+        XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+    }
+
+    func testDismissingInitialLoadFailureDoesNotConfirmEmptyHistory() async {
+        let store = MockClipboardHistoryStore(items: [], loadFailuresRemaining: 1)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+
+        let succeeded = await coordinator.load()
+        XCTAssertFalse(succeeded)
+        coordinator.dismissStoreError()
+
+        XCTAssertNil(coordinator.state.storeError)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+    }
+
+    func testStoreFailureMessagesResolveInBothLanguages() {
+        for failure in ClipboardStoreFailure.allCases {
+            XCTAssertNotEqual(L10n.string(failure.localizationKey, language: .en), failure.localizationKey)
+            XCTAssertNotEqual(L10n.string(failure.localizationKey, language: .zhHans), failure.localizationKey)
+        }
+    }
+
+    private func loadInitial(
+        _ items: [ClipboardItem],
+        into coordinator: ClipboardOperationCoordinator
+    ) async {
+        let loaded = await coordinator.load()
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(coordinator.state.items, items)
+    }
+
+    private func makeItems(prefix: String = "entry") throws -> [ClipboardItem] {
+        var pinned = try XCTUnwrap(ClipboardItem.makeText("\(prefix)-pinned"))
+        pinned.isPinned = true
+        let unpinned = try XCTUnwrap(ClipboardItem.makeText("\(prefix)-unpinned"))
+        return [pinned, unpinned]
+    }
+}
+
+private actor MockClipboardHistoryStore: ClipboardHistoryStoring {
+    private var items: [ClipboardItem]
+    private var loadFailuresRemaining: Int
+    private let deleteShouldFail: Bool
+    private let clearUnpinnedShouldFail: Bool
+    private let clearAllShouldFail: Bool
+
+    init(
+        items: [ClipboardItem],
+        loadFailuresRemaining: Int = 0,
+        deleteShouldFail: Bool = false,
+        clearUnpinnedShouldFail: Bool = false,
+        clearAllShouldFail: Bool = false
+    ) {
+        self.items = items
+        self.loadFailuresRemaining = loadFailuresRemaining
+        self.deleteShouldFail = deleteShouldFail
+        self.clearUnpinnedShouldFail = clearUnpinnedShouldFail
+        self.clearAllShouldFail = clearAllShouldFail
+    }
+
+    func loadRecentSummaries(limit: Int) async throws -> [ClipboardItem] {
+        if loadFailuresRemaining > 0 {
+            loadFailuresRemaining -= 1
+            throw MockStoreError.failure
+        }
+        return Array(items.prefix(limit))
+    }
+
+    func delete(id: UUID) async throws {
+        guard !deleteShouldFail else { throw MockStoreError.failure }
+        items.removeAll { $0.id == id }
+    }
+
+    func clearUnpinned() async throws {
+        guard !clearUnpinnedShouldFail else { throw MockStoreError.failure }
+        items.removeAll { !$0.isPinned }
+    }
+
+    func clearAll() async throws {
+        guard !clearAllShouldFail else { throw MockStoreError.failure }
+        items = []
+    }
+
+    func replaceItems(_ replacement: [ClipboardItem]) {
+        items = replacement
+    }
+
+    func failNextLoads(_ count: Int) {
+        loadFailuresRemaining = count
+    }
+}
+
+private enum MockStoreError: Error {
+    case failure
+}

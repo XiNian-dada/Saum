@@ -47,6 +47,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     private var ocrGeneration: UInt64 = 0
     private var feedbackTask: Task<Void, Never>?
     private var feedbackBanner: NSVisualEffectView?
+    private var previousApp: NSRunningApplication?
 
     var capturedDisplayID: CGDirectDisplayID? {
         guard let screen = capture?.screen,
@@ -61,8 +62,14 @@ final class ScreenshotOverlayWindowController: NSObject {
     var overlayWindow: ScreenshotOverlayWindow?
     var canvasView: ScreenshotCanvasView?
 
-    func present(capture: ScreenshotCaptureSession.CapturedDisplay, language: AppLanguage) {
+    func present(
+        capture: ScreenshotCaptureSession.CapturedDisplay,
+        language: AppLanguage,
+        isStowEnabled: Bool
+    ) {
         dismiss()
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
         self.capture = capture
         self.language = language
 
@@ -88,7 +95,8 @@ final class ScreenshotOverlayWindowController: NSObject {
         let canvas = ScreenshotCanvasView(
             frame: localContentRect,
             capture: capture,
-            language: language
+            language: language,
+            isStowEnabled: isStowEnabled
         )
         canvas.onConfirmStow = { [weak self] in self?.confirmStow() }
         canvas.onCopyOnly = { [weak self] in self?.copySelection() }
@@ -136,6 +144,10 @@ final class ScreenshotOverlayWindowController: NSObject {
         }
         overlayWindow = nil
         capture = nil
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            previousApp?.activate()
+        }
+        previousApp = nil
         NSCursor.arrow.set()
     }
 
@@ -227,7 +239,11 @@ final class ScreenshotOverlayWindowController: NSObject {
                 callback?()
                 return
             } catch {
-                NSSound.beep()
+                let alert = NSAlert()
+                alert.messageText = L10n.string("screenshot.action.save", language: language)
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: L10n.string("common.ok", language: language))
+                alert.runModal()
             }
         }
 

@@ -310,8 +310,9 @@ extension NotchIslandSurfaceView {
         let showIdleDropShelf = appState.prefs.notchDropShelfEnabled && model.dropShelfItems.isEmpty
         let showIdleKeepAwake = model.keepAwakeState == nil
         let showIdleTimer = model.activeTimer == nil
+        let showCleaningMode = !isBenchMode && !appState.suppressPreferencesPersistence
 
-        if showMirror || showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer {
+        if showMirror || showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer || showCleaningMode {
             HStack(spacing: 1) {
                 if showMirror {
                     footerRailIconButton("person.crop.rectangle", help: appState.t("notch.mirror.open_help"), action: onOpenMirror)
@@ -327,6 +328,9 @@ extension NotchIslandSurfaceView {
                 }
                 if showIdleTimer {
                     footerRailIconButton("timer", help: appState.t("notch.timer.start_help"), action: onToggleTimerPresets)
+                }
+                if showCleaningMode {
+                    footerRailIconButton("sparkles", help: appState.t("cleaning.title"), action: onStartCleaningMode)
                 }
             }
             .padding(.horizontal, 3)
@@ -369,7 +373,7 @@ extension NotchIslandSurfaceView {
 
     @ViewBuilder
     var footerTimerControl: some View {
-        let amber = Color(red: 1.0, green: 0.64, blue: 0.16)
+        let amber = SaumPalette.warning
         if let timer = model.activeTimer {
             let tint = timer.isBreak ? SaumPalette.normal : amber
             HStack(spacing: 5) {
@@ -384,7 +388,6 @@ extension NotchIslandSurfaceView {
                     .lineLimit(1)
                     .fixedSize()
                 Button {
-                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                     onExtendTimer(5 * 60)
                 } label: {
                     Text(verbatim: "+5")
@@ -401,7 +404,6 @@ extension NotchIslandSurfaceView {
                 .accessibilityLabel(appState.t("notch.timer.add_5m"))
 
                 Button {
-                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                     onToggleTimerPause()
                 } label: {
                     Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
@@ -417,7 +419,6 @@ extension NotchIslandSurfaceView {
                 .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
 
                 Button {
-                    performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                     onCancelTimer()
                 } label: {
                     Image(systemName: "xmark")
@@ -525,7 +526,6 @@ extension NotchIslandSurfaceView {
                         .truncationMode(.middle)
                         .frame(maxWidth: 64)
                     Button {
-                        performNotchHaptic(.alignment, enabled: !previewMusic && !appState.suppressPreferencesPersistence)
                         onStopKeepAwake()
                     } label: {
                         Image(systemName: "xmark")

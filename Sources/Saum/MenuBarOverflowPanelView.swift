@@ -60,7 +60,7 @@ struct OverflowShelfPanelView: View {
                         ProgressView()
                             .controlSize(.small)
                         Text(state.t("overflow.loading"))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                     }
                     .padding(.leading, 2)
@@ -68,10 +68,10 @@ struct OverflowShelfPanelView: View {
                 } else if items.isEmpty {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13))
+                            .font(.body)
                             .foregroundStyle(.green)
                         Text(state.t("overflow.empty"))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                     }
                     .padding(.leading, 2)
@@ -116,7 +116,7 @@ struct OverflowShelfPanelView: View {
                         onRefresh()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
                             .frame(width: 26, height: 26)
@@ -134,7 +134,7 @@ struct OverflowShelfPanelView: View {
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(.primary)
                         .frame(width: 20, height: 20)
                         .background(.quaternary, in: Circle())
@@ -168,7 +168,7 @@ struct OverflowShelfPanelView: View {
                         .compactPillButton(.neutral)
                         .fixedSize()
                 }
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .transition(reduceMotion ? .opacity : .appleReveal)
             }
 
@@ -180,10 +180,10 @@ struct OverflowShelfPanelView: View {
 
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield")
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(.orange)
                     Text(permissionHintText)
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
@@ -235,7 +235,7 @@ struct OverflowShelfPanelView: View {
     func toolbarIconButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(Color.readableSecondary)
                 .frame(width: 26, height: 26)
                 .interactiveRow(cornerRadius: 13)
@@ -270,19 +270,19 @@ struct OverflowIconTile: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
             } else if let symbol = item.fallbackSymbolName {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.primary.opacity(0.86))
             } else {
                 Image(systemName: "app.dashed")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(Color.readableSecondary)
             }
         }
         .accessibilityHidden(true)
         .frame(width: tileWidth, height: 28)
         .interactiveRow(cornerRadius: 9)
-        .scaleEffect(isPressed && !reduceMotion ? 0.89 : 1.0)
-        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.28), value: isPressed)
+        .opacity(isPressed && !reduceMotion ? 0.82 : 1.0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
         .overlay(
             OverflowClickCatcher(
                 title: item.displayTitle,

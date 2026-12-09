@@ -7,7 +7,7 @@ extension AppDelegate {
         let language = state.language
         let main = NSMenu()
         for (titleKey, entries) in [
-            ("app.title", [("footer.quit", "terminate:", "q", false)]),
+            ("app.title", [("menu.settings", "quickSettings", ",", false), ("footer.quit", "terminate:", "q", false)]),
             ("menu.file", [("menu.close", "performClose:", "w", false)]),
             ("menu.edit", [("menu.undo", "undo:", "z", false), ("menu.redo", "redo:", "z", true),
                            ("menu.cut", "cut:", "x", false), ("menu.copy", "copy:", "c", false),
@@ -18,6 +18,7 @@ extension AppDelegate {
             for (key, selector, equivalent, shifted) in entries {
                 let item = menu.addItem(withTitle: L10n.string(key, language: language), action: NSSelectorFromString(selector), keyEquivalent: equivalent)
                 item.keyEquivalentModifierMask = shifted ? [.command, .shift] : .command
+                if key == "menu.settings" { item.target = self }
                 if key == "footer.quit" {
                     item.target = self
                     item.action = #selector(quickQuit)
@@ -32,34 +33,106 @@ extension AppDelegate {
         guard let state = appState, let button = statusItem?.button else { return }
         let language = state.language
         let menu = NSMenu()
-        func add(_ key: String, _ selector: Selector, to parent: NSMenu? = nil, tag: Int = 0, checked: Bool = false) {
-            let item = (parent ?? menu).addItem(withTitle: L10n.string(key, language: language), action: selector, keyEquivalent: "")
+        func add(
+            _ key: String,
+            _ selector: Selector,
+            to parent: NSMenu? = nil,
+            tag: Int = 0,
+            checked: Bool = false,
+            keyEquivalent: String = "",
+            modifiers: NSEvent.ModifierFlags = .command
+        ) {
+            let item = (parent ?? menu).addItem(
+                withTitle: L10n.string(key, language: language),
+                action: selector,
+                keyEquivalent: keyEquivalent
+            )
+            if !keyEquivalent.isEmpty {
+                item.keyEquivalentModifierMask = modifiers
+            }
             item.target = self
             item.tag = tag
             item.state = checked ? .on : .off
         }
-        add("menu.capture_screenshot", #selector(quickCapture))
-        add("clipboard.panel.title", #selector(quickClipboard))
+        let captureShortcut = state.prefs.hotkeyCaptureScreenshot
+            ? Self.menuShortcut(for: state.prefs.effectiveHotkeyBinding(for: .captureScreenshot))
+            : nil
+        add(
+            "menu.capture_screenshot",
+            #selector(quickCapture),
+            keyEquivalent: captureShortcut?.0 ?? "",
+            modifiers: captureShortcut?.1 ?? .command
+        )
+        let clipboardShortcut = state.prefs.hotkeyToggleClipboard
+            ? Self.menuShortcut(for: state.prefs.effectiveHotkeyBinding(for: .toggleClipboardHistory))
+            : nil
+        add(
+            "clipboard.panel.title",
+            #selector(quickClipboard),
+            keyEquivalent: clipboardShortcut?.0 ?? "",
+            modifiers: clipboardShortcut?.1 ?? .command
+        )
         menu.addItem(.separator())
+        let cleaningShortcut = state.prefs.globalHotkeysEnabled && state.prefs.hotkeyToggleCleaningMode
+            ? Self.menuShortcut(for: state.prefs.effectiveHotkeyBinding(for: .toggleCleaningMode)) : nil
+        add("cleaning.title", #selector(toggleCleaningMode), keyEquivalent: cleaningShortcut?.0 ?? "",
+            modifiers: cleaningShortcut?.1 ?? .command)
         let awake = NSMenu(title: L10n.string("keep_awake.title", language: language))
         add("quick.awake.off", #selector(quickAwake(_:)), to: awake, tag: -1, checked: state.keepAwakeState == nil)
-        for (key, seconds) in [("keep_awake.preset.30m", 1800), ("keep_awake.preset.1h", 3600),
-                               ("keep_awake.preset.2h", 7200), ("keep_awake.preset.indefinite", 0)] {
-            add(key, #selector(quickAwake(_:)), to: awake, tag: seconds)
+        let presets: [(String, Int, TimeInterval)] = [
+            ("keep_awake.preset.30m", 1800, 1800), ("keep_awake.preset.1h", 3600, 3600),
+            ("keep_awake.preset.2h", 7200, 7200), ("keep_awake.preset.indefinite", 0, 0)
+        ]
+        for (key, tag, duration) in presets {
+            let isChecked: Bool
+            switch state.keepAwakeState?.mode {
+            case .timed(let activeDuration, _, _): isChecked = duration > 0 && activeDuration == duration
+            case .indefinite: isChecked = duration == 0
+            case .untilProcessExits, nil: isChecked = false
+            }
+            add(key, #selector(quickAwake(_:)), to: awake, tag: tag,
+                checked: isChecked)
         }
         menu.addItem(withTitle: awake.title, action: nil, keyEquivalent: "").submenu = awake
-        if state.helperIsReady {
-            add("quick.charge_limit", #selector(quickChargeLimit), checked: state.prefs.chargeLimitEnabled)
-        }
+        add("quick.charge_limit", #selector(quickChargeLimit), checked: state.prefs.chargeLimitEnabled)
+        menu.items.last?.isEnabled = state.helperIsReady
         if NSScreen.screens.contains(where: { $0.safeAreaInsets.top > 0 }) {
             add("quick.notch", #selector(quickNotch), checked: state.prefs.notchIslandEnabled)
         }
         menu.addItem(.separator())
-        add("quick.dashboard", #selector(quickDashboard))
-        add("quick.settings", #selector(quickSettings))
+        let dashboardShortcut = state.prefs.hotkeyTogglePopover
+            ? Self.menuShortcut(for: state.prefs.effectiveHotkeyBinding(for: .togglePopover))
+            : nil
+        add(
+            "quick.dashboard",
+            #selector(quickDashboard),
+            keyEquivalent: dashboardShortcut?.0 ?? "",
+            modifiers: dashboardShortcut?.1 ?? .command
+        )
+        add("quick.settings", #selector(quickSettings), keyEquivalent: ",")
         menu.addItem(.separator())
-        add("footer.quit", #selector(quickQuit))
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+        add("footer.quit", #selector(quickQuit), keyEquivalent: "q")
+        button.highlight(true)
+        let popupY = button.isFlipped ? button.bounds.maxY + 4 : button.bounds.minY - 4
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: popupY), in: button)
+        button.highlight(overflowController?.isShown == true)
+    }
+
+    private static func menuShortcut(for binding: CustomHotkeyBinding) -> (String, NSEvent.ModifierFlags)? {
+        guard binding.isValid else { return nil }
+        let badge = binding.shortcutBadge
+        let keyPart = badge.replacingOccurrences(of: "⌃", with: "")
+            .replacingOccurrences(of: "⌥", with: "")
+            .replacingOccurrences(of: "⇧", with: "")
+            .replacingOccurrences(of: "⌘", with: "")
+        let normalizedKey = keyPart == "−" ? "-" : keyPart
+        guard normalizedKey.count == 1, normalizedKey.first?.isASCII == true else { return nil }
+        var modifiers: NSEvent.ModifierFlags = []
+        if binding.carbonModifiers & 256 != 0 { modifiers.insert(.command) }
+        if binding.carbonModifiers & 512 != 0 { modifiers.insert(.shift) }
+        if binding.carbonModifiers & 2048 != 0 { modifiers.insert(.option) }
+        if binding.carbonModifiers & 4096 != 0 { modifiers.insert(.control) }
+        return (normalizedKey.lowercased(), modifiers)
     }
 
     @objc private func quickCapture() { triggerScreenshotCapture() }

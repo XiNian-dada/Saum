@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var lastRenderedImage: NSImage?
     var lastRenderedImageWidth: CGFloat = 0
     var appearanceObservation: NSKeyValueObservation?
+    let cleaningModeController = CleaningModeController()
     var unmountPopoverTask: Task<Void, Never>?
     var suppressToggleUntil: CFAbsoluteTime = 0
     var isTrackingStatusBar = false
@@ -186,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notch.onOpenSettings = { [weak self] in self?.appState?.openSettings() }
         notch.onTriggerMenuBarShelf = { [weak self] in self?.handleSecondaryStatusBarClick() }
         notch.onCaptureScreenshot = { [weak self] in self?.triggerScreenshotCapture() }
+        notch.onStartCleaningMode = { [weak self] in self?.toggleCleaningMode() }
+        configureCleaningModeCallbacks()
         notch.onNotificationAccessChanged = { [weak self] axGranted, dbGranted in
             guard let st = self?.appState else { return }
             if let axGranted, st.hasAccessibilityPermission != axGranted {
@@ -266,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             case .toggleFocusTimer: self.notchIslandController?.toggleDefaultFocusTimer()
             case .toggleCollapsedLyrics: self.notchIslandController?.toggleCollapsedLyrics()
             case .toggleClipboardHistory: self.toggleClipboardPanel()
+            case .toggleCleaningMode: self.toggleCleaningMode()
             case .captureScreenshot: self.triggerScreenshotCapture()
             }
         }
@@ -484,6 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        cleaningModeController.exit()
         for source in terminationSignalSources {
             source.cancel()
         }

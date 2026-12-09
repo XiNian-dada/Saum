@@ -201,7 +201,7 @@ struct NotchNotificationRowView: View {
                     .padding(.leading, 44)
                     .task(id: copied) {
                         guard copied else { return }
-                        try? await Task.sleep(for: .milliseconds(250))
+                        try? await Task.sleep(for: .milliseconds(850))
                         guard !Task.isCancelled else { return }
                         onDismiss()
                     }
@@ -210,7 +210,7 @@ struct NotchNotificationRowView: View {
             if showDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(NotchType.micro)
                         .frame(width: 20, height: 20)
                         .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.12))
                 }
@@ -288,7 +288,7 @@ struct NotchNotificationRowView: View {
                             .fill(Color(white: 0.24))
                             .frame(width: 14, height: 14)
                         Image(systemName: "iphone")
-                            .font(.system(size: 7.5, weight: .semibold))
+                            .font(NotchType.micro)
                             .foregroundStyle(.white.opacity(0.92))
                     }
                     .overlay(
@@ -299,10 +299,7 @@ struct NotchNotificationRowView: View {
                 }
             }
             .frame(width: 34, height: 34)
-            .modifier(ErrorShakeEffect(
-                progress: (!reduceMotion && alertSettled && (item.severity == .warning || item.severity == .critical)) ? 1 : 0,
-                amplitude: 3.8
-            ))
+            .symbolEffect(.bounce, value: alertSettled && !reduceMotion)
             .onAppear {
                 guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
                 withAnimation(.linear(duration: 0.44).delay(0.11)) {

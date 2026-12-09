@@ -122,7 +122,15 @@ final class ScrollingCaptureHUDController {
                 panel.nameFieldStringValue = ScreenRecordingConfiguration.defaultScrollingScreenshotFilename()
                 NSApp.activate()
                 if panel.runModal() == .OK, let destination = panel.url {
-                    try? result.pngData.write(to: destination, options: .atomic)
+                    do {
+                        try result.pngData.write(to: destination, options: .atomic)
+                    } catch {
+                        let alert = NSAlert()
+                        alert.messageText = L10n.string("screenshot.scroll.save", language: self.language)
+                        alert.informativeText = error.localizedDescription
+                        alert.addButton(withTitle: L10n.string("common.ok", language: self.language))
+                        alert.runModal()
+                    }
                 }
             }
             self.onFinished?()
@@ -154,7 +162,10 @@ final class ScrollingCaptureHUDController {
         rootStack.addArrangedSubview(captureHUDDragGrip())
 
         let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "scroll", accessibilityDescription: nil)?
+        icon.image = NSImage(
+            systemSymbolName: "scroll",
+            accessibilityDescription: L10n.string("screenshot.action.scroll_capture", language: language)
+        )?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
         icon.contentTintColor = .controlAccentColor
         rootStack.addArrangedSubview(icon)
@@ -187,7 +198,7 @@ final class ScrollingCaptureHUDController {
             rootStack.addArrangedSubview(toggleBtn)
         } else {
             let unavailable = makeIconButton(
-                symbol: "figure.scroll",
+                symbol: "scroll",
                 tooltip: L10n.string("screenshot.scroll.auto_unavailable", language: language),
                 action: #selector(handleUnavailableAutoScroll)
             )
@@ -280,14 +291,16 @@ final class ScrollingCaptureHUDController {
 
         if let autoBtn = autoScrollButton {
             let autoOn = session?.isAutoScrolling == true
-            autoBtn.image = NSImage(
-                systemSymbolName: autoOn ? "pause.fill" : "play.fill",
-                accessibilityDescription: nil
-            )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-            autoBtn.toolTip = L10n.string(
+            let label = L10n.string(
                 autoOn ? "screenshot.scroll.auto_pause" : "screenshot.scroll.auto_resume",
                 language: language
             )
+            autoBtn.image = NSImage(
+                systemSymbolName: autoOn ? "pause.fill" : "play.fill",
+                accessibilityDescription: label
+            )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+            autoBtn.toolTip = label
+            autoBtn.setAccessibilityLabel(label)
         }
 
         if let panel = hudPanel, let container = panel.contentView {
@@ -366,7 +379,17 @@ final class ScrollingCaptureHUDController {
     @objc private func handleSave() { finishAndSave() }
     @objc private func handleDone() { finishAndCopy() }
     @objc private func handleCancel() { cancel() }
-    @objc private func handleUnavailableAutoScroll() {}
+    @objc private func handleUnavailableAutoScroll() {
+        let alert = NSAlert()
+        alert.messageText = L10n.string("screenshot.scroll.auto_unavailable", language: language)
+        alert.informativeText = L10n.string("screenshot.scroll.hint.manual", language: language)
+        alert.addButton(withTitle: L10n.string("screenshot.action.open_settings", language: language))
+        alert.addButton(withTitle: L10n.string("common.cancel", language: language))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
     @objc private func handleTogglePreview() {
         previewHidden.toggle()
         if previewHidden { previewPanel?.orderOut(nil) }

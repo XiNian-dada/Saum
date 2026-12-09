@@ -527,4 +527,19 @@ extension AppState {
         }
     }
 
+    /// Stops active forced discharge when battery telemetry becomes malformed or unreadable
+    /// so forced discharge can never run blind past the 15% safety floor.
+    func stopForcedDischargeForInvalidTelemetryIfNeeded() async {
+        guard hardwareControlEnabled, helperIsReady, !isApplyingBattery, !isManagingHelper,
+              isDischargeActive || (latestSampledBattery?.isAdapterInhibitedSMC == true) else { return }
+        refreshAlDenteStatus()
+        guard !isAlDenteRunning else { return }
+        isApplyingBattery = true
+        defer { isApplyingBattery = false }
+        _ = await applyBatteryDecision(
+            .disableDischarge(allowCharging: !prefs.chargeLimitEnabled),
+            limitEnabled: prefs.chargeLimitEnabled
+        )
+    }
+
 }

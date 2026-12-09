@@ -48,8 +48,8 @@ final class NotchScopedEscapeHotkey {
 
     deinit { resources.tearDown() }
 
-    func sync(active: Bool, dismiss: @escaping () -> Void) {
-        guard active else {
+    func sync(active: Bool, pointerInside: Bool, dismiss: @escaping () -> Void) {
+        guard active, pointerInside else {
             unregister()
             suspendedUntilClose = false
             return

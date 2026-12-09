@@ -423,10 +423,6 @@ final class ScreenRecordingHUDController {
             }
             self.lastTickDate = now
             self.timerLabel?.stringValue = ScreenRecordingConfiguration.formatElapsed(self.elapsedSeconds)
-            if self.session.status == .recording {
-                let pulse = Int(self.elapsedSeconds * 2).isMultiple(of: 2)
-                self.statusDotView?.alphaValue = pulse ? 1.0 : 0.35
-            }
         }
         timer = source
         source.resume()
@@ -452,14 +448,30 @@ final class ScreenRecordingHUDController {
         let isPaused = status == .paused
         statusDotView?.layer?.backgroundColor = (isPaused ? NSColor.systemOrange : NSColor.systemRed).cgColor
         statusDotView?.alphaValue = 1.0
-        pauseButton?.image = NSImage(
-            systemSymbolName: isPaused ? "play.fill" : "pause.fill",
-            accessibilityDescription: nil
-        )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-        pauseButton?.toolTip = L10n.string(
+        statusDotView?.layer?.removeAnimation(forKey: "recordingPulse")
+        if !isPaused && status == .recording { animateRecordingDot() }
+        let pauseLabel = L10n.string(
             isPaused ? "screenshot.recording.resume" : "screenshot.recording.pause",
             language: language
         )
+        pauseButton?.image = NSImage(
+            systemSymbolName: isPaused ? "play.fill" : "pause.fill",
+            accessibilityDescription: pauseLabel
+        )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        pauseButton?.toolTip = pauseLabel
+        pauseButton?.setAccessibilityLabel(pauseLabel)
+    }
+
+    private func animateRecordingDot() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let layer = statusDotView?.layer else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1.0
+        pulse.toValue = 0.62
+        pulse.duration = 1.2
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        layer.add(pulse, forKey: "recordingPulse")
     }
 
     private func tearDownLiveUI() {
@@ -512,15 +524,17 @@ final class ScreenRecordingHUDController {
         audioBtn.isEnabled = available
         audioBtn.alphaValue = available ? 1.0 : 0.45
         let symbol = active ? "speaker.wave.2.fill" : "speaker.slash.fill"
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        let label = L10n.string(
+            active ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
+            language: language
+        )
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
         image?.isTemplate = true
         audioBtn.image = image
         audioBtn.contentTintColor = NSColor.white.withAlphaComponent(active ? 0.92 : 0.55)
-        audioBtn.toolTip = L10n.string(
-            active ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
-            language: language
-        )
+        audioBtn.toolTip = label
+        audioBtn.setAccessibilityLabel(label)
     }
 
     @objc private func handleToggleAudio() {
@@ -585,8 +599,18 @@ final class ScreenRecordingHUDController {
         panel.nameFieldStringValue = sourceURL.lastPathComponent
         NSApp.activate()
         if panel.runModal() == .OK, let destination = panel.url {
-            try? FileManager.default.removeItem(at: destination)
-            try? FileManager.default.copyItem(at: sourceURL, to: destination)
+            do {
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.removeItem(at: destination)
+                }
+                try FileManager.default.copyItem(at: sourceURL, to: destination)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = L10n.string("screenshot.recording.save_failed", language: language)
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: L10n.string("common.ok", language: language))
+                alert.runModal()
+            }
         }
         if !isActive {
             onFinished?()

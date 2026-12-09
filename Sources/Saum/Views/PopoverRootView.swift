@@ -18,7 +18,7 @@ struct PopoverRootView: View {
             removal: .opacity
                 .combined(with: .offset(x: 28))
                 .combined(with: .scale(scale: 0.985, anchor: .trailing))
-                .animation(.easeOut(duration: 0.16))
+                .animation(SaumMotion.disclosure)
         )
         let mainTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
             insertion: .opacity
@@ -27,7 +27,7 @@ struct PopoverRootView: View {
             removal: .opacity
                 .combined(with: .offset(x: -16))
                 .combined(with: .scale(scale: 0.965, anchor: .leading))
-                .animation(.easeOut(duration: 0.16))
+                .animation(SaumMotion.disclosure)
         )
 
         ZStack {
@@ -78,8 +78,6 @@ struct PopoverHeaderBar: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var refreshSpinCount = 0
-    @State private var showProfilesPopover = false
-    @State private var showKeepAwakePopover = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -107,102 +105,74 @@ struct PopoverHeaderBar: View {
             PopoverPinButton(state: state)
             LiquidGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
-                    Button {
-                        showKeepAwakePopover.toggle()
+                    Menu {
+                        Picker(state.t("keep_awake.title"), selection: Binding(
+                            get: { PopoverKeepAwakeMenu.selectedOptionID(state.keepAwakeState) ?? "" },
+                            set: { selectedID in
+                                guard let option = PopoverKeepAwakeMenu.options.first(where: { $0.id == selectedID }) else { return }
+                                switch option {
+                                case .timed(let seconds, _): state.startKeepAwake(duration: seconds)
+                                case .indefinite: state.startKeepAwakeIndefinitely()
+                                }
+                            }
+                        )) {
+                            ForEach(PopoverKeepAwakeMenu.options) { option in
+                                Text(state.t(option.titleKey)).tag(option.id)
+                            }
+                        }
+                        if state.keepAwakeState != nil {
+                            Button(state.t("keep_awake.stop"), role: .destructive) {
+                                state.stopKeepAwake(reason: .manual)
+                            }
+                        }
+                        Toggle(state.t("keep_awake.prevent_display_sleep"), isOn: Binding(
+                            get: { state.prefs.keepAwakePreventDisplaySleep },
+                            set: { state.setKeepAwakePreventDisplaySleep($0) }
+                        ))
                     } label: {
                         Image(systemName: state.keepAwakeState != nil ? "cup.and.saucer.fill" : "cup.and.saucer")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(
                                 state.keepAwakeState != nil
-                                    ? Color(red: 0.96, green: 0.72, blue: 0.26)
+                                    ? SaumPalette.info
                                     : Color.primary
                             )
                     }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
-                    .tint(state.keepAwakeState != nil ? Color(red: 0.96, green: 0.72, blue: 0.26) : nil)
                     .help(state.keepAwakeState?.formattedStatusSummary(at: Date(), language: state.language) ?? state.t("keep_awake.help"))
                     .accessibilityLabel(state.t("keep_awake.title"))
-                    .popover(isPresented: $showKeepAwakePopover, arrowEdge: .bottom) {
-                        PopoverKeepAwakeMenu(state: state) {
-                            showKeepAwakePopover = false
-                        }
-                    }
 
-                    Button {
-                        showProfilesPopover.toggle()
+                    Menu {
+                        Picker(state.t("settings.section.profiles"), selection: Binding(
+                            get: { state.activeSystemProfile },
+                            set: { if let profile = $0 { state.applySystemProfile(profile) } }
+                        )) {
+                            ForEach(SystemProfile.allCases) { profile in
+                                Label(state.t(profile.titleKey), systemImage: profile.symbolName)
+                                    .tag(Optional(profile))
+                            }
+                        }
                     } label: {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                             .contentTransition(.symbolEffect(.replace))
                     }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
                     .help(state.t("settings.section.profiles"))
                     .accessibilityLabel(state.t("settings.section.profiles"))
-                    .popover(isPresented: $showProfilesPopover, arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(state.t("settings.section.profiles"))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.readableSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.top, 2)
-                                .padding(.bottom, 4)
-                            ForEach(SystemProfile.allCases) { profile in
-                                let selected = state.activeSystemProfile == profile
-                                Button {
-                                    state.applySystemProfile(profile)
-                                    showProfilesPopover = false
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: profile.symbolName)
-                                            .font(.callout.weight(.semibold))
-                                            .foregroundStyle(selected ? Color.accentColor : Color.readableSecondary)
-                                            .frame(width: 16)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(state.t(profile.titleKey))
-                                                .font(.callout.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                            Text(state.t(profile.subtitleKey))
-                                                .font(.caption)
-                                                .foregroundStyle(Color.readableSecondary)
-                                        }
-                                        Spacer(minLength: 8)
-                                        if selected {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(Color.accentColor)
-                                        }
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        ZStack {
-                                            RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                                .fill(selected ? Color.accentColor.opacity(0.12) : Color.clear)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                                        .strokeBorder(selected ? Color.accentColor.opacity(0.24) : .clear, lineWidth: 0.6)
-                                                )
-                                            HoverHighlightBackdrop(cornerRadius: SaumRadius.menuItem, hoverAlpha: 0.075)
-                                        }
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous))
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(8)
-                        .frame(width: 224)
-                    }
 
                     Button {
                         if !reduceMotion {
-                            withAnimation(.spring(duration: 0.50, bounce: 0.16)) {
+                            withAnimation(SaumMotion.snappy) {
                                 refreshSpinCount += 1
                             }
                         }
@@ -258,7 +228,7 @@ struct PopoverKeepAwakeMenu: View {
     let state: AppState
     let dismiss: () -> Void
 
-    static let warmGold = Color(red: 0.96, green: 0.72, blue: 0.26)
+    static let warmGold = SaumPalette.warning
 
     enum Option: Identifiable {
         case timed(seconds: TimeInterval, titleKey: String)
@@ -286,12 +256,30 @@ struct PopoverKeepAwakeMenu: View {
         }
     }
 
-    let options: [Option] = [
+    static let options: [Option] = [
         .timed(seconds: 30 * 60, titleKey: "keep_awake.preset.30m"),
         .timed(seconds: 60 * 60, titleKey: "keep_awake.preset.1h"),
         .timed(seconds: 2 * 60 * 60, titleKey: "keep_awake.preset.2h"),
         .indefinite
     ]
+
+    static func selectedOptionID(_ state: KeepAwakeState?) -> String? {
+        guard let state else { return nil }
+        switch state.mode {
+        case .timed(let duration, _, _):
+            return options.first {
+                if case .timed(let target, _) = $0 { return abs(duration - target) < 1 }
+                return false
+            }?.id
+        case .indefinite:
+            return options.first {
+                if case .indefinite = $0 { return true }
+                return false
+            }?.id
+        case .untilProcessExits:
+            return nil
+        }
+    }
 
     func isSelected(_ option: Option) -> Bool {
         guard let active = state.keepAwakeState else { return false }
@@ -310,7 +298,7 @@ struct PopoverKeepAwakeMenu: View {
             HStack(spacing: 6) {
                 Image(systemName: state.keepAwakeState != nil ? "cup.and.saucer.fill" : "cup.and.saucer")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(state.keepAwakeState != nil ? Self.warmGold : Color.readableSecondary)
+                    .foregroundStyle(state.keepAwakeState != nil ? SaumPalette.info : Color.readableSecondary)
                 Text(state.t("keep_awake.title"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
@@ -329,7 +317,7 @@ struct PopoverKeepAwakeMenu: View {
                     }
                 }
                 .font(.caption2)
-                .foregroundStyle(Self.warmGold)
+                .foregroundStyle(Color.readableSecondary)
                 .monospacedDigit()
                 .lineLimit(2)
                 .padding(.horizontal, 8)
@@ -342,7 +330,7 @@ struct PopoverKeepAwakeMenu: View {
                     HStack(spacing: 8) {
                         Image(systemName: "stop.circle.fill")
                             .font(.callout)
-                            .foregroundStyle(Self.warmGold)
+                            .foregroundStyle(SaumPalette.info)
                             .frame(width: 18)
                         Text(state.t("keep_awake.stop"))
                             .font(.subheadline.weight(.medium))
@@ -371,7 +359,7 @@ struct PopoverKeepAwakeMenu: View {
                     .padding(.vertical, 2)
             }
 
-            ForEach(options) { option in
+            ForEach(Self.options) { option in
                 let selected = isSelected(option)
                 Button {
                     switch option {
@@ -428,11 +416,12 @@ struct PopoverKeepAwakeMenu: View {
                     .font(.caption)
                     .foregroundStyle(Color.readableSecondary)
                 Spacer(minLength: 6)
-                Toggle("", isOn: Binding(
+                Toggle(state.t("keep_awake.prevent_display_sleep"), isOn: Binding(
                     get: { state.prefs.keepAwakePreventDisplaySleep },
                     set: { state.setKeepAwakePreventDisplaySleep($0) }
                 ))
                 .labelsHidden()
+                .accessibilityLabel(state.t("keep_awake.prevent_display_sleep"))
                 .toggleStyle(.switch)
                 .controlSize(.mini)
             }
@@ -469,7 +458,7 @@ struct PopoverBannersView: View {
     }
 
     func feedbackBanner(_ text: String, isError: Bool) -> some View {
-        let accentColor: Color = isError ? .red : .green
+        let accentColor: Color = isError ? SaumPalette.critical : SaumPalette.normal
 
         return SurfaceCard(padding: 10, tint: accentColor) {
             HStack(spacing: 8) {
@@ -508,11 +497,11 @@ struct PopoverBannersView: View {
             titleKey = "quit_guard.title"
         }
 
-        return SurfaceCard(padding: 12, tint: .orange) {
+        return SurfaceCard(padding: 12, tint: SaumPalette.warning) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(SaumPalette.warning)
                     Text(state.t(titleKey))
                         .font(.headline)
                         .foregroundStyle(.primary)
@@ -568,7 +557,6 @@ struct PopoverTabBar: View {
                             .font(.callout.weight(.medium))
                             .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.80)
 
                         if let alertLevel {
                             Image(systemName: alertLevel == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
@@ -688,6 +676,7 @@ struct PopoverFooterBar: View {
                         Button(state.t("menu.check_for_updates")) {
                             state.openSettingsForUpdateCheck()
                         }
+                        Button(state.t("cleaning.title")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
                         Divider()
                         Button(state.t("footer.quit"), role: .destructive) {
                             state.requestQuit()
@@ -697,21 +686,11 @@ struct PopoverFooterBar: View {
                             .font(.callout.weight(.medium))
                             .frame(width: 14, height: 14)
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
                     .menuIndicator(.hidden)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
                     .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(
-                        ZStack {
-                            Capsule().fill(Color.primary.opacity(0.07))
-                            HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
-                        }
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6)
-                    )
                     .help(state.t("footer.more"))
                     .accessibilityLabel(state.t("footer.more"))
                 }
@@ -734,7 +713,7 @@ struct DiagnosticReportView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(state.t("report.preview"))
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.title3.weight(.semibold))
                 Spacer()
                 Button(state.t("settings.done"), action: close)
                     .buttonStyle(.bordered)

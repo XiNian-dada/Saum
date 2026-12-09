@@ -139,7 +139,7 @@ struct OverviewAnomaliesSection: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
+                        .animation(reduceMotion ? nil : SaumMotion.disclosure, value: isExpanded)
                         .padding(.top, 3)
                 }
                 .padding(.vertical, 5)
@@ -395,7 +395,7 @@ struct OverviewAnomaliesSection: View {
             .clipShape(Capsule())
             .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
         .menuIndicator(.hidden)
         .fixedSize()
     }
@@ -515,4 +515,3 @@ struct SuppressedAnomaliesList: View {
         }
     }
 }
-

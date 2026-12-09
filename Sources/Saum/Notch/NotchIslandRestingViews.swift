@@ -111,7 +111,7 @@ extension NotchIslandSurfaceView {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
                             let now = model.clockTick
-                            let baseTint = timer.isBreak ? SaumPalette.normal : Color(red: 1.0, green: 0.64, blue: 0.16)
+                            let baseTint = timer.isBreak ? SaumPalette.normal : SaumPalette.warning
                             let timerTitle = appState.t(timer.isBreak ? "notch.timer.break_title" : "notch.timer.title")
                             ScheduleCountdownRing(
                                 remainingFraction: timer.remainingFraction(at: now),
@@ -127,7 +127,7 @@ extension NotchIslandSurfaceView {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         } else if let awake = model.keepAwakeState {
                             let now = model.clockTick
-                            let tint = Color(red: 0.96, green: 0.78, blue: 0.44)
+                            let tint = SaumPalette.warning
                             let statusTip = "\(appState.t("keep_awake.title")) · \(awake.formattedStatusSummary(at: now, language: appState.language))"
                             ZStack {
                                 if let fraction = awake.remainingFraction(at: now) {
@@ -143,7 +143,7 @@ extension NotchIslandSurfaceView {
                                         .stroke(tint.opacity(0.42), lineWidth: 1.8)
                                 }
                                 Image(systemName: "cup.and.saucer.fill")
-                                    .font(.system(size: 7.5, weight: .semibold))
+                                    .font(NotchType.micro)
                                     .foregroundStyle(tint.opacity(0.84))
                             }
                             .frame(width: ringSize, height: ringSize)
@@ -152,6 +152,10 @@ extension NotchIslandSurfaceView {
                             .help(statusTip)
                             .accessibilityLabel(statusTip)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        } else if model.showsDownloadWings, let item = model.activeDownload {
+                            NotchDownloadWingView(item: item, showsValue: false)
+                                .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
+                                .onTapGesture(perform: onOpenDownload)
                         } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
                             let concentricRadius = max(5.0, min(7.5, bottomRadius - artConcentricInset))
                             NotchRestingArtworkBadge(
@@ -254,6 +258,10 @@ extension NotchIslandSurfaceView {
                                 .scaleEffect(badgeHoverScale)
                                 .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        } else if model.showsDownloadWings, let item = model.activeDownload {
+                            NotchDownloadWingView(item: item, showsValue: true)
+                                .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
+                                .onTapGesture(perform: onOpenDownload)
                         } else if model.showsNowPlayingSpectrumOnRightEar {
                             let track = model.nowPlayingTrack
                             let playing = track?.isPlaying == true
@@ -584,7 +592,7 @@ struct NotchCollapsedCountdownHintView: View {
         case .schedule(_, _, let r, let g, let b):
             return Color(red: r, green: g, blue: b)
         case .timer:
-            return Color(red: 1.0, green: 0.64, blue: 0.16)
+            return SaumPalette.warning
         }
     }
 

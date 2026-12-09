@@ -30,7 +30,8 @@ extension NotchIslandController {
                     if self.isPointInsideIsland(mouse, currentlyInside: self.isPointerInsideIsland) {
                         self.handleDirectNotchTap()
                     }
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .systemEvent:
+                case .downloadProgress, .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror,
+                     .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .systemEvent:
                     break
                 }
             }
@@ -239,6 +240,7 @@ extension NotchIslandController {
             if isPointerInsideIsland {
                 isPointerInsideIsland = false
                 handlePointerExitedIsland()
+                syncPanelMousePassThrough()
             }
             if !p.ignoresMouseEvents {
                 p.ignoresMouseEvents = true
@@ -264,6 +266,7 @@ extension NotchIslandController {
 
         if effectiveInside != isPointerInsideIsland {
             isPointerInsideIsland = effectiveInside
+            syncPanelMousePassThrough()
             if effectiveInside {
                 handlePointerEnteredIsland()
             } else {
@@ -303,8 +306,11 @@ extension NotchIslandController {
     func syncPanelMousePassThrough() {
         if let gesturePanel = panel as? NotchGesturePanel {
             let open = model.phase == .expanded || model.phase == .nowPlaying || model.phase == .dropShelf || model.phase == .mirror
-            gesturePanel.escapeHotkey.sync(active: open && isSurfaceActive && !isPreviewSurface
-                && !appState.suppressPreferencesPersistence && settingsPreview == nil) { [weak self] in
+            let eligible = open && isSurfaceActive && !isPreviewSurface
+                && !appState.suppressPreferencesPersistence && settingsPreview == nil
+            gesturePanel.allowsKeyboardFocus = eligible
+            let pointerInside = isPointInsideIsland(NSEvent.mouseLocation, currentlyInside: isPointerInsideIsland)
+            gesturePanel.escapeHotkey.sync(active: eligible, pointerInside: pointerInside) { [weak self] in
                 self?.collapse(userInitiated: true)
             }
         }
@@ -328,6 +334,7 @@ extension NotchIslandController {
     // MARK: - Two-Stage Hover Peek -> Click Expand State Machine (Debounced & Anti-Jitter)
 
     func handlePointerEnteredIsland() {
+        if model.isResting, model.showsDownloadWings { openActiveDownload() }
         hoverLeaveTask?.cancel()
         hoverLeaveTask = nil
 
@@ -360,6 +367,8 @@ extension NotchIslandController {
                 hudDismissTask?.cancel()
                 hudDismissTask = nil
             }
+        case .downloadProgress:
+            downloadDismissTask?.cancel()
         case .weatherGreeting, .systemEvent, .usbConnection, .audioConnection:
             if model.phase == .audioConnection { model.audioDetailsRevealed = true }
             hudDismissTask?.cancel()
@@ -391,6 +400,8 @@ extension NotchIslandController {
             if !model.isPersistentSchedulePeek {
                 schedulePreviewAutoDismiss(afterSeconds: 1.6)
             }
+        case .downloadProgress:
+            scheduleDownloadDismiss()
         case .weatherGreeting:
             scheduleWeatherAutoDismiss(afterSeconds: 1.6)
         case .systemEvent:
@@ -460,6 +471,7 @@ extension NotchIslandController {
     }
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
+        downloadDismissTask?.cancel()
         stopMirrorIfNeeded()
         (panel as? NotchGesturePanel)?.escapeHotkey.unregister()
         let previousPhase = model.phase
@@ -467,8 +479,18 @@ extension NotchIslandController {
         cardShrinkAnchorRect = nil
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
+        let expiredNotificationIDs = notificationQueue.pruneExpired(now: Date())
+        for id in expiredNotificationIDs {
+            notificationIcons.removeValue(forKey: id)
+            axBannerByNotificationID.removeValue(forKey: id)
+        }
         // Deliver notifications accepted during the peripheral card's minimum reading time.
         if showingPeripheralNotice, !notificationQueue.isEmpty {
+            revealNotificationStack()
+            return
+        }
+        if [.expanded, .nowPlaying, .dropShelf, .mirror, .airPodsShowcase].contains(previousPhase),
+           !notificationQueue.isEmpty {
             revealNotificationStack()
             return
         }
@@ -553,6 +575,7 @@ extension NotchIslandController {
         syncNowPlayingTick()
         syncNowPlayingLyricsIfNeeded()
         syncPanelMousePassThrough()
+        presentPendingDownload()
     }
 
     func stepDay(by delta: Int, haptic: Bool = false) {

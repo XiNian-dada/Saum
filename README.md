@@ -12,7 +12,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)
 ![Version](https://img.shields.io/badge/version-Primrose_1.0_(1.0.0)-0f766e?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-368_passing-15803d?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-Swift_Test_%26_UI_Bench-15803d?style=flat-square)
 
 [灵动半岛动效](#灵动半岛与交互动效) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [性能基准](#性能基准) · [权限与设计边界](#权限与设计边界)
 
@@ -224,7 +224,7 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 | QQ 音乐 / 网易云音乐播放卡片 | 随音乐卡片启用 | 辅助功能 | 从运行中的客户端窗口读取歌曲和歌手，通过该客户端菜单控制播放；请保留可读取的播放器窗口 |
 | 在线专辑封面 | 默认关闭 | 无需额外系统权限 | QQ 音乐和网易云音乐换歌时，按歌名和歌手从当前平台匹配专辑封面 |
 | 音乐卡片与收起态歌词 | 默认关闭 | 无需额外系统权限 | 支持展开态多行与收起态下巴单行逐字歌词（`⌥⌘L` 开关）。QQ 音乐优先复用客户端当前行并记忆繁/简体字形（最小化不回退简体），逐字歌词先读本地 QRC 缓存再查曲库；其他来源涵盖平台曲库、LRCLIB 与 [AMLL 逐词歌词库](https://github.com/amll-dev/amll-ttml-db)，结果仅在内存中缓存 |
-| 天气提醒与突变预警 | 可选关闭 | 手动选城无需定位；自动模式按需单次城市级定位 | 仅使用 Open-Meteo HTTPS 公共接口；支持早/中/晚三段或每小时频率及未来 1–2 小时突变加推（3 小时防刷屏冷却），`23:00–06:00` 及息屏/锁屏/离桌超 2 分钟保持静默 |
+| 天气提醒与突变预警 | 可选关闭 | 手动选城无需定位；自动模式按需单次城市级定位 | 自动定位坐标先量化到 `~0.05°` 城市级网格，再用于反向地理编码与 Open-Meteo HTTPS 请求；支持早/中/晚三段或每小时频率及未来 1–2 小时突变加推（3 小时防刷屏冷却），`23:00–06:00` 及息屏/锁屏/离桌超 2 分钟保持静默 |
 | 灵动半岛 7 日日程与倒计时 | 可选开启 | 日历（EventKit） | 仅在系统事件变更或临界唤醒点读取 |
 | 仿 Bartender 扩展顶栏 | 可选关闭 | 屏幕录制 + 辅助功能 | 仅在用户主动唤出扩展栏时按需截取被收纳顶栏图标 |
 | 灵动半岛系统通知接管 | 可选关闭 | 辅助功能（横幅模式）或完全磁盘访问（数据库模式） | 纯本地解析，支持预览隐藏与隐私防窥模式 |

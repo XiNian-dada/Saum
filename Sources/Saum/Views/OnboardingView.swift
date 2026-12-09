@@ -35,12 +35,22 @@ struct OnboardingView: View {
         model.currentStep == steps.last
     }
 
+    var needsScreenRecordingPermission: Bool { state.prefs.menuBarShelfMode == .bartenderBar }
+    var needsAccessibilityPermission: Bool {
+        state.prefs.menuBarShelfMode == .bartenderBar
+            || (state.prefs.clipboardHistoryEnabled && state.prefs.clipboardAutoPaste)
+    }
+    var needsCalendarPermission: Bool { state.prefs.notchIslandEnabled && state.prefs.notchShowCalendar }
+    var needsLocationPermission: Bool {
+        state.prefs.notchIslandEnabled && state.prefs.weatherLocationMode == .automatic
+    }
+    var needsAnyPermission: Bool {
+        needsScreenRecordingPermission || needsAccessibilityPermission || needsCalendarPermission || needsLocationPermission
+    }
+
     var body: some View {
         ZStack {
             onboardingWindowSurface
-
-            keynoteBackdropAura
-                .allowsHitTesting(false)
 
             VStack(spacing: 0) {
                 topProgressBar
@@ -107,36 +117,7 @@ struct OnboardingView: View {
             Color(nsColor: .windowBackgroundColor)
                 .opacity(reduceTransparency ? 1.0 : (dark ? 0.88 : 0.92))
 
-            LinearGradient(
-                colors: dark
-                    ? [Color.white.opacity(0.05), Color.clear, Color.black.opacity(0.14)]
-                    : [Color.white.opacity(0.60), Color.clear, Color.black.opacity(0.025)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
         }
-        .ignoresSafeArea()
-    }
-
-    var keynoteBackdropAura: some View {
-        let isWelcome = (model.currentStep == .welcome)
-        let isReady = (model.currentStep == .ready)
-        let showAura = isWelcome || isReady
-        let dark = (colorScheme == .dark)
-        let primaryTint: Color = isReady ? SaumPalette.normal : Color.accentColor
-        let secondaryTint: Color = isReady ? SaumPalette.info : Color.accentColor.opacity(0.65)
-        return RadialGradient(
-            colors: [
-                primaryTint.opacity(dark ? 0.15 : 0.085),
-                secondaryTint.opacity(dark ? 0.05 : 0.028),
-                Color.clear
-            ],
-            center: UnitPoint(x: 0.5, y: 0.28),
-            startRadius: 24,
-            endRadius: 340
-        )
-        .opacity(showAura ? 1 : 0)
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: model.currentStep)
         .ignoresSafeArea()
     }
 
@@ -199,7 +180,6 @@ struct OnboardingView: View {
                                 Capsule(style: .continuous)
                                     .fill(Color.accentColor)
                                     .matchedGeometryEffect(id: "onboardingActiveStepPill", in: progressNamespace)
-                                    .shadow(color: Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.28), radius: 4, y: 1)
                             } else {
                                 Capsule(style: .continuous)
                                     .fill(passed
@@ -225,13 +205,8 @@ struct OnboardingView: View {
                     Button(state.t("onboarding.action.skip")) {
                         onSkip()
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.96))
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(Color.readableSecondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08))
-                    .contentShape(Capsule())
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
@@ -354,28 +329,11 @@ struct OnboardingView: View {
 
             VStack(spacing: 10) {
                 ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.14 : 0.42),
-                                    Color.accentColor.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                                    Color.clear
-                                ],
-                                center: .center,
-                                startRadius: 8,
-                                endRadius: 68
-                            )
-                        )
-                        .frame(width: 128, height: 128)
-                        .allowsHitTesting(false)
-
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 92, height: 92)
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 14, y: 6)
                 }
                 .frame(height: 98)
                 .scaleEffect(revealStage >= 1 ? 1.0 : 0.94)
@@ -486,67 +444,89 @@ struct OnboardingView: View {
             .opacity(stepRevealStage >= 1 ? 1.0 : 0.0)
             .offset(y: stepRevealStage >= 1 ? 0 : 6)
 
-            SurfaceCard(padding: 16) {
-                VStack(spacing: 13) {
-                    onboardingPermissionRow(
-                        symbol: "camera.viewfinder",
-                        title: state.t("settings.shelf.perm.screen"),
-                        reason: state.t("onboarding.permissions.screen.reason"),
-                        granted: state.hasScreenRecordingPermission,
-                        action: { state.onRequestScreenRecordingPermission?() }
-                    )
-                    SaumHairlineDivider()
-                    onboardingPermissionRow(
-                        symbol: "hand.tap",
-                        title: state.t("settings.shelf.perm.accessibility"),
-                        reason: state.t("onboarding.permissions.accessibility.reason"),
-                        granted: state.hasAccessibilityPermission,
-                        action: { state.onRequestAccessibilityPermission?() }
-                    )
-                    SaumHairlineDivider()
-                    onboardingPermissionRow(
-                        symbol: "calendar",
-                        title: state.t("settings.notch.perm.calendar"),
-                        reason: state.t("onboarding.permissions.calendar.reason"),
-                        granted: state.calendarAccessStatus == .authorized,
-                        action: { state.onRequestCalendarAccess?() }
-                    )
-                    SaumHairlineDivider()
-                    onboardingPermissionRow(
-                        symbol: "location",
-                        title: state.t("settings.notch.weather.perm.title"),
-                        reason: state.t("onboarding.permissions.location.reason"),
-                        granted: state.weatherLocationAccessStatus == .authorized,
-                        action: { state.onRequestWeatherLocationAccess?() }
-                    )
+            Group {
+                if needsAnyPermission {
+                    SurfaceCard(padding: 16) {
+                        VStack(spacing: 13) {
+                            if needsScreenRecordingPermission {
+                                onboardingPermissionRow(
+                                    symbol: "camera.viewfinder",
+                                    title: state.t("settings.shelf.perm.screen"),
+                                    reason: state.t("onboarding.permissions.screen.reason"),
+                                    granted: state.hasScreenRecordingPermission,
+                                    actionTitle: state.t("settings.shelf.perm.authorize"),
+                                    action: { state.onRequestScreenRecordingPermission?() }
+                                )
+                            }
+                            if needsAccessibilityPermission {
+                                onboardingPermissionRow(
+                                    symbol: "hand.tap",
+                                    title: state.t("settings.shelf.perm.accessibility"),
+                                    reason: state.t("onboarding.permissions.accessibility.reason"),
+                                    granted: state.hasAccessibilityPermission,
+                                    actionTitle: state.t("settings.shelf.perm.authorize"),
+                                    action: { state.onRequestAccessibilityPermission?() }
+                                )
+                            }
+                            if needsCalendarPermission {
+                                onboardingPermissionRow(
+                                    symbol: "calendar",
+                                    title: state.t("settings.notch.perm.calendar"),
+                                    reason: state.t("onboarding.permissions.calendar.reason"),
+                                    granted: state.calendarAccessStatus == .authorized,
+                                    actionTitle: state.t("onboarding.permissions.continue"),
+                                    action: { state.onRequestCalendarAccess?() }
+                                )
+                            }
+                            if needsLocationPermission {
+                                onboardingPermissionRow(
+                                    symbol: "location",
+                                    title: state.t("settings.notch.weather.perm.title"),
+                                    reason: state.t("onboarding.permissions.location.reason"),
+                                    granted: state.weatherLocationAccessStatus == .authorized,
+                                    actionTitle: state.t("onboarding.permissions.continue"),
+                                    action: { state.onRequestWeatherLocationAccess?() }
+                                )
+                            }
+                        }
+                    }
                 }
             }
             .scaleEffect(stepRevealStage >= 2 ? 1.0 : 0.985)
             .opacity(stepRevealStage >= 2 ? 1.0 : 0.0)
             .offset(y: stepRevealStage >= 2 ? 0 : 8)
 
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.shield.fill")
-                    .font(.callout)
-                    .foregroundStyle(SaumPalette.normal)
-                Text(state.t("onboarding.permissions.reassurance"))
-                    .font(.subheadline)
-                    .foregroundStyle(Color.readableSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 6)
-                Button {
-                    permissionRefreshSpinNonce += 1
-                    state.onRefreshNotchStatus?()
-                    state.onRefreshOverflowPermissions?()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(Double(permissionRefreshSpinNonce) * 360))
-                            .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: permissionRefreshSpinNonce)
-                        Text(state.t("settings.notch.refresh_status"))
+            Group {
+                if !needsAnyPermission {
+                    Text(state.t("onboarding.permissions.deferred"))
+                        .font(.subheadline)
+                        .foregroundStyle(Color.readableSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.callout)
+                            .foregroundStyle(SaumPalette.normal)
+                        Text(state.t("onboarding.permissions.reassurance"))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button {
+                            permissionRefreshSpinNonce += 1
+                            state.onRefreshNotchStatus?()
+                            state.onRefreshOverflowPermissions?()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.clockwise")
+                                    .rotationEffect(.degrees(Double(permissionRefreshSpinNonce) * 360))
+                                    .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: permissionRefreshSpinNonce)
+                                Text(state.t("settings.notch.refresh_status"))
+                            }
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
-                .compactPillButton(.neutral)
             }
             .padding(.horizontal, 2)
             .opacity(stepRevealStage >= 3 ? 1.0 : 0.0)
@@ -563,6 +543,7 @@ struct OnboardingView: View {
         title: String,
         reason: String,
         granted: Bool,
+        actionTitle: String,
         action: @escaping () -> Void
     ) -> some View {
         HStack(alignment: .center, spacing: 12) {
@@ -605,8 +586,8 @@ struct OnboardingView: View {
                         .background(SaumPalette.normal.opacity(0.12), in: Capsule())
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 } else {
-                    Button(state.t("settings.shelf.perm.authorize"), action: action)
-                        .compactPillButton(.neutral)
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.bordered)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 }
             }
@@ -621,32 +602,16 @@ struct OnboardingView: View {
             Spacer(minLength: 14)
 
             ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                SaumPalette.normal.opacity(colorScheme == .dark ? 0.18 : 0.11),
-                                Color.clear
-                            ],
-                            center: .center,
-                            startRadius: 10,
-                            endRadius: 64
-                        )
-                    )
-                    .frame(width: 122, height: 122)
-
                 ZStack(alignment: .bottomTrailing) {
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 84, height: 84)
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 14, y: 6)
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.white, SaumPalette.normal)
                         .symbolEffect(.bounce.up.byLayer, options: .nonRepeating, value: readyBadgePopped)
-                        .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
                         .scaleEffect(readyBadgePopped ? 1.0 : 0.94)
                         .opacity(readyBadgePopped ? 1.0 : 0.0)
                         .offset(x: 5, y: 3)
@@ -747,4 +712,3 @@ struct OnboardingView: View {
         }
     }
 }
-

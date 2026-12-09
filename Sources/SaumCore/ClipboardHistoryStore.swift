@@ -21,7 +21,7 @@ private final class SQLiteConnectionBox {
     }
 }
 
-public actor ClipboardHistoryStore {
+public actor ClipboardHistoryStore: ClipboardHistoryStoring {
     // Standard Swift mapping for C SQLITE_TRANSIENT ((sqlite3_destructor_type)-1).
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 

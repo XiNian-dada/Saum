@@ -440,6 +440,7 @@ extension UIBenchmarkRunner {
                              .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .processExited, .keepAwakeLowBattery, .airPodsListeningMode: .systemEvent
                         case .dropShelf: .dropShelf
                         case .nowPlaying: .nowPlaying
+                        case .downloadProgress, .downloadComplete: .downloadProgress
                         case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
                         default: .focusHUD
                         }
@@ -685,11 +686,11 @@ extension UIBenchmarkRunner {
                         await captureWindowSnapshot(settingsWindow, filename: "02b_settings_animation_previews.png")
                     }
                     let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(6))
-                    while let phase = hooks.settingsPreviewPhase(),
-                          phase == .usbConnection || phase == .audioConnection || phase == .airPodsShowcase || phase == .weatherGreeting || phase == .volumeHUD || phase == .systemEvent || phase == .dropShelf || phase == .nowPlaying,
-                          ContinuousClock.now < dismissDeadline {
-                        try? await Task.sleep(for: .milliseconds(80))
-                    }
+                    let autoDismissPhases: [NotchIslandPhase] = [
+                        .usbConnection, .audioConnection, .airPodsShowcase, .weatherGreeting, .volumeHUD, .systemEvent, .dropShelf, .nowPlaying, .downloadProgress
+                    ]
+                    while let phase = hooks.settingsPreviewPhase(), autoDismissPhases.contains(phase),
+                          ContinuousClock.now < dismissDeadline { try? await Task.sleep(for: .milliseconds(80)) }
                     let usbDismissed = hooks.settingsPreviewPhase() == nil || hooks.settingsPreviewPhase() == .collapsed
                     let settingsOpen = appState.showSettings && hooks.settingsWindowProvider()?.isVisible == true
                     log("USB_PREVIEW dismissed=\(usbDismissed) settingsOpen=\(settingsOpen)")
@@ -703,7 +704,6 @@ extension UIBenchmarkRunner {
                     recordAssertionFailure("menu bar previews closed settings or failed to yield")
                 }
                 appState.onToggleYieldSpace?()
-
                 // Rapidly flip shelf modes & live language switching (zh-Hans <-> en)
                 for mode in [MenuBarShelfMode.off, .yieldSpace, .bartenderBar, .yieldSpace] {
                     appState.prefs.menuBarShelfMode = mode

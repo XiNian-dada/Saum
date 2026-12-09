@@ -82,7 +82,7 @@ struct NotchWeatherGreetingCard: View {
                 compact: compact,
                 reduceMotion: reduceMotion
             )
-            Text(verbatim: "\(snapshot.roundedTemperatureC)°")
+            Text(verbatim: formattedTemperature(snapshot.temperatureC))
                 .font(.system(size: compact ? 11.5 : 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .monospacedDigit()
@@ -107,11 +107,11 @@ struct NotchWeatherGreetingCard: View {
             .fixedSize()
         } else {
             HStack(spacing: 1.5) {
-                Text(verbatim: "\(snapshot.roundedLowC)°")
+                Text(verbatim: formattedTemperature(snapshot.dailyLowC))
                     .foregroundStyle(.white.opacity(0.54))
                 Text(verbatim: "–")
                     .foregroundStyle(.white.opacity(0.34))
-                Text(verbatim: "\(snapshot.roundedHighC)°")
+                Text(verbatim: formattedTemperature(snapshot.dailyHighC))
                     .foregroundStyle(.white.opacity(0.90))
             }
             .font(.system(size: compact ? 10 : 11, weight: .medium, design: .rounded))
@@ -138,14 +138,25 @@ struct NotchWeatherGreetingCard: View {
         .minimumScaleFactor(compact ? 0.80 : 0.86)
     }
 
+    private func formattedTemperature(_ celsius: Double) -> String {
+        Measurement(value: celsius, unit: UnitTemperature.celsius)
+            .formatted(
+                .measurement(
+                    width: .narrow,
+                    usage: .weather,
+                    numberFormatStyle: .number.precision(.fractionLength(0))
+                )
+            )
+    }
+
     private var accessibilityDescription: String {
         let base = L10n.format(
             "notch.weather.a11y_fmt",
             language: language,
             notice.summaryLine,
-            snapshot.roundedTemperatureC,
-            snapshot.roundedHighC,
-            snapshot.roundedLowC
+            formattedTemperature(snapshot.temperatureC),
+            formattedTemperature(snapshot.dailyHighC),
+            formattedTemperature(snapshot.dailyLowC)
         )
         let city = snapshot.cityName.trimmingCharacters(in: .whitespacesAndNewlines)
         return city.isEmpty ? base : "\(city)，\(base)"
@@ -235,7 +246,7 @@ private struct NotchWeatherConditionGlyph: View {
             }
         }
         .frame(width: compact ? 16 : 18, height: compact ? 16 : 18)
-        .scaleEffect(active ? 1.0 : 0.92)
+        .scaleEffect(active ? 1.0 : 0.94)
         .onAppear {
             guard !reduceMotion else {
                 settled = true

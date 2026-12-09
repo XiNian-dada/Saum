@@ -35,6 +35,7 @@ struct NotchIslandSurfaceView: View {
     var onToggleKeepAwakePresets: () -> Void = {}
     var onOpenDropShelf: () -> Void = {}
     var onCaptureScreenshot: () -> Void = {}
+    var onStartCleaningMode: () -> Void = {}
     var onPasteDropShelf: () -> Void = {}
     var onRevealDropItem: (NotchDropItem) -> Void = { _ in }
     var onRemoveDropItem: (UUID) -> Void = { _ in }
@@ -62,6 +63,9 @@ struct NotchIslandSurfaceView: View {
     var onDismissAirPodsShowcase: () -> Void = {}
     var onAirPodsShowcaseFrontAligned: () -> Void = {}
     var onActivateProcessApp: (Int32) -> Void = { _ in }
+    var onRevealDownload: (DownloadProgressItem) -> Void = { _ in }
+    var onOpenDownloadFolder: (DownloadProgressItem) -> Void = { _ in }
+    var onOpenDownload: () -> Void = {}
     var onCollapse: () -> Void = {}
 
     var earRadius: CGFloat {
@@ -72,7 +76,7 @@ struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .expanded, .dropShelf, .nowPlaying, .mirror: return 24
         case .airPodsShowcase: return model.airPodsShowcaseMorphing ? 17 : 24
-        case .notificationStack: return 20
+        case .notificationStack, .downloadProgress: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek:
             if model.hasCollapsedChinContent { return 15 }
@@ -96,7 +100,7 @@ struct NotchIslandSurfaceView: View {
             model.hasCollapsedChinContent ? .resting : .flush
         case .hoverPeek, .focusHUD, .volumeHUD, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
             .peek
-        case .schedulePeek, .notificationStack:
+        case .schedulePeek, .notificationStack, .downloadProgress:
             .card
         case .expanded, .dropShelf, .nowPlaying, .mirror, .airPodsShowcase:
             .sheet
@@ -107,6 +111,8 @@ struct NotchIslandSurfaceView: View {
         switch model.phase {
         case .nowPlaying:
             return Color(nsColor: model.nowPlayingAccentColor)
+        case .downloadProgress:
+            return model.downloadCardItem?.phase == .completed ? SaumPalette.normal : nil
         case .usbConnection:
             guard let device = model.usbNotice else { return nil }
             switch device.kind {
@@ -460,6 +466,13 @@ struct NotchIslandSurfaceView: View {
                         .offset(y: rubberStretch * 0.35)
                         .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
                     }
+                case .downloadProgress:
+                    if let item = model.downloadCardItem {
+                        NotchDownloadCardView(item: item, activeCount: model.activeDownloadCount, reduceMotion: reduceMotion,
+                            language: appState.language, earRadius: earRadius, notchHeight: model.notchHeight,
+                            onReveal: { onRevealDownload(item) }, onOpenFolder: { onOpenDownloadFolder(item) }, onCollapse: onCollapse)
+                            .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                    }
                 case .mirror:
                     if let mirrorController {
                         NotchMirrorView(
@@ -540,7 +553,7 @@ struct NotchIslandSurfaceView: View {
                         break
                     }
                     onCollapse()
-                case .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
+                case .downloadProgress, .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
                     break
                 }
             }
@@ -649,10 +662,9 @@ struct NotchIslandSurfaceView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
             }
         }
+        let isClickable = (device.kind == .volumeReady && !previewMusic)
         return VStack(spacing: 0) {
             if let layout = model.usbLayout, layout.usesWings {
-                // Exclude the top concave ear flare on both outer walls so left glyph and right status
-                // share identical concentric breathing room between the vertical wall and the camera.
                 let usableWing = max(0, layout.wing - earRadius)
                 HStack(spacing: 0) {
                     glyph
@@ -686,13 +698,18 @@ struct NotchIslandSurfaceView: View {
             }
         }
         .foregroundStyle(.white)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard isClickable, let url = device.volumeURL else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text([status, usage, device.kind == .unsafeRemoval ? appState.t("notch.usb.eject_first") : nil]
             .compactMap { $0 }.joined(separator: ", ")))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard device.kind == .volumeReady, let url = device.volumeURL, !previewMusic else { return }
+        .accessibilityAddTraits(isClickable ? .isButton : [])
+        .accessibilityAction {
+            guard isClickable, let url = device.volumeURL else { return }
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }

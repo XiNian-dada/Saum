@@ -3,7 +3,17 @@ import CoreGraphics
 import SaumCore
 import UniformTypeIdentifiers
 
-// MARK: - Floating Liquid-Glass Toolbar
+private extension ScreenshotStrokeWidth {
+    var localizationKey: String {
+        switch self {
+        case .thin: "thin"
+        case .medium: "medium"
+        case .thick: "thick"
+        }
+    }
+}
+
+// MARK: - Floating HUD Toolbar
 
 @MainActor
 final class ScreenshotToolbarView: NSVisualEffectView {
@@ -27,8 +37,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     var undoButton: NSButton!
     var redoButton: NSButton!
     var ocrButton: NSButton!
+    private var widthMenu: NSPopUpButton!
 
-    init(language: AppLanguage) {
+    init(language: AppLanguage, isStowEnabled: Bool) {
         super.init(frame: .zero)
         material = .hudWindow
         blendingMode = .withinWindow
@@ -61,6 +72,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
         for (kind, symbol, tooltip) in toolSpecs {
             let btn = makeIconButton(symbolName: symbol, tooltip: tooltip)
+            btn.setButtonType(.toggle)
             let shortcuts: [ScreenshotToolKind: String] = [
                 .arrow: "1", .ellipse: "2", .rectangle: "3", .pen: "4", .mosaic: "5", .text: "6", .step: "7", .eyedropper: "8"
             ]
@@ -78,7 +90,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         stack.addArrangedSubview(makeSeparator())
 
         for preset in ScreenshotColorPreset.allCases {
-            let swatch = ScreenshotSwatchButton(preset: preset)
+            let swatch = ScreenshotSwatchButton(preset: preset, language: language)
             swatch.target = self
             swatch.action = #selector(handleColorTap(_:))
             swatch.tag = colorButtons.count
@@ -88,14 +100,15 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
         stack.addArrangedSubview(makeSeparator())
 
-        for widthPreset in ScreenshotStrokeWidth.allCases {
-            let dotButton = ScreenshotStrokeButton(preset: widthPreset)
-            dotButton.target = self
-            dotButton.action = #selector(handleWidthTap(_:))
-            dotButton.tag = widthButtons.count
-            widthButtons.append((widthPreset, dotButton))
-            stack.addArrangedSubview(dotButton)
-        }
+        widthMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+        widthMenu.addItems(withTitles: ScreenshotStrokeWidth.allCases.map {
+            L10n.string("screenshot.stroke.\($0.localizationKey)", language: language)
+        })
+        widthMenu.toolTip = L10n.string("screenshot.stroke.title", language: language)
+        widthMenu.setAccessibilityLabel(widthMenu.toolTip ?? "")
+        widthMenu.target = self
+        widthMenu.action = #selector(handleWidthMenu(_:))
+        stack.addArrangedSubview(widthMenu)
 
         stack.addArrangedSubview(makeSeparator())
 
@@ -125,13 +138,15 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         saveButton.action = #selector(handleSave)
         stack.addArrangedSubview(saveButton)
 
-        let stowButton = makeIconButton(
-            symbolName: "tray.and.arrow.down",
-            tooltip: L10n.string("screenshot.action.stow", language: language)
-        )
-        stowButton.target = self
-        stowButton.action = #selector(handleDone)
-        stack.addArrangedSubview(stowButton)
+        if isStowEnabled {
+            let stowButton = makeIconButton(
+                symbolName: "tray.and.arrow.down",
+                tooltip: L10n.string("screenshot.action.stow", language: language)
+            )
+            stowButton.target = self
+            stowButton.action = #selector(handleDone)
+            stack.addArrangedSubview(stowButton)
+        }
 
         ocrButton = makeIconButton(
             symbolName: "text.viewfinder",
@@ -201,6 +216,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     ) {
         for (kind, button) in toolButtons {
             let active = kind == selectedTool
+            button.state = active ? .on : .off
             button.layer?.backgroundColor = active
                 ? NSColor.white.withAlphaComponent(0.20).cgColor
                 : NSColor.clear.cgColor
@@ -209,9 +225,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         for (preset, button) in colorButtons {
             button.isSelectedSwatch = (preset == selectedColor)
         }
-        for (preset, button) in widthButtons {
-            button.isSelectedWidth = (preset == selectedWidth)
-        }
+        widthMenu.selectItem(at: ScreenshotStrokeWidth.allCases.firstIndex(of: selectedWidth) ?? 0)
         undoButton.isEnabled = canUndo
         undoButton.alphaValue = canUndo ? 1.0 : 0.36
         redoButton.isEnabled = canRedo
@@ -289,6 +303,11 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     @objc func handleWidthTap(_ sender: NSButton) {
         guard widthButtons.indices.contains(sender.tag) else { return }
         onSelectStrokeWidth?(widthButtons[sender.tag].0)
+    }
+
+    @objc private func handleWidthMenu(_ sender: NSPopUpButton) {
+        guard ScreenshotStrokeWidth.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
+        onSelectStrokeWidth?(ScreenshotStrokeWidth.allCases[sender.indexOfSelectedItem])
     }
 
     @objc func handleUndo() { onUndo?() }
@@ -421,12 +440,13 @@ final class ScreenshotSwatchButton: NSButton {
         }
     }
 
-    init(preset: ScreenshotColorPreset) {
+    init(preset: ScreenshotColorPreset, language: AppLanguage) {
         self.preset = preset
         super.init(frame: .zero)
         isBordered = false
         title = ""
-        toolTip = preset.rawValue.capitalized
+        toolTip = L10n.string("screenshot.color.\(preset.rawValue)", language: language)
+        setAccessibilityLabel(toolTip ?? "")
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 22),

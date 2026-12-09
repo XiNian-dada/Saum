@@ -70,7 +70,7 @@ private struct OverviewPrimaryVitalsSection: View {
         switch kind {
         case .cpu:
             Button {
-                state.prefs.showProcessesTab = true
+                state.temporarilyRevealedTabs.insert(.processes)
                 state.processSortMode = .cpu
                 state.selectedTab = .processes
             } label: {
@@ -84,7 +84,7 @@ private struct OverviewPrimaryVitalsSection: View {
             }.buttonStyle(.plain)
         case .disk:
             Button {
-                state.prefs.showPortsTab = true
+                state.temporarilyRevealedTabs.insert(.ports)
                 state.selectedPortsSection = .logs
                 state.selectedTab = .ports
             } label: {
@@ -106,7 +106,7 @@ private struct OverviewPrimaryVitalsSection: View {
                         .foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if let temp = state.vitals?.socPeakTempC {
-                        Text(state.f("overview.soc_temp_fmt", temp))
+                        Text(state.f("overview.soc_temp_fmt", PopoverTemperatureFormatter.format(temp)))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(temp >= 95 ? SaumPalette.critical : (temp >= 75 ? SaumPalette.warning : Color.readableSecondary))
                             .monospacedDigit()
@@ -279,26 +279,23 @@ private struct OverviewPrimaryVitalsSection: View {
             }
             return state.t("overview.battery_ac")
         }()
+        let batteryHealth = HealthLevel.battery(percent: bat.chargePercent, isCharging: bat.isCharging)
         let statusTextColor: Color = {
-            if bat.isAdapterInhibitedSMC || state.isDischargeActive || isInhibitedBelowLimit {
-                return .orange
-            }
-            if !bat.isExternalConnected {
-                return bat.chargePercent <= 20 ? .orange : Color.readableSecondary
-            }
-            if bat.isCharging {
-                return .green
-            }
+            if bat.isAdapterInhibitedSMC || state.isDischargeActive { return Color.readableSecondary }
+            if isInhibitedBelowLimit { return SaumPalette.warning }
+            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
+            if bat.isCharging { return SaumPalette.normal }
             return Color.readableSecondary
         }()
-        let tintColor: Color = (bat.isAdapterInhibitedSMC || state.isDischargeActive || (!bat.isExternalConnected && bat.chargePercent <= 20))
-            ? .orange
-            : (bat.isCharging ? .green : .accentColor)
+        let tintColor: Color = {
+            if bat.isAdapterInhibitedSMC || state.isDischargeActive { return .accentColor }
+            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
+            return bat.isCharging ? SaumPalette.normal : .accentColor
+        }()
 
         return Button {
-            if state.prefs.showBatteryTab {
-                state.selectedTab = .battery
-            }
+            state.temporarilyRevealedTabs.insert(.battery)
+            state.selectedTab = .battery
         } label: {
             SurfaceCard(padding: 14) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -311,7 +308,6 @@ private struct OverviewPrimaryVitalsSection: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(statusTextColor)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
                     }
                     .frame(height: 18)
 
@@ -343,13 +339,13 @@ private struct OverviewPrimaryVitalsSection: View {
                                 .monospacedDigit()
                                 .lineLimit(1)
                         } else if let temp = bat.batteryTempC {
-                            Text(String(format: "%.1f°C · %d", temp, bat.cycleCount))
+                            Text(state.f("overview.battery_temp_cycles_fmt", PopoverTemperatureFormatter.format(temp), bat.cycleCount))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
                                 .lineLimit(1)
                         } else {
-                            Text(verbatim: "\(bat.cycleCount)")
+                            Text(state.f("overview.battery_cycles_fmt", bat.cycleCount))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
@@ -365,12 +361,13 @@ private struct OverviewPrimaryVitalsSection: View {
 
     private func pressureColor(_ level: MemoryPressureLevel) -> Color {
         switch level {
-        case .normal: return .green
-        case .warning: return .orange
-        case .critical: return .red
-        case .unknown: return .gray
+        case .normal: return SaumPalette.normal
+        case .warning: return SaumPalette.warning
+        case .critical: return SaumPalette.critical
+        case .unknown: return Color.readableSecondary
         }
     }
+
 }
 
 private struct OverviewNetAndFansSection: View {
@@ -445,11 +442,11 @@ private struct OverviewNetAndFansSection: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "fan")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(state.hasManualFans ? SaumPalette.warning : Color.readableSecondary)
+                                    .foregroundStyle(Color.readableSecondary)
                                 if !state.fans.isEmpty {
                                     Text((state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language))
                                         .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(state.hasManualFans ? SaumPalette.warning : Color.readableSecondary)
+                                        .foregroundStyle(Color.readableSecondary)
                                 }
                             }
                             Text(fanSummaryText)
@@ -550,7 +547,7 @@ private struct OverviewTopGroupsSection: View {
     private func groupRow(_ node: ProcessNode) -> some View {
         let title = node.entry.appGroupName ?? node.entry.name
         let hottestChildContext = node.children.first?.entry.contextDetail ?? node.children.first?.entry.name
-        let subtitle = node.entry.contextDetail ?? hottestChildContext ?? "PID \(SaumFormat.pid(node.entry.pid))"
+        let subtitle = node.entry.contextDetail ?? hottestChildContext ?? state.f("processes.pid_label_fmt", SaumFormat.pid(node.entry.pid))
 
         return Button {
             state.inspectProcessTree(pid: node.entry.pid)

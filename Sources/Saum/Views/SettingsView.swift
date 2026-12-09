@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SaumCore
 
@@ -11,6 +12,7 @@ struct SettingsView: View {
     @State var weatherSearchNoResults = false
     @State var weatherSearchTask: Task<Void, Never>?
     @State var isNotchPreviewExpanded = false
+    @State private var cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
 
     var body: some View {
         Form {
@@ -70,6 +72,34 @@ struct SettingsView: View {
         updatesSection
 
         Section {
+            LabeledContent {
+                HStack(spacing: 8) {
+                    if !cleaningAccessibilityGranted {
+                        Button(state.t("cleaning.authorize")) {
+                            CleaningModeController.requestAccessibilityPermission()
+                        }
+                    }
+                    Button(state.t("cleaning.start")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
+                        .disabled(state.suppressPreferencesPersistence)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(state.t("cleaning.title"))
+                    Text(state.t(cleaningAccessibilityGranted ? "cleaning.full_detail" : "cleaning.local_detail"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text(state.t("cleaning.title"))
+        } footer: {
+            Text(state.t("cleaning.emergency_hint"))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
+        }
+
+        Section {
             ForEach(SystemProfile.allCases) { profile in
                 let isSelected = (state.activeSystemProfile == profile)
                 Button {
@@ -96,6 +126,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         } header: {
             Text(state.t("settings.section.profiles"))
@@ -118,6 +149,7 @@ struct SettingsView: View {
                 hotkeyRow(.toggleFocusTimer, isOn: $state.prefs.hotkeyToggleFocusTimer)
                 hotkeyRow(.toggleCollapsedLyrics, isOn: $state.prefs.hotkeyToggleCollapsedLyrics)
                 hotkeyRow(.captureScreenshot, isOn: $state.prefs.hotkeyCaptureScreenshot)
+                hotkeyRow(.toggleCleaningMode, isOn: $state.prefs.hotkeyToggleCleaningMode)
                 hotkeyRow(.toggleClipboardHistory, isOn: $state.prefs.hotkeyToggleClipboard)
                     .onChange(of: state.prefs.hotkeyToggleClipboard) { _, _ in
                         AppDelegate.sharedDelegate.syncClipboardState()
@@ -133,34 +165,42 @@ struct SettingsView: View {
         let isChecking = (state.updateCheckState == .checking)
 
         Section {
-            LabeledContent(state.t("settings.updates.current_version")) {
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
-                        Text(verbatim: "Saum \(installed.displayVersion) (\(installed.buildNumber))")
-                            .font(.callout.weight(.medium))
+            HStack(spacing: 14) {
+                ReleaseFlowerEmblemView(codename: installed.codename, size: 58)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(verbatim: "Saum \(installed.displayVersion)")
+                            .font(.headline)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
                         if installed.version.isPrerelease {
                             StatusBadge(text: state.t("settings.updates.prerelease_badge"), color: SaumPalette.warning)
                         }
                     }
-
-                    Button {
-                        state.checkForUpdates(userInitiated: true)
-                    } label: {
-                        if isChecking {
-                            HStack(spacing: 5) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text(state.t("settings.updates.checking"))
-                            }
-                        } else {
-                            Text(state.t("settings.updates.check_now"))
-                        }
-                    }
-                    .disabled(isChecking)
+                    Text(verbatim: "\(state.t("settings.updates.current_version")) · v\(installed.version.semanticVersion) (\(installed.buildNumber))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    state.checkForUpdates(userInitiated: true)
+                } label: {
+                    if isChecking {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(state.t("settings.updates.checking"))
+                        }
+                    } else {
+                        Text(state.t("settings.updates.check_now"))
+                    }
+                }
+                .disabled(isChecking)
             }
+            .padding(.vertical, 4)
 
             Picker(state.t("settings.updates.channel"), selection: $state.prefs.updateChannel) {
                 Text(state.t("settings.updates.channel.stable")).tag(UpdateChannel.stable)
@@ -285,11 +325,11 @@ struct SettingsView: View {
     }
 
     private func hotkeyRow(_ action: GlobalHotkeyAction, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
+        LabeledContent(state.t(action.titleKey)) {
             HStack(spacing: 8) {
-                Text(state.t(action.titleKey))
-                Spacer(minLength: 8)
                 SettingsHotkeyRecorderView(state: state, action: action)
+                Toggle(state.t(action.titleKey), isOn: isOn)
+                    .labelsHidden()
             }
         }
     }
@@ -323,9 +363,9 @@ struct SettingsView: View {
             .pickerStyle(.menu)
 
             Picker(state.t("settings.disk_write_threshold"), selection: $state.prefs.highDiskWriteAlertMBPerSec) {
-                Text("80 MB/s").tag(80.0)
-                Text("120 MB/s").tag(120.0)
-                Text("250 MB/s").tag(250.0)
+                Text(state.f("settings.network.limit_fmt", 80)).tag(80.0)
+                Text(state.f("settings.network.limit_fmt", 120)).tag(120.0)
+                Text(state.f("settings.network.limit_fmt", 250)).tag(250.0)
             }
             .pickerStyle(.menu)
         } header: {
@@ -500,6 +540,7 @@ struct SettingsView: View {
         subtitle: String,
         granted: Bool,
         optional: Bool = false,
+        actionTitle: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         LabeledContent {
@@ -508,7 +549,7 @@ struct SettingsView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(SaumPalette.normal)
             } else {
-                Button(state.t("settings.shelf.perm.authorize"), action: action)
+                Button(actionTitle ?? state.t("settings.shelf.perm.authorize"), action: action)
                     .controlSize(.small)
             }
         } label: {

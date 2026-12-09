@@ -17,7 +17,6 @@
 "settings.language.en" = "English";
 "settings.menubar" = "Menu Bar";
 "settings.menubar.compact" = "CPU + MEM";
-"settings.menubar.dot" = "Dot Only";
 "settings.runaway_threshold" = "High CPU Duration";
 "settings.runaway_threshold.1m" = "1 min";
 "settings.runaway_threshold.3m" = "3 min";
@@ -74,11 +73,12 @@
 "processes.col.name" = "Process";
 "processes.empty" = "No matching processes.";
 "processes.count_summary_fmt" = "%d matching · %d total";
+"processes.pid_label_fmt" = "PID %@";
 "processes.root_sys" = "root/sys";
 "processes.hot_fmt" = "Hot %@";
 "processes.children_fmt" = "%d sub";
 "processes.reveal_finder" = "Reveal in Finder";
-"processes.terminate" = "Terminate (SIGTERM)";
+"processes.terminate" = "Quit";
 "processes.force_quit" = "Force Quit (SIGKILL)";
 "processes.force_quit_short" = "Force Quit";
 "processes.quitting" = "Quitting…";
@@ -102,7 +102,7 @@
 "processes.confirm_sigkill.message" = "%@ (PID %d) did not exit gracefully. Sending SIGKILL terminates it immediately and unsaved data may be lost.";
 
 "startup.issues_only" = "Issues Only";
-"startup.count_summary_fmt" = "%d items · %d issues";
+"startup.count_summary_fmt" = "%d items · Issues: %d";
 "startup.empty_issues" = "No startup issues detected";
 "startup.empty_all" = "No third-party LaunchAgents or LaunchDaemons found";
 "startup.scope.user" = "User Agent";
@@ -124,6 +124,7 @@
 "startup.reveal_plist" = "Show Config File in Finder";
 "startup.enable" = "Enable";
 "startup.disable" = "Disable";
+"startup.disable_with_ellipsis" = "Disable…";
 "startup.confirm.enable_title" = "Enable LaunchAgent?";
 "startup.confirm.disable_title" = "Disable LaunchAgent?";
 "startup.confirm.enable_action" = "Enable %@";
@@ -148,6 +149,14 @@
 "logs.title" = "Large Logs (~/Library/Logs ≥ 50 MB)";
 "logs.empty" = "No bloated logs found.";
 "logs.reveal" = "Reveal";
+
+"unit.rpm_fmt" = "%.0f RPM";
+"unit.capacity_fmt" = "%d mAh (%@)";
+"unit.capacity_health_fmt" = "%d mAh (%.0f%%)";
+"unit.current_fmt" = "%.2f A";
+"unit.voltage_fmt" = "%.2f V";
+"unit.power_fmt" = "%.2f W";
+"unit.power_integer_fmt" = "%d W";
 
 "fans.not_present" = "No controllable SMC fans detected on this Mac.";
 "fans.name.left" = "Left Fan";
@@ -206,6 +215,7 @@
 "feedback.dismiss" = "Dismiss Message";
 "processes.clear_search" = "Clear Search";
 "common.cancel" = "Cancel";
+"common.ok" = "OK";
 "common.expanded" = "Expanded";
 "common.collapsed" = "Collapsed";
 
@@ -325,7 +335,7 @@
 "settings.alerts.thresholds_note" = "These thresholds apply to both in-app alerts and notifications.";
 "settings.disk_write_threshold" = "Disk Write Rate";
 
-"settings.menubar.dot_only" = "Compact Dot Only";
+"settings.menubar.dot_only" = "Status Icon Only";
 "settings.menubar.cpu" = "CPU Usage";
 "settings.menubar.memory" = "Memory Usage";
 "settings.menubar.battery" = "Battery";
@@ -358,7 +368,9 @@
 "overview.battery_discharging" = "Discharging";
 "overview.battery_on_battery" = "On Battery";
 "overview.battery_ac" = "On AC";
-"overview.soc_temp_fmt" = "SoC %.0f°C";
+"overview.battery_temp_cycles_fmt" = "%@ · %d cycles";
+"overview.battery_cycles_fmt" = "%d cycles";
+"overview.soc_temp_fmt" = "SoC %@";
 "overview.power_fmt" = "%.1f W";
 
 "battery.not_present" = "No internal battery detected on this Mac.";
@@ -419,12 +431,12 @@
 "battery.msg.limit_requires_helper" = "Install the passwordless SMC helper for automatic background limit control.";
 "battery.unsupported" = "This Mac does not expose supported SMC charge/discharge keys.";
 
-"fans.soc_temp_fmt" = "SoC Peak %.0f°C";
+"fans.soc_temp_fmt" = "SoC Peak %@";
 "fans.curve.title" = "Simple Auto Fan Curve";
 "fans.curve.enable" = "Auto Curve";
 "fans.curve.requires_helper" = "Requires the passwordless SMC helper installed above.";
-"fans.curve.start_temp_fmt" = "Ramp Start: %.0f°C";
-"fans.curve.high_temp_fmt" = "Max Target Temp: %.0f°C";
+"fans.curve.start_temp_fmt" = "Ramp Start: %@";
+"fans.curve.high_temp_fmt" = "Max Target Temp: %@";
 "fans.curve.high_pct_fmt" = "Max Fan Speed: %.0f%%";
 "fans.curve.hysteresis_note" = "Restores Auto automatically below Start Temp - 5°C.";
 "fans.helper.upgrade" = "Upgrade Helper";
@@ -542,7 +554,7 @@
 "overflow.perm.hint_both" = "Enable Screen Recording for live icons and Accessibility to open menus here.";
 "overflow.perm.hint_screen" = "Grant Screen Recording to render live snapshots of hidden icons";
 "overflow.perm.hint_ax" = "Enable Accessibility to open menus here.";
-"overflow.perm.grant_screen" = "Screen Rec";
+"overflow.perm.grant_screen" = "Screen Recording";
 "overflow.perm.grant_ax" = "Accessibility";
 "overflow.feedback.native_click_unavailable" = "Could not open %@ from the shelf.";
 "overflow.feedback.menu_action_failed" = "Could not complete the selected action for %@.";
@@ -550,7 +562,7 @@
 "settings.section.shelf" = "Menu Bar Shelf";
 "settings.shelf.trigger_badge" = "Force Click / Right-Click";
 "settings.shelf.mode.off" = "Off";
-"settings.shelf.mode.yield" = "Temporary Yield";
+"settings.shelf.mode.yield" = "Temporary Space Yield";
 "settings.shelf.mode.bartender" = "Overflow Bar";
 "settings.shelf.layout_style" = "Menu Bar Style";
 "settings.shelf.style.append" = "Append";
@@ -569,7 +581,7 @@
 "settings.shelf.restore.8s" = "8s";
 "settings.shelf.restore.15s" = "15s";
 "settings.shelf.restore.manual" = "Manual";
-"settings.shelf.hide_barrier" = "Hide Divider";
+"settings.shelf.hide_barrier" = "Hide Left-Side Icons";
 "settings.shelf.hide_barrier.subtitle" = "Hide left-side menu bar icons to avoid notch overlap";
 "settings.shelf.hide_barrier.help" = "Zero permissions required. Prevents left-side menu bar icons from overlapping the notch or tools like Atoll.";
 "settings.shelf.barrier_ready" = "⇤ divider active (left of Saum); left-side icons auto-hidden";
@@ -583,9 +595,9 @@
 "settings.shelf.perm.accessibility" = "Accessibility";
 "settings.shelf.perm.accessibility.subtitle" = "Open menus inline or activate hidden icons directly from the overflow bar.";
 "settings.shelf.perm.granted" = "Granted";
-"settings.shelf.perm.authorize" = "Grant";
+"settings.shelf.perm.authorize" = "Open System Settings…";
 "settings.shelf.preview_bar" = "Preview Bar";
-"settings.shelf.test_yield" = "Test Yield";
+"settings.shelf.test_yield" = "Test Space Yield";
 "settings.shelf.restore_now" = "Restore Bar";
 "settings.shelf.refresh_perms" = "Refresh Permissions";
 
@@ -644,6 +656,13 @@
 
 "settings.section.notch" = "Notch Island";
 "settings.notch.enable" = "Enable Notch Island";
+"settings.notch.downloads" = "Download Monitor";
+"settings.notch.preview.downloadProgress" = "Download Progress";
+"settings.notch.preview.downloadComplete" = "Download Complete";
+"notch.download.open_folder" = "Open Downloads folder";
+"notch.download.complete" = "Download complete · Click to reveal in Finder";
+"notch.download.percent_fmt" = "%d%% downloaded";
+"notch.download.downloading" = "Downloading";
 "settings.notch.enable.subtitle" = "Hover peek & click to expand with schedule countdown and status";
 "settings.notch.atoll_conflict" = "Atoll is currently running. Quit Atoll before enabling Saum Notch Island to prevent overlapping overlays.";
 "settings.notch.no_hardware_notch" = "No display with a hardware notch is currently active. Notch Island is sleeping automatically and will resume when a notched display is connected.";
@@ -902,7 +921,7 @@
 "notch.weather.tip.cloudy_midday" = "Calm overcast skies — take a midday break";
 "notch.weather.tip.cloudy_evening" = "Calm weather tonight — take it easy";
 "notch.weather.sample_city" = "Shanghai";
-"notch.weather.a11y_fmt" = "%@, currently %d degrees, high %d, low %d";
+"notch.weather.a11y_fmt" = "%@, currently %@, high %@, low %@";
 
 
 /* System Event Animations (Battery Milestones, Bluetooth HID, Volume HUD, Network, Timer) */
@@ -1066,6 +1085,7 @@
 "notch.music.paused" = "Paused";
 "settings.section.profiles" = "Power & Thermal Profiles";
 "settings.profiles.subtitle" = "Switch charge limit, fan curve, and Notch privacy together in one click.";
+"settings.network.limit_fmt" = "%d MB/s";
 "profile.balanced.title" = "Balanced";
 "profile.balanced.subtitle" = "80% limit · Auto fan";
 "profile.quietMeeting.title" = "Quiet Meeting";
@@ -1118,12 +1138,14 @@
 "onboarding.permissions.calendar.reason" = "Shows subtle upcoming meeting reminders and countdowns inside the Notch Island.";
 "onboarding.permissions.location.reason" = "On-demand city-level lookup for weather greetings and shift alerts; never tracked continuously.";
 "onboarding.permissions.reassurance" = "Status updates automatically when you return from System Settings, and can be changed anytime.";
+"onboarding.permissions.deferred" = "Permissions stay off until you enable a feature that needs them. Saum will explain and request access at that time.";
+"onboarding.permissions.continue" = "Continue";
 "onboarding.ready.title" = "Ready at the Edge";
 "onboarding.ready.subtitle" = "Saum now lives quietly in your menu bar, keeping your Mac’s pulse a glance away.";
 "onboarding.ready.login_hint" = "Starts silently on login with near-zero idle CPU and memory overhead.";
 "onboarding.ready.gesture.click.badge" = "Click Menu Bar";
 "onboarding.ready.gesture.click.detail" = "Open live telemetry, process tree, battery, and thermal controls";
-"onboarding.ready.gesture.shelf.badge" = "Right-Click / Force";
+"onboarding.ready.gesture.shelf.badge" = "Right-Click or Force Click";
 "onboarding.ready.gesture.shelf.detail" = "Yield menu bar space or toggle the floating overflow shelf";
 "onboarding.ready.gesture.lyrics.detail" = "Show or hide live single-line lyrics below the collapsed notch";
 
@@ -1173,6 +1195,20 @@
 "screenshot.action.stow" = "Stow in Notch";
 "screenshot.action.cancel" = "Cancel";
 "screenshot.permission.required" = "Screen Recording permission is required to capture screenshots.";
+"screenshot.permission.continue" = "Continue";
+"screenshot.recording.save_failed" = "Unable to save recording";
+"screenshot.action.open_settings" = "Open System Settings…";
+"screenshot.color.red" = "Red";
+"screenshot.color.orange" = "Orange";
+"screenshot.color.yellow" = "Yellow";
+"screenshot.color.green" = "Green";
+"screenshot.color.blue" = "Blue";
+"screenshot.color.white" = "White";
+"screenshot.color.black" = "Black";
+"screenshot.stroke.title" = "Line Width";
+"screenshot.stroke.thin" = "Thin";
+"screenshot.stroke.medium" = "Medium";
+"screenshot.stroke.thick" = "Thick";
 "notch.drop.screenshot_stowed" = "Screenshot copied & stowed";
 
 /* Software Updates */
@@ -1207,6 +1243,14 @@
 "notch.event.action_hint" = "Activates this notification action";
 
 "settings.hotkeys.toggle_clipboard" = "Toggle Clipboard History";
+"settings.hotkeys.toggle_cleaning_mode" = "Toggle Cleaning Mode";
+"cleaning.title" = "Cleaning Mode";
+"cleaning.start" = "Start Cleaning Mode";
+"cleaning.unlock_hint" = "Hold Esc for 2 seconds to unlock";
+"cleaning.emergency_hint" = "Emergency unlock: Control–Option–Command–Esc";
+"cleaning.full_detail" = "Global input lock available with Accessibility access. Cleaning Mode confirms the event tap before using it; otherwise it falls back to screen and local input lock.";
+"cleaning.local_detail" = "Screen and local input are locked. Allow Accessibility access to also block media keys and global shortcuts.";
+"cleaning.authorize" = "Allow Accessibility Access…";
 "settings.tab.clipboard" = "Clipboard";
 "settings.clipboard.section.general" = "General";
 "settings.clipboard.enable" = "Clipboard History";
@@ -1226,6 +1270,9 @@
 "settings.clipboard.section.storage" = "Storage";
 "settings.clipboard.open_panel" = "Open Clipboard History";
 "settings.clipboard.clear_unpinned" = "Clear Unpinned Items";
+"settings.clipboard.clear_unpinned_confirm.title" = "Clear Unpinned Items?";
+"settings.clipboard.clear_unpinned_confirm.message" = "Unpinned clipboard records will be deleted. Pinned records will remain.";
+"settings.clipboard.clear_unpinned_confirm.confirm" = "Clear Unpinned";
 "settings.clipboard.clear_all" = "Clear All History";
 "settings.clipboard.clear_confirm.title" = "Clear Clipboard History?";
 "settings.clipboard.clear_confirm.message" = "All saved items, including pinned items, will be deleted. This can’t be undone.";
@@ -1323,7 +1370,7 @@
 "screenshot.scroll.auto_unavailable" = "Accessibility permission required for auto-scroll (manual scroll still works)";
 "screenshot.scroll.preview_toggle" = "Show or Hide Live Stitched Preview";
 "screenshot.scroll.stitching" = "Stitching…";
-"screenshot.tool.mosaic.brush_hint" = "Mosaic (hold Option for freehand brush)";
+"screenshot.tool.mosaic.brush_hint" = "Mosaic (5; hold Option for freehand brush)";
 "screenshot.tool.step" = "Step Number";
 "clipboard.action.copy_only" = "Copy Only";
 "clipboard.clear.cancel" = "Cancel";
@@ -1355,8 +1402,9 @@
 "menu.copy" = "Copy";
 "menu.paste" = "Paste";
 "menu.select_all" = "Select All";
+"menu.settings" = "Settings…";
 "processes.copy_pid" = "Copy PID";
-"quick.awake.off" = "Turn Off";
+"quick.awake.off" = "Turn Off Keep Awake";
 "quick.charge_limit" = "Battery Charge Limit";
 "quick.dashboard" = "Open Dashboard";
 "quick.notch" = "Notch Island";
@@ -1412,3 +1460,10 @@
 "clipboard.transform.base64_decode" = "Decode Base64";
 "clipboard.transform.uppercase" = "UPPERCASE";
 "clipboard.transform.lowercase" = "lowercase";
+"clipboard.store_error.title" = "Clipboard history unavailable";
+"clipboard.store_error.load_failed" = "Could not refresh clipboard history. Existing contents are retained until a successful retry.";
+"clipboard.store_error.delete_failed" = "Could not delete this item. It may still remain on disk.";
+"clipboard.store_error.clear_unpinned_failed" = "Could not clear unpinned history. These items may still remain on disk.";
+"clipboard.store_error.clear_all_failed" = "Could not clear clipboard history. Your saved data may still remain on disk.";
+"clipboard.store_error.retry" = "Retry";
+"clipboard.store_error.dismiss" = "Dismiss";

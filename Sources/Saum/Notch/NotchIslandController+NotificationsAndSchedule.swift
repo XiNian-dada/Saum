@@ -7,7 +7,7 @@ extension NotchIslandController {
         let hud = NotchFocusHUD(
             id: UUID(),
             symbolName: connected ? "bolt.fill" : "battery.75percent",
-            tint: connected ? Color(red: 0.28, green: 0.88, blue: 0.48) : Color(red: 1.0, green: 0.68, blue: 0.24),
+            tint: connected ? SaumPalette.normal : SaumPalette.neutral,
             title: appState.t(connected ? "notch.power.connected" : "notch.power.battery"),
             subtitle: "\(percent)%",
             motionKind: connected ? .powerConnected : .powerDisconnected
@@ -160,8 +160,8 @@ extension NotchIslandController {
         // 2. Discrete pre-start milestones (1h / 30m / 15m / 10m / 5m) and synced iCalendar EKAlarms.
         if let due = digest.dueReminder {
             remindedEventIDs.insert(due.triggerKey)
-            if remindedEventIDs.count > 96 {
-                remindedEventIDs.removeFirst()
+            if let evicted = remindedEventOrder.insert(due.triggerKey) {
+                remindedEventIDs.remove(evicted)
             }
             presentSchedulePeek(for: due.event, now: now, persistent: false)
         }
@@ -265,7 +265,7 @@ extension NotchIslandController {
             }
         }
         // Respect active manual inspection (`.expanded`, `.nowPlaying`) and pinned final-3-minute countdowns.
-        guard model.phase != .expanded, model.phase != .nowPlaying, !model.isPersistentSchedulePeek else { return }
+        guard !model.isPersistentSchedulePeek else { return }
 
         let now = Date()
         guard notificationQueue.enqueue(item, now: now) else { return }
@@ -280,6 +280,8 @@ extension NotchIslandController {
         if let axBanner {
             axBannerByNotificationID[item.id] = axBanner
         }
+
+        guard ![.expanded, .nowPlaying, .dropShelf, .mirror, .airPodsShowcase].contains(model.phase) else { return }
 
         if item.severity == .critical || !showingPeripheralNotice {
             revealNotificationStack()
@@ -307,6 +309,12 @@ extension NotchIslandController {
 
     func revealNotificationStack() {
         delayedNotificationTask?.cancel()
+        let expiredIDs = notificationQueue.pruneExpired(now: Date())
+        for id in expiredIDs {
+            notificationIcons.removeValue(forKey: id)
+            axBannerByNotificationID.removeValue(forKey: id)
+        }
+        guard !notificationQueue.isEmpty else { return }
         hudDismissTask?.cancel()
         hudDismissTask = nil
         restingClearanceRefreshTask?.cancel()

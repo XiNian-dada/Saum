@@ -95,6 +95,7 @@ final class GlobalHotkeyManager {
         if prefs.hotkeyToggleFocusTimer { desired.insert(.toggleFocusTimer) }
         if prefs.hotkeyToggleCollapsedLyrics { desired.insert(.toggleCollapsedLyrics) }
         if prefs.hotkeyToggleClipboard { desired.insert(.toggleClipboardHistory) }
+        if prefs.hotkeyToggleCleaningMode { desired.insert(.toggleCleaningMode) }
         if prefs.hotkeyCaptureScreenshot { desired.insert(.captureScreenshot) }
 
         let bindings = Dictionary(uniqueKeysWithValues: desired.map { ($0, prefs.effectiveHotkeyBinding(for: $0)) })
