@@ -2,118 +2,270 @@ import XCTest
 import SaumSMC
 
 final class DischargeTransactionTests: XCTestCase {
-    private enum TestError: Error {
+    private struct TestError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private enum Verification {
+        case passed
+        case rejected
         case failed
+
+        func result(_ name: String) throws -> Bool {
+            if case .failed = self { throw TestError(message: name) }
+            if case .rejected = self { return false }
+            return true
+        }
+    }
+
+    private final class Hardware {
+        var events: [String] = []
+        var original: [UInt8] = [0]
+        var failPreflight = false
+        var failReadOriginal = false
+        var failInitialChargingWrite = false
+        var failDischargeWrite = false
+        var dischargeReadback: Verification = .passed
+        var failDischargeRollbackWrite = false
+        var dischargeRollbackReadback: Verification = .passed
+        var failChargingRollbackWrite = false
+        var chargingRollbackReadback: Verification = .passed
+        private var chargingWrites = 0
+
+        func enable() throws {
+            try DischargeControlTransaction.enable(
+                preflight: {
+                    self.events.append("preflight")
+                    if self.failPreflight { throw TestError(message: "preflight") }
+                },
+                readOriginalChargingState: {
+                    self.events.append("read")
+                    if self.failReadOriginal { throw TestError(message: "read") }
+                    return self.original
+                },
+                disabledChargingState: [UInt8(1)],
+                writeCharging: { state in
+                    self.events.append("charge\(state[0])")
+                    self.chargingWrites += 1
+                    if self.chargingWrites == 1 && self.failInitialChargingWrite {
+                        throw TestError(message: "initial charging write")
+                    }
+                    if self.chargingWrites > 1 && self.failChargingRollbackWrite {
+                        throw TestError(message: "charging rollback write")
+                    }
+                },
+                writeDischarge: {
+                    self.events.append("discharge1")
+                    if self.failDischargeWrite { throw TestError(message: "discharge write") }
+                },
+                readbackVerify: {
+                    self.events.append("verifyDischargeEnabled")
+                    return try self.dischargeReadback.result("enable readback")
+                },
+                disableDischarge: {
+                    self.events.append("discharge0")
+                    if self.failDischargeRollbackWrite { throw TestError(message: "discharge rollback write") }
+                },
+                verifyDischargeDisabled: {
+                    self.events.append("verifyDischargeDisabled")
+                    return try self.dischargeRollbackReadback.result("discharge rollback readback")
+                },
+                rollbackVerify: { state in
+                    self.events.append("verifyCharge\(state[0])")
+                    return try self.chargingRollbackReadback.result("charging rollback readback")
+                }
+            )
+        }
+    }
+
+    private let cleanRollbackEvents = [
+        "preflight", "read", "charge1", "discharge1", "verifyDischargeEnabled",
+        "discharge0", "verifyDischargeDisabled", "charge0", "verifyCharge0"
+    ]
+
+    private func captureFailure(_ hardware: Hardware, file: StaticString = #filePath, line: UInt = #line) -> DischargeControlTransaction.Failure? {
+        do {
+            try hardware.enable()
+            XCTFail("expected discharge enable failure", file: file, line: line)
+        } catch let failure as DischargeControlTransaction.Failure {
+            return failure
+        } catch {
+            XCTFail("wrong error: \(error)", file: file, line: line)
+        }
+        return nil
+    }
+
+    private func assertOperationFailure(_ hardware: Hardware, file: StaticString = #filePath, line: UInt = #line) {
+        guard let failure = captureFailure(hardware, file: file, line: line) else { return }
+        guard case .operation = failure else { return XCTFail("wrong failure: \(failure)", file: file, line: line) }
+        XCTAssertTrue(failure.localizedDescription.contains(DischargeControlTransaction.enableFailedMarker), file: file, line: line)
+        XCTAssertFalse(failure.localizedDescription.contains(DischargeControlTransaction.rollbackFailedMarker), file: file, line: line)
     }
 
     func testEnableSequenceAndSuccess() throws {
-        var events: [String] = []
-        try DischargeControlTransaction.enable(
-            preflight: { events.append("preflight") },
-            readOriginalChargingState: {
-                events.append("read")
-                return [UInt8(0)]
-            },
-            disabledChargingState: [UInt8(1)],
-            writeCharging: { events.append("charge\($0[0])") },
-            writeDischarge: { events.append("discharge") },
-            readbackVerify: {
-                events.append("verify")
-                return true
-            },
-            rollbackVerify: { _ in true }
-        )
-        XCTAssertEqual(events, ["preflight", "read", "charge1", "discharge", "verify"])
+        let hardware = Hardware()
+        try hardware.enable()
+        XCTAssertEqual(hardware.events, ["preflight", "read", "charge1", "discharge1", "verifyDischargeEnabled"])
     }
 
     func testPreflightFailureDoesNotWrite() {
-        var writes = 0
-        XCTAssertThrowsError(
-            try DischargeControlTransaction.enable(
-                preflight: { throw TestError.failed },
-                readOriginalChargingState: { [UInt8(0)] },
-                disabledChargingState: [UInt8(1)],
-                writeCharging: { _ in writes += 1 },
-                writeDischarge: { writes += 1 },
-                readbackVerify: { true },
-                rollbackVerify: { _ in true }
-            )
-        )
-        XCTAssertEqual(writes, 0)
+        let hardware = Hardware()
+        hardware.failPreflight = true
+        XCTAssertThrowsError(try hardware.enable())
+        XCTAssertEqual(hardware.events, ["preflight"])
+    }
+
+    func testOriginalChargingReadFailureDoesNotWrite() {
+        let hardware = Hardware()
+        hardware.failReadOriginal = true
+        XCTAssertThrowsError(try hardware.enable())
+        XCTAssertEqual(hardware.events, ["preflight", "read"])
+    }
+
+    func testInitialChargingWriteFailureOnlyRestoresCharging() {
+        let hardware = Hardware()
+        hardware.failInitialChargingWrite = true
+        assertOperationFailure(hardware)
+        XCTAssertEqual(hardware.events, ["preflight", "read", "charge1", "charge0", "verifyCharge0"])
     }
 
     func testDischargeWriteFailureRollsBackAndVerifies() {
-        var writes: [[UInt8]] = []
-        var verifiedRollback: [UInt8]?
-        do {
-            try DischargeControlTransaction.enable(
-                preflight: {},
-                readOriginalChargingState: { [UInt8(0)] },
-                disabledChargingState: [UInt8(1)],
-                writeCharging: { writes.append($0) },
-                writeDischarge: { throw TestError.failed },
-                readbackVerify: { true },
-                rollbackVerify: {
-                    verifiedRollback = $0
-                    return true
-                }
-            )
-            XCTFail("expected discharge enable failure")
-        } catch let error as DischargeControlTransaction.Failure {
-            guard case .operation = error else {
-                return XCTFail("wrong failure: \(error)")
-            }
-            XCTAssertTrue(
-                error.localizedDescription.contains(DischargeControlTransaction.enableFailedMarker)
-            )
-        } catch {
-            XCTFail("wrong error: \(error)")
-        }
-        XCTAssertEqual(writes, [[1], [0]])
-        XCTAssertEqual(verifiedRollback, [0])
+        let hardware = Hardware()
+        hardware.failDischargeWrite = true
+        assertOperationFailure(hardware)
+        // Even a throwing write may already have changed CH0I/CHIE.
+        XCTAssertEqual(hardware.events, cleanRollbackEvents.filter { $0 != "verifyDischargeEnabled" })
     }
 
-    func testRollbackFailureIsDistinct() {
-        do {
-            try DischargeControlTransaction.enable(
-                preflight: {},
-                readOriginalChargingState: { [UInt8(0)] },
-                disabledChargingState: [UInt8(1)],
-                writeCharging: { _ in },
-                writeDischarge: { throw TestError.failed },
-                readbackVerify: { true },
-                rollbackVerify: { _ in false }
-            )
-            XCTFail("expected rollback failure")
-        } catch let error as DischargeControlTransaction.Failure {
-            guard case .rollback = error else {
-                return XCTFail("wrong failure: \(error)")
-            }
-            XCTAssertTrue(
-                error.localizedDescription.contains(DischargeControlTransaction.rollbackFailedMarker)
-            )
-        } catch {
-            XCTFail("wrong error: \(error)")
-        }
+    func testEnableReadbackFalseDisablesAndVerifiesDischargeBeforeRestoringCharging() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .rejected
+        assertOperationFailure(hardware)
+        XCTAssertEqual(hardware.events, cleanRollbackEvents)
+    }
+
+    func testEnableReadbackThrowDisablesAndVerifiesDischargeBeforeRestoringCharging() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .failed
+        assertOperationFailure(hardware)
+        XCTAssertEqual(hardware.events, cleanRollbackEvents)
+    }
+
+    func testDischargeRollbackWriteFailureKeepsChargingInhibited() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .rejected
+        hardware.failDischargeRollbackWrite = true
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .failed(let error), .inhibited) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertEqual(error.localizedDescription, "discharge rollback write")
+        XCTAssertTrue(failure.localizedDescription.contains(DischargeControlTransaction.rollbackFailedMarker))
+        XCTAssertTrue(failure.localizedDescription.contains("Discharge rollback failed"))
+        XCTAssertTrue(failure.localizedDescription.contains("Original charging restore was skipped"))
+        XCTAssertEqual(hardware.events, [
+            "preflight", "read", "charge1", "discharge1", "verifyDischargeEnabled", "discharge0", "charge1", "verifyCharge1"
+        ])
+    }
+
+    func testDischargeRollbackReadbackFalseKeepsChargingInhibited() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .rejected
+        hardware.dischargeRollbackReadback = .rejected
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .failed, .inhibited) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertTrue(failure.localizedDescription.contains(DischargeControlTransaction.rollbackFailedMarker))
+        XCTAssertTrue(failure.localizedDescription.contains("discharge rollback verification"))
+        XCTAssertEqual(hardware.events, Array(cleanRollbackEvents.dropLast(2)) + ["charge1", "verifyCharge1"])
+    }
+
+    func testDischargeRollbackReadbackThrowKeepsChargingInhibited() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .failed
+        hardware.dischargeRollbackReadback = .failed
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .failed(let error), .inhibited) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertEqual(error.localizedDescription, "discharge rollback readback")
+        XCTAssertEqual(hardware.events, Array(cleanRollbackEvents.dropLast(2)) + ["charge1", "verifyCharge1"])
+    }
+
+    func testChargingRollbackWriteFailureAfterVerifiedDischargeRollback() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .rejected
+        hardware.failChargingRollbackWrite = true
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .verified, .failed(let error)) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertEqual(error.localizedDescription, "charging rollback write")
+        XCTAssertTrue(failure.localizedDescription.contains(DischargeControlTransaction.rollbackFailedMarker))
+        XCTAssertTrue(failure.localizedDescription.contains("Discharge rollback was verified"))
+        XCTAssertTrue(failure.localizedDescription.contains("Charging rollback failed"))
+        XCTAssertEqual(hardware.events, Array(cleanRollbackEvents.dropLast()))
+    }
+
+    func testChargingRollbackReadbackFalseAfterVerifiedDischargeRollback() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .rejected
+        hardware.chargingRollbackReadback = .rejected
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .verified, .failed) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertTrue(failure.localizedDescription.contains("charging rollback verification"))
+        XCTAssertEqual(hardware.events, cleanRollbackEvents)
+    }
+
+    func testChargingRollbackReadbackThrowAfterVerifiedDischargeRollback() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .failed
+        hardware.chargingRollbackReadback = .failed
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .verified, .failed(let error)) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertEqual(error.localizedDescription, "charging rollback readback")
+        XCTAssertEqual(hardware.events, cleanRollbackEvents)
+    }
+
+    func testBothDischargeRollbackAndChargingSafetyWriteFail() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .rejected
+        hardware.failDischargeRollbackWrite = true
+        hardware.failChargingRollbackWrite = true
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .failed(let discharge), .failed(let charging)) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertEqual(discharge.localizedDescription, "discharge rollback write")
+        XCTAssertEqual(charging.localizedDescription, "charging rollback write")
+        XCTAssertTrue(failure.localizedDescription.contains(DischargeControlTransaction.rollbackFailedMarker))
+        XCTAssertTrue(failure.localizedDescription.contains("Discharge rollback failed"))
+        XCTAssertTrue(failure.localizedDescription.contains("Charging rollback failed"))
+        XCTAssertTrue(failure.localizedDescription.contains("Original charging restore was skipped"))
+        XCTAssertFalse(hardware.events.contains("charge0"))
+        XCTAssertEqual(hardware.events.last, "charge1")
+    }
+
+    func testBothDischargeRollbackAndChargingSafetyVerificationFail() {
+        let hardware = Hardware()
+        hardware.dischargeReadback = .failed
+        hardware.dischargeRollbackReadback = .rejected
+        hardware.chargingRollbackReadback = .rejected
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .failed, .failed) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertTrue(failure.localizedDescription.contains("discharge rollback verification"))
+        XCTAssertTrue(failure.localizedDescription.contains("charging inhibition verification"))
+        XCTAssertEqual(hardware.events, Array(cleanRollbackEvents.dropLast(2)) + ["charge1", "verifyCharge1"])
+    }
+
+    func testChargingRollbackFailureBeforeDischargeWriteReportsNotNeeded() {
+        let hardware = Hardware()
+        hardware.failInitialChargingWrite = true
+        hardware.chargingRollbackReadback = .rejected
+        guard let failure = captureFailure(hardware) else { return }
+        guard case .rollback(_, .notNeeded, .failed) = failure else { return XCTFail("wrong failure: \(failure)") }
+        XCTAssertTrue(failure.localizedDescription.contains("Discharge write was not attempted"))
+        XCTAssertEqual(hardware.events, ["preflight", "read", "charge1", "charge0", "verifyCharge0"])
     }
 
     func testAlreadyPausedStateIsRestored() {
-        var restored: [UInt8]?
-        XCTAssertThrowsError(
-            try DischargeControlTransaction.enable(
-                preflight: {},
-                readOriginalChargingState: { [UInt8(2)] },
-                disabledChargingState: [UInt8(1)],
-                writeCharging: { _ in },
-                writeDischarge: { throw TestError.failed },
-                readbackVerify: { true },
-                rollbackVerify: {
-                    restored = $0
-                    return true
-                }
-            )
-        )
-        XCTAssertEqual(restored, [2])
+        let hardware = Hardware()
+        hardware.original = [2]
+        hardware.dischargeReadback = .rejected
+        assertOperationFailure(hardware)
+        XCTAssertEqual(hardware.events, Array(cleanRollbackEvents.dropLast(2)) + ["charge2", "verifyCharge2"])
     }
 
     func testDisableWritesAndVerifies() throws {
@@ -130,10 +282,7 @@ final class DischargeTransactionTests: XCTestCase {
 
     func testDisableReadbackFailureThrows() {
         XCTAssertThrowsError(
-            try DischargeControlTransaction.disable(
-                writeDischarge: {},
-                readbackVerify: { false }
-            )
+            try DischargeControlTransaction.disable(writeDischarge: {}, readbackVerify: { false })
         )
     }
 }
