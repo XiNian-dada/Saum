@@ -96,6 +96,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         } header: {
             Text(state.t("settings.section.profiles"))
@@ -285,11 +286,11 @@ struct SettingsView: View {
     }
 
     private func hotkeyRow(_ action: GlobalHotkeyAction, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
+        LabeledContent(state.t(action.titleKey)) {
             HStack(spacing: 8) {
-                Text(state.t(action.titleKey))
-                Spacer(minLength: 8)
                 SettingsHotkeyRecorderView(state: state, action: action)
+                Toggle(state.t(action.titleKey), isOn: isOn)
+                    .labelsHidden()
             }
         }
     }
@@ -323,9 +324,9 @@ struct SettingsView: View {
             .pickerStyle(.menu)
 
             Picker(state.t("settings.disk_write_threshold"), selection: $state.prefs.highDiskWriteAlertMBPerSec) {
-                Text("80 MB/s").tag(80.0)
-                Text("120 MB/s").tag(120.0)
-                Text("250 MB/s").tag(250.0)
+                Text(state.f("settings.network.limit_fmt", 80)).tag(80.0)
+                Text(state.f("settings.network.limit_fmt", 120)).tag(120.0)
+                Text(state.f("settings.network.limit_fmt", 250)).tag(250.0)
             }
             .pickerStyle(.menu)
         } header: {
@@ -500,6 +501,7 @@ struct SettingsView: View {
         subtitle: String,
         granted: Bool,
         optional: Bool = false,
+        actionTitle: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         LabeledContent {
@@ -508,7 +510,7 @@ struct SettingsView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(SaumPalette.normal)
             } else {
-                Button(state.t("settings.shelf.perm.authorize"), action: action)
+                Button(actionTitle ?? state.t("settings.shelf.perm.authorize"), action: action)
                     .controlSize(.small)
             }
         } label: {

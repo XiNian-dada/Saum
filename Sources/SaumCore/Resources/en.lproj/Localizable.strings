@@ -17,7 +17,6 @@
 "settings.language.en" = "English";
 "settings.menubar" = "Menu Bar";
 "settings.menubar.compact" = "CPU + MEM";
-"settings.menubar.dot" = "Dot Only";
 "settings.runaway_threshold" = "High CPU Duration";
 "settings.runaway_threshold.1m" = "1 min";
 "settings.runaway_threshold.3m" = "3 min";
@@ -335,7 +334,7 @@
 "settings.alerts.thresholds_note" = "These thresholds apply to both in-app alerts and notifications.";
 "settings.disk_write_threshold" = "Disk Write Rate";
 
-"settings.menubar.dot_only" = "Compact Dot Only";
+"settings.menubar.dot_only" = "Status Icon Only";
 "settings.menubar.cpu" = "CPU Usage";
 "settings.menubar.memory" = "Memory Usage";
 "settings.menubar.battery" = "Battery";
@@ -554,7 +553,7 @@
 "overflow.perm.hint_both" = "Enable Screen Recording for live icons and Accessibility to open menus here.";
 "overflow.perm.hint_screen" = "Grant Screen Recording to render live snapshots of hidden icons";
 "overflow.perm.hint_ax" = "Enable Accessibility to open menus here.";
-"overflow.perm.grant_screen" = "Screen Rec";
+"overflow.perm.grant_screen" = "Screen Recording";
 "overflow.perm.grant_ax" = "Accessibility";
 "overflow.feedback.native_click_unavailable" = "Could not open %@ from the shelf.";
 "overflow.feedback.menu_action_failed" = "Could not complete the selected action for %@.";
@@ -562,7 +561,7 @@
 "settings.section.shelf" = "Menu Bar Shelf";
 "settings.shelf.trigger_badge" = "Force Click / Right-Click";
 "settings.shelf.mode.off" = "Off";
-"settings.shelf.mode.yield" = "Temporary Yield";
+"settings.shelf.mode.yield" = "Temporary Space Yield";
 "settings.shelf.mode.bartender" = "Overflow Bar";
 "settings.shelf.layout_style" = "Menu Bar Style";
 "settings.shelf.style.append" = "Append";
@@ -581,7 +580,7 @@
 "settings.shelf.restore.8s" = "8s";
 "settings.shelf.restore.15s" = "15s";
 "settings.shelf.restore.manual" = "Manual";
-"settings.shelf.hide_barrier" = "Hide Divider";
+"settings.shelf.hide_barrier" = "Hide Left-Side Icons";
 "settings.shelf.hide_barrier.subtitle" = "Hide left-side menu bar icons to avoid notch overlap";
 "settings.shelf.hide_barrier.help" = "Zero permissions required. Prevents left-side menu bar icons from overlapping the notch or tools like Atoll.";
 "settings.shelf.barrier_ready" = "⇤ divider active (left of Saum); left-side icons auto-hidden";
@@ -595,9 +594,9 @@
 "settings.shelf.perm.accessibility" = "Accessibility";
 "settings.shelf.perm.accessibility.subtitle" = "Open menus inline or activate hidden icons directly from the overflow bar.";
 "settings.shelf.perm.granted" = "Granted";
-"settings.shelf.perm.authorize" = "Grant";
+"settings.shelf.perm.authorize" = "Open System Settings…";
 "settings.shelf.preview_bar" = "Preview Bar";
-"settings.shelf.test_yield" = "Test Yield";
+"settings.shelf.test_yield" = "Test Space Yield";
 "settings.shelf.restore_now" = "Restore Bar";
 "settings.shelf.refresh_perms" = "Refresh Permissions";
 
@@ -1078,6 +1077,7 @@
 "notch.music.paused" = "Paused";
 "settings.section.profiles" = "Power & Thermal Profiles";
 "settings.profiles.subtitle" = "Switch charge limit, fan curve, and Notch privacy together in one click.";
+"settings.network.limit_fmt" = "%d MB/s";
 "profile.balanced.title" = "Balanced";
 "profile.balanced.subtitle" = "80% limit · Auto fan";
 "profile.quietMeeting.title" = "Quiet Meeting";
@@ -1130,12 +1130,14 @@
 "onboarding.permissions.calendar.reason" = "Shows subtle upcoming meeting reminders and countdowns inside the Notch Island.";
 "onboarding.permissions.location.reason" = "On-demand city-level lookup for weather greetings and shift alerts; never tracked continuously.";
 "onboarding.permissions.reassurance" = "Status updates automatically when you return from System Settings, and can be changed anytime.";
+"onboarding.permissions.deferred" = "Permissions stay off until you enable a feature that needs them. Saum will explain and request access at that time.";
+"onboarding.permissions.continue" = "Continue";
 "onboarding.ready.title" = "Ready at the Edge";
 "onboarding.ready.subtitle" = "Saum now lives quietly in your menu bar, keeping your Mac’s pulse a glance away.";
 "onboarding.ready.login_hint" = "Starts silently on login with near-zero idle CPU and memory overhead.";
 "onboarding.ready.gesture.click.badge" = "Click Menu Bar";
 "onboarding.ready.gesture.click.detail" = "Open live telemetry, process tree, battery, and thermal controls";
-"onboarding.ready.gesture.shelf.badge" = "Right-Click / Force";
+"onboarding.ready.gesture.shelf.badge" = "Right-Click or Force Click";
 "onboarding.ready.gesture.shelf.detail" = "Yield menu bar space or toggle the floating overflow shelf";
 "onboarding.ready.gesture.lyrics.detail" = "Show or hide live single-line lyrics below the collapsed notch";
 
@@ -1238,6 +1240,9 @@
 "settings.clipboard.section.storage" = "Storage";
 "settings.clipboard.open_panel" = "Open Clipboard History";
 "settings.clipboard.clear_unpinned" = "Clear Unpinned Items";
+"settings.clipboard.clear_unpinned_confirm.title" = "Clear Unpinned Items?";
+"settings.clipboard.clear_unpinned_confirm.message" = "Unpinned clipboard records will be deleted. Pinned records will remain.";
+"settings.clipboard.clear_unpinned_confirm.confirm" = "Clear Unpinned";
 "settings.clipboard.clear_all" = "Clear All History";
 "settings.clipboard.clear_confirm.title" = "Clear Clipboard History?";
 "settings.clipboard.clear_confirm.message" = "All saved items, including pinned items, will be deleted. This can’t be undone.";
@@ -1367,8 +1372,9 @@
 "menu.copy" = "Copy";
 "menu.paste" = "Paste";
 "menu.select_all" = "Select All";
+"menu.settings" = "Settings…";
 "processes.copy_pid" = "Copy PID";
-"quick.awake.off" = "Turn Off";
+"quick.awake.off" = "Turn Off Keep Awake";
 "quick.charge_limit" = "Battery Charge Limit";
 "quick.dashboard" = "Open Dashboard";
 "quick.notch" = "Notch Island";

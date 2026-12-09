@@ -105,7 +105,6 @@ enum MenuBarReading {
             switch state {
             case .discharging:
                 overlay = "bolt.slash.circle.fill"
-                tone = .orange
             case .charging:
                 tone = .monochrome
                 if icon == .battery { symbol = "battery.100percent.bolt" } else { overlay = "bolt.fill" }
@@ -131,7 +130,7 @@ enum MenuBarReading {
             default: "bolt"
             }
             mark = .symbol(w >= 20 ? symbol + ".fill" : symbol)
-            tone = w >= 45 ? .orange : .monochrome
+            tone = .monochrome
             format = .watts
             text = String(format: "%.0fW", Self.sanitizedRounded(w))
         case let .temperature(degrees):
@@ -156,7 +155,7 @@ enum MenuBarReading {
             default:
                 mark = .symbol(safeRPM <= 0 ? "fan.slash" : ((manual || safeRPM >= 2600) ? "fan.fill" : "fan"))
             }
-            tone = manual ? .orange : .monochrome
+            tone = .monochrome
             format = .rpm
             text = String(format: "%.0f", Self.sanitizedRounded(safeRPM))
         case let .network(rx, tx):

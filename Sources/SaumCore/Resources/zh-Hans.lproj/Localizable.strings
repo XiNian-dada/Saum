@@ -17,7 +17,6 @@
 "settings.language.en" = "English";
 "settings.menubar" = "菜单栏显示";
 "settings.menubar.compact" = "CPU + 内存";
-"settings.menubar.dot" = "仅图标";
 "settings.runaway_threshold" = "高 CPU 持续时间";
 "settings.runaway_threshold.1m" = "1 分钟";
 "settings.runaway_threshold.3m" = "3 分钟";
@@ -570,18 +569,18 @@
 "settings.shelf.style.desc.append" = "保留现有菜单栏图标顺序，仅收纳被刘海遮挡或超出右侧保留区的图标。";
 "settings.shelf.style.desc.clean" = "自动将 Saum 对齐至系统图标旁并隐藏其余第三方图标，菜单栏仅保留系统图标与 Saum，所有第三方应用统一收进扩展栏。";
 "settings.shelf.clean_ready" = "简洁菜单栏已生效：菜单栏仅保留系统图标与 Saum，第三方图标已收入扩展栏";
-"settings.shelf.clean_needs_align" = "隐藏推杆位置已偏移，点击「重新对齐」即可自动归位至系统图标左侧";
+"settings.shelf.clean_needs_align" = "隐藏推杆位置已偏移，点按「重新对齐」即可自动归位至系统图标左侧";
 "settings.shelf.realign" = "重新对齐";
 "settings.shelf.desc.off" = "关闭菜单栏收纳。轻按图标正常打开主面板。";
-"settings.shelf.desc.yield" = "用力点按或右键点击菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
-"settings.shelf.desc.bartender" = "用力点按或右键点击 Saum 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
+"settings.shelf.desc.yield" = "用力点按或右键点按菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
+"settings.shelf.desc.bartender" = "用力点按或右键点按 Saum 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
 "settings.shelf.auto_hide" = "闲置后收起";
 "settings.shelf.auto_restore" = "自动恢复";
 "settings.shelf.restore.5s" = "5 秒";
 "settings.shelf.restore.8s" = "8 秒";
 "settings.shelf.restore.15s" = "15 秒";
 "settings.shelf.restore.manual" = "手动";
-"settings.shelf.hide_barrier" = "启用隐藏推杆";
+"settings.shelf.hide_barrier" = "隐藏左侧图标";
 "settings.shelf.hide_barrier.subtitle" = "隐藏左侧菜单栏图标，避免与刘海重叠";
 "settings.shelf.hide_barrier.help" = "零系统权限。可防止左侧菜单栏图标与刘海或 Atoll 等工具重叠。";
 "settings.shelf.barrier_ready" = "⇤ 推杆已就绪（位于 Saum 左侧），常态自动隐藏左侧图标";
@@ -656,7 +655,7 @@
 
 "settings.section.notch" = "灵动半岛";
 "settings.notch.enable" = "启用灵动半岛";
-"settings.notch.enable.subtitle" = "悬停微放大、点击展开，支持日程倒计时与系统状态";
+"settings.notch.enable.subtitle" = "悬停微放大、点按展开，支持日程倒计时与系统状态";
 "settings.notch.atoll_conflict" = "检测到 Atoll 正在运行：为避免刘海区域重叠显示，建议先退出 Atoll 再启用 Saum 灵动半岛。";
 "settings.notch.no_hardware_notch" = "当前未检测到带物理刘海的显示器，灵动半岛已自动休眠隐藏；接入带刘海屏幕或打开笔记本屏幕时将自动恢复。";
 "settings.notch.hover_expand" = "悬停自动展开";
@@ -757,7 +756,7 @@
 "settings.notch.notif_mode.ax" = "系统横幅（辅助功能）";
 "settings.notch.notif_mode.db" = "通知中心（完全磁盘访问）";
 "settings.notch.notif_desc.saum" = "零额外权限，仅在灵动半岛弹出 Saum 告警；多条连发时纵向扩展并自动加速消退。";
-"settings.notch.notif_desc.ax" = "事件驱动监听系统横幅，毫秒级同步显示并支持点击直达；悬停暂停，移开即收起。";
+"settings.notch.notif_desc.ax" = "事件驱动监听系统横幅，毫秒级同步显示并支持点按直达；悬停暂停，移开即收起。";
 "settings.notch.notif_desc.db" = "监听通知中心数据库，即使关闭系统右上角横幅也能在灵动半岛弹出并解析应用图标。";
 "settings.notch.notif.other_devices" = "包含其他设备通知";
 "settings.notch.notif.other_devices.subtitle" = "允许来自手机（iPhone 镜像）等其他设备的通知在半岛弹出";
@@ -765,7 +764,7 @@
 "settings.notch.notif.hide_preview" = "隐藏通知正文";
 "settings.notch.notif.hide_preview.subtitle" = "默认隐藏详细内容，鼠标悬停在半岛上时展开";
 "settings.notch.perm.notif_ax" = "辅助功能（横幅监听）";
-"settings.notch.perm.notif_ax.granted" = "已就绪，可即时捕获系统横幅并转发点击";
+"settings.notch.perm.notif_ax.granted" = "已就绪，可即时捕获系统横幅并转发点按";
 "settings.notch.perm.notif_ax.missing" = "授权后可即时监听系统横幅并在半岛响应";
 "settings.notch.perm.notif_db" = "完全磁盘访问（通知库）";
 "settings.notch.perm.notif_db.granted" = "已就绪，可监听通知中心并支持关闭原生横幅";
@@ -1078,6 +1077,7 @@
 "notch.music.paused" = "已暂停";
 "settings.section.profiles" = "电源与温控情景";
 "settings.profiles.subtitle" = "一键联动切换电池限充、风扇曲线与灵动半岛静音隐私策略。";
+"settings.network.limit_fmt" = "%d MB/s";
 "profile.balanced.title" = "日常均衡";
 "profile.balanced.subtitle" = "80% 限充 · 系统风扇";
 "profile.quietMeeting.title" = "安静会议";
@@ -1114,7 +1114,7 @@
 "onboarding.menubar.subtitle" = "勾选需要常驻的实时指标或切换收纳策略，上方菜单栏将即时演练真实效果。";
 "onboarding.menubar.metrics" = "菜单栏实时指标";
 "onboarding.menubar.stage.live_hint" = "即时生效 · 所见即所得";
-"onboarding.menubar.stage.yield_hint" = "右键或点击即可收缩让位，为长应用菜单留出空间";
+"onboarding.menubar.stage.yield_hint" = "右键或点按即可收缩让位，为长应用菜单留出空间";
 "onboarding.notch.title" = "探索灵动半岛";
 "onboarding.notch.subtitle" = "收起时隐于硬件刘海之中，仅在需要时以微动效浮现；点选下方标签可同步真机预览。";
 "onboarding.notch.tab.music" = "音乐";
@@ -1126,10 +1126,12 @@
 "onboarding.permissions.subtitle" = "不授权也可直接使用全部核心监控。每一项系统权限仅对应下方所列的特定增强能力。";
 "onboarding.permissions.optional_badge" = "可选";
 "onboarding.permissions.screen.reason" = "仅用于在扩展菜单栏中预览被隐藏的第三方菜单栏图标。";
-"onboarding.permissions.accessibility.reason" = "用于点击扩展栏隐藏图标、识别桌面音乐播放器与镜像系统通知。";
+"onboarding.permissions.accessibility.reason" = "用于点按扩展栏隐藏图标、识别桌面音乐播放器与镜像系统通知。";
 "onboarding.permissions.calendar.reason" = "仅在灵动半岛中温和提醒即将开始的日程与会议倒计时。";
 "onboarding.permissions.location.reason" = "按需单次获取所在城市天气与突变预警，不常驻后台追踪位置。";
 "onboarding.permissions.reassurance" = "授权后返回此窗口将自动更新状态；也可随时在「设置」中调整。";
+"onboarding.permissions.deferred" = "权限默认关闭。启用需要权限的功能时，Saum 会说明用途并再请求访问。";
+"onboarding.permissions.continue" = "继续";
 "onboarding.ready.title" = "一切就绪";
 "onboarding.ready.subtitle" = "Saum 已就位于屏幕菜单栏边缘，随时为你静默守护系统脉搏。";
 "onboarding.ready.login_hint" = "每次开机自动静默常驻，空闲占用接近零。";
@@ -1238,6 +1240,9 @@
 "settings.clipboard.section.storage" = "存储";
 "settings.clipboard.open_panel" = "打开剪贴板历史";
 "settings.clipboard.clear_unpinned" = "清除未固定的记录";
+"settings.clipboard.clear_unpinned_confirm.title" = "清除未固定的记录？";
+"settings.clipboard.clear_unpinned_confirm.message" = "未固定的剪贴板记录将被删除，已固定的记录会保留。";
+"settings.clipboard.clear_unpinned_confirm.confirm" = "清除未固定记录";
 "settings.clipboard.clear_all" = "清除全部历史";
 "settings.clipboard.clear_confirm.title" = "清除剪贴板历史？";
 "settings.clipboard.clear_confirm.message" = "所有保存的记录（包括已固定的记录）都将被删除。此操作无法撤销。";
@@ -1367,8 +1372,9 @@
 "menu.copy" = "拷贝";
 "menu.paste" = "粘贴";
 "menu.select_all" = "全选";
+"menu.settings" = "设置…";
 "processes.copy_pid" = "拷贝 PID";
-"quick.awake.off" = "关闭防休眠";
+"quick.awake.off" = "停止保持唤醒";
 "quick.charge_limit" = "电池充电上限";
 "quick.dashboard" = "打开主面板";
 "quick.notch" = "灵动半岛";

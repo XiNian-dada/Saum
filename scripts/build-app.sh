@@ -190,7 +190,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Saum optionally captures snapshots of hidden menu bar icons only when you enable the Bartender-style overflow bar.</string>
+    <string>Saum optionally captures snapshots of hidden menu bar icons when you enable the overflow bar.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>Saum optionally displays upcoming calendar events inside the Notch Island when you enable Calendar prompts.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
