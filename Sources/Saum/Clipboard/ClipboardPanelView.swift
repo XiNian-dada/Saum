@@ -24,6 +24,7 @@ struct ClipboardPanelView: View {
     @State private var resolvedTextItemID: UUID?
     @State private var resolvedText: String?
     @FocusState private var searchFocused: Bool
+    @Environment(\.undoManager) private var undoManager
 
     private var selected: ClipboardItem? {
         filteredResults.first(where: { $0.id == selectedID }) ?? filteredResults.first
@@ -68,6 +69,9 @@ struct ClipboardPanelView: View {
             }
             selectedID = ids.first
         }
+        .onDisappear {
+            undoManager?.removeAllActions(withTarget: monitor)
+        }
         .onKeyPress(.upArrow) { moveSelection(-1) }
         .onKeyPress(.downArrow) { moveSelection(1) }
         .onKeyPress(keys: [.return], phases: .down) { press in
@@ -89,8 +93,8 @@ struct ClipboardPanelView: View {
             return .handled
         }
         .onKeyPress(keys: [.delete], phases: .down) { press in
-            guard press.modifiers.contains(.command), let selected else { return .ignored }
-            monitor.delete(id: selected.id)
+            guard press.modifiers.contains(.command), (!searchFocused || query.isEmpty), let selected else { return .ignored }
+            monitor.delete(id: selected.id, undoManager: undoManager)
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "123456789"), phases: .down) { press in
@@ -109,7 +113,7 @@ struct ClipboardPanelView: View {
             return .handled
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down) { press in
-            guard press.modifiers.contains(.command) else { return .ignored }
+            guard press.modifiers.contains(.command), (!searchFocused || query.isEmpty) else { return .ignored }
             let categories = ClipboardFilterCategory.allCases
             let index = categories.firstIndex(of: category) ?? 0
             let offset = press.key == .leftArrow ? -1 : 1
@@ -214,6 +218,7 @@ struct ClipboardPanelView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(category == filter ? .isSelected : [])
                 }
             }
         }
@@ -252,13 +257,13 @@ struct ClipboardPanelView: View {
                                 .fill(selected?.id == item.id ? Color.accentColor.opacity(0.14) : .clear)
                         )
                         .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            selectedID = item.id
-                            onSelect(item, false)
-                        }
+                        .accessibilityAddTraits(selected?.id == item.id ? .isSelected : [])
                         .onTapGesture {
                             selectedID = item.id
                             searchFocused = false
+                            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                                onSelect(item, false)
+                            }
                         }
                 }
                 .listStyle(.plain)
@@ -301,12 +306,12 @@ struct ClipboardPanelView: View {
             Spacer(minLength: 0)
             if item.isPinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 9))
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
             if index < 9 {
                 Text("⌘\(index + 1)")
-                    .font(.system(size: 9, design: .monospaced))
+                    .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.tertiary)
             }
         }
@@ -400,20 +405,38 @@ struct ClipboardPanelView: View {
                     }
                 }
                 action("clipboard.action.delete", icon: "trash") {
-                    monitor.delete(id: item.id)
+                    monitor.delete(id: item.id, undoManager: undoManager)
                 }
             }
         }
         .font(.system(size: 10))
     }
 
+    @ViewBuilder
     private func action(_ key: String, icon: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            Label(appState.t(key), systemImage: icon)
-                .labelStyle(.titleAndIcon)
+        if key == "clipboard.action.delete" {
+            Button(role: .destructive, action: perform) {
+                Label(appState.t(key), systemImage: icon)
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        } else if key == "clipboard.action.copy" || key == "clipboard.action.paste" {
+            Button(action: perform) {
+                Label(appState.t(key), systemImage: icon)
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .keyboardShortcut(.defaultAction)
+        } else {
+            Button(action: perform) {
+                Label(appState.t(key), systemImage: icon)
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
     }
 
     private var footer: some View {
