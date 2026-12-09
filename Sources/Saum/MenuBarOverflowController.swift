@@ -233,6 +233,7 @@ final class MenuBarOverflowController {
     }
 
     func show(takingKeyboardFocus: Bool = false, asSettingsPreview: Bool = false) {
+        statusItem?.button?.highlight(true)
         let wasClosing = dismissalID != nil
         dismissalID = nil
         cancelForwarding()
@@ -393,6 +394,7 @@ final class MenuBarOverflowController {
     func removePanel(_ panel: NSPanel) {
         removeDismissalMonitors()
         panel.orderOut(nil)
+        statusItem?.button?.highlight(false)
         panel.contentViewController = nil
         self.panel = nil
         shelfScreenID = nil
@@ -474,7 +476,7 @@ final class MenuBarOverflowController {
                               completion: (@MainActor () -> Void)? = nil) {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let scaleX: CGFloat = reduced ? 1 : 0.96
-        let scaleY: CGFloat = reduced ? 1 : 0.89
+        let scaleY: CGFloat = reduced ? 1 : 0.94
         let anchorX = min(layer.bounds.width, max(0, (shelfAnchorX ?? panel.frame.midX) - panel.frame.minX))
         let pivotX = layer.bounds.width * layer.anchorPoint.x
         // A layer's own geometryFlipped describes its children. Its transform is

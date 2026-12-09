@@ -783,9 +783,7 @@ extension AppDelegate {
             Self.gaugeNeedleSymbol(vitals: state.vitals)
         }
 
-        let tone: MenuBarRenderer.StatusTone = (state.hasManualFans || state.hasActiveBatteryOverride)
-            ? .orange
-            : .monochrome
+        let tone: MenuBarRenderer.StatusTone = .monochrome
 
         let showLeadingStatus = state.prefs.menuBarDotOnly
             || items.isEmpty
