@@ -200,9 +200,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         notch.excludedBarrierWindowIDProvider = { [weak self] in
             guard let num = self?.barrierStatusItem?.button?.window?.windowNumber,
-                  num > 0,
-                  let wid = CGWindowID(exactly: num) else { return nil }
+                  num > 0, let wid = CGWindowID(exactly: num) else { return nil }
             return wid
+        }
+        notch.isTransientOverflowRevealActiveProvider = { [weak self] in
+            self?.isBarrierTemporarilyUnfolded == true || self?.overflowController?.forwardingReveal != nil
         }
         self.notchIslandController = notch
         if !isBenchMode {
@@ -615,7 +617,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         isBarrierTemporarilyUnfolded = unfolded
         updateHideBarrierLayout()
     }
-
     func setYieldMenuBarSpace(_ active: Bool, scheduleAutoRestore: Bool) {
         guard let state = appState else { return }
         yieldRestoreTask?.cancel()

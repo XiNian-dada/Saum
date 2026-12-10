@@ -113,6 +113,7 @@ public enum NotchRubberBand {
 
 /// Resting peninsula geometry, centered on the physical notch regardless of which badge is visible.
 package struct NotchRestingLayout {
+    package static let belowNotchChinHeight: CGFloat = 24
     package let wingWidth: CGFloat
     package let earRadius: CGFloat
     package let showsBadgesBelowNotch: Bool
@@ -134,12 +135,13 @@ package struct NotchRestingLayout {
         let compactWing = max(36, min(42, notchHeight.rounded() + 6))
         let preferredWing: CGFloat = hasSchedule ? (compactLeftBadge ? compactWing : 40) : (hasSystemHint ? 30 : 0)
         let minimumWing: CGFloat = hasSchedule ? 30 : (hasSystemHint ? 24 : 0)
+        // Keep badges in the same row when the hover transition adds one point to the flare.
+        let belowNotch = minimumWing > 0 && sideClearance < minimumWing + 7
+        showsBadgesBelowNotch = belowNotch
         earRadius = min(preferredRadius, sideClearance)
         let availableWing = max(0, sideClearance - earRadius)
-        // Keep badges in the same row when the hover transition adds one point to the flare.
-        showsBadgesBelowNotch = minimumWing > 0 && sideClearance < minimumWing + 7
         let hoverExpansion: CGFloat = isHovering ? 6 : 0
-        wingWidth = min(availableWing, (showsBadgesBelowNotch ? 0 : preferredWing) + hoverExpansion)
+        wingWidth = min(availableWing, (belowNotch ? 0 : preferredWing) + hoverExpansion)
     }
 
     package var bodyWidth: CGFloat { notchWidth + 2 * wingWidth }

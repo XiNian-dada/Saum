@@ -11,45 +11,8 @@ extension NotchIslandSurfaceView {
         let layout = model.restingLayout(isHovering: isHovering)
 
         if model.hasLeftEarContent || model.hasRightEarContent {
-            if layout.showsBadgesBelowNotch,
-               model.showsNowPlayingArtworkOnLeftEar,
-               model.showsNowPlayingSpectrumOnRightEar,
-               let track = model.nowPlayingTrack {
-                // Crowded menu bar fallback: render a cohesive compact Apple mini-player pill beneath the notch
-                // instead of splitting two tiny icons across an empty black slab.
-                HStack(spacing: 7) {
-                    NotchRestingArtworkBadge(
-                        artwork: model.nowPlayingArtwork,
-                        accentColor: Color(nsColor: model.nowPlayingAccentColor),
-                        sourceSymbol: track.source.symbolName,
-                        size: 18
-                    )
-                    .opacity(track.isPlaying ? 1.0 : 0.65)
-                    Text(verbatim: track.title)
-                        .font(NotchType.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(track.isPlaying ? 0.90 : 0.65))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    NotchMiniSpectrumView(
-                        tint: model.nowPlayingAccentColor,
-                        isPlaying: track.isPlaying,
-                        reduceMotion: reduceMotion,
-                        barWidth: 1.9,
-                        spacing: 1.7,
-                        maxHeight: 11,
-                        track: track,
-                        lyrics: model.nowPlayingLyrics?.id == MusicRecordingKey(track) ? model.nowPlayingLyrics?.lyrics : nil
-                    )
-                    .frame(width: 15, height: 13)
-                    .opacity(track.isPlaying ? 1.0 : 0.50)
-                }
-                .padding(.horizontal, 10)
-                .frame(width: model.notchWidth, height: 29)
-                .scaleEffect((isHovering && !reduceMotion) ? 1.018 : 1.0)
-                .padding(.top, model.notchHeight)
-                .frame(height: model.currentHeight, alignment: .top)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            if layout.showsBadgesBelowNotch {
+                crowdedBelowNotchStatusStrip(isHovering: isHovering)
             } else {
                 let baseWing = model.restingLayout(isHovering: false).wingWidth
                 let earBandHeight: CGFloat = (!layout.showsBadgesBelowNotch && !model.hasCollapsedChinContent)
@@ -306,7 +269,7 @@ extension NotchIslandSurfaceView {
     var collapsedAndHoverContent: some View {
         let isHovering = (model.phase == .hoverPeek)
         let layout = model.restingLayout(isHovering: isHovering)
-        let badgeRow: CGFloat = layout.showsBadgesBelowNotch ? 30 : 0
+        let badgeRow: CGFloat = layout.showsBadgesBelowNotch ? NotchRestingLayout.belowNotchChinHeight : 0
         return ZStack(alignment: .top) {
             collapsedWingStrip
             if model.hasActiveCountdownHint, let hint = model.activeCountdownHint {

@@ -493,7 +493,9 @@ extension AppDelegate {
             btn.image?.isTemplate = true
             btn.toolTip = state.t("overflow.barrier.tooltip_place_left")
         }
-        notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 180)
+        if !isBarrierTemporarilyUnfolded {
+            notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 180)
+        }
     }
 
     @objc func barrierClicked(_ sender: AnyObject?) {

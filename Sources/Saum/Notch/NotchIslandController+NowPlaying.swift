@@ -444,17 +444,23 @@ extension NotchIslandController {
 
     func scheduleRestingSideClearanceRefresh(delayMs: Int = 140) {
         guard isSurfaceActive, !isPreviewSurface else { return }
+        if isTransientOverflowRevealActiveProvider?() == true { return }
         restingClearanceRefreshTask?.cancel()
         restingClearanceRefreshTask = Task { @MainActor [weak self] in
             if delayMs > 0 {
                 try? await Task.sleep(for: .milliseconds(delayMs))
             }
             guard !Task.isCancelled, let self, self.isSurfaceActive else { return }
+            if self.isTransientOverflowRevealActiveProvider?() == true { return }
             self.refreshRestingSideClearance(animated: true)
         }
     }
 
     func refreshRestingSideClearance(animated: Bool = false) {
+        if isTransientOverflowRevealActiveProvider?() == true,
+           model.restingSideClearance < .greatestFiniteMagnitude {
+            return
+        }
         guard let screen = resolvedNotchedScreen(),
               let coordinates = notchMenuBarCoordinates(on: screen) else { return }
         let next = NotchRestingLayout.sideClearance(

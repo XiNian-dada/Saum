@@ -58,6 +58,27 @@ extension UIBenchmarkRunner {
             captureNotchComposite(view, controller: controller, name: "collapsed_schedule_focus")
         }
 
+        let savedClearance = controller.model.restingSideClearance
+        controller.model.restingSideClearance = 0
+        controller.injectBenchSampleData(focusActive: true, sampleEvents: [])
+        controller.model.focusState = FocusModeState(
+            isActive: true,
+            modeIdentifier: "com.apple.focus.work",
+            displayName: "工作",
+            symbolName: "briefcase.fill",
+            tint: .teal
+        )
+        try? await Task.sleep(for: .milliseconds(260))
+        if let view = controller.panelContentViewForBench {
+            captureNotchComposite(view, controller: controller, name: "collapsed_crowded_focus")
+        }
+        controller.injectBenchSampleData(focusActive: true, sampleEvents: [activeEvent])
+        try? await Task.sleep(for: .milliseconds(260))
+        if let view = controller.panelContentViewForBench {
+            captureNotchComposite(view, controller: controller, name: "collapsed_crowded_schedule_focus")
+        }
+        controller.model.restingSideClearance = savedClearance
+
         controller.injectBenchSampleData(focusActive: false, sampleEvents: [])
         controller.model.privacySensorSnapshot = PrivacySensorSnapshot(cameraActive: true, microphoneActive: true)
         try? await Task.sleep(for: .milliseconds(260))

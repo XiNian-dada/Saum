@@ -40,4 +40,18 @@ final class NotchPerformanceTests: XCTestCase {
         XCTAssertNil(NotchOTPExtractor.extract(from: "verification call 13800138000"))
         XCTAssertNil(NotchOTPExtractor.extract(from: "Your code costs $1234"))
     }
+
+    func testCrowdedRestingBelowNotchChinHeightMatchesCompactLyricStrip() {
+        XCTAssertEqual(NotchRestingLayout.belowNotchChinHeight, 24)
+        let soloFocusCrowded = NotchRestingLayout(
+            notchWidth: 185,
+            hasSchedule: false,
+            hasSystemHint: true,
+            isHovering: false,
+            sideClearance: 0
+        )
+        XCTAssertTrue(soloFocusCrowded.showsBadgesBelowNotch)
+        XCTAssertEqual(soloFocusCrowded.wingWidth, 0)
+        XCTAssertEqual(soloFocusCrowded.bodyWidth, 185)
+    }
 }

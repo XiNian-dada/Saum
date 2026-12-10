@@ -34,6 +34,7 @@ final class NotchIslandController {
     var isSuppressedForCleaningMode = false
     var onNotificationAccessChanged: ((_ axGranted: Bool?, _ dbGranted: Bool) -> Void)?
     var excludedBarrierWindowIDProvider: (() -> CGWindowID?)?
+    var isTransientOverflowRevealActiveProvider: (() -> Bool)?
 
     let focusMonitor: FocusModeMonitor
     let calendarMonitor = CalendarEventMonitor()
