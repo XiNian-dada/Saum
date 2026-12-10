@@ -211,11 +211,14 @@ struct NotchNotificationRowView: View {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(NotchType.micro)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
                         .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.12))
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .opacity(isHovered ? 0.8 : 0)
+                .allowsHitTesting(isHovered)
+                .accessibilityHidden(!isHovered)
                 .accessibilityLabel(dismissLabel)
             }
         }
@@ -245,7 +248,7 @@ struct NotchNotificationRowView: View {
                             .foregroundStyle(.white.opacity(0.85))
                             .frame(width: 34, height: 34)
                     } else if let icon {
-                        // Native macOS `.icns` icons already carry Apple's squircle mask & margin; render centered
+                        // Native macOS `.icns` icons already carry Apple's squircle mask and margin. Render centered
                         // with `.fit` and no conflicting outer border box so icons align cleanly with text baselines.
                         Image(nsImage: icon)
                             .resizable()

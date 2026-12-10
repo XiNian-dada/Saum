@@ -74,7 +74,7 @@ struct NotchMiniSpectrumView: View {
     }
 
     /// Computes a smooth `0...1` vocal presence envelope from timed lyrics when available
-    /// (zero extra permissions; gently amplifies during active sung phrases and settles during interludes).
+    /// It gently amplifies during active sung phrases and settles during interludes with no extra permissions.
     private func vocalEnergyBoost(at now: Date) -> Double {
         guard let track, track.duration > 1, let lyrics, !lyrics.lines.isEmpty else { return 0.45 }
         let elapsed = track.estimatedElapsed(at: now)
@@ -224,7 +224,7 @@ struct NotchNowPlayingCardView: View {
                     // Quick Apple Music Lyrics Toggle
                     Button(action: onToggleLyrics) {
                         Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(showLyrics ? accentColor : NotchInk.secondary)
                             .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                             .frame(width: 22, height: 22)

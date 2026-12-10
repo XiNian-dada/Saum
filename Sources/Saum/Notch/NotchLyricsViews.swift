@@ -295,7 +295,7 @@ struct NotchAppleMusicLyricsStage: View {
         if !words.isEmpty {
             return NotchTimedLyricLine.estimatedIsMultiline(words: words)
         }
-        let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 16.5, weight: .bold)]).width
+        let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 17, weight: .bold)]).width
         return width > 356
     }
 
@@ -406,7 +406,7 @@ private struct NotchRailLyricRow: View {
             // Render the word-timed Metal Canvas as a centered overlay so toggling `showTimedCanvas`
             // never changes the row's layout height (which would otherwise shift `Text` mid-glide).
             let content = Text(verbatim: text)
-                .font(.system(size: 16.5, weight: .bold))
+                .font(.system(size: 17, weight: .bold))
                 .multilineTextAlignment(.center)
                 .lineSpacing(1.5)
                 .lineLimit(isActive ? 2 : 1)

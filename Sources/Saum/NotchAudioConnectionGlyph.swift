@@ -36,7 +36,7 @@ struct NotchAudioConnectionCard: View {
             if let wingWidth {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        glyph.scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54))).frame(width: wingWidth)
+                        glyph.frame(width: wingWidth).scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
                         Color.clear.frame(width: notchWidth)
                         indicator.frame(width: wingWidth)
                     }
@@ -55,9 +55,9 @@ struct NotchAudioConnectionCard: View {
             } else {
                 VStack(spacing: 2) {
                     HStack(spacing: 5) {
-                        glyph.scaleEffect(0.79).frame(width: 32)
+                        glyph.frame(width: 32).scaleEffect(0.79)
                         nameLabel.frame(maxWidth: .infinity)
-                        indicator.scaleEffect(0.90).frame(width: 32)
+                        indicator.frame(width: 32).scaleEffect(0.90)
                     }
                     .frame(height: notice.battery?.hasEarReadings == true ? 28 : 34)
                     if notice.battery?.hasEarReadings == true {
@@ -122,7 +122,7 @@ struct NotchAudioConnectionCard: View {
 
     private var nameLabel: some View {
         Text(verbatim: title)
-            .font(.system(size: 12.5, weight: NotchType.titleWeight(for: language)))
+            .font(.system(size: 12, weight: NotchType.titleWeight(for: language)))
             .foregroundStyle(.white)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -180,7 +180,7 @@ struct NotchAudioConnectionCard: View {
                     .font(NotchType.micro.weight(.medium))
                     .foregroundStyle(.white.opacity(0.69))
                 percentage(level)
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
             }
             .fixedSize()
             .transition(
@@ -225,7 +225,7 @@ struct NotchAudioConnectionCard: View {
                 progressOverride: trimProgress
             ) {
                 percentage(main)
-                    .font(.system(size: main == 100 ? 8 : 9, weight: .semibold, design: .rounded))
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
             }
             .animation(reduceMotion ? nil : NotchMotionTokens.glyphSettle, value: trimProgress)
         } else if resolvedModel.hasChargingCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
@@ -320,7 +320,7 @@ private struct WiredHeadphoneGlyph: View, Animatable {
             }
 
             Image(systemName: "headphones")
-                .font(.system(size: 16.5, weight: .medium))
+                .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(
                     LinearGradient(
                         colors: [Color(white: 0.99), Color(white: 0.84)],

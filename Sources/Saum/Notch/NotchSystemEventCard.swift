@@ -35,12 +35,12 @@ struct NotchSystemEventCard: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         leadingGlyph(compact: false)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 10)
                             .frame(width: wingWidth, alignment: .center)
                         Color.clear
                             .frame(width: notchWidth)
                         trailingMetric(compact: false)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 10)
                             .frame(width: wingWidth, alignment: .center)
                     }
                     .frame(height: notchHeight)

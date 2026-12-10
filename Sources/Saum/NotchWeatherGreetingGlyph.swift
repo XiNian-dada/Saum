@@ -124,18 +124,17 @@ struct NotchWeatherGreetingCard: View {
     private func greetingSummaryLine(compact: Bool) -> some View {
         HStack(spacing: 0) {
             Text(verbatim: notice.greeting)
-                .font(.system(size: compact ? 10.8 : 12.2, weight: NotchType.titleWeight(for: language)))
+                .font(.system(size: compact ? 11 : 12, weight: NotchType.titleWeight(for: language)))
                 .foregroundStyle(.white.opacity(0.96))
             Text(verbatim: " · ")
-                .font(.system(size: compact ? 10.8 : 12.2, weight: .medium))
+                .font(.system(size: compact ? 11 : 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.38))
             Text(verbatim: notice.advice)
-                .font(.system(size: compact ? 10.8 : 12.2, weight: .medium))
+                .font(.system(size: compact ? 11 : 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.84))
         }
         .lineLimit(1)
         .truncationMode(.tail)
-        .minimumScaleFactor(compact ? 0.80 : 0.86)
     }
 
     private func formattedTemperature(_ celsius: Double) -> String {

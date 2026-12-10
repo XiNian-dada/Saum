@@ -13,9 +13,10 @@ struct NotchAudioOutputMenuButton: View {
 
     var body: some View {
         Image(systemName: activeSymbolName)
-            .font(.system(size: 10.5, weight: .medium))
+            .font(.system(size: 11, weight: .medium))
             .foregroundStyle(NotchInk.secondary)
-            .frame(width: 22, height: 22)
+            .frame(width: 24, height: 24)
+            .contentShape(Circle())
             .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
             .notchControlChrome(in: Circle())
             .overlay {
@@ -61,9 +62,10 @@ struct NotchMicMuteButton: View {
             onToggleMute()
         } label: {
             Image(systemName: symbolName)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 24)
+                .contentShape(Circle())
                 .notchControlChrome(in: Circle())
         }
         .buttonStyle(NotchTactileButtonStyle())

@@ -86,7 +86,7 @@ struct NotchBatteryMilestoneGlyph: View {
         .frame(width: 42, height: 22)
         .scaleEffect(active ? 1.0 : 0.94)
         .opacity(active ? 1.0 : 0.72)
-        .symbolEffect(.bounce, value: !reduceMotion && settled && notice.kind == .critical10)
+        .symbolEffect(.bounce, value: reduceMotion ? false : settled && notice.kind == .critical10)
         .onAppear {
             guard !reduceMotion else {
                 settled = true

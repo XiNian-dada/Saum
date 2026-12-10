@@ -94,8 +94,8 @@ enum AirPodsShowcaseAssetResolver {
     }
 }
 
-/// Lightweight non-observable store updated at 60 Hz while `AirPodsAlphaVideoView` / `AirPodsUSDZStageView`
-/// turns back toward front-facing; sampled strictly inside `TimelineView` so outer card bodies never thrash.
+/// Lightweight non-observable store updated at 60 Hz while the AirPods stage turns back toward front-facing.
+/// Sampling stays inside `TimelineView` so outer card bodies never thrash.
 @MainActor
 final class AirPodsMorphProgressStore {
     var frontProgress: Double = 0
@@ -111,7 +111,7 @@ final class AirPodsMorphProgressStore {
 
 /// Interactive case-open AirPods Notch Island showcase.
 /// Expands cleanly beneath the physical notch with a rotating real-time 3D AirPods stage
-/// and three circular battery indicators (Left / Right / Case); when the user puts an earbud in
+/// and three circular battery indicators for left, right, and case levels. When the user puts an earbud in
 /// or audio connects, smoothly turns front, lifts the matching earbud out, shrinks the peninsula,
 /// and cross-morphs pixel-accurately into the left-wing `NotchAudioConnectionCard`.
 struct NotchAirPodsShowcaseCard: View {
@@ -188,7 +188,7 @@ struct NotchAirPodsShowcaseCard: View {
                         .frame(width: 5.5, height: 5.5)
                         .shadow(color: Color(red: 0.28, green: 0.88, blue: 0.48).opacity(0.65), radius: 3)
                     Text(L10n.string(!packet.model.hasChargingCase ? "notch.airpods.over_ear_badge" : "notch.airpods.case_open_badge", language: language))
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.76))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -202,12 +202,14 @@ struct NotchAirPodsShowcaseCard: View {
                     Spacer(minLength: 0)
                     Button(action: onDismiss) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white.opacity(0.68))
-                            .frame(width: 21, height: 21)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Circle())
                             .background(Circle().fill(.white.opacity(0.11)))
                     }
                     .buttonStyle(.plain)
+                    .contentShape(Rectangle())
                     .help(L10n.string("notch.dismiss", language: language))
                 }
                 .padding(.trailing, max(14, earRadius + 8))
@@ -232,7 +234,7 @@ struct NotchAirPodsShowcaseCard: View {
             // Bottom device name, L/R/Case battery rings, and optional Connect action.
             VStack(spacing: 7) {
                 Text(verbatim: displayName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: NotchType.titleWeight(for: language)))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -284,6 +286,7 @@ struct NotchAirPodsShowcaseCard: View {
                         .foregroundStyle(.white.opacity(0.94))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 4.5)
+                        .contentShape(Capsule())
                         .background(
                             Capsule(style: .continuous)
                                 .fill(.white.opacity(isConnecting ? 0.22 : 0.14))
@@ -294,6 +297,7 @@ struct NotchAirPodsShowcaseCard: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .frame(minWidth: 24, minHeight: 24)
                     .disabled(isConnecting)
                 }
             }
@@ -449,15 +453,15 @@ struct NotchAirPodsShowcaseCard: View {
             ) {
                 if isHeadset {
                     Image(systemName: packet.model.deviceSymbolName)
-                        .font(.system(size: 8.0, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
                 } else if isCase {
                     Image(systemName: packet.model.caseSymbolName)
-                        .font(.system(size: 8.0, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
                 } else {
                     Text(verbatim: label)
-                        .font(.system(size: 7.8, weight: .bold, design: .rounded))
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.90))
                 }
             }
@@ -465,10 +469,11 @@ struct NotchAirPodsShowcaseCard: View {
             HStack(spacing: 2) {
                 Text(verbatim: "\(clamped)%")
                     .font(NotchType.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.90))
                 if charging {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 7.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(tint)
                 }
             }

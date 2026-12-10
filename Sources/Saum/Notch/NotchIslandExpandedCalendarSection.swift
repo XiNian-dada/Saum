@@ -260,7 +260,7 @@ extension NotchIslandSurfaceView {
                 onCollapse()
             } label: {
                 HStack(spacing: 9) {
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(color.opacity(isDimmed ? 0.50 : 1.0))
                         .frame(width: isHero ? 3.5 : 3.0, height: isHero ? 32 : 26)
 

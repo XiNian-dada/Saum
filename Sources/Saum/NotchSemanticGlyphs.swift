@@ -102,7 +102,7 @@ struct NotchRailIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.78))
                 .frame(width: 24, height: 22)
                 .background(
@@ -230,7 +230,7 @@ struct NotchHUDGlyph: View {
             } else {
                 Image(systemName: symbolName)
                     .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tint)
                     .rotationEffect(.degrees(kind == .focusOn && isMoon && !active ? -26 : 0))
                     .scaleEffect(initialScale(active: active))
@@ -352,7 +352,7 @@ struct NotchBellGlyph: View {
     var body: some View {
         Image(systemName: symbolName)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 10.5, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(color)
             .modifier(BellSwingEffect(count: reduceMotion ? 0 : swingCount))
             .onAppear {
@@ -397,7 +397,7 @@ struct NotchScheduleAccentBar: View {
     @State private var unfurled = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 1.5)
+        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .fill(color)
             .frame(width: 3, height: 28)
             .scaleEffect(y: (unfurled || reduceMotion) ? 1.0 : 0.22, anchor: .top)

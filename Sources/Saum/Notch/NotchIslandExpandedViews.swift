@@ -155,7 +155,7 @@ extension NotchIslandSurfaceView {
                             Image(systemName: topAlert.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning)
-                                .symbolEffect(.bounce, value: reduceMotion ? "" : "\(topAlert.id)")
+                                .symbolEffect(.bounce, value: reduceMotion ? 0 : topAlert.id.hashValue)
                             Text(alertSummaryText)
                                 .font(NotchType.caption)
                                 .monospacedDigit()
@@ -411,7 +411,8 @@ extension NotchIslandSurfaceView {
                         .scaleEffect(0.84)
                         .foregroundStyle(NotchInk.secondary)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
                         .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                         .background(Color.white.opacity(0.12), in: Circle())
                 }
@@ -425,7 +426,8 @@ extension NotchIslandSurfaceView {
                         .font(.system(size: 10, weight: .semibold))
                         .scaleEffect(0.82)
                         .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
                         .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                         .background(Color.white.opacity(0.10), in: Circle())
                 }

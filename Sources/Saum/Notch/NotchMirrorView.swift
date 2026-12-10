@@ -68,9 +68,10 @@ struct NotchMirrorView: View {
             HStack(spacing: 5) {
                 Button(action: controller.toggleMirrored) {
                     Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(controller.isMirrored ? Color.accentColor : NotchInk.secondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
                         .notchControlChrome(in: Circle())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
