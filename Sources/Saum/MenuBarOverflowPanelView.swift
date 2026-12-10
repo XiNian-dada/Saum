@@ -109,7 +109,7 @@ struct OverflowShelfPanelView: View {
                     )
                     Button {
                         if !reduceMotion {
-                            withAnimation(.spring(duration: 0.50, bounce: 0.16)) {
+                            withAnimation(.spring(duration: 0.28, bounce: 0.16)) {
                                 refreshSpinCount += 1
                             }
                         }

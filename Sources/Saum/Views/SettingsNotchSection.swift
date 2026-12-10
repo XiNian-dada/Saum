@@ -591,7 +591,7 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
             Text(categoryTitle)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
-                .frame(width: 78, alignment: .leading)
+                .frame(minWidth: 78, idealWidth: 88, maxWidth: 108, alignment: .leading)
                 .padding(.top, 3)
 
             SettingsPreviewFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {

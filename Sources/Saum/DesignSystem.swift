@@ -175,6 +175,7 @@ struct StatusBadge: View {
         let isHighContrast = (colorSchemeContrast == .increased)
         Text(text)
             .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
             .monospacedDigit()
             .foregroundStyle(color)
             .padding(.horizontal, 8.5)
@@ -185,6 +186,7 @@ struct StatusBadge: View {
                 Capsule()
                     .strokeBorder(color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.6)
             )
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 

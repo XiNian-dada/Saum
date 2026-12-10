@@ -160,7 +160,7 @@ struct PopoverHeaderBar: View {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
@@ -552,28 +552,30 @@ struct PopoverTabBar: View {
                     guard state.selectedTab != tab else { return }
                     state.selectedTab = tab
                 } label: {
-                    HStack(spacing: 3) {
-                        Text(tabTitle(for: tab))
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
-                            .lineLimit(1)
-
-                        if let alertLevel {
-                            Image(systemName: alertLevel == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(alertLevel == .critical ? SaumPalette.critical : SaumPalette.warning)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7.5)
-                    .padding(.horizontal, 4)
-                    .contentShape(Capsule())
-                    .background(
+                    Text(tabTitle(for: tab))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7.5)
+                        .padding(.horizontal, 3)
+                        .contentShape(Capsule())
+                        .background(
                         HoverHighlightBackdrop(
                             isCapsule: true,
                             hoverAlpha: colorScheme == .dark ? 0.065 : 0.050
                         )
                     )
+                    .overlay(alignment: .topTrailing) {
+                        if let alertLevel {
+                            Image(systemName: alertLevel == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(alertLevel == .critical ? SaumPalette.critical : SaumPalette.warning)
+                                .padding(.top, 3)
+                                .padding(.trailing, 4)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)

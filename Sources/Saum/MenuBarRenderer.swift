@@ -113,7 +113,7 @@ enum MenuBarRenderer {
     /// Matches macOS `NSFont.menuBarFont(ofSize: 0)` (`13pt`, `capHeight = 9.16`) with tabular digits.
     private static let textFont = NSFont.monospacedDigitSystemFont(ofSize: 13.0, weight: .medium)
     private static let stackedRateFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-    private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+    private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
     private static let valueWidths: [ValueFormat: CGFloat] = {
         var map: [ValueFormat: CGFloat] = [
             .percent: "100%", .watts: "100W", .degrees: "100°", .rpm: "8888"

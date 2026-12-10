@@ -517,6 +517,7 @@
 "alerts.action.snooze_today" = "今天内";
 "alerts.action.snooze_reboot" = "直到重启";
 "alerts.action.snooze_ac" = "直到接上电源";
+"alerts.action.trust_menu" = "信任";
 "alerts.action.trust_port" = "信任此端口";
 "alerts.action.trust_port_app" = "信任此程序";
 "alerts.action.view_process" = "查看进程";

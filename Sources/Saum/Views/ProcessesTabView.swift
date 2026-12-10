@@ -307,14 +307,14 @@ private struct ProcessRowCell: View, Equatable {
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
                         .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: row.isExpanded)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(format: expandChildrenFormat, row.title))
                 .accessibilityValue(row.isExpanded ? expandedLabel : collapsedLabel)
             } else {
-                Color.clear.frame(width: 22, height: 22)
+                Color.clear.frame(width: 24, height: 24)
             }
 
             Button(action: onToggleInspect) {

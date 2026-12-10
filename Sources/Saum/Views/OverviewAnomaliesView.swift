@@ -209,18 +209,8 @@ struct OverviewAnomaliesSection: View {
                     state.inspectProcessTree(pid: pid)
                 }
                 .compactPillButton(.prominent)
-                Button(state.t("alerts.action.trust_port")) {
-                    expandedAnomalyID = nil
-                    state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
-                if let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey) {
-                    Button(state.t("alerts.action.trust_port_app")) {
-                        expandedAnomalyID = nil
-                        state.muteAnomalyKey(appKey, displayName: command)
-                    }
-                    .compactPillButton(.neutral)
-                }
+                trustMenu(for: anomaly, command: command)
+                snoozeMenu(for: anomaly)
                 Spacer(minLength: 0)
                 if user == currentUser {
                     if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
@@ -341,6 +331,54 @@ struct OverviewAnomaliesSection: View {
                 .compactPillButton(.neutral)
             }
         }
+    }
+
+    func trustMenu(for anomaly: Anomaly, command: String) -> some View {
+        let isHighContrast = (colorSchemeContrast == .increased)
+        return Menu {
+            Button(state.t("alerts.action.trust_port")) {
+                expandedAnomalyID = nil
+                state.muteAnomaly(anomaly)
+            }
+            if let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey) {
+                Button(state.t("alerts.action.trust_port_app")) {
+                    expandedAnomalyID = nil
+                    state.muteAnomalyKey(appKey, displayName: command)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(state.t("alerts.action.trust_menu"))
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.readableSecondary)
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5.5)
+            .frame(minHeight: 26)
+            .background {
+                ZStack {
+                    Capsule().fill(Color.primary.opacity(isHighContrast ? 0.14 : 0.10))
+                    HoverHighlightBackdrop(
+                        cornerRadius: 0,
+                        isCapsule: true,
+                        hoverColor: .labelColor,
+                        hoverAlpha: 0.09
+                    )
+                }
+            }
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(isHighContrast ? 0.48 : 0.22), lineWidth: isHighContrast ? 1.0 : 0.75)
+            }
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 
     func snoozeMenu(for anomaly: Anomaly) -> some View {

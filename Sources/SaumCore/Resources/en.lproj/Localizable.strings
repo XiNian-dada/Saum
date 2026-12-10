@@ -134,8 +134,8 @@
 
 "ports.title" = "Listening TCP Ports";
 "ports.segment.ports" = "Ports";
-"ports.segment.logs" = "Large Logs";
-"ports.segment.caches" = "Dev Caches";
+"ports.segment.logs" = "Logs";
+"ports.segment.caches" = "Caches";
 "ports.hide_system" = "Hide Apple Daemons";
 "ports.empty" = "No active TCP listeners matched.";
 "ports.badge.wildcard" = "All interfaces";
@@ -517,6 +517,7 @@
 "alerts.action.snooze_today" = "Rest of Today";
 "alerts.action.snooze_reboot" = "Until Reboot";
 "alerts.action.snooze_ac" = "Until Plugged In";
+"alerts.action.trust_menu" = "Trust";
 "alerts.action.trust_port" = "Trust Port";
 "alerts.action.trust_port_app" = "Trust App";
 "alerts.action.view_process" = "View Process";

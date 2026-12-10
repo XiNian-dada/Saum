@@ -141,6 +141,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 /// Unfolds once cleanly on appear (zero idle wakeup loop) and responds to click.
 struct WelcomeEdgeHorizon: View {
     let reduceMotion: Bool
+    let accessibilityLabel: String
     @State private var expanded = false
 
     var body: some View {
@@ -158,14 +159,14 @@ struct WelcomeEdgeHorizon: View {
                     Image(systemName: "apple.logo")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.65))
-                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.26)).frame(width: 24, height: 3.5)
-                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.16)).frame(width: 18, height: 3.5)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.26)).frame(width: 24, height: 3.5)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.16)).frame(width: 18, height: 3.5)
                     Spacer()
                     HStack(spacing: 4) {
                         Circle().fill(SaumPalette.normal.opacity(0.85)).frame(width: 4.5, height: 4.5)
-                        RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.32)).frame(width: 28, height: 3.5)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.32)).frame(width: 28, height: 3.5)
                     }
-                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.22)).frame(width: 16, height: 3.5)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.22)).frame(width: 16, height: 3.5)
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 22)
@@ -208,6 +209,8 @@ struct WelcomeEdgeHorizon: View {
                 }
             }
         }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(accessibilityLabel)
         .task(id: reduceMotion) {
             if reduceMotion {
                 expanded = true

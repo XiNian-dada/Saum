@@ -123,6 +123,11 @@ struct OnboardingView: View {
 
     func startKeynoteEntrance() {
         entranceTask?.cancel()
+        if reduceMotion {
+            revealStage = 3
+            stepRevealStage = 3
+            return
+        }
         revealStage = 0
         entranceTask = Task { @MainActor in
             withAnimation(.spring(duration: 0.34, bounce: 0.14)) { revealStage = 1 }
@@ -321,7 +326,7 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 10)
 
-            WelcomeEdgeHorizon(reduceMotion: reduceMotion)
+            WelcomeEdgeHorizon(reduceMotion: reduceMotion, accessibilityLabel: state.t("onboarding.welcome.pillar.notch.title"))
                 .opacity(revealStage >= 1 ? 1 : 0)
                 .offset(y: revealStage >= 1 ? 0 : -6)
 
@@ -520,7 +525,7 @@ struct OnboardingView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.clockwise")
                                     .rotationEffect(.degrees(Double(permissionRefreshSpinNonce) * 360))
-                                    .animation(reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12), value: permissionRefreshSpinNonce)
+                                    .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: permissionRefreshSpinNonce)
                                 Text(state.t("settings.notch.refresh_status"))
                             }
                         }

@@ -94,15 +94,9 @@ struct MenuBarAppearanceView: View {
 
     @ViewBuilder private func iconPicker(for metric: MenuBarMetric) -> some View {
         let selection = Binding(get: { state.prefs.menuBarIcons[metric] }, set: { state.prefs.menuBarIcons[metric] = $0 })
-        if metric.icons.count > 3 {
-            IconMenu(metric: metric, language: state.language, selection: selection, scale: displayScale)
-                .frame(maxWidth: .infinity)
-                .frame(height: 26)
-        } else {
-            IconPicker(metric: metric, language: state.language, selection: selection, scale: displayScale)
-                .frame(maxWidth: .infinity)
-                .frame(height: 26)
-        }
+        IconMenu(metric: metric, language: state.language, selection: selection, scale: displayScale)
+            .frame(maxWidth: 220, alignment: .trailing)
+            .frame(height: 26)
     }
 }
 
@@ -150,64 +144,6 @@ private struct IconMenu: NSViewRepresentable {
             control.addItem(withTitle: L10n.string(icon.titleKey, language: language))
             control.lastItem?.representedObject = icon.rawValue
             control.lastItem?.image = MenuBarRenderer.specimen(sample.item(icon: icon), scale: scale)
-        }
-    }
-}
-
-/// SwiftUI's macOS segmented Picker omits the icon from a Label. AppKit supports
-/// both the native template image and its readable title in each segment.
-private struct IconPicker: NSViewRepresentable {
-    let metric: MenuBarMetric
-    let language: AppLanguage
-    @Binding var selection: MenuBarIcon
-    let scale: CGFloat
-
-    @MainActor final class Coordinator: NSObject {
-        var picker: IconPicker
-        init(_ picker: IconPicker) { self.picker = picker }
-
-        @objc func selectIcon(_ control: NSSegmentedControl) {
-            let index = control.selectedSegment
-            guard picker.metric.icons.indices.contains(index) else { return }
-            picker.selection = picker.metric.icons[index]
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl()
-        control.segmentCount = metric.icons.count
-        control.trackingMode = .selectOne
-        control.segmentDistribution = .fillEqually
-        control.font = .systemFont(ofSize: 11.5)
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        control.target = context.coordinator
-        control.action = #selector(Coordinator.selectIcon(_:))
-        configure(control)
-        return control
-    }
-
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        let previous = context.coordinator.picker
-        if previous.metric != metric || previous.language != language || previous.scale != scale {
-            configure(control)
-        }
-        context.coordinator.picker = self
-        control.selectedSegment = metric.icons.firstIndex(of: selection) ?? 0
-    }
-
-    private func configure(_ control: NSSegmentedControl) {
-        control.setAccessibilityIdentifier("appearance." + metric.rawValue)
-        control.setAccessibilityLabel(L10n.string(metric.titleKey, language: language))
-        let sample = MenuBarReading.example(for: metric)
-        for (index, icon) in metric.icons.enumerated() {
-            let title = L10n.string(icon.titleKey, language: language)
-            control.setLabel(title, forSegment: index)
-            control.setToolTip(title, forSegment: index)
-            control.setImage(MenuBarRenderer.specimen(sample.item(icon: icon), scale: scale), forSegment: index)
-            control.setImageScaling(.scaleProportionallyDown, forSegment: index)
         }
     }
 }

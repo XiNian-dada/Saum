@@ -221,7 +221,7 @@ struct PowerFlowView: View {
             Image(systemName: icon)
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(iconColor)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             if let numericValue {
                 Text(value)
                     .font(.headline.bold())
@@ -346,12 +346,12 @@ struct PowerFlowView: View {
         let isHighContrast = (colorSchemeContrast == .increased)
         return colorScheme == .dark
             ? Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.65 : 0.48)
-            : Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.90 : 0.68)
+            : Color.primary.opacity(isHighContrast ? 0.085 : 0.045)
     }
 
     private var tileStroke: Color {
         let isHighContrast = (colorSchemeContrast == .increased)
-        return Color.primary.opacity(isHighContrast ? 0.34 : 0.12)
+        return Color.primary.opacity(colorScheme == .light ? (isHighContrast ? 0.38 : 0.14) : (isHighContrast ? 0.34 : 0.12))
     }
 }
 
