@@ -40,6 +40,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         view.imageScaling = .scaleAxesIndependently
         view.wantsLayer = true
         view.layer?.cornerRadius = 3
+        view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 1 / (panel.screen?.backingScaleFactor ?? 2)
         view.layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
@@ -49,6 +50,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         controls.wantsLayer = true
         controls.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
         controls.layer?.cornerRadius = 12
+        controls.layer?.cornerCurve = .continuous
         controls.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         let specs = [
             ("doc.on.doc", "screenshot.pin.copy", #selector(copyImage)),
@@ -62,6 +64,11 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             button.contentTintColor = .white
             button.toolTip = title
             button.setAccessibilityLabel(title)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 24),
+                button.heightAnchor.constraint(equalToConstant: 24)
+            ])
             controls.addArrangedSubview(button)
         }
         controls.translatesAutoresizingMaskIntoConstraints = false
@@ -70,6 +77,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             controls.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             controls.topAnchor.constraint(equalTo: view.topAnchor, constant: 6)
         ])
+        controls.alphaValue = 0
         controls.isHidden = true
         view.controls = controls
         panel.contentView = view
@@ -187,6 +195,15 @@ final class ScreenshotReferencePanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown, event.clickCount == 2 {
+            if let pinnedView = contentView as? ScreenshotPinnedImageView,
+               let controls = pinnedView.controls,
+               !controls.isHidden {
+                let pointInContent = pinnedView.convert(event.locationInWindow, from: nil)
+                if controls.frame.contains(pointInContent) {
+                    super.sendEvent(event)
+                    return
+                }
+            }
             onDismiss?()
             return
         }
@@ -212,6 +229,7 @@ private final class ScreenshotPinnedImageView: NSImageView {
     var saveTitle = ""
     var closeTitle = ""
     private var hoverTracking: NSTrackingArea?
+    private var isHovering = false
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
@@ -226,8 +244,30 @@ private final class ScreenshotPinnedImageView: NSImageView {
         hoverTracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) { controls?.isHidden = false }
-    override func mouseExited(with event: NSEvent) { controls?.isHidden = true }
+    override func mouseEntered(with event: NSEvent) { setControlsVisible(true) }
+    override func mouseExited(with event: NSEvent) { setControlsVisible(false) }
+
+    private func setControlsVisible(_ visible: Bool) {
+        isHovering = visible
+        guard let controls else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            controls.alphaValue = visible ? 1 : 0
+            controls.isHidden = !visible
+            return
+        }
+        if visible {
+            controls.isHidden = false
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            controls.animator().alphaValue = visible ? 1 : 0
+        } completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isHovering else { return }
+                self.controls?.isHidden = true
+            }
+        }
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()

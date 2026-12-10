@@ -405,19 +405,24 @@ final class ScreenshotOverlayWindowController: NSObject {
         guard let canvasView else { return }
         feedbackBanner?.removeFromSuperview()
 
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let banner = NSVisualEffectView(frame: .zero)
         banner.material = .hudWindow
         banner.blendingMode = .withinWindow
-        banner.state = .active
+        banner.state = reduceTransparency ? .inactive : .active
         banner.appearance = NSAppearance(named: .darkAqua)
         banner.wantsLayer = true
-        banner.layer?.cornerRadius = 11
+        banner.layer?.cornerRadius = SaumRadius.subcard
         banner.layer?.cornerCurve = .continuous
+        if reduceTransparency {
+            banner.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
+        }
         banner.layer?.borderWidth = 1
-        banner.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        banner.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.18).cgColor
 
         let label = NSTextField(labelWithString: message)
-        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         label.textColor = .white
         label.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false

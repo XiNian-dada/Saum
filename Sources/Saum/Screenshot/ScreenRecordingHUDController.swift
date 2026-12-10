@@ -276,7 +276,7 @@ final class ScreenRecordingHUDController {
         savingSpinner = spinner
         stack.addArrangedSubview(spinner)
         let savingText = NSTextField(labelWithString: L10n.string("screenshot.recording.saving", language: language))
-        savingText.font = .systemFont(ofSize: 10.5, weight: .medium)
+        savingText.font = .systemFont(ofSize: 11, weight: .medium)
         savingText.textColor = NSColor.white.withAlphaComponent(0.78)
         savingText.isHidden = true
         savingLabel = savingText
@@ -319,7 +319,7 @@ final class ScreenRecordingHUDController {
             ? L10n.string("screenshot.recording.gif_ready", language: language)
             : String(format: L10n.string("screenshot.recording.saved", language: language), durationText)
         let label = NSTextField(labelWithString: title)
-        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         label.textColor = .white
         stack.addArrangedSubview(label)
 
@@ -387,7 +387,7 @@ final class ScreenRecordingHUDController {
         let anchor = activeRegion?.globalAppKitRect ?? NSScreen.main?.visibleFrame ?? .zero
         let container = makeDarkHUDContainer()
         let label = NSTextField(labelWithString: message)
-        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         label.textColor = .white
         label.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(label)
@@ -529,7 +529,7 @@ final class ScreenRecordingHUDController {
             language: language
         )
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
         image?.isTemplate = true
         audioBtn.image = image
         audioBtn.contentTintColor = NSColor.white.withAlphaComponent(active ? 0.92 : 0.55)
@@ -615,16 +615,21 @@ final class ScreenRecordingHUDController {
     }
 
     private func makeDarkHUDContainer() -> NSVisualEffectView {
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let view = NSVisualEffectView(frame: .zero)
         view.material = .hudWindow
         view.blendingMode = .behindWindow
-        view.state = .active
+        view.state = reduceTransparency ? .inactive : .active
         view.appearance = NSAppearance(named: .darkAqua)
         view.wantsLayer = true
-        view.layer?.cornerRadius = 13
+        view.layer?.cornerRadius = SaumRadius.card
         view.layer?.cornerCurve = .continuous
+        if reduceTransparency {
+            view.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
+        }
         view.layer?.borderWidth = 1
-        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        view.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.16).cgColor
         return view
     }
 
@@ -666,6 +671,7 @@ final class ScreenRecordingHUDController {
         button.bezelStyle = .regularSquare
         button.setButtonType(.momentaryChange)
         button.toolTip = tooltip
+        button.setAccessibilityLabel(tooltip)
         button.target = self
         button.action = action
         button.wantsLayer = true
@@ -691,7 +697,7 @@ final class ScreenRecordingHUDController {
             symbolName: "stop.fill",
             symbolPointSize: 10,
             symbolWeight: .semibold,
-            font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .systemRed,
             cornerRadius: 7,
             horizontalPadding: 10,
@@ -706,7 +712,7 @@ final class ScreenRecordingHUDController {
     private func makeTextButton(title: String, action: Selector, representedURL: URL) -> NSButton {
         let button = ScreenshotPillButton(
             title: title,
-            font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
+            font: NSFont.systemFont(ofSize: 12, weight: .medium),
             backgroundColor: NSColor.white.withAlphaComponent(0.14),
             cornerRadius: 7,
             horizontalPadding: 10,

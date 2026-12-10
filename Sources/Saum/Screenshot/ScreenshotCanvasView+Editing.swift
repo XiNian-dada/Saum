@@ -192,6 +192,7 @@ extension ScreenshotCanvasView {
         label.wantsLayer = true
         label.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.88).cgColor
         label.layer?.cornerRadius = 12
+        label.layer?.cornerCurve = .continuous
         label.sizeToFit()
         label.frame = CGRect(x: bounds.midX - (label.frame.width + 28) / 2, y: 70, width: label.frame.width + 28, height: 28)
         addSubview(label)
@@ -230,6 +231,7 @@ extension ScreenshotCanvasView {
         field.wantsLayer = true
         field.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
         field.layer?.cornerRadius = 4
+        field.layer?.cornerCurve = .continuous
         field.layer?.borderWidth = 1
         field.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
         field.placeholderString = L10n.string("screenshot.tool.text", language: language)

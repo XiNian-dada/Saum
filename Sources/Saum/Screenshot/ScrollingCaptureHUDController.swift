@@ -182,7 +182,7 @@ final class ScrollingCaptureHUDController {
         textStack.addArrangedSubview(metrics)
 
         let hint = NSTextField(labelWithString: L10n.string("screenshot.scroll.hint.manual", language: language))
-        hint.font = NSFont.systemFont(ofSize: 10.5, weight: .regular)
+        hint.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         hint.textColor = NSColor.white.withAlphaComponent(0.68)
         hintLabel = hint
         textStack.addArrangedSubview(hint)
@@ -317,7 +317,7 @@ final class ScrollingCaptureHUDController {
         let anchor = activeRegion?.globalAppKitRect ?? NSScreen.main?.visibleFrame ?? .zero
         let container = makeDarkHUDContainer()
         let label = NSTextField(labelWithString: message)
-        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         label.textColor = .white
         label.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(label)
@@ -419,7 +419,11 @@ final class ScrollingCaptureHUDController {
         preview.imageScaling = .scaleProportionallyUpOrDown
         preview.wantsLayer = true
         preview.layer?.cornerRadius = 8
+        preview.layer?.cornerCurve = .continuous
         preview.layer?.masksToBounds = true
+        preview.layer?.borderWidth = 1
+        let previewBorderAlpha: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.42 : 0.22
+        preview.layer?.borderColor = NSColor.black.withAlphaComponent(previewBorderAlpha).cgColor
         let panel = makeFloatingPanel(size: NSSize(width: 104, height: 188), anchorRect: anchorRect)
         panel.ignoresMouseEvents = true
         panel.contentView = preview
@@ -435,16 +439,21 @@ final class ScrollingCaptureHUDController {
     }
 
     private func makeDarkHUDContainer() -> NSVisualEffectView {
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let view = NSVisualEffectView(frame: .zero)
         view.material = .hudWindow
         view.blendingMode = .behindWindow
-        view.state = .active
+        view.state = reduceTransparency ? .inactive : .active
         view.appearance = NSAppearance(named: .darkAqua)
         view.wantsLayer = true
-        view.layer?.cornerRadius = 13
+        view.layer?.cornerRadius = SaumRadius.card
         view.layer?.cornerCurve = .continuous
+        if reduceTransparency {
+            view.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
+        }
         view.layer?.borderWidth = 1
-        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        view.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.16).cgColor
         return view
     }
 
@@ -490,6 +499,7 @@ final class ScrollingCaptureHUDController {
         button.bezelStyle = .regularSquare
         button.setButtonType(.momentaryChange)
         button.toolTip = tooltip
+        button.setAccessibilityLabel(tooltip)
         button.target = self
         button.action = action
         button.wantsLayer = true
@@ -515,7 +525,7 @@ final class ScrollingCaptureHUDController {
             symbolName: "checkmark",
             symbolPointSize: 11,
             symbolWeight: .bold,
-            font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .controlAccentColor,
             cornerRadius: 7,
             horizontalPadding: 10,

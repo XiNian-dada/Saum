@@ -41,15 +41,20 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
     init(language: AppLanguage, isStowEnabled: Bool) {
         super.init(frame: .zero)
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         material = .hudWindow
         blendingMode = .withinWindow
-        state = .active
+        state = reduceTransparency ? .inactive : .active
         appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = 14
         layer?.cornerCurve = .continuous
+        if reduceTransparency {
+            layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
+        }
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.14).cgColor
 
         let stack = NSStackView()
         stack.orientation = .horizontal
@@ -76,9 +81,15 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             let shortcuts: [ScreenshotToolKind: String] = [
                 .arrow: "1", .ellipse: "2", .rectangle: "3", .pen: "4", .mosaic: "5", .text: "6", .step: "7", .eyedropper: "8"
             ]
-            if let shortcut = shortcuts[kind] { btn.toolTip = "\(tooltip) (\(shortcut))" }
+            if let shortcut = shortcuts[kind] {
+                let labeled = "\(tooltip) (\(shortcut))"
+                btn.toolTip = labeled
+                btn.setAccessibilityLabel(labeled)
+            }
             if kind == .mosaic {
-                btn.toolTip = L10n.string("screenshot.tool.mosaic.brush_hint", language: language)
+                let mosaicHint = L10n.string("screenshot.tool.mosaic.brush_hint", language: language)
+                btn.toolTip = mosaicHint
+                btn.setAccessibilityLabel(mosaicHint)
             }
             btn.target = self
             btn.action = #selector(handleToolTap(_:))
@@ -101,6 +112,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         stack.addArrangedSubview(makeSeparator())
 
         widthMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+        widthMenu.controlSize = .small
         widthMenu.addItems(withTitles: ScreenshotStrokeWidth.allCases.map {
             L10n.string("screenshot.stroke.\($0.localizationKey)", language: language)
         })
@@ -247,6 +259,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         button.bezelStyle = .regularSquare
         button.setButtonType(.momentaryChange)
         button.toolTip = tooltip
+        button.setAccessibilityLabel(tooltip)
         button.wantsLayer = true
         button.layer?.cornerRadius = 7
         button.layer?.cornerCurve = .continuous
@@ -268,7 +281,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         ScreenshotPillButton(
             title: title,
             symbolName: "doc.on.doc.fill",
-            symbolPointSize: 11.5,
+            symbolPointSize: 12,
             symbolWeight: .semibold,
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .controlAccentColor,
@@ -337,7 +350,7 @@ final class ScreenshotPillButton: NSButton {
     init(
         title: String,
         symbolName: String? = nil,
-        symbolPointSize: CGFloat = 11.5,
+        symbolPointSize: CGFloat = 12,
         symbolWeight: NSFont.Weight = .semibold,
         font: NSFont = NSFont.systemFont(ofSize: 12, weight: .semibold),
         foregroundColor: NSColor = .white,
@@ -449,8 +462,8 @@ final class ScreenshotSwatchButton: NSButton {
         setAccessibilityLabel(toolTip ?? "")
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 22),
-            heightAnchor.constraint(equalToConstant: 22)
+            widthAnchor.constraint(equalToConstant: 24),
+            heightAnchor.constraint(equalToConstant: 24)
         ])
     }
 

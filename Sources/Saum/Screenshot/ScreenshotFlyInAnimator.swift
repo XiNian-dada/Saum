@@ -170,6 +170,7 @@ final class ScreenshotFlyInAnimator {
         imageLayer.contentsScale = backingScale
         imageLayer.masksToBounds = true
         imageLayer.cornerRadius = 6
+        imageLayer.cornerCurve = .continuous
         imageLayer.borderWidth = 1
         imageLayer.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
 
@@ -273,12 +274,10 @@ final class ScreenshotFlyInAnimator {
 
     private func runReducedMotionFade(containerLayer: CALayer) {
         let duration: CFTimeInterval = 0.14
-        let endTransform = CATransform3DMakeScale(0.96, 0.96, 1.0)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         containerLayer.opacity = 0
-        containerLayer.transform = endTransform
         CATransaction.commit()
 
         CATransaction.begin()
@@ -296,14 +295,7 @@ final class ScreenshotFlyInAnimator {
         opacityAnim.duration = duration
         opacityAnim.timingFunction = timing
 
-        let scaleAnim = CABasicAnimation(keyPath: "transform")
-        scaleAnim.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-        scaleAnim.toValue = NSValue(caTransform3D: endTransform)
-        scaleAnim.duration = duration
-        scaleAnim.timingFunction = timing
-
         containerLayer.add(opacityAnim, forKey: "flyInReducedOpacity")
-        containerLayer.add(scaleAnim, forKey: "flyInReducedScale")
         CATransaction.commit()
     }
 

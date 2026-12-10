@@ -189,7 +189,7 @@ extension ScreenshotCanvasView {
         let labelText = NSAttributedString(
             string: readout,
             attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
+                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
                 .foregroundColor: NSColor.white
             ]
         )

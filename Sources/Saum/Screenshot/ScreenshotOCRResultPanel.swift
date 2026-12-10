@@ -31,15 +31,21 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         panel.onDismiss = { [weak self] in self?.close() }
         panel.onCopy = { [weak self] in self?.performCopySelected(dismissAfter: false) }
         panel.onCopyAll = { [weak self] in self?.copyAll() }
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
         glass.material = .hudWindow
-        glass.state = .active
+        glass.state = reduceTransparency ? .inactive : .active
         glass.appearance = NSAppearance(named: .darkAqua)
         glass.wantsLayer = true
-        glass.layer?.cornerRadius = 16
+        glass.layer?.cornerRadius = SaumRadius.card
+        glass.layer?.cornerCurve = .continuous
         glass.layer?.masksToBounds = true
+        if reduceTransparency {
+            glass.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
+        }
         glass.layer?.borderWidth = 1
-        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        glass.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.16).cgColor
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
@@ -71,9 +77,6 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         ] {
             let button = NSButton(title: L10n.string(key, language: language), target: self, action: action)
             button.bezelStyle = .accessoryBarAction
-            if key == "screenshot.ocr.copy_all" {
-                button.keyEquivalent = "\r"
-            }
             if key == "screenshot.ocr.open_url" {
                 openButton = button
                 button.isHidden = result.firstURL == nil
