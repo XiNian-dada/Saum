@@ -318,6 +318,13 @@ public struct ClipboardProgressiveTextBuffer: Sendable {
         return chunk
     }
 
+    public mutating func upgrade(to newFullText: String, preserveFullLoad: Bool) -> (initial: String, remaining: String?) {
+        self = ClipboardProgressiveTextBuffer(fullText: newFullText)
+        let initial = loadInitial()
+        let remaining = preserveFullLoad ? loadAllRemaining() : nil
+        return (initial, remaining)
+    }
+
     private mutating func load(limit: Int) -> String {
         var endIndex = loadedEndIndex
         var lastNewline: String.Index?

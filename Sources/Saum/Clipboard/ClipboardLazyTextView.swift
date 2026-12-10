@@ -12,7 +12,7 @@ struct ClipboardLazyTextView: View {
     @State private var loadedBytes = 0
     @State private var totalBytes = 0
     @State private var isComplete = true
-    @State private var loadAll: (() -> Void)?
+    @State private var controller = ClipboardLazyTextController()
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -21,12 +21,12 @@ struct ClipboardLazyTextView: View {
                 text: text,
                 isMonospaced: isMonospaced,
                 onNavigate: onNavigate,
+                controller: controller,
                 progress: { loaded, total, complete in
                     loadedBytes = loaded
                     totalBytes = total
                     isComplete = complete
-                },
-                loadAll: { loadAll = $0 }
+                }
             )
             if !isComplete {
                 HStack(spacing: 8) {
@@ -42,7 +42,7 @@ struct ClipboardLazyTextView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                     Button(L10n.string("clipboard.preview.load_all", language: language)) {
-                        loadAll?()
+                        controller.loadAllAction?()
                     }
                     .buttonStyle(.borderless)
                     .font(.system(size: 10, weight: .medium))
@@ -56,13 +56,18 @@ struct ClipboardLazyTextView: View {
     }
 }
 
+@MainActor
+private final class ClipboardLazyTextController {
+    var loadAllAction: (() -> Void)?
+}
+
 private struct ClipboardTextViewRepresentable: NSViewRepresentable {
     let itemID: UUID
     let text: String
     let isMonospaced: Bool
     let onNavigate: ((Int) -> Void)?
+    let controller: ClipboardLazyTextController
     let progress: (Int, Int, Bool) -> Void
-    let loadAll: (@escaping () -> Void) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -102,15 +107,16 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         scrollView.documentView = textView
 
-        context.coordinator.attach(scrollView: scrollView, textView: textView)
+        context.coordinator.attach(scrollView: scrollView, textView: textView, controller: controller)
         updateNSView(scrollView, context: context)
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.controller = controller
+        controller.loadAllAction = { [weak coordinator] in coordinator?.loadAll() }
         coordinator.progress = progress
-        coordinator.publishLoadAll = loadAll
         (coordinator.textView as? ClipboardPreviewTextView)?.onNavigate = onNavigate
         coordinator.textView?.font = font
         coordinator.textView?.textColor = .labelColor
@@ -133,15 +139,18 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject {
         var itemID: UUID?
         var buffer = ClipboardProgressiveTextBuffer(fullText: "")
+        var didRequestLoadAll = false
         weak var scrollView: NSScrollView?
         weak var textView: NSTextView?
+        weak var controller: ClipboardLazyTextController?
         var observer: NSObjectProtocol?
         var progress: (Int, Int, Bool) -> Void = { _, _, _ in }
-        var publishLoadAll: (@escaping () -> Void) -> Void = { _ in }
+        private var lastPublishedProgress: (loaded: Int, total: Int, complete: Bool)?
 
-        func attach(scrollView: NSScrollView, textView: NSTextView) {
+        func attach(scrollView: NSScrollView, textView: NSTextView, controller: ClipboardLazyTextController) {
             self.scrollView = scrollView
             self.textView = textView
+            self.controller = controller
             observer = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
                 object: scrollView.contentView,
@@ -149,11 +158,12 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
             ) { [weak self] _ in
                 Task { @MainActor in self?.loadWhenNearEnd() }
             }
-            publishLoadAll { [weak self] in self?.loadAll() }
+            controller.loadAllAction = { [weak self] in self?.loadAll() }
         }
 
         func reset(itemID: UUID, text: String) {
             self.itemID = itemID
+            didRequestLoadAll = false
             buffer = ClipboardProgressiveTextBuffer(fullText: text)
             let initial = buffer.loadInitial()
             textView?.string = initial
@@ -164,17 +174,13 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
 
         func upgradeText(_ text: String) {
             let origin = scrollView?.contentView.bounds.origin ?? .zero
-            let wasComplete = buffer.isComplete
-            buffer = ClipboardProgressiveTextBuffer(fullText: text)
-            let initial = buffer.loadInitial()
-            textView?.string = initial
-            if wasComplete {
-                if let remaining = buffer.loadAllRemaining() {
-                    textView?.textStorage?.append(NSAttributedString(string: remaining, attributes: [
-                        .font: textView?.font ?? .systemFont(ofSize: 12),
-                        .foregroundColor: NSColor.labelColor
-                    ]))
-                }
+            let upgraded = buffer.upgrade(to: text, preserveFullLoad: didRequestLoadAll)
+            textView?.string = upgraded.initial
+            if let remaining = upgraded.remaining, !remaining.isEmpty {
+                textView?.textStorage?.append(NSAttributedString(string: remaining, attributes: [
+                    .font: textView?.font ?? .systemFont(ofSize: 12),
+                    .foregroundColor: NSColor.labelColor
+                ]))
             }
             scrollView?.contentView.scroll(to: origin)
             if let scrollView { scrollView.reflectScrolledClipView(scrollView.contentView) }
@@ -184,6 +190,8 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
         func detach() {
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
+            controller?.loadAllAction = nil
+            controller = nil
             textView = nil
             scrollView = nil
         }
@@ -196,7 +204,8 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
             append(chunk)
         }
 
-        private func loadAll() {
+        func loadAll() {
+            didRequestLoadAll = true
             guard let chunk = buffer.loadAllRemaining(), !chunk.isEmpty else {
                 publishProgress()
                 return
@@ -218,7 +227,19 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
         }
 
         private func publishProgress() {
-            progress(buffer.loadedUTF8Bytes, buffer.totalUTF8Bytes, buffer.isComplete)
+            let loaded = buffer.loadedUTF8Bytes
+            let total = buffer.totalUTF8Bytes
+            let complete = buffer.isComplete
+            if let last = lastPublishedProgress,
+               last.loaded == loaded,
+               last.total == total,
+               last.complete == complete {
+                return
+            }
+            lastPublishedProgress = (loaded, total, complete)
+            Task { @MainActor [weak self] in
+                self?.progress(loaded, total, complete)
+            }
         }
     }
 }

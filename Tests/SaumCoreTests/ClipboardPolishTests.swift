@@ -40,6 +40,44 @@ final class ClipboardPolishTests: XCTestCase {
         XCTAssertTrue(output.count < source.utf8.count)
     }
 
+    func testProgressiveBufferUpgradeFromSummaryStaysChunkedWhenNotPreservingFullLoad() {
+        let largeText = String(repeating: "deferred clipboard line content\n", count: 1_500)
+        XCTAssertGreaterThan(largeText.utf8.count, 32 * 1_024)
+        let summary = String(largeText.prefix(240))
+        var buffer = ClipboardProgressiveTextBuffer(fullText: summary)
+        XCTAssertEqual(buffer.loadInitial(), summary)
+        XCTAssertTrue(buffer.isComplete)
+
+        let upgraded = buffer.upgrade(to: largeText, preserveFullLoad: false)
+        XCTAssertFalse(buffer.isComplete)
+        XCTAssertNil(upgraded.remaining)
+        XCTAssertLessThanOrEqual(upgraded.initial.count, ClipboardProgressiveTextBuffer.initialChunkLimit)
+        XCTAssertEqual(buffer.loadedUTF8Bytes, upgraded.initial.utf8.count)
+        XCTAssertEqual(buffer.totalUTF8Bytes, largeText.utf8.count)
+
+        let remaining = buffer.loadAllRemaining()
+        XCTAssertNotNil(remaining)
+        XCTAssertTrue(buffer.isComplete)
+        XCTAssertEqual(upgraded.initial + (remaining ?? ""), largeText)
+        XCTAssertEqual(buffer.loadedUTF8Bytes, largeText.utf8.count)
+    }
+
+    func testProgressiveBufferUpgradePreservesFullLoadWhenRequested() {
+        let largeText = String(repeating: "deferred clipboard line content\n", count: 1_500)
+        XCTAssertGreaterThan(largeText.utf8.count, 32 * 1_024)
+        let summary = String(largeText.prefix(240))
+        var buffer = ClipboardProgressiveTextBuffer(fullText: summary)
+        _ = buffer.loadInitial()
+        XCTAssertTrue(buffer.isComplete)
+
+        let upgraded = buffer.upgrade(to: largeText, preserveFullLoad: true)
+        XCTAssertTrue(buffer.isComplete)
+        XCTAssertNotNil(upgraded.remaining)
+        XCTAssertEqual(upgraded.initial + (upgraded.remaining ?? ""), largeText)
+        XCTAssertEqual(buffer.loadedUTF8Bytes, largeText.utf8.count)
+        XCTAssertNil(buffer.loadAllRemaining())
+    }
+
     func testLargeTextPreviewIsBounded() throws {
         let source = String(repeating: "x", count: 500 * 1_024)
         let item = try XCTUnwrap(ClipboardItem.makeText(source))
