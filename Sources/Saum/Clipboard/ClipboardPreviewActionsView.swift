@@ -74,16 +74,19 @@ struct ClipboardPreviewActionsView: View {
                 .disabled(existing.isEmpty)
                 if existing.count != urls.count {
                     Text(L10n.string("clipboard.preview.file_missing", language: language))
-                        .font(.system(size: 10))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             case .color:
                 if let hex = item.colorHex, let rgb = ClipboardColorParser.rgbComponents(fromHex: hex) {
                     let color = PickedPixelColor(r: rgb.r, g: rgb.g, b: rgb.b)
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
                         .fill(Color(.sRGB, red: Double(rgb.r) / 255, green: Double(rgb.g) / 255, blue: Double(rgb.b) / 255, opacity: 1))
                         .frame(height: 32)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.primary.opacity(0.15)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
+                                .strokeBorder(.primary.opacity(0.15), lineWidth: 0.75)
+                        )
                         .accessibilityLabel(hex)
                     HStack(spacing: 4) {
                         ForEach(PickedColorFormat.allCases) { format in
@@ -91,7 +94,7 @@ struct ClipboardPreviewActionsView: View {
                                 copyText(color.formatted(as: format))
                             }
                             .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .controlSize(.small)
                         }
                     }
                 }
@@ -106,7 +109,7 @@ struct ClipboardPreviewActionsView: View {
             }
             if let feedbackKey {
                 Text(L10n.string(feedbackKey, language: language))
-                    .font(.system(size: 10))
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.updatesFrequently)
             }

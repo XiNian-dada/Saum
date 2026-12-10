@@ -25,6 +25,22 @@ struct ClipboardPanelView: View {
     @State private var resolvedText: String?
     @FocusState private var searchFocused: Bool
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isHighContrast: Bool { colorSchemeContrast == .increased }
+    private var gentleAnimation: Animation { SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion) }
+
+    private var paneFill: Color {
+        if reduceTransparency { return Color(nsColor: .controlBackgroundColor) }
+        return colorScheme == .dark ? Color.primary.opacity(0.04) : Color.primary.opacity(0.045)
+    }
+
+    private var paneStroke: Color {
+        Color.primary.opacity(isHighContrast ? 0.36 : (colorScheme == .dark ? 0.08 : 0.10))
+    }
 
     private var selected: ClipboardItem? {
         filteredResults.first(where: { $0.id == selectedID }) ?? filteredResults.first
@@ -56,12 +72,16 @@ struct ClipboardPanelView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(10)
         .frame(width: 580, height: 440)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background {
+            let panelShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            if reduceTransparency { panelShape.fill(Color(nsColor: .windowBackgroundColor)) }
+            else { panelShape.fill(.regularMaterial) }
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(.primary.opacity(0.1), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.primary.opacity(isHighContrast ? 0.36 : 0.12), lineWidth: isHighContrast ? 1.1 : 0.8)
         )
         .task {
             refreshResults()
@@ -161,14 +181,14 @@ struct ClipboardPanelView: View {
     private var header: some View {
         HStack {
             Label(appState.t("clipboard.panel.title"), systemImage: "doc.on.clipboard")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.title3.weight(.semibold))
             Spacer()
             if appState.prefs.clipboardHistoryEnabled && appState.prefs.clipboardAutoPaste && !willAutoPaste {
                 Button {
                     appState.onRequestAccessibilityPermission?()
                 } label: {
                     Label(appState.t("clipboard.autopaste.needs_ax"), systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(SaumPalette.warning)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -177,16 +197,21 @@ struct ClipboardPanelView: View {
                 .buttonStyle(.plain)
                 .help(appState.t("settings.clipboard.auto_paste.needs_ax"))
             }
-            Button(action: onSettings) {
-                Image(systemName: "gearshape")
-            }
-            .buttonStyle(.plain)
-            .help(appState.t("settings.title"))
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.plain)
+            headerIconButton("gearshape", labelKey: "settings.title", action: onSettings)
+            headerIconButton("xmark", labelKey: "clipboard.preview.close", action: onClose)
         }
+    }
+
+    private func headerIconButton(_ symbol: String, labelKey: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 24, height: 24)
+                .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(appState.t(labelKey))
+        .accessibilityLabel(appState.t(labelKey))
     }
 
     private var searchField: some View {
@@ -200,11 +225,17 @@ struct ClipboardPanelView: View {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(appState.t("processes.clear_search"))
+                .accessibilityLabel(appState.t("processes.clear_search"))
             }
         }
-        .padding(9)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .frame(minHeight: 34)
         .liquidGlassSurface(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
     }
 
@@ -213,16 +244,19 @@ struct ClipboardPanelView: View {
             HStack(spacing: 6) {
                 ForEach(ClipboardFilterCategory.allCases, id: \.self) { filter in
                     Button {
-                        category = filter
+                        withAnimation(gentleAnimation) { category = filter }
                     } label: {
                         Text(appState.t(filterLocalizationKey(filter)))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(
-                                category == filter ? Color.accentColor.opacity(0.18) : .clear,
-                                in: Capsule()
-                            )
+                            .background {
+                                ZStack {
+                                    Capsule().fill(category == filter ? Color.accentColor.opacity(isHighContrast ? 0.24 : 0.18) : .clear)
+                                    HoverHighlightBackdrop(isCapsule: true)
+                                }
+                            }
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(category == filter ? .isSelected : [])
@@ -238,7 +272,7 @@ struct ClipboardPanelView: View {
                 .foregroundStyle(SaumPalette.warning)
                 .accessibilityHidden(true)
             Text(appState.t(error.localizationKey))
-                .font(.system(size: 11, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(appState.t("clipboard.store_error.retry")) {
@@ -255,18 +289,18 @@ struct ClipboardPanelView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(SaumPalette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(SaumPalette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 
     private var storeErrorEmptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 24))
+                .font(.title)
                 .foregroundStyle(SaumPalette.warning)
                 .accessibilityHidden(true)
             Text(appState.t("clipboard.store_error.title"))
-                .font(.system(size: 12, weight: .medium))
+                .font(.callout.weight(.medium))
                 .multilineTextAlignment(.center)
             Button(appState.t("clipboard.store_error.retry")) {
                 monitor.retryStoreOperation()
@@ -288,10 +322,10 @@ struct ClipboardPanelView: View {
                             ? appState.t("clipboard.empty.title")
                             : appState.t("clipboard.empty.no_results")
                     )
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body.weight(.medium))
                     if monitor.items.isEmpty {
                         Text(appState.t("clipboard.empty.subtitle"))
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
@@ -301,35 +335,39 @@ struct ClipboardPanelView: View {
             } else {
                 ScrollViewReader { proxy in
                     List(Array(filteredResults.enumerated()), id: \.element.id) { index, item in
-                    itemRow(item, index: index)
-                        .id(item.id)
-                        .modifier(ClipboardDragModifier(item: item, monitor: monitor))
-                        .listRowInsets(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(selected?.id == item.id ? Color.accentColor.opacity(0.14) : .clear)
-                        )
-                        .contentShape(Rectangle())
-                        .accessibilityAddTraits(selected?.id == item.id ? .isSelected : [])
-                        .onTapGesture {
-                            selectedID = item.id
-                            searchFocused = false
-                            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
-                                onSelect(item, false)
+                        itemRow(item, index: index)
+                            .id(item.id)
+                            .modifier(ClipboardDragModifier(item: item, monitor: monitor))
+                            .listRowInsets(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                                        .fill(selected?.id == item.id ? Color.accentColor.opacity(isHighContrast ? 0.22 : 0.14) : .clear)
+                                    HoverHighlightBackdrop(cornerRadius: SaumRadius.row)
+                                }
+                            )
+                            .contentShape(Rectangle())
+                            .accessibilityAddTraits(selected?.id == item.id ? .isSelected : [])
+                            .onTapGesture {
+                                selectedID = item.id
+                                searchFocused = false
+                                if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                                    onSelect(item, false)
+                                }
                             }
-                        }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .onChange(of: selectedID) { _, selectedID in
-                    if let selectedID { proxy.scrollTo(selectedID, anchor: .center) }
-                }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .onChange(of: selectedID) { _, selectedID in
+                        if let selectedID { proxy.scrollTo(selectedID, anchor: .center) }
+                    }
                 }
             }
         }
         .frame(width: 264)
-        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(paneFill, in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous).strokeBorder(paneStroke, lineWidth: isHighContrast ? 1.1 : 0.6))
     }
 
     @ViewBuilder
@@ -349,10 +387,11 @@ struct ClipboardPanelView: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(rowTitle(for: item))
-                    .font(.system(size: 11.5))
+                    .font(.callout)
+                    .monospacedDigit()
                     .lineLimit(1)
                 Text(rowSubtitle(for: item))
-                    .font(.system(size: 10))
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -360,12 +399,12 @@ struct ClipboardPanelView: View {
             Spacer(minLength: 0)
             if item.isPinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             if index < 9 {
                 Text("⌘\(index + 1)")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.footnote.monospaced())
                     .foregroundStyle(.tertiary)
             }
         }
@@ -384,11 +423,11 @@ struct ClipboardPanelView: View {
                             .frame(width: 12, height: 12)
                     }
                     Text(selected.sourceAppName ?? appState.t(kindLocalizationKey(selected.kind)))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(metaSummary(for: selected))
-                        .font(.system(size: 10))
+                        .font(.footnote)
                         .foregroundStyle(.tertiary)
                         .monospacedDigit()
                 }
@@ -421,14 +460,15 @@ struct ClipboardPanelView: View {
                 actionButtons(selected)
             } else {
                 Text(appState.t("clipboard.empty.no_results"))
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer()
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(paneFill, in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous).strokeBorder(paneStroke, lineWidth: isHighContrast ? 1.1 : 0.6))
     }
 
     private func actionButtons(_ item: ClipboardItem) -> some View {
@@ -463,7 +503,7 @@ struct ClipboardPanelView: View {
                 }
             }
         }
-        .font(.system(size: 10))
+        .font(.footnote)
     }
 
     @ViewBuilder
@@ -501,33 +541,38 @@ struct ClipboardPanelView: View {
             if !clearConfirmation {
                 Text(appState.t(willAutoPaste ? "clipboard.footer.hints.paste" : "clipboard.footer.hints"))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
             }
             if willAutoPaste, let selected {
                 Button {
                     onCopyOnly(selected)
                 } label: {
                     Image(systemName: "doc.on.doc")
+                        .frame(width: 22, height: 22)
+                        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.chip))
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .help(L10n.string("clipboard.action.copy_only", language: appState.language))
                 .accessibilityLabel(L10n.string("clipboard.action.copy_only", language: appState.language))
             }
             if clearConfirmation {
                 Text(L10n.string("clipboard.clear.confirm_question", language: appState.language))
-                Button(L10n.string("clipboard.clear.cancel", language: appState.language)) { clearConfirmation = false }
+                Button(L10n.string("clipboard.clear.cancel", language: appState.language)) {
+                    withAnimation(gentleAnimation) { clearConfirmation = false }
+                }
                 Button(L10n.string("clipboard.clear.confirm", language: appState.language), role: .destructive) {
-                    clearConfirmation = false
+                    withAnimation(gentleAnimation) { clearConfirmation = false }
                     monitor.clearUnpinned()
                 }
             } else {
                 Button(appState.t("clipboard.action.clear_unpinned")) {
-                    clearConfirmation = true
+                    withAnimation(gentleAnimation) { clearConfirmation = true }
                     clearConfirmationID = UUID()
                 }
                 .buttonStyle(.plain)
             }
         }
-        .font(.system(size: 10))
+        .font(.footnote)
         .foregroundStyle(.secondary)
     }
 
@@ -535,12 +580,12 @@ struct ClipboardPanelView: View {
         VStack(spacing: 10) {
             Spacer()
             Image(systemName: "doc.on.clipboard")
-                .font(.system(size: 30))
+                .font(.largeTitle)
                 .foregroundStyle(.secondary)
             Text(appState.t("clipboard.disabled.title"))
-                .font(.system(size: 14, weight: .semibold))
+                .font(.title3.weight(.semibold))
             Text(appState.t("clipboard.disabled.subtitle"))
-                .font(.system(size: 11))
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button(appState.t("clipboard.disabled.enable_now"), action: onEnable)
                 .buttonStyle(.borderedProminent)
@@ -685,7 +730,7 @@ private struct ClipboardThumbnail: View {
                     .frame(width: isLargePreview ? 120 : 40, height: isLargePreview ? 80 : 40)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: isLargePreview ? 10 : 7, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: isLargePreview ? SaumRadius.tile : SaumRadius.menuItem, style: .continuous))
         .task(id: "\(item.imageBlobFilename ?? "")-\(isLargePreview)") {
             image = await monitor.thumbnail(for: item, maxPixelSize: isLargePreview ? 560 : 120)
         }

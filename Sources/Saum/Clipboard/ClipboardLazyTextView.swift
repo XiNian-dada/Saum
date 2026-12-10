@@ -9,6 +9,7 @@ struct ClipboardLazyTextView: View {
     let language: AppLanguage
     var onNavigate: ((Int) -> Void)? = nil
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var loadedBytes = 0
     @State private var totalBytes = 0
     @State private var isComplete = true
@@ -38,18 +39,28 @@ struct ClipboardLazyTextView: View {
                             ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)
                         )
                     )
-                        .font(.system(size: 10))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                     Button(L10n.string("clipboard.preview.load_all", language: language)) {
                         controller.loadAllAction?()
                     }
                     .buttonStyle(.borderless)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.footnote.weight(.medium))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
-                .background(.regularMaterial, in: Capsule())
+                .background {
+                    if reduceTransparency {
+                        Capsule().fill(Color(nsColor: .controlBackgroundColor))
+                    } else {
+                        Capsule().fill(.regularMaterial)
+                    }
+                }
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6)
+                )
                 .padding(8)
             }
         }
