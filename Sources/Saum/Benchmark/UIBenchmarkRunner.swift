@@ -151,7 +151,18 @@ final class UIBenchmarkRunner {
         let procCount = appState.processTreeRoots.reduce(0) { $0 + $1.totalProcessCount }
         let maxChildren = appState.processTreeRoots.map(\.children.count).max() ?? 0
         let batW = appState.battery?.systemPowerW.map { String(format: "%.1fW", $0) } ?? "nil"
-        log("DATA_READY roots=\(rootCount) procs=\(procCount) maxChildren=\(maxChildren) battery=\(appState.battery != nil)(\(batW)) fans=\(appState.fans.count) startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count)")
+        log(
+            "DATA_READY roots=\(rootCount) procs=\(procCount) maxChildren=\(maxChildren) "
+                + "battery=\(appState.battery != nil)(\(batW)) fans=\(appState.fans.count) "
+                + "startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count)"
+        )
+
+        if filter == "full_surface_audit" {
+            await runFullSurfaceAudit()
+            log("FULL_SURFACE_AUDIT_DONE")
+            await beforeExit()
+            exit(exitStatus)
+        }
 
         await runPopoverAndSettingsScenarios(filter: filter, pid: pid)
         await runMenuBarAndNotchScenarios(filter: filter)

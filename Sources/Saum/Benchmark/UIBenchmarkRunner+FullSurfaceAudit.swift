@@ -1,0 +1,418 @@
+import AppKit
+import Foundation
+import SwiftUI
+import SaumCore
+
+extension UIBenchmarkRunner {
+    func runFullSurfaceAudit() async {
+        let savedPrefs = appState.prefs
+        let savedLanguage = appState.language
+        let savedAppearance = NSApp.appearance
+        let savedSection = appState.selectedSettingsSection
+        let savedTab = appState.selectedTab
+        let savedPortsSection = appState.selectedPortsSection
+        let savedAnomalies = appState.anomalies
+        let savedFans = appState.fans
+        let savedStartup = appState.startupItems
+        let savedLogs = appState.largeLogs
+        let savedCaches = appState.devCaches
+        let savedShowGuard = appState.showQuitFanGuard
+        let savedFeedback = appState.actionFeedback
+        let dark = NSAppearance(named: .darkAqua)
+        let light = NSAppearance(named: .aqua)
+        defer {
+            featureHooks?.endSettingsPreview()
+            featureHooks?.closeOnboarding()
+            appState.showSettings = false
+            appState.selectedSettingsSection = savedSection
+            appState.selectedTab = savedTab
+            appState.selectedPortsSection = savedPortsSection
+            appState.anomalies = savedAnomalies
+            appState.fans = savedFans
+            appState.startupItems = savedStartup
+            appState.largeLogs = savedLogs
+            appState.devCaches = savedCaches
+            appState.showQuitFanGuard = savedShowGuard
+            appState.actionFeedback = savedFeedback
+            appState.language = savedLanguage
+            appState.prefs = savedPrefs
+            NSApp.appearance = savedAppearance
+        }
+
+        await captureMenuBarAudit(dark: dark, light: light)
+        await captureOverflowAudit(dark: dark, light: light)
+        await capturePopoverAudit(dark: dark, light: light)
+        await captureSettingsAndOnboardingAudit(dark: dark, light: light)
+        await captureFullSurfaceNotchAndToolsAudit()
+    }
+
+    func captureMenuBarAudit(dark: NSAppearance?, light: NSAppearance?) async {
+        guard let directory = captureDirectory else { return }
+        var cells: [(MenuBarMetric, MenuBarIcon, NSImage)] = []
+        for metric in MenuBarMetric.allCases {
+            let reading = MenuBarReading.example(for: metric)
+            for icon in metric.icons {
+                let image = MenuBarRenderer.specimen(reading.item(icon: icon), scale: 2)
+                cells.append((metric, icon, image))
+                logIconMetric(image, metric: metric, icon: icon)
+            }
+        }
+        let columns = 5
+        let cellWidth: CGFloat = 150
+        let cellHeight: CGFloat = 100
+        let rows = Int(ceil(Double(cells.count) / Double(columns)))
+        for (isDark, suffix, background, foreground) in [
+            (true, "dark", NSColor(calibratedWhite: 0.12, alpha: 1), NSColor.white),
+            (false, "light", NSColor(calibratedWhite: 0.94, alpha: 1), NSColor.black)
+        ] {
+            guard let bitmap = makeBitmap(width: cellWidth * CGFloat(columns), height: cellHeight * CGFloat(rows)) else { continue }
+            bitmap.size = NSSize(width: cellWidth * CGFloat(columns), height: cellHeight * CGFloat(rows))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            background.setFill()
+            NSRect(origin: .zero, size: bitmap.size).fill()
+            for (index, cell) in cells.enumerated() {
+                let column = index % columns
+                let row = index / columns
+                let rect = NSRect(x: CGFloat(column) * cellWidth, y: CGFloat(rows - row - 1) * cellHeight,
+                                  width: cellWidth, height: cellHeight)
+                let item = MenuBarReading.example(for: cell.0).item(icon: cell.1)
+                let glyph = isDark ? MenuBarRenderer.darkNotchGlyph(item, scale: 4) : MenuBarRenderer.specimen(item, scale: 4)
+                let imageRect = NSRect(x: rect.midX - glyph.size.width * 2,
+                                       y: rect.midY - glyph.size.height * 2 + 6,
+                                       width: glyph.size.width * 4, height: glyph.size.height * 4)
+                NSColor.systemTeal.withAlphaComponent(0.35).setStroke()
+                let border = rect.insetBy(dx: 1, dy: 1)
+                let path = NSBezierPath(rect: border)
+                path.lineWidth = 1
+                path.stroke()
+                let iconBox = NSBezierPath(rect: imageRect)
+                iconBox.setLineDash([2, 2], count: 2, phase: 0)
+                iconBox.lineWidth = 0.8
+                iconBox.stroke()
+                NSColor.systemRed.withAlphaComponent(0.65).setStroke()
+                let cross = NSBezierPath()
+                cross.move(to: NSPoint(x: imageRect.midX - 6, y: imageRect.midY))
+                cross.line(to: NSPoint(x: imageRect.midX + 6, y: imageRect.midY))
+                cross.move(to: NSPoint(x: imageRect.midX, y: imageRect.midY - 6))
+                cross.line(to: NSPoint(x: imageRect.midX, y: imageRect.midY + 6))
+                cross.lineWidth = 0.8
+                cross.stroke()
+                glyph.draw(in: imageRect)
+                drawLabel("\(cell.0.rawValue).\(cell.1.rawValue)", at: NSPoint(x: rect.minX + 6, y: rect.minY + 5), color: foreground)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            saveBitmap(bitmap, name: "fs_01_menubar_icons_\(suffix).png")
+        }
+
+        var stripRows: [NSImage] = []
+        for (appearance, _) in [(dark, "dark"), (light, "light")] {
+            guard let appearance else { continue }
+            let items = MenuBarMetric.allCases.map { MenuBarReading.example(for: $0).item(icon: $0.icons[0]) }
+            let normal = MenuBarRenderer.render(statusSymbol: "waveform.path", tone: .monochrome,
+                alertSummary: .init(criticalCount: 1, warningCount: 2), items: items, appearance: appearance, scale: 4)
+            stripRows.append(normal)
+        }
+        _ = directory
+        if let bitmap = makeBitmap(width: 1800, height: CGFloat(stripRows.count) * 88) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            NSColor(calibratedWhite: 0.2, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 1800, height: bitmap.pixelsHigh).fill()
+            for (index, image) in stripRows.enumerated() {
+                image.draw(in: NSRect(x: 8, y: CGFloat(index) * 88 + 20, width: image.size.width, height: image.size.height))
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            saveBitmap(bitmap, name: "fs_01_menubar_strips.png")
+        }
+    }
+
+    func logIconMetric(_ image: NSImage, metric: MenuBarMetric, icon: MenuBarIcon) {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return }
+        let width = cg.width
+        let height = cg.height
+        let rowBytes = cg.bytesPerRow
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
+        var weight = 0.0
+        var sumX = 0.0
+        var sumY = 0.0
+        for y in 0..<height {
+            for x in 0..<width {
+                let alpha = Int(bytes[y * rowBytes + x * 4 + 3])
+                guard alpha > 16 else { continue }
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+                let a = Double(alpha)
+                weight += a
+                sumX += (Double(x) + 0.5) * a
+                sumY += (Double(y) + 0.5) * a
+            }
+        }
+        guard weight > 0 else { return }
+        let scale = 2.0
+        let left = Double(minX) / scale
+        let right = Double(width - maxX - 1) / scale
+        let top = Double(height - maxY - 1) / scale
+        let bottom = Double(minY) / scale
+        let dx = (sumX / weight - Double(width) / 2) / scale
+        let dy = (Double(height) / 2 - sumY / weight) / scale
+        log(String(format: "ICON_METRIC metric=%@ icon=%@ leftPt=%.3f rightPt=%.3f topPt=%.3f bottomPt=%.3f dxPt=%.3f dyPt=%.3f",
+                   metric.rawValue, icon.rawValue, left, right, top, bottom, dx, dy))
+    }
+
+    func captureOverflowAudit(dark: NSAppearance?, light: NSAppearance?) async {
+        let sampleBounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        let sampleApps = [
+            ("Finder", "com.apple.finder", "folder"),
+            ("Safari", "com.apple.Safari", "safari"),
+            ("Calendar", "com.apple.iCal", "calendar"),
+            ("Music", "com.apple.Music", "music.note"),
+            ("Settings", "com.apple.systempreferences", "gearshape")
+        ]
+        let items = sampleApps.enumerated().map { index, entry in
+            let (name, bundleID, symbolName) = entry
+            let snapshot = StatusBarWindowSnapshot(windowID: UInt32(700 + index), ownerPID: getpid(),
+                ownerName: name, bounds: sampleBounds, isOnscreen: true)
+            let appIcon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+            appIcon?.size = NSSize(width: 18, height: 18)
+            return CapturedOverflowItem(snapshot: snapshot, image: nil,
+                fallbackAppIcon: appIcon,
+                fallbackSymbolName: symbolName,
+                resolvedAppName: name, resolvedPID: getpid(), axMenuBarItem: nil)
+        }
+        for (appearance, suffix, background) in [
+            (dark, "dark", NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.20, alpha: 1)),
+            (light, "light", NSColor(calibratedRed: 0.91, green: 0.93, blue: 0.96, alpha: 1))
+        ] {
+            let view = OverflowShelfPanelView(state: appState, items: items, isLoading: false,
+                hasScreenRecording: true, hasAccessibility: true, forwardingFeedback: nil, isSettingsPreview: false,
+                onClickItem: { _, _, _, _ in }, onClose: {}, onCloseButtonFrameChange: { _ in },
+                onYieldNativeBar: {}, onRefresh: {}, onOpenSettings: {},
+                onRequestScreenRecording: {}, onRequestAccessibility: {})
+            captureHostedView(view, size: NSSize(width: 620, height: 72), appearance: appearance,
+                              background: background, filename: "fs_02_overflow_populated_\(suffix).png")
+        }
+        captureOverflowState(items: [], recording: true, accessibility: true, feedback: nil,
+                             name: "fs_02_overflow_empty_dark.png", appearance: dark)
+        captureOverflowState(items: items, recording: false, accessibility: false,
+                             feedback: String(format: appState.t("overflow.feedback.native_click_unavailable"), "Sample"),
+                             name: "fs_02_overflow_banners_dark.png", appearance: dark)
+        if let hooks = featureHooks {
+            appState.onPreviewOverflowBar?()
+            try? await Task.sleep(for: .milliseconds(450))
+            if let view = hooks.overflowPanelViewProvider() {
+                captureViewSnapshot(view, filename: "fs_02_overflow_live_panel.png")
+                hooks.toggleOverflowBar()
+            }
+        }
+    }
+
+    func captureOverflowState(items: [CapturedOverflowItem], recording: Bool, accessibility: Bool,
+                              feedback: String?, name: String, appearance: NSAppearance?) {
+        let view = OverflowShelfPanelView(state: appState, items: items, isLoading: false,
+            hasScreenRecording: recording, hasAccessibility: accessibility, forwardingFeedback: feedback,
+            isSettingsPreview: false, onClickItem: { _, _, _, _ in }, onClose: {},
+            onCloseButtonFrameChange: { _ in }, onYieldNativeBar: {}, onRefresh: {}, onOpenSettings: {},
+            onRequestScreenRecording: {}, onRequestAccessibility: {})
+        captureHostedView(view, size: NSSize(width: 680, height: feedback == nil ? 90 : 150), appearance: appearance,
+                          background: NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.20, alpha: 1), filename: name)
+    }
+
+    func capturePopoverAudit(dark: NSAppearance?, light: NSAppearance?) async {
+        openAction()
+        try? await Task.sleep(for: .milliseconds(300))
+        appState.language = .en
+        NSApp.appearance = dark
+        popoverProvider()?.appearance = dark
+        popoverProvider()?.contentViewController?.view.window?.appearance = dark
+        appState.anomalies = [
+            Anomaly(
+                id: "fs-crit-cpu",
+                muteKey: "cpu:webkit",
+                severity: .critical,
+                title: "High CPU: WebKit.DevelopmentHelper (98765)",
+                detail: "CPU 142% sustained for 12m",
+                advice: "Locate in Process Tree or terminate with SIGTERM.",
+                category: .cpu,
+                target: .process(pid: 98765, name: "WebKit.DevelopmentHelper", canTerminate: true)
+            ),
+            Anomaly(
+                id: "fs-warn-port",
+                muteKey: "port:node:3000",
+                severity: .warning,
+                title: "node is listening on *:3000",
+                detail: "Accessible from other devices on the local network",
+                advice: "Trust this port if expected, or inspect the owning process.",
+                category: .network,
+                target: .listeningPort(id: "fs-port-1", command: "node", pid: 6182, port: 3000, address: "*", user: NSUserName())
+            )
+        ]
+        appState.selectedTab = .overview
+        try? await Task.sleep(for: .milliseconds(220))
+        await capturePopoverSnapshot(filename: "fs_03_overview_dark_en.png", fallbackBackground: .black)
+        NSApp.appearance = light
+        popoverProvider()?.appearance = light
+        popoverProvider()?.contentViewController?.view.window?.appearance = light
+        try? await Task.sleep(for: .milliseconds(200))
+        await capturePopoverSnapshot(filename: "fs_03_overview_light_en.png", fallbackBackground: .white)
+        NSApp.appearance = dark
+        popoverProvider()?.appearance = dark
+        popoverProvider()?.contentViewController?.view.window?.appearance = dark
+        appState.showQuitFanGuard = true
+        appState.actionFeedback = "Sample feedback"
+        try? await Task.sleep(for: .milliseconds(180))
+        await capturePopoverSnapshot(filename: "fs_03_quit_guard_banner.png", fallbackBackground: .black)
+        appState.showQuitFanGuard = false
+        appState.actionFeedback = nil
+        appState.selectedTab = .processes
+        try? await Task.sleep(for: .milliseconds(220))
+        await capturePopoverSnapshot(filename: "fs_03_processes_en.png", fallbackBackground: .black)
+        if let pid = appState.processTreeRoots.first?.entry.pid {
+            appState.inspectedProcessPID = pid
+            try? await Task.sleep(for: .milliseconds(280))
+            await capturePopoverSnapshot(filename: "fs_03_processes_inspector_en.png", fallbackBackground: .black)
+            appState.inspectedProcessPID = nil
+        }
+        appState.selectedTab = .battery
+        appState.prefs.batteryShowDetailedStats = true
+        for (appearance, suffix) in [(light, "light"), (dark, "dark")] {
+            NSApp.appearance = appearance
+            popoverProvider()?.appearance = appearance
+            if let window = popoverProvider()?.contentViewController?.view.window { window.appearance = appearance }
+            try? await Task.sleep(for: .milliseconds(200))
+            await capturePopoverSnapshot(filename: "fs_03_battery_single_circuit_\(suffix).png", fallbackBackground: .black)
+        }
+        appState.selectedTab = .fans
+        appState.prefs.fanAutoCurveEnabled = true
+        appState.fans = (appState.fans.isEmpty ? [
+            FanInfo(index: 0, name: "Left Fan", actualRPM: 3420, minRPM: 1499, maxRPM: 4296, targetRPM: 3600, mode: .manual, rpmDataType: "flt "),
+            FanInfo(index: 1, name: "Right Fan", actualRPM: 3680, minRPM: 1499, maxRPM: 4744, targetRPM: 3800, mode: .manual, rpmDataType: "flt ")
+        ] : appState.fans.map { fan in
+            FanInfo(index: fan.index, name: fan.name, actualRPM: fan.actualRPM, minRPM: fan.minRPM,
+                    maxRPM: fan.maxRPM, targetRPM: max(fan.minRPM, fan.actualRPM), mode: .manual,
+                    rpmDataType: fan.rpmDataType)
+        })
+        try? await Task.sleep(for: .milliseconds(240))
+        await capturePopoverSnapshot(filename: "fs_03_fans_curve_and_manual_en.png", fallbackBackground: .black)
+        appState.selectedTab = .startup
+        appState.focusedStartupItemID = appState.startupItems.first?.id
+        try? await Task.sleep(for: .milliseconds(220))
+        await capturePopoverSnapshot(filename: "fs_03_startup_expanded_en.png", fallbackBackground: .black)
+        appState.focusedStartupItemID = nil
+        appState.selectedTab = .ports
+        appState.selectedPortsSection = .ports
+        try? await Task.sleep(for: .milliseconds(220))
+        await capturePopoverSnapshot(filename: "fs_03_ports_list_en.png", fallbackBackground: .black)
+        appState.largeLogs = [
+            LargeLogEntry(path: "/Library/Logs/Saum/sample.log", name: "sample.log", sizeBytes: 1_240_000, modifiedAt: Date()),
+            LargeLogEntry(path: "/Library/Logs/Saum/diagnostic.log", name: "diagnostic.log", sizeBytes: 840_000, modifiedAt: Date())
+        ]
+        appState.selectedPortsSection = .logs
+        try? await Task.sleep(for: .milliseconds(220))
+        await capturePopoverSnapshot(filename: "fs_03_ports_logs_en.png", fallbackBackground: .black)
+        appState.devCaches = [
+            CacheEntry(name: "DerivedData", path: "~/Library/Developer/Xcode/DerivedData", sizeBytes: 1_840_000_000),
+            CacheEntry(name: "ModuleCache", path: "~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex", sizeBytes: 380_000_000),
+            CacheEntry(name: "SwiftPM", path: "~/Library/Caches/org.swift.swiftpm", sizeBytes: 240_000_000)
+        ]
+        appState.selectedPortsSection = .caches
+        try? await Task.sleep(for: .milliseconds(220))
+        await capturePopoverSnapshot(filename: "fs_03_ports_caches_en.png", fallbackBackground: .black)
+        closeAction()
+    }
+
+    func captureSettingsAndOnboardingAudit(dark: NSAppearance?, light: NSAppearance?) async {
+        let sections: [(AppState.SettingsSection, String)] = [
+            (.general, "general"), (.monitoring, "monitoring"), (.menuBar, "menubar"),
+            (.appearance, "appearance"), (.notch, "notch"), (.clipboard, "clipboard")
+        ]
+        appState.showSettings = true
+        for (section, name) in sections {
+            appState.selectedSettingsSection = section
+            try? await Task.sleep(for: .milliseconds(260))
+            guard let window = featureHooks?.settingsWindowProvider() else { continue }
+            await captureWindowSnapshot(window, filename: "fs_04_settings_\(name)_top.png")
+            if let root = window.contentView { _ = scrollActiveScrollViewToBottom(in: root) }
+            try? await Task.sleep(for: .milliseconds(100))
+            await captureWindowSnapshot(window, filename: "fs_04_settings_\(name)_bottom.png")
+            if section == .notch, let root = window.contentView {
+                _ = scrollActiveScrollViewToFraction(0.5, in: root)
+                await captureWindowSnapshot(window, filename: "fs_04_settings_notch_middle.png")
+            }
+        }
+        appState.showSettings = false
+        guard let hooks = featureHooks else { return }
+        var prefs = appState.prefs
+        prefs.menuBarShelfMode = .bartenderBar
+        prefs.notchIslandEnabled = true
+        prefs.notchShowCalendar = true
+        prefs.weatherLocationMode = .automatic
+        prefs.clipboardHistoryEnabled = true
+        prefs.clipboardAutoPaste = true
+        appState.prefs = prefs
+        hooks.openOnboarding(.welcome)
+        for (step, file) in [(OnboardingStep.welcome, "fs_05_onboarding_welcome.png"),
+                             (.permissions, "fs_05_onboarding_permissions.png"),
+                             (.ready, "fs_05_onboarding_ready.png")] {
+            hooks.selectOnboardingStep(step)
+            try? await Task.sleep(for: .milliseconds(380))
+            if let window = hooks.onboardingWindowProvider() { await captureWindowSnapshot(window, filename: file) }
+        }
+        hooks.closeOnboarding()
+    }
+
+    func scrollActiveScrollViewToFraction(_ fraction: CGFloat, in root: NSView) -> Bool {
+        guard let scroll = findScrollView(in: root), let document = scroll.documentView else { return false }
+        let maximum = max(0, document.bounds.height - scroll.contentView.bounds.height)
+        let y = maximum * min(1, max(0, fraction))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? y : maximum - y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        return maximum > 0
+    }
+
+    func findScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, scroll.documentView != nil { return scroll }
+        return view.subviews.lazy.compactMap { self.findScrollView(in: $0) }.first
+    }
+
+    func makeBitmap(width: CGFloat, height: CGFloat) -> NSBitmapImageRep? {
+        NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: max(1, Int(width)), pixelsHigh: max(1, Int(height)),
+                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    }
+
+    func drawLabel(_ text: String, at point: NSPoint, color: NSColor) {
+        (text as NSString).draw(at: point, withAttributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: color])
+    }
+
+    func saveBitmap(_ bitmap: NSBitmapImageRep, name: String) {
+        guard let directory = captureDirectory,
+              let data = bitmap.representation(using: .png, properties: [:]) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: directory.appendingPathComponent(name))
+        log("CAPTURE_SAVED \(directory.appendingPathComponent(name).path)")
+    }
+
+    func captureHostedView<Content: View>(_ content: Content, size: NSSize, appearance: NSAppearance?,
+                                          background: NSColor, filename: String) {
+        let hosting = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.appearance = appearance
+        if let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            background.setFill()
+            NSRect(origin: .zero, size: size).fill(using: .destinationOver)
+            NSGraphicsContext.restoreGraphicsState()
+            saveBitmap(bitmap, name: filename)
+        }
+    }
+}

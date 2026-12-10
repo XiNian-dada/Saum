@@ -8,7 +8,7 @@ public enum BenchmarkGate {
         "alerts_settings", "all_tabs_interactive", "cache_scan_restart", "onboarding",
         "menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf",
         "usb_handoff", "audio_connection", "notch_symmetry", "notch_island",
-        "gif_music_airpods", "gif_showcase", "natural_reclaim", "visual_audit",
+        "gif_music_airpods", "gif_showcase", "natural_reclaim", "visual_audit", "full_surface_audit",
     ]
 
     public static func validFilter(_ filter: String?) -> Bool {
