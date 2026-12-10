@@ -462,25 +462,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         barrierStatusItem?.length = 0
         statusItem?.length = 0
 
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(40))
-            self?.removeHideBarrier()
-            self?.removePrimaryStatusItem()
-            try? await Task.sleep(for: .milliseconds(100))
-            sender.reply(toApplicationShouldTerminate: true)
+        Self.scheduleTerminationTimer(after: 0.04) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.removeHideBarrier()
+                self?.removePrimaryStatusItem()
+                Self.scheduleTerminationTimer(after: 0.10) {
+                    MainActor.assumeIsolated {
+                        sender.reply(toApplicationShouldTerminate: true)
+                    }
+                }
+            }
         }
         return .terminateLater
     }
 
+    private static func scheduleTerminationTimer(after delay: TimeInterval, action: @escaping @Sendable () -> Void) {
+        let timer = Timer(timeInterval: delay, repeats: false) { _ in action() }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+    }
+
     func installTerminationSignalHandlers() {
         guard terminationSignalSources.isEmpty else { return }
+        let signalQueue = DispatchQueue.global(qos: .userInitiated)
         for sig in [SIGTERM, SIGINT] {
             Darwin.signal(sig, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: signalQueue)
             source.setEventHandler {
-                MainActor.assumeIsolated {
-                    NSApp.terminate(nil)
+                let mainLoop = CFRunLoopGetMain()
+                CFRunLoopPerformBlock(mainLoop, CFRunLoopMode.commonModes.rawValue) {
+                    MainActor.assumeIsolated {
+                        NSApp.terminate(nil)
+                    }
                 }
+                CFRunLoopWakeUp(mainLoop)
             }
             source.resume()
             terminationSignalSources.append(source)
