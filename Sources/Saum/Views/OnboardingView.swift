@@ -611,7 +611,7 @@ struct OnboardingView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.white, SaumPalette.normal)
-                        .symbolEffect(.bounce.up.byLayer, options: .nonRepeating, value: readyBadgePopped)
+                        .symbolEffect(.bounce.up.byLayer, options: .nonRepeating, value: reduceMotion ? false : readyBadgePopped)
                         .scaleEffect(readyBadgePopped ? 1.0 : 0.94)
                         .opacity(readyBadgePopped ? 1.0 : 0.0)
                         .offset(x: 5, y: 3)

@@ -295,6 +295,7 @@ private struct ProcessRowCell: View, Equatable {
             && lhs.quittingLabel == rhs.quittingLabel
             && lhs.forceKillShortLabel == rhs.forceKillShortLabel
             && lhs.watchingBadgeTooltip == rhs.watchingBadgeTooltip
+            && lhs.keepAwakeBadgeTooltip == rhs.keepAwakeBadgeTooltip
     }
 
     var body: some View {
