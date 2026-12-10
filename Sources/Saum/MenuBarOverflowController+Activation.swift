@@ -62,39 +62,11 @@ extension MenuBarOverflowController {
             return
         }
         if !isRightClick, state.hasAccessibilityPermission, let destination,
-           presentMirroredMenu(for: item, target: initialAXTarget, at: destination) { return }
+           presentMirroredMenu(for: item, currentWindow: initialWindow, target: initialAXTarget, at: destination) { return }
         activateViaReveal(
             item: item, initialWindow: initialWindow, initialAXTarget: initialAXTarget,
             isRightClick: isRightClick, destination: destination
         )
-    }
-    func presentMirroredMenu(for item: CapturedOverflowItem, target: AXUIElement?, at destination: PanelAnchor) -> Bool {
-        guard let panel, panel.isVisible else { return false }
-        let current = item.snapshot
-        let copies = menuBarCopies(of: current, in: Self.scanRawStatusWindows())
-        var targetPID = item.resolvedPID ?? current.ownerPID
-        if let target {
-            var resolvedPID: pid_t = 0
-            if AXUIElementGetPid(target, &resolvedPID) == .success { targetPID = resolvedPID }
-        }
-        let resolvedTargetPID = targetPID
-        let frames = ([current] + copies).map(\.bounds)
-        let proxy = OverflowAXPathMenuActionProxy(nativeMenuTitle: state.t("overflow.action.open_original"))
-        forwardingTask = Task { @MainActor [weak self, weak panel] in
-            let snapshot = await Task.detached(priority: .userInitiated) {
-                Self.captureMirroredMenu(pid: resolvedTargetPID, frames: frames)
-            }.value
-            guard let self, !Task.isCancelled else { return }
-            self.forwardingTask = nil
-            guard let panel, self.panel === panel, panel.isVisible else { return }
-            guard let snapshot, !snapshot.items.isEmpty else {
-                self.fallbackAfterMirrorMiss(for: item, current: current, target: target, at: destination)
-                return
-            }
-            let menu = Self.makeMirroredMenu(snapshot, proxy: proxy)
-            _ = self.track(menu: menu, proxy: proxy, for: item, target: target, at: destination)
-        }
-        return true
     }
     func track(menu: NSMenu, proxy: OverflowAXPathMenuActionProxy, for item: CapturedOverflowItem,
                target: AXUIElement?, at destination: PanelAnchor) -> Bool {
@@ -323,7 +295,7 @@ extension MenuBarOverflowController {
                 return
             }
             if retryMirror, didReveal, !isRightClick, let axTarget, let destination,
-               self.presentMirroredMenu(for: item, target: axTarget, at: destination) {
+               self.presentMirroredMenu(for: item, currentWindow: finalWindow, target: axTarget, at: destination) {
                 if !Task.isCancelled { self.restoreForwardingReveal() }
                 return
             }
