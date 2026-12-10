@@ -160,7 +160,7 @@ public enum AnomalyEngine {
                 ? Double(vitals.diskFreeBytes) / Double(vitals.diskTotalBytes) * 100.0
                 : 100.0
 
-            if vitals.diskFreeBytes > 0 {
+            if vitals.diskTotalBytes > 0 {
                 if vitals.diskFreeBytes < 10 * gb || freePct < 5.0 {
                     anomalies.append(
                         Anomaly(

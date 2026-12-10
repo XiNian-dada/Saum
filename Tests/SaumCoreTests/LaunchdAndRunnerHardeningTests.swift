@@ -50,6 +50,37 @@ final class LaunchdAndRunnerHardeningTests: XCTestCase {
         await assertTreeKilled(timeout: 5, cancel: true)
     }
 
+    func testCancellationAndShortDeadlinesDoNotLeakSpawnedProcesses() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        for index in 0..<20 {
+            let pidFile = root.appendingPathComponent("child-\(index).pid")
+            let jitter = UInt64.random(in: 0...5)
+            let task = Task {
+                await CommandRunner.run(
+                    executable: "/bin/sh",
+                    arguments: ["-c", "echo $$ > '\(pidFile.path)'; exec sleep 30"],
+                    timeout: Double.random(in: 0.001...0.006),
+                    captureStderr: false
+                )
+            }
+            try? await Task.sleep(for: .milliseconds(Int64(jitter)))
+            task.cancel()
+            let start = CFAbsoluteTimeGetCurrent()
+            let result = await task.value
+            XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 1.5)
+            XCTAssertTrue(result.cancelled || result.timedOut)
+
+            if let pidText = try? String(contentsOf: pidFile, encoding: .utf8),
+               let pid = Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                try? await Task.sleep(for: .milliseconds(200))
+                XCTAssertEqual(kill(pid, 0), -1, "child process should have exited")
+            }
+        }
+    }
+
     func testCommandRunnerHardDiscardLimitDoesNotOverflowAtIntMax() async {
         XCTAssertEqual(CommandRunner.hardDiscardByteLimit(for: Int.max), Int.max)
         XCTAssertEqual(CommandRunner.hardDiscardByteLimit(for: Int.max / 2), Int.max)

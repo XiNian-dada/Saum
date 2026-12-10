@@ -169,6 +169,37 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         XCTAssertEqual(merged.anomalies, critEval.anomalies)
     }
 
+    func testDiskFullIsCriticalAndUnavailableDiskIsIgnored() {
+        let fullDiskVitals = SystemVitals(
+            timestamp: Date(), cpuTotalPercent: 0, cpuUserPercent: 0, cpuSystemPercent: 0,
+            load1: 0, load5: 0, load15: 0, logicalCores: 8,
+            memoryTotalBytes: 16, memoryUsedBytes: 0, memoryAppBytes: 0, memoryWiredBytes: 0,
+            memoryCompressedBytes: 0, memoryCachedBytes: 0, swapUsedBytes: 0, swapTotalBytes: 0,
+            memoryPressure: .normal, diskTotalBytes: 460 * 1024 * 1024 * 1024, diskFreeBytes: 0,
+            diskImportantFreeBytes: 0, diskMountPath: "/", netRxBytesPerSec: 0, netTxBytesPerSec: 0,
+            uptimeSeconds: 0
+        )
+        let fullDisk = AnomalyEngine.evaluate(
+            vitals: fullDiskVitals, processes: [], startupItems: [], listeningPorts: [], largeLogs: []
+        )
+        XCTAssertEqual(fullDisk.level, .critical)
+        XCTAssertTrue(fullDisk.anomalies.contains { $0.id == "disk-low" && $0.severity == .critical })
+
+        let unavailableDiskVitals = SystemVitals(
+            timestamp: Date(), cpuTotalPercent: 0, cpuUserPercent: 0, cpuSystemPercent: 0,
+            load1: 0, load5: 0, load15: 0, logicalCores: 8,
+            memoryTotalBytes: 16, memoryUsedBytes: 0, memoryAppBytes: 0, memoryWiredBytes: 0,
+            memoryCompressedBytes: 0, memoryCachedBytes: 0, swapUsedBytes: 0, swapTotalBytes: 0,
+            memoryPressure: .normal, diskTotalBytes: 0, diskFreeBytes: 0,
+            diskImportantFreeBytes: 0, diskMountPath: "/", netRxBytesPerSec: 0, netTxBytesPerSec: 0,
+            uptimeSeconds: 0
+        )
+        let unavailableDisk = AnomalyEngine.evaluate(
+            vitals: unavailableDiskVitals, processes: [], startupItems: [], listeningPorts: [], largeLogs: []
+        )
+        XCTAssertFalse(unavailableDisk.anomalies.contains { $0.id == "disk-low" })
+    }
+
     func testPortAppMuteKeySuppressesAllPortsOfTrustedProgram() {
         let pythonPortA = ListeningPort(
             id: "py-5001",

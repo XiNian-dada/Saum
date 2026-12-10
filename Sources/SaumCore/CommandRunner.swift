@@ -73,6 +73,7 @@ private final class ProcessExecution: @unchecked Sendable {
     private struct State {
         var continuation: CheckedContinuation<CommandResult, Never>?
         var started = false
+        var launching = false
         var finished = false
         var processExited = false
         var stdoutDone = false
@@ -207,7 +208,7 @@ private final class ProcessExecution: @unchecked Sendable {
             if !st.started {
                 return nil
             }
-            if st.processID == nil {
+            if st.processID == nil && !st.launching {
                 // Not launched yet on ioQueue; complete immediately and cancel shared deadline timer.
                 st.finished = true
                 st.deadlineTimer?.cancel()
@@ -235,7 +236,7 @@ private final class ProcessExecution: @unchecked Sendable {
         let outcome = state.withLock { st -> (pid: pid_t?, immediateCont: CheckedContinuation<CommandResult, Never>?) in
             guard !st.finished else { return (nil, nil) }
             st.timedOut = true
-            if st.processID == nil {
+            if st.processID == nil && !st.launching {
                 // Still queued on ioQueue or before spawn: complete caller immediately.
                 st.finished = true
                 st.deadlineTimer?.cancel()
@@ -275,6 +276,19 @@ private final class ProcessExecution: @unchecked Sendable {
 
         let stdoutPipe = Pipe()
         let stderrPipe: Pipe? = captureStderr ? Pipe() : nil
+        let shouldLaunch = state.withLock { st -> Bool in
+            guard !st.finished && !st.cancelled && !st.timedOut else { return false }
+            st.launching = true
+            return true
+        }
+        guard shouldLaunch else {
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe?.fileHandleForReading.close()
+            try? stderrPipe?.fileHandleForWriting.close()
+            finishIfReady(force: true)
+            return
+        }
         guard let childPID = spawnChildProcess(stdoutPipe: stdoutPipe, stderrPipe: stderrPipe) else {
             return
         }
@@ -286,6 +300,7 @@ private final class ProcessExecution: @unchecked Sendable {
         let errSource = stderrPipe.map { makeReadSource(pipe: $0, isStdout: false) }
 
         let abortedDuringLaunch = state.withLock { st -> Bool in
+            st.launching = false
             st.processID = childPID
             guard !st.finished && !st.cancelled && !st.timedOut else { return true }
             st.stdoutPipe = stdoutPipe
@@ -468,17 +483,24 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     private func completeSpawnFailure(_ message: String) {
-        let cont = state.withLock { st -> CheckedContinuation<CommandResult, Never>? in
-            guard !st.finished else { return nil }
+        let completion = state.withLock { st -> (CheckedContinuation<CommandResult, Never>?, Bool, Bool) in
+            st.launching = false
+            guard !st.finished else { return (nil, st.timedOut, st.cancelled) }
             st.finished = true
             st.deadlineTimer?.cancel()
             st.deadlineTimer = nil
             let continuation = st.continuation
             st.continuation = nil
-            return continuation
+            return (continuation, st.timedOut, st.cancelled)
         }
-        cont?.resume(returning: CommandResult(exitCode: -1, stdout: "", stderr: message,
-                                               timedOut: false, truncated: false, cancelled: false))
+        completion.0?.resume(returning: CommandResult(
+            exitCode: -1,
+            stdout: "",
+            stderr: message,
+            timedOut: completion.1,
+            truncated: false,
+            cancelled: completion.2
+        ))
     }
 
     private func makeReadSource(pipe: Pipe, isStdout: Bool) -> DispatchSourceRead {
