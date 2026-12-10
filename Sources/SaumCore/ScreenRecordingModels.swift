@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 
 public enum ScreenRecordingStatus: String, Sendable, Equatable {
@@ -109,6 +110,55 @@ public enum ScreenRecordingConfiguration: Sendable {
 
     public static func defaultScrollingScreenshotFilename(now: Date = Date(), timeZone: TimeZone = .current) -> String {
         formattedFilename(prefix: "Saum_LongScreenshot", extension: "png", now: now, timeZone: timeZone)
+    }
+
+    public static func saveRecordingCopy(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        var sourceStat = stat()
+        guard stat(sourceURL.path, &sourceStat) == 0 else {
+            let errorCode = errno
+            if errorCode == ENOENT {
+                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: sourceURL.path])
+            }
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(errorCode),
+                userInfo: [NSFilePathErrorKey: sourceURL.path]
+            )
+        }
+
+        let resolvedSource = sourceURL.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedDestination = destinationURL.standardizedFileURL.resolvingSymlinksInPath()
+        if resolvedSource == resolvedDestination {
+            return
+        }
+
+        var destinationStat = stat()
+        let destinationExists = stat(destinationURL.path, &destinationStat) == 0
+        if destinationExists,
+           sourceStat.st_dev == destinationStat.st_dev,
+           sourceStat.st_ino == destinationStat.st_ino {
+            return
+        }
+
+        if destinationExists || fileManager.fileExists(atPath: destinationURL.path) {
+            let directory = destinationURL.deletingLastPathComponent()
+            let tempURL = directory.appendingPathComponent(
+                ".\(destinationURL.lastPathComponent).saum-tmp-\(UUID().uuidString)"
+            )
+            do {
+                try fileManager.copyItem(at: sourceURL, to: tempURL)
+                _ = try fileManager.replaceItemAt(destinationURL, withItemAt: tempURL)
+            } catch {
+                try? fileManager.removeItem(at: tempURL)
+                throw error
+            }
+        } else {
+            try fileManager.copyItem(at: sourceURL, to: destinationURL)
+        }
     }
 
     private static func formattedFilename(

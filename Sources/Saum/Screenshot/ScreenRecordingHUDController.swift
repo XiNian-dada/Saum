@@ -600,10 +600,7 @@ final class ScreenRecordingHUDController {
         NSApp.activate()
         if panel.runModal() == .OK, let destination = panel.url {
             do {
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    try FileManager.default.removeItem(at: destination)
-                }
-                try FileManager.default.copyItem(at: sourceURL, to: destination)
+                try ScreenRecordingConfiguration.saveRecordingCopy(from: sourceURL, to: destination)
             } catch {
                 let alert = NSAlert()
                 alert.messageText = L10n.string("screenshot.recording.save_failed", language: language)

@@ -385,6 +385,74 @@ final class ScrollingAndRecordingTests: XCTestCase {
         XCTAssertEqual(stitcher.append(try unrelatedFrame()), .rejectedOverlap)
     }
 
+    func testSaveRecordingCopyPreservesSourceForSamePathSymlinkAndHardlink() throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let payload = Data("recording-bytes-same-file".utf8)
+        let sourceURL = directory.appendingPathComponent("recording.mp4")
+        try payload.write(to: sourceURL)
+
+        let symlinkURL = directory.appendingPathComponent("recording-symlink.mp4")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: sourceURL)
+
+        let hardlinkURL = directory.appendingPathComponent("recording-hardlink.mp4")
+        try FileManager.default.linkItem(at: sourceURL, to: hardlinkURL)
+
+        try ScreenRecordingConfiguration.saveRecordingCopy(from: sourceURL, to: sourceURL)
+        try ScreenRecordingConfiguration.saveRecordingCopy(from: sourceURL, to: symlinkURL)
+        try ScreenRecordingConfiguration.saveRecordingCopy(from: sourceURL, to: hardlinkURL)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sourceURL.path))
+        XCTAssertEqual(try Data(contentsOf: sourceURL), payload)
+        XCTAssertEqual(try Data(contentsOf: symlinkURL), payload)
+        XCTAssertEqual(try Data(contentsOf: hardlinkURL), payload)
+    }
+
+    func testSaveRecordingCopyCopiesToNewDestinationAndOverwritesExistingDistinctFile() throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sourcePayload = Data("fresh-recording-payload".utf8)
+        let sourceURL = directory.appendingPathComponent("source.mp4")
+        try sourcePayload.write(to: sourceURL)
+
+        let newDestinationURL = directory.appendingPathComponent("copied.mp4")
+        try ScreenRecordingConfiguration.saveRecordingCopy(from: sourceURL, to: newDestinationURL)
+        XCTAssertEqual(try Data(contentsOf: newDestinationURL), sourcePayload)
+        XCTAssertEqual(try Data(contentsOf: sourceURL), sourcePayload)
+
+        let existingDestinationURL = directory.appendingPathComponent("existing.mp4")
+        try Data("old-contents".utf8).write(to: existingDestinationURL)
+
+        try ScreenRecordingConfiguration.saveRecordingCopy(from: sourceURL, to: existingDestinationURL)
+        XCTAssertEqual(try Data(contentsOf: existingDestinationURL), sourcePayload)
+        XCTAssertEqual(try Data(contentsOf: sourceURL), sourcePayload)
+    }
+
+    func testSaveRecordingCopyMissingSourceThrowsWithoutDeletingDestination() throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let missingSourceURL = directory.appendingPathComponent("missing.mp4")
+        let destinationPayload = Data("keep-me-intact".utf8)
+        let destinationURL = directory.appendingPathComponent("existing.mp4")
+        try destinationPayload.write(to: destinationURL)
+
+        XCTAssertThrowsError(
+            try ScreenRecordingConfiguration.saveRecordingCopy(from: missingSourceURL, to: destinationURL)
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destinationURL.path))
+        XCTAssertEqual(try Data(contentsOf: destinationURL), destinationPayload)
+    }
+
+    private func makeTempDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("saum-recording-copy-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
     private func patternFrame(
         startY: Int,
         scrollbarVariant: Int = 0,
