@@ -191,6 +191,7 @@ final class NotchIslandController {
 
     init(appState: AppState, isPreviewSurface: Bool = false, isEmbeddedShowcase: Bool = false) {
         self.appState = appState
+        self.model.language = appState.language
         self.focusMonitor = FocusModeMonitor(language: appState.language)
         self.weatherMonitor = NotchWeatherMonitor(language: appState.language)
         self.isPreviewSurface = isPreviewSurface || isEmbeddedShowcase
@@ -354,6 +355,9 @@ final class NotchIslandController {
         if shouldRun {
             let showCal = appState.prefs.notchShowCalendar
             let lang = appState.language
+            if model.language != lang {
+                model.language = lang
+            }
             let notifMode = appState.prefs.notchNotificationMode
             if model.hideNotificationPreview != appState.prefs.notchNotificationHidePreview {
                 model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview

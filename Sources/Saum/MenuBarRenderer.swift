@@ -21,7 +21,7 @@ enum MeterGlyph: String, Hashable, Sendable {
         let fraction = CGFloat(level) / 4
         switch self {
         case .processor: return CGRect(x: 5.75, y: 5.75, width: 6.5, height: 6.5 * fraction)
-        case .memory: return CGRect(x: 3.5, y: 7.5, width: 15 * fraction, height: 4)
+        case .memory: return CGRect(x: 3.5, y: 8.0, width: 15 * fraction, height: 4)
         }
     }
 }
@@ -642,26 +642,33 @@ enum MenuBarRenderer {
         guard let ctx = makeBitmapContext(width: ptSize.width, height: ptSize.height, scale: scale) else {
             return nil
         }
+        let canvasSize = CGSize(width: CGFloat(ctx.width) / scale, height: CGFloat(ctx.height) / scale)
+        let drawOrigin = CGPoint(
+            x: (canvasSize.width - ptSize.width) * 0.5,
+            y: (canvasSize.height - ptSize.height) * 0.5
+        )
         if let symbol {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            symbol.draw(in: NSRect(origin: .zero, size: ptSize))
+            symbol.draw(in: NSRect(origin: drawOrigin, size: ptSize))
             NSGraphicsContext.restoreGraphicsState()
         } else if case let .artwork(icon, level) = mark {
             ctx.saveGState()
+            ctx.translateBy(x: drawOrigin.x, y: drawOrigin.y)
             MenuBarMeterArtwork.draw(icon, level: level, in: ctx)
             ctx.restoreGState()
         }
 
         if let rect = fillRect {
             let radius = min(0.9, min(rect.width, rect.height) / 2)
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            let centeredRect = rect.offsetBy(dx: drawOrigin.x, dy: drawOrigin.y)
+            ctx.addPath(CGPath(roundedRect: centeredRect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             ctx.setFillColor(CGColor(gray: 0, alpha: 1))
             ctx.fillPath()
         }
         ctx.setBlendMode(.sourceIn)
         ctx.setFillColor(color.cgColor)
-        ctx.fill(CGRect(origin: .zero, size: ptSize))
+        ctx.fill(CGRect(origin: .zero, size: canvasSize))
 
         guard let cg = ctx.makeImage() else { return nil }
         let entry = CachedSymbol(cgImage: cg, size: ptSize)

@@ -30,6 +30,7 @@ extension NotchIslandController {
         preview.model.clearNowPlayingPresentation(resetAccentColor: true)
         preview.model.phase = .collapsed
         preview.updateScreenGeometry(for: screen)
+        preview.model.language = appState.language
         preview.model.showLyrics = appState.prefs.notchShowLyrics
         preview.model.showCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
         preview.model.showCountdownHints = appState.prefs.notchShowCountdownHints

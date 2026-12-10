@@ -82,6 +82,7 @@ extension NotchIslandController {
         isSurfaceActive = true
         updateScreenGeometry(for: screen)
         ensurePanel()
+        model.language = appState.language
         focusMonitor.setLanguage(appState.language)
         focusMonitor.start()
         syncUSBMonitor()

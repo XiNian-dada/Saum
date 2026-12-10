@@ -135,6 +135,7 @@ enum AirPodsShowcaseHandoffStage: Equatable, Sendable {
 @MainActor
 @Observable
 final class NotchIslandModel {
+    var language: AppLanguage = .system
     var hasHardwareNotch: Bool = true
     var notchWidth: CGFloat = 185
     var notchHeight: CGFloat = 32
@@ -334,8 +335,25 @@ final class NotchIslandModel {
         switch phase {
         case .expanded, .dropShelf:
             return NotchWidthTier.wide.width(forNotchWidth: notchWidth, maxWidth: maxW)
-        case .nowPlaying, .mirror, .notificationStack, .volumeHUD, .downloadProgress:
+        case .mirror, .notificationStack, .downloadProgress:
             return NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: maxW)
+        case .nowPlaying:
+            let regular = NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: maxW)
+            let preferred = NotchNowPlayingCardView.preferredWidth(
+                notchWidth: notchWidth,
+                hasHardwareNotch: hasHardwareNotch,
+                earRadius: currentEarRadius,
+                source: nowPlayingTrack?.source,
+                language: language,
+                maxWidth: maxW
+            )
+            return min(maxW, max(regular, preferred))
+        case .volumeHUD:
+            let regular = NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: maxW)
+            guard let volumeState else { return regular }
+            let cutout = hasHardwareNotch ? notchWidth : 0
+            let wing = NotchVolumeHUDStrip.preferredWingWidth(for: volumeState, language: language)
+            return min(maxW, max(regular, cutout + 2 * wing))
         case .schedulePeek:
             return NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
         case .focusHUD:

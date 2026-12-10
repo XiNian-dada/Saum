@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SaumCore
 
@@ -47,6 +48,10 @@ struct NotchVolumeHUDStrip: View {
     static let cutoutInset: CGFloat = 10
 
     var titleText: String {
+        Self.titleText(for: state, language: language)
+    }
+
+    static func titleText(for state: NotchVolumeState, language: AppLanguage) -> String {
         switch state.kind {
         case .volume:
             let muted = state.isMuted || state.level <= 0.005
@@ -56,6 +61,13 @@ struct NotchVolumeHUDStrip: View {
         case .keyboardBacklight:
             return L10n.string("notch.brightness.keyboard_title", language: language)
         }
+    }
+
+    static func preferredWingWidth(for state: NotchVolumeState, language: AppLanguage) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 12, weight: AppLanguage.resolveCode(for: language) == "zh-Hans" ? .medium : .semibold)
+        let title = titleText(for: state, language: language) as NSString
+        let titleWidth = title.size(withAttributes: [.font: font]).width
+        return ceil(outerInset + 21 + 6 + titleWidth + cutoutInset + 4)
     }
 
     var body: some View {
@@ -95,7 +107,7 @@ struct NotchVolumeHUDStrip: View {
                     .font(NotchType.calloutTitle(for: language))
                     .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.90)
+                    .minimumScaleFactor(0.85)
             }
             .padding(.leading, Self.outerInset)
             .padding(.trailing, Self.cutoutInset)

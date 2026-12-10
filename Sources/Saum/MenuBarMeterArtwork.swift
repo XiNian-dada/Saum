@@ -53,10 +53,10 @@ import SaumCore
             let width: CGFloat = sideClips ? 5.6 : 3.8
             let left: CGFloat = sideClips ? 4.5 : 3.8
             func chips() {
-                for i in 0..<count { rounded(left + CGFloat(i) * (width + 1.5), 7, width, 5.6, radius: 1) }
+                for i in 0..<count { rounded(left + CGFloat(i) * (width + 1.5), 6.2, width, 5.6, radius: 1) }
             }
             track { chips() }
-            ctx.clip(to: CGRect(x: left, y: 6, width: (22 - 2 * left) * fraction, height: 8))
+            ctx.clip(to: CGRect(x: left, y: 5.5, width: (22 - 2 * left) * fraction, height: 7))
             chips()
         case .layers:
             func pages() {
@@ -78,7 +78,7 @@ import SaumCore
             ctx.clip(to: CGRect(x: 0, y: 0.9, width: 18, height: 15.7 * fraction))
             pages()
         case .dial:
-            let pivot = CGPoint(x: 9, y: 7.75)
+            let pivot = CGPoint(x: 9, y: 7.25)
             let start = CGFloat.pi * 7 / 6
             let range = CGFloat.pi * 4 / 3
             let angle = start - range * fraction
@@ -124,13 +124,13 @@ import SaumCore
             rounded(7, 16, 4, 1.3, radius: 0.6)
             rounded(6.25, 3.25, 5.5, 9.65 * fraction, radius: 0.75)
         case .graduated:
-            let bulb = CGRect(x: 3, y: 1.4, width: 7, height: 7)
-            rounded(4.75, 5, 3.5, 11.3, radius: 1.75, stroke: true)
+            let bulb = CGRect(x: 2.65, y: 1.4, width: 7, height: 7)
+            rounded(4.4, 5, 3.5, 10.85, radius: 1.75, stroke: true)
             ctx.fillEllipse(in: bulb)
-            rounded(5.65, 5, 1.7, 10 * fraction, radius: 0.85)
+            rounded(5.3, 5, 1.7, 9.6 * fraction, radius: 0.85)
             for i in 0..<3 {
-                let y = 7.5 + CGFloat(i) * 3.75
-                line(CGPoint(x: 11, y: y), CGPoint(x: i == 1 ? 13 : 15, y: y))
+                let y = 7.4 + CGFloat(i) * 3.6
+                line(CGPoint(x: 10.65, y: y), CGPoint(x: i == 1 ? 12.65 : 14.65, y: y))
             }
         case .blades, .speedRing:
             let center = CGPoint(x: 9, y: 9)
@@ -167,11 +167,11 @@ import SaumCore
     }
 
     // Cut the actual key and latch recesses out of the DIMM outline, including its stroke.
-    private static let chipShell = CGPath(roundedRect: CGRect(x: 1.1, y: 3, width: 19.8, height: 11.8), cornerWidth: 2.6, cornerHeight: 2.6, transform: nil)
-    private static let notchedOutline = chipShell.subtracting(CGPath(ellipseIn: CGRect(x: 9.25, y: 0.8, width: 3.5, height: 4.4), transform: nil))
+    private static let chipShell = CGPath(roundedRect: CGRect(x: 1.1, y: 3.1, width: 19.8, height: 11.8), cornerWidth: 2.6, cornerHeight: 2.6, transform: nil)
+    private static let notchedOutline = chipShell.subtracting(CGPath(ellipseIn: CGRect(x: 9.25, y: 0.9, width: 3.5, height: 4.4), transform: nil))
     private static let sideClipOutline = chipShell
-        .subtracting(CGPath(ellipseIn: CGRect(x: -1, y: 6.8, width: 4.2, height: 4.2), transform: nil))
-        .subtracting(CGPath(ellipseIn: CGRect(x: 18.8, y: 6.8, width: 4.2, height: 4.2), transform: nil))
+        .subtracting(CGPath(ellipseIn: CGRect(x: -1, y: 6.9, width: 4.2, height: 4.2), transform: nil))
+        .subtracting(CGPath(ellipseIn: CGRect(x: 18.8, y: 6.9, width: 4.2, height: 4.2), transform: nil))
 
     // The same vector letters serve the top label and the knockout inside the badge.
     private static let labels: [MenuBarIcon: CGPath] = {
@@ -194,7 +194,7 @@ import SaumCore
             }
             let bounds = path.boundingBoxOfPath
             guard !bounds.isEmpty else { continue }
-            for (id, width, y) in [(bar, CGFloat(16.4), CGFloat(11.9)), (badge, 13.6, 9)] {
+            for (id, width, y) in [(bar, CGFloat(16.4), CGFloat(12.15)), (badge, 13.6, 9)] {
                 let scale = width / bounds.width
                 var transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: 9 - bounds.midX * scale, ty: y - bounds.midY * scale)
                 paths[id] = path.copy(using: &transform)
@@ -208,7 +208,7 @@ import SaumCore
         ctx.addPath(letters)
         ctx.fillPath()
         if [.cpuLabel, .ramLabel, .gpuLabel].contains(icon) {
-            let bar = CGRect(x: 0.8, y: 2.7, width: 16.4, height: 3.4)
+            let bar = CGRect(x: 0.8, y: 2.95, width: 16.4, height: 3.4)
             let track = CGPath(roundedRect: bar, cornerWidth: 1.7, cornerHeight: 1.7, transform: nil)
             ctx.addPath(track)
             ctx.clip()

@@ -416,17 +416,22 @@ final class ScreenshotPillButton: NSButton {
         needsDisplay = true
     }
 
+    private func pixelAligned(_ value: CGFloat) -> CGFloat {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        return (value * scale).rounded() / scale
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let textSize = labelAttributed.size()
         let iconSize = symbolImage?.size ?? .zero
         let hasIcon = symbolImage != nil && iconSize.width > 0
         let contentWidth = (hasIcon ? iconSize.width + iconTitleSpacing : 0) + textSize.width
-        var cursorX = floor((bounds.width - contentWidth) * 0.5)
+        var cursorX = pixelAligned((bounds.width - contentWidth) * 0.5)
 
         if let symbolImage, hasIcon {
             let iconRect = NSRect(
                 x: cursorX,
-                y: floor((bounds.height - iconSize.height) * 0.5),
+                y: pixelAligned((bounds.height - iconSize.height) * 0.5),
                 width: iconSize.width,
                 height: iconSize.height
             )
@@ -436,7 +441,7 @@ final class ScreenshotPillButton: NSButton {
 
         let textPoint = NSPoint(
             x: cursorX,
-            y: floor((bounds.height - textSize.height) * 0.5)
+            y: pixelAligned((bounds.height - textSize.height) * 0.5)
         )
         labelAttributed.draw(at: textPoint)
     }

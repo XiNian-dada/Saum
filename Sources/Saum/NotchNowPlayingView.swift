@@ -186,6 +186,22 @@ struct NotchNowPlayingCardView: View {
 
     private var accentColor: Color { Color(nsColor: accentNSColor) }
 
+    static func preferredWidth(
+        notchWidth: CGFloat,
+        hasHardwareNotch: Bool,
+        earRadius: CGFloat,
+        source: NowPlayingSource?,
+        language: AppLanguage,
+        maxWidth: CGFloat
+    ) -> CGFloat {
+        let title = (source?.name(in: language) ?? "Apple Music") as NSString
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let titleWidth = title.size(withAttributes: [.font: font]).width
+        let earContent = max(80, ceil(14 + 5.5 + titleWidth + 6))
+        let centerSpacer = hasHardwareNotch ? notchWidth + 16 : 8
+        return min(maxWidth, centerSpacer + 2 * (earRadius + 12 + earContent))
+    }
+
     var body: some View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
         let liveFraction = dragScrubFraction ?? track.progressFraction(at: clockTick)
@@ -206,6 +222,7 @@ struct NotchNowPlayingCardView: View {
                             .font(NotchType.callout.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.86))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.88)
                     }
                     .padding(.vertical, 2)
                     .contentShape(Rectangle())
