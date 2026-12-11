@@ -73,6 +73,7 @@ extension AppDelegate {
             modifiers: clipboardShortcut?.1 ?? .command
         )
         menu.addItem(.separator())
+        add("memory.reclaim.menu_item", #selector(quickMemoryReclaim))
         let cleaningShortcut = state.prefs.globalHotkeysEnabled && state.prefs.hotkeyToggleCleaningMode
             ? Self.menuShortcut(for: state.prefs.effectiveHotkeyBinding(for: .toggleCleaningMode)) : nil
         add("cleaning.title", #selector(toggleCleaningMode), keyEquivalent: cleaningShortcut?.0 ?? "",
@@ -137,6 +138,11 @@ extension AppDelegate {
 
     @objc private func quickCapture() { triggerScreenshotCapture() }
     @objc private func quickClipboard() { toggleClipboardPanel() }
+    @objc private func quickMemoryReclaim() {
+        let priorFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        openPopoverProgrammatically(activateApp: true)
+        appState?.openMemoryReclaim(excludingFrontmostPID: priorFrontmostPID)
+    }
     @objc private func quickAwake(_ sender: NSMenuItem) {
         if sender.tag < 0 {
             appState?.stopKeepAwake()

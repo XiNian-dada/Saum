@@ -332,6 +332,20 @@ public actor VitalsSampler {
         return (0, 0)
     }
 
+    /// Side-effect-free live snapshot of Mach memory counters and `vm.swapusage` for before/after reclaim diffs.
+    public static func sampleMemorySnapshot() -> MemoryReclaimSnapshot {
+        let totalBytes = readTotalMemoryBytes()
+        let mem = readMemoryStats(totalBytes: totalBytes)
+        let swap = readSwapUsage()
+        return MemoryReclaimSnapshot(
+            usedBytes: mem.usedBytes,
+            cachedBytes: mem.cachedBytes,
+            compressedBytes: mem.compressedBytes,
+            swapUsedBytes: swap.used,
+            capturedAt: Date()
+        )
+    }
+
     private static func readMemoryPressure() -> MemoryPressureLevel {
         var level: Int32 = 0
         var size = MemoryLayout<Int32>.stride

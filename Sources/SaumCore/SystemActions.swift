@@ -24,6 +24,19 @@ public enum ActionError: Error, LocalizedError, Sendable {
 
 /// Safe user-space actions, socket-helper lifecycle, and privileged fan invocation.
 public enum SystemActions {
+    public static func trimOwnMemory() {
+        URLCache.shared.removeAllCachedResponses()
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    public static func purgeDiskCache(language: AppLanguage = .system) async -> Result<Void, ActionError> {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/purge") else {
+            return .failure(.helperNotFound(L10n.string("error.memory.purge_unavailable", language: language)))
+        }
+        trimOwnMemory()
+        return await runPrivilegedShell("/usr/sbin/purge", language: language).map { _ in () }
+    }
+
     @MainActor
     public static func revealInFinder(path: String) {
         let url = URL(fileURLWithPath: path)

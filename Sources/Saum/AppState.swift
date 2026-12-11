@@ -204,6 +204,7 @@ public final class AppState {
             onSettingsSectionChanged?(selectedSettingsSection)
         }
     }
+    public var memoryReclaim = MemoryReclaimUIState()
     public var showSettings = false {
         didSet {
             guard showSettings != oldValue else { return }
@@ -215,7 +216,6 @@ public final class AppState {
             triggerForegroundVitalsRefreshIfNeeded(delayMs: 80)
         }
     }
-
     func openSettings(section: SettingsSection? = nil) {
         if let section { selectedSettingsSection = section }
         let wasOpen = showSettings
@@ -436,6 +436,7 @@ public final class AppState {
 
     var hasActiveFullProcessConsumer: Bool {
         guard isPopoverOpen && !showSettings else { return false }
+        if memoryReclaim.isPresented { return true }
         switch selectedTab {
         case .processes, .battery:
             return true
@@ -445,7 +446,6 @@ public final class AppState {
             return false
         }
     }
-
     public var filteredStartupItems: [StartupItem] {
         showOnlyStartupIssues ? startupItems.filter { $0.issue.hasProblem } : startupItems
     }
@@ -511,13 +511,13 @@ public final class AppState {
 
             triggerForegroundVitalsRefreshIfNeeded(delayMs: 180)
         } else {
+            memoryReclaim.resetForPopoverClose()
             cancelPendingForegroundRefreshTasks()
             rescheduleProcessLoop()
             _ = preservingSettings
             showQuitFanGuard = false
         }
     }
-
     private func cancelPendingForegroundRefreshTasks() {
         pendingTabRefreshTask?.cancel()
         pendingTabRefreshTask = nil
@@ -552,6 +552,7 @@ public final class AppState {
 
     func releaseClosedUICaches() {
         guard !isPopoverOpen else { return }
+        memoryReclaim.releaseClosedCaches()
         temporarilyRevealedTabs.removeAll()
         if !visibleTabs.contains(selectedTab) { selectedTab = visibleTabs.first ?? .overview }
         cancelPendingForegroundRefreshTasks()

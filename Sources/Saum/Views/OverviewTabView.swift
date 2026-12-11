@@ -78,7 +78,7 @@ private struct OverviewPrimaryVitalsSection: View {
             }.buttonStyle(.plain)
         case .memory:
             Button {
-                state.inspectMemoryConsumers()
+                state.openMemoryReclaim()
             } label: {
                 memoryCard.interactiveRow(cornerRadius: SaumRadius.card)
             }.buttonStyle(.plain)

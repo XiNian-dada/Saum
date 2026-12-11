@@ -38,6 +38,9 @@ struct PopoverRootView: View {
                     }
                 }
                 .transition(overlayTransition)
+            } else if state.memoryReclaim.isPresented {
+                MemoryReclaimView(state: state)
+                    .transition(overlayTransition)
             } else {
                 mainBody
                     .transition(mainTransition)
@@ -45,6 +48,13 @@ struct PopoverRootView: View {
         }
         .clipped()
         .animation(reduceMotion ? nil : SaumMotion.panel, value: showingReport)
+        .animation(reduceMotion ? nil : SaumMotion.panel, value: state.memoryReclaim.isPresented)
+        .onChange(of: showingReport) { _, visible in
+            if visible { state.closeMemoryReclaim() }
+        }
+        .onChange(of: state.memoryReclaim.isPresented) { _, visible in
+            if visible { showingReport = false }
+        }
         .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
     }
 
@@ -678,6 +688,7 @@ struct PopoverFooterBar: View {
                         Button(state.t("menu.check_for_updates")) {
                             state.openSettingsForUpdateCheck()
                         }
+                        Button(state.t("memory.reclaim.menu_item")) { state.openMemoryReclaim() }
                         Button(state.t("cleaning.title")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
                         Divider()
                         Button(state.t("footer.quit"), role: .destructive) {

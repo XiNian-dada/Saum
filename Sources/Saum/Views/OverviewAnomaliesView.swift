@@ -231,10 +231,14 @@ struct OverviewAnomaliesSection: View {
 
         case .memory:
             HStack(spacing: 6) {
+                Button(state.t("memory.reclaim.action_short")) {
+                    state.openMemoryReclaim()
+                }
+                .compactPillButton(.prominent)
                 Button(state.t("alerts.action.check_memory_procs")) {
                     state.inspectMemoryConsumers()
                 }
-                .compactPillButton(.prominent)
+                .compactPillButton(.neutral)
                 snoozeMenu(for: anomaly)
                 Spacer(minLength: 0)
                 Button(state.t("alerts.action.ignore")) {

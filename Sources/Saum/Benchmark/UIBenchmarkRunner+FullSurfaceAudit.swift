@@ -34,6 +34,9 @@ extension UIBenchmarkRunner {
             appState.devCaches = savedCaches
             appState.showQuitFanGuard = savedShowGuard
             appState.actionFeedback = savedFeedback
+            appState.closeMemoryReclaim()
+            appState.memoryReclaim.lastOutcome = nil
+            appState.memoryReclaim.lastErrorMessage = nil
             appState.language = savedLanguage
             appState.prefs = savedPrefs
             NSApp.appearance = savedAppearance
@@ -271,6 +274,35 @@ extension UIBenchmarkRunner {
         await capturePopoverSnapshot(filename: "fs_03_quit_guard_banner.png", fallbackBackground: .black)
         appState.showQuitFanGuard = false
         appState.actionFeedback = nil
+        appState.language = .zhHans
+        appState.openMemoryReclaim()
+        try? await Task.sleep(for: .milliseconds(320))
+        await capturePopoverSnapshot(filename: "fs_03_memory_reclaim_dark_zh.png", fallbackBackground: .black)
+        appState.language = .en
+        NSApp.appearance = light
+        popoverProvider()?.appearance = light
+        popoverProvider()?.contentViewController?.view.window?.appearance = light
+        if let vitals = appState.vitals {
+            let after = MemoryReclaimSnapshot(vitals: vitals)
+            let before = MemoryReclaimSnapshot(
+                usedBytes: after.usedBytes + 620_000_000,
+                cachedBytes: after.cachedBytes + 1_450_000_000,
+                compressedBytes: after.compressedBytes + 240_000_000,
+                swapUsedBytes: after.swapUsedBytes + 512_000_000
+            )
+            appState.memoryReclaim.lastOutcome = MemoryReclaimOutcome(
+                kind: .gracefulQuit(requestedCount: 2, exitedCount: 2),
+                before: before,
+                after: after
+            )
+        }
+        try? await Task.sleep(for: .milliseconds(260))
+        await capturePopoverSnapshot(filename: "fs_03_memory_reclaim_light_en.png", fallbackBackground: .white)
+        appState.memoryReclaim.lastOutcome = nil
+        appState.closeMemoryReclaim()
+        NSApp.appearance = dark
+        popoverProvider()?.appearance = dark
+        popoverProvider()?.contentViewController?.view.window?.appearance = dark
         appState.selectedTab = .processes
         try? await Task.sleep(for: .milliseconds(220))
         await capturePopoverSnapshot(filename: "fs_03_processes_en.png", fallbackBackground: .black)
