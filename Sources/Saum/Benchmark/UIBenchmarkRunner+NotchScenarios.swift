@@ -554,6 +554,35 @@ extension UIBenchmarkRunner {
                 hooks.collapseNotch()
                 try? await Task.sleep(for: .milliseconds(240))
 
+                // Verify live `presentSaumAlert` attaches Saum's real AppIcon (never nil placeholder) and deduplicates AX echo
+                if let notchCtrl = hooks.notchController() {
+                    let savedMode = appState.prefs.notchNotificationMode
+                    appState.prefs.notchNotificationMode = .saumOnly
+                    notchCtrl.dismissAllNotifications(userInitiated: false)
+                    let portAnomaly = Anomaly(
+                        id: "bench-port-8770", muteKey: "port:sharingd:8770", severity: .warning,
+                        title: "sharingd 正在监听端口 8770", detail: "绑定 *:8770 (所有接口)",
+                        advice: "", category: .network
+                    )
+                    notchCtrl.presentSaumAlert(portAnomaly)
+                    let axDuplicate = NotchNotificationItem(
+                        id: "bench-ax-dup", source: .accessibilityBanner, bundleIdentifier: nil,
+                        appName: "Saum", title: portAnomaly.title, body: portAnomaly.detail
+                    )
+                    notchCtrl.handleIncomingNotification(axDuplicate, icon: nil, axBanner: nil, bypassMuteAndMode: true)
+                    try? await Task.sleep(for: .milliseconds(240))
+                    let rows = notchCtrl.model.visibleNotifications
+                    if rows.count != 1 || rows.first?.icon == nil {
+                        recordAssertionFailure("presentSaumAlert icon/dedupe failed count=\(rows.count) hasIcon=\(rows.first?.icon != nil)")
+                    }
+                    if captureDirectory != nil, let view = hooks.notchPanelViewProvider() {
+                        captureViewSnapshot(view, filename: "05d_notch_saum_alert.png")
+                    }
+                    notchCtrl.dismissAllNotifications(userInitiated: false)
+                    appState.prefs.notchNotificationMode = savedMode
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+
                 // Restore in-progress event + expanded peninsula snapshot + custom icon consistency snapshot + 6 smooth expand/collapse cycles
                 hooks.injectNotchSample(false, sampleEvents)
                 hooks.expandNotch()

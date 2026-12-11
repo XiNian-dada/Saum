@@ -37,7 +37,8 @@ final class NotchNotificationMonitor {
     var iconCaptureTask: Task<Void, Never>?
     var activeIconCaptureIdentity: String?
     var activeIconCaptureGeneration: Int?
-    var pendingIconCapture: IconCaptureRequest?
+    var pendingIconCaptures: [IconCaptureRequest] = []
+    static let maxPendingIconCaptures = 4
 
     struct IconCaptureRequest {
         let identity: String
@@ -71,6 +72,7 @@ final class NotchNotificationMonitor {
     var dbGeneration: UInt64 { dbReader.generation.withLock { $0 } }
 
     // Bounded icon cache (max 24 small 32x32pt icons; cleared on stop/idle).
+    var iconLoadGeneration: UInt64 = 0
     var iconCache: [String: NSImage] = [:]
     var iconCacheOrder: [String] = []
     var iconLookup = LocalAppIconLookup()
@@ -118,6 +120,7 @@ final class NotchNotificationMonitor {
 
     func stop() {
         mode = .off
+        cancelPendingIconLoads()
         stopAXBackend()
         stopDBBackend()
         resolvedDBPath = nil
@@ -234,7 +237,9 @@ final class NotchNotificationMonitor {
         axDebounceTask = nil
         iconCaptureTask?.cancel()
         iconCaptureTask = nil
-        pendingIconCapture = nil
+        activeIconCaptureIdentity = nil
+        activeIconCaptureGeneration = nil
+        pendingIconCaptures.removeAll(keepingCapacity: false)
         axPendingRescan = false
         axPendingElement = nil
         seenBannerUUIDs.removeAll(keepingCapacity: false)
@@ -398,11 +403,14 @@ final class NotchNotificationMonitor {
         guard request.generation == axGeneration else { return }
         if (activeIconCaptureIdentity == request.identity
             && activeIconCaptureGeneration == request.generation)
-            || pendingIconCapture?.identity == request.identity {
+            || pendingIconCaptures.contains(where: { $0.identity == request.identity }) {
             return
         }
         guard activeIconCaptureIdentity == nil else {
-            pendingIconCapture = request
+            if pendingIconCaptures.count >= Self.maxPendingIconCaptures {
+                pendingIconCaptures.removeFirst()
+            }
+            pendingIconCaptures.append(request)
             return
         }
         startIconCapture(request)
@@ -439,13 +447,13 @@ final class NotchNotificationMonitor {
         iconCaptureTask = nil
         activeIconCaptureIdentity = nil
         activeIconCaptureGeneration = nil
-        guard let pending = pendingIconCapture,
-              pending.generation == axGeneration else {
-            pendingIconCapture = nil
-            return
+        while !pendingIconCaptures.isEmpty {
+            let next = pendingIconCaptures.removeFirst()
+            if next.generation == axGeneration {
+                startIconCapture(next)
+                return
+            }
         }
-        pendingIconCapture = nil
-        startIconCapture(pending)
     }
 
     private struct AXWindowScan {

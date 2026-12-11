@@ -267,7 +267,7 @@ extension NotchIslandController {
             let item = NotchNotificationItem(source: .saum, bundleIdentifier: Bundle.main.bundleIdentifier,
                 appName: "Saum", title: appState.t("settings.notch.preview.alert"),
                 body: appState.t("notch.preview.alert_body"), severity: .warning)
-            handleIncomingNotification(item, icon: NSApp.applicationIconImage, axBanner: nil, bypassMuteAndMode: true)
+            handleIncomingNotification(item, icon: resolveSaumAlertIcon(), axBanner: nil, bypassMuteAndMode: true)
         case .schedule, .countdown:
             previewSchedulePeek(countdown: effect == .countdown)
         case .powerConnected, .powerDisconnected:
@@ -701,6 +701,16 @@ extension NotchIslandController {
         }
     }
 
+    func resolveSaumAlertIcon() -> NSImage? {
+        if let appIcon = NSApp?.applicationIconImage {
+            return appIcon
+        }
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            return NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
+        }
+        return nil
+    }
+
     /// Presents a Saum-originated system alert in the Notch Island when notification response is enabled.
     func presentSaumAlert(_ anomaly: Anomaly) {
         guard isSurfaceActive, appState.prefs.notchNotificationMode != .off else { return }
@@ -712,10 +722,14 @@ extension NotchIslandController {
             title: anomaly.title,
             body: anomaly.detail,
             isMirroredFromPhone: false,
-            severity: anomaly.severity,
-            fingerprint: "saum|\(anomaly.id)|\(anomaly.detail)"
+            severity: anomaly.severity
         )
-        handleIncomingNotification(item, icon: nil, axBanner: nil, bypassMuteAndMode: anomaly.severity == .critical)
+        handleIncomingNotification(
+            item,
+            icon: resolveSaumAlertIcon(),
+            axBanner: nil,
+            bypassMuteAndMode: anomaly.severity == .critical
+        )
     }
 
 }

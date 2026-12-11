@@ -267,15 +267,28 @@ extension NotchIslandController {
         // Respect active manual inspection (`.expanded`, `.nowPlaying`) and pinned final-3-minute countdowns.
         guard !model.isPersistentSchedulePeek else { return }
 
+        let resolvedIcon = icon ?? (item.source == .saum ? resolveSaumAlertIcon() : nil)
         let now = Date()
-        guard notificationQueue.enqueue(item, now: now) else { return }
+        guard notificationQueue.enqueue(item, now: now) else {
+            if let resolvedIcon {
+                let incomingKeys = Set(item.dedupeFingerprints)
+                if let existing = notificationQueue.items.first(where: { !incomingKeys.isDisjoint(with: $0.dedupeFingerprints) }),
+                   notificationIcons[existing.id] == nil {
+                    notificationIcons[existing.id] = resolvedIcon
+                    if let idx = model.visibleNotifications.firstIndex(where: { $0.id == existing.id }) {
+                        model.visibleNotifications[idx].icon = resolvedIcon
+                    }
+                }
+            }
+            return
+        }
 
         // enqueue also prunes expired entries when several arrivals share a run-loop turn.
         let liveIDs = Set(notificationQueue.items.map(\.id))
         notificationIcons = notificationIcons.filter { liveIDs.contains($0.key) }
         axBannerByNotificationID = axBannerByNotificationID.filter { liveIDs.contains($0.key) }
-        if let icon {
-            notificationIcons[item.id] = icon
+        if let resolvedIcon {
+            notificationIcons[item.id] = resolvedIcon
         }
         if let axBanner {
             axBannerByNotificationID[item.id] = axBanner

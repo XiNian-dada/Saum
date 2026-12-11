@@ -107,11 +107,16 @@ extension NotchNotificationMonitor {
         }
     }
 
-    func stopDBBackend() {
-        dbReader.generation.withLock { $0 &+= 1 }
+    func cancelPendingIconLoads() {
+        iconLoadGeneration &+= 1
         for request in pendingNotificationIcons.values { request.task.cancel() }
         pendingNotificationIcons.removeAll(keepingCapacity: false)
         notificationIconLoader = nil
+    }
+
+    func stopDBBackend() {
+        dbReader.generation.withLock { $0 &+= 1 }
+        cancelPendingIconLoads()
         dbInitTask?.cancel()
         dbInitTask = nil
         dbReadTask?.cancel()
@@ -167,7 +172,7 @@ extension NotchNotificationMonitor {
     }
 
     func deliverRecord(_ parsedItem: NotchNotificationItem) {
-        let bundleID = parsedItem.bundleIdentifier
+        let bundleID = LocalAppIconLookup.normalizedBundleIdentifier(parsedItem.bundleIdentifier)
         let appInfo = bundleID.flatMap { localizedAppInfo(for: $0) }
         let item = localizedNotificationItem(
             parsedItem,
@@ -248,7 +253,7 @@ extension NotchNotificationMonitor {
         guard pendingNotificationIcons.count < Self.maxCachedIcons else { return }
         let loader = notificationIconLoader ?? NotificationIconLoader()
         notificationIconLoader = loader
-        let generation = dbGeneration
+        let generation = iconLoadGeneration
         let bundleIdentifier = item.bundleIdentifier
         let appName = item.appName
         let task = Task { [weak self] in
@@ -258,7 +263,7 @@ extension NotchNotificationMonitor {
                 knownURL: knownURL,
                 fallbackAppName: fallbackAppName
             )
-            guard let self, !Task.isCancelled, dbGeneration == generation else { return }
+            guard let self, !Task.isCancelled, iconLoadGeneration == generation else { return }
             guard let request = pendingNotificationIcons.removeValue(forKey: key), let icon else { return }
             cacheIcon(icon, forKey: key)
             for id in request.notificationIDs { onIconUpdated?(id, icon) }
@@ -438,7 +443,7 @@ extension NotchNotificationMonitor {
     }
 
     static func iconCacheKey(bundleIdentifier: String?, appName: String) -> String {
-        let identifier = bundleIdentifier ?? ""
+        let identifier = LocalAppIconLookup.normalizedBundleIdentifier(bundleIdentifier) ?? ""
         return (identifier.isEmpty ? appName : identifier).lowercased()
     }
 
@@ -467,10 +472,25 @@ extension NotchNotificationMonitor {
 struct LocalAppIconLookup {
     var localizedAppURLIndex: [String: URL]?
 
+    nonisolated static func normalizedBundleIdentifier(_ raw: String?) -> String? {
+        guard var id = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return nil }
+        let prefix = "_system_center_:"
+        if id.lowercased().hasPrefix(prefix) {
+            id = String(id.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return id.isEmpty ? nil : id
+    }
+
     mutating func load(bundleIdentifier: String?, appName: String, knownURL: URL? = nil) -> NSImage? {
         var resolvedURL = knownURL
-        if resolvedURL == nil, let bid = bundleIdentifier, !bid.isEmpty {
+        var fallbackLiveIcon: NSImage?
+        if resolvedURL == nil, let bid = Self.normalizedBundleIdentifier(bundleIdentifier) {
             resolvedURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid)
+            if resolvedURL == nil,
+               let running = NSRunningApplication.runningApplications(withBundleIdentifier: bid).first {
+                resolvedURL = running.bundleURL
+                fallbackLiveIcon = running.icon
+            }
         }
         if resolvedURL == nil && !appName.isEmpty {
             let target = appName.lowercased()
@@ -481,10 +501,17 @@ struct LocalAppIconLookup {
                     return true
                 }
                 return false
-            }), let url = running.bundleURL {
-                resolvedURL = url
-            } else {
-                for dir in ["/Applications", "/System/Applications", "/System/Applications/Utilities"] {
+            }) {
+                resolvedURL = running.bundleURL
+                fallbackLiveIcon = fallbackLiveIcon ?? running.icon
+            }
+            if resolvedURL == nil {
+                let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+                let fastDirs = [
+                    "/Applications", "/System/Applications", "/System/Applications/Utilities",
+                    "/System/Library/CoreServices", "/System/Library/CoreServices/Applications", userApps
+                ]
+                for dir in fastDirs {
                     let candidate = URL(fileURLWithPath: "\(dir)/\(appName).app")
                     if FileManager.default.fileExists(atPath: candidate.path) {
                         resolvedURL = candidate
@@ -497,37 +524,63 @@ struct LocalAppIconLookup {
             }
         }
 
-        guard let url = resolvedURL else { return nil }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        icon.size = NSSize(width: 32, height: 32)
-        return icon
+        if let url = resolvedURL {
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            icon.size = NSSize(width: 32, height: 32)
+            return icon
+        }
+        if let live = fallbackLiveIcon?.copy() as? NSImage {
+            live.size = NSSize(width: 32, height: 32)
+            return live
+        }
+        return nil
     }
 
     /// Lazily indexes localized display names of installed `.app` bundles (e.g. `"脚本编辑器"` -> `Script Editor.app`,
-    /// `"信息"` -> `Messages.app`) so non-running localized macOS apps can still resolve their native icons.
+    /// `"访达"` -> `Finder.app`) so non-running localized macOS apps and system services resolve their native icons.
     private mutating func lookupLocalizedAppURL(named lowercasedName: String) -> URL? {
         if localizedAppURLIndex == nil {
             var index: [String: URL] = [:]
             let fm = FileManager.default
-            let dirs = [
+            let userApps = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+            let rootDirs = [
                 "/Applications",
                 "/System/Applications",
                 "/System/Applications/Utilities",
-                fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+                "/System/Library/CoreServices",
+                "/System/Library/CoreServices/Applications",
+                userApps
             ]
-            for dir in dirs {
-                guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-                for entry in entries where entry.hasSuffix(".app") {
-                    let url = URL(fileURLWithPath: dir).appendingPathComponent(entry)
-                    let display = fm.displayName(atPath: url.path)
-                        .replacingOccurrences(of: ".app", with: "")
-                        .lowercased()
-                    if !display.isEmpty && index[display] == nil {
-                        index[display] = url
+            let nestedRoots: Set<String> = ["/Applications", userApps]
+            func registerApp(_ url: URL) {
+                let display = fm.displayName(atPath: url.path)
+                    .replacingOccurrences(of: ".app", with: "")
+                    .lowercased()
+                if !display.isEmpty && index[display] == nil { index[display] = url }
+                let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+                if !stem.isEmpty && index[stem] == nil { index[stem] = url }
+                if let bundle = Bundle(url: url) {
+                    for key in ["CFBundleDisplayName", "CFBundleName"] {
+                        if let name = (bundle.localizedInfoDictionary?[key] as? String
+                            ?? bundle.object(forInfoDictionaryKey: key) as? String)?
+                            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                           !name.isEmpty, index[name] == nil {
+                            index[name] = url
+                        }
                     }
-                    let stem = url.deletingPathExtension().lastPathComponent.lowercased()
-                    if !stem.isEmpty && index[stem] == nil {
-                        index[stem] = url
+                }
+            }
+            for dir in rootDirs {
+                guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+                for entry in entries {
+                    let fullURL = URL(fileURLWithPath: dir).appendingPathComponent(entry)
+                    if entry.hasSuffix(".app") {
+                        registerApp(fullURL)
+                    } else if nestedRoots.contains(dir),
+                              let subEntries = try? fm.contentsOfDirectory(atPath: fullURL.path) {
+                        for sub in subEntries where sub.hasSuffix(".app") {
+                            registerApp(fullURL.appendingPathComponent(sub))
+                        }
                     }
                 }
             }

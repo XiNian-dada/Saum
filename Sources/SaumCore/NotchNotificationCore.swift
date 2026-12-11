@@ -92,6 +92,19 @@ public struct NotchNotificationItem: Sendable, Identifiable, Equatable {
         return "\(origin)|\(normTitle)|\(normBody)"
     }
 
+    /// Canonical and app-name alias fingerprints so in-process Saum alerts, `usernoted` DB records
+    /// (carrying `bundleIdentifier`), and AX banners (carrying only `appName`) deduplicate seamlessly.
+    public var dedupeFingerprints: [String] {
+        var keys = [fingerprint]
+        if bundleIdentifier?.isEmpty == false && !appName.isEmpty {
+            let nameKey = Self.makeFingerprint(bundleIdentifier: nil, appName: appName, title: title, body: body)
+            if nameKey != fingerprint {
+                keys.append(nameKey)
+            }
+        }
+        return keys
+    }
+
     /// Primary headline shown on the top line of a notification row.
     public var displayHeadline: String {
         if !title.isEmpty { return title }
@@ -168,11 +181,16 @@ public struct NotchNotificationQueue: Sendable, Equatable {
     @discardableResult
     public mutating func enqueue(_ rawItem: NotchNotificationItem, now: Date = Date()) -> Bool {
         pruneRecentFingerprints(now: now)
-        if let lastSeen = recentFingerprints[rawItem.fingerprint],
-           now.timeIntervalSince(lastSeen) < Self.dedupeWindow {
-            return false
+        let candidateKeys = rawItem.dedupeFingerprints
+        for key in candidateKeys {
+            if let lastSeen = recentFingerprints[key],
+               now.timeIntervalSince(lastSeen) < Self.dedupeWindow {
+                return false
+            }
         }
-        recentFingerprints[rawItem.fingerprint] = now
+        for key in candidateKeys {
+            recentFingerprints[key] = now
+        }
 
         if !isPausedForHover {
             _ = pruneExpired(now: now)

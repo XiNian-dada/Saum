@@ -254,4 +254,51 @@ final class NotchNotificationTests: XCTestCase {
         // Malformed payload degrades gracefully to nil
         XCTAssertNil(UserNotedRecordParser.parseRecordPayload(recordID: 99, appIdentifier: nil, data: Data("not-a-plist".utf8), deliveredTimestamp: nil))
     }
+
+    func testCrossSourceDedupeBetweenInProcessSaumAlertUserNotedAndAXBanner() {
+        let base = Date(timeIntervalSince1970: 1_700_005_000)
+        let title = "sharingd 正在监听端口 8770"
+        let body = "绑定 *:8770 (所有接口)"
+
+        var q1 = NotchNotificationQueue()
+        let saumAlert = NotchNotificationItem(
+            id: "saum-alert-port-8770",
+            source: .saum,
+            bundleIdentifier: "com.leeinx.saum",
+            appName: "Saum",
+            title: title,
+            body: body,
+            severity: .warning,
+            receivedAt: base
+        )
+        let dbEcho = NotchNotificationItem(
+            id: "usernoted-88",
+            source: .notificationDatabase,
+            bundleIdentifier: "com.leeinx.saum",
+            appName: "Saum",
+            title: title,
+            body: body,
+            receivedAt: base.addingTimeInterval(0.15)
+        )
+        let axEcho = NotchNotificationItem(
+            id: "ax-banner-88",
+            source: .accessibilityBanner,
+            bundleIdentifier: nil,
+            appName: "Saum",
+            title: title,
+            body: body,
+            receivedAt: base.addingTimeInterval(0.25)
+        )
+
+        XCTAssertTrue(q1.enqueue(saumAlert, now: base))
+        XCTAssertFalse(q1.enqueue(dbEcho, now: base.addingTimeInterval(0.15)))
+        XCTAssertFalse(q1.enqueue(axEcho, now: base.addingTimeInterval(0.25)))
+        XCTAssertEqual(q1.items.count, 1)
+
+        // Reverse arrival order (AX banner first, then in-process Saum alert within dedupe window) also deduplicates.
+        var q2 = NotchNotificationQueue()
+        XCTAssertTrue(q2.enqueue(axEcho, now: base))
+        XCTAssertFalse(q2.enqueue(saumAlert, now: base.addingTimeInterval(0.10)))
+        XCTAssertEqual(q2.items.count, 1)
+    }
 }
