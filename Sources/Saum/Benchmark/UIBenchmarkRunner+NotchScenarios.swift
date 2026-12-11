@@ -20,7 +20,9 @@ extension UIBenchmarkRunner {
             await measure("9b_menubar_readouts_settings_position") {
                 let (passed, note) = await verifyMenuBarReadouts(hooks)
                 if !passed { recordAssertionFailure("menubar_readouts verification failed") }
-                return note
+                let (obsPassed, obsNote) = await verifyPostAlignmentStatusBarObservation(hooks)
+                if !obsPassed { recordAssertionFailure("post_alignment_status_bar_observation failed: \(obsNote)") }
+                return "\(note) \(obsNote)"
             }
         }
 
@@ -622,5 +624,77 @@ extension UIBenchmarkRunner {
         }
 
         // 12. Remaining tabs deep interactive stress: Startup, Ports/Logs, Fans, Battery detailed stats & Process RAM sort
+    }
+
+    func verifyPostAlignmentStatusBarObservation(_ hooks: FeatureHooks) async -> (Bool, String) {
+        guard let delegate = NSApp.delegate as? AppDelegate,
+              let button = hooks.statusBarButton() else {
+            return (false, "missing_app_delegate_or_button")
+        }
+        let previousVitals = appState.vitals
+        let previousBattery = appState.battery
+        let previousPrefs = appState.prefs
+        let previousAligning = delegate.isAligningCleanMinimal
+        defer {
+            delegate.isAligningCleanMinimal = previousAligning
+            appState.vitals = previousVitals
+            appState.battery = previousBattery
+            appState.prefs = previousPrefs
+            delegate.refreshStatusBarImageNow()
+        }
+        var prefs = previousPrefs
+        prefs.menuBarDotOnly = false
+        prefs.showMenuBarCPU = true
+        prefs.showMenuBarMemory = true
+        prefs.showMenuBarBattery = true
+        prefs.chargeLimitEnabled = true
+        appState.prefs = prefs
+
+        func makeBattery(percent: Int, onAC: Bool, inhibited: Bool) -> BatteryTelemetry {
+            BatteryTelemetry(
+                isPresent: true, chargePercent: percent, isExternalConnected: onAC, isCharging: false,
+                isFullyCharged: percent == 100, timeRemainingMinutes: 240, designCapacityMah: 5000,
+                rawMaxCapacityMah: 4900, nominalMaxCapacityMah: 4900, rawCurrentCapacityMah: percent * 49,
+                cycleCount: 42, batteryTempC: 30, batteryAmperageMa: onAC ? 0 : -600, batteryVoltageMv: 12000,
+                batteryPowerW: onAC ? 0 : -7.2, systemPowerW: 7.2, adapterPowerW: onAC ? 7.2 : nil,
+                adapterWatts: onAC ? 67 : nil, adapterVoltageMv: nil, adapterAmperageMa: nil,
+                adapterName: nil, adapterManufacturer: nil, adapterSerial: nil, batterySerial: nil,
+                isLowPowerModeEnabled: false, isChargingInhibitedSMC: inhibited, isAdapterInhibitedSMC: false,
+                supportsChargeControl: true, supportsDischargeControl: true
+            )
+        }
+        func makeVitals(cpu: Double, mem: UInt64) -> SystemVitals {
+            SystemVitals(
+                timestamp: .now, cpuTotalPercent: cpu, cpuUserPercent: cpu, cpuSystemPercent: 0,
+                load1: 0, load5: 0, load15: 0, logicalCores: 8, memoryTotalBytes: 100, memoryUsedBytes: mem,
+                memoryAppBytes: 0, memoryWiredBytes: 0, memoryCompressedBytes: 0, memoryCachedBytes: 0,
+                swapUsedBytes: 0, swapTotalBytes: 0, memoryPressure: .normal, diskTotalBytes: 100,
+                diskFreeBytes: 50, diskImportantFreeBytes: 50, diskMountPath: "/", netRxBytesPerSec: 0,
+                netTxBytesPerSec: 0, uptimeSeconds: 600
+            )
+        }
+
+        // Simulate Clean Minimal startup alignment locking out telemetry reads during initial observation arm.
+        delegate.isAligningCleanMinimal = true
+        delegate.restartStatusBarObservation()
+        appState.vitals = makeVitals(cpu: 49, mem: 74)
+        appState.battery = makeBattery(percent: 100, onAC: true, inhibited: true)
+        delegate.isAligningCleanMinimal = false
+        delegate.refreshStatusBarImageNow()
+
+        // Mutate vitals & battery without mutating prefs/language/yield/healthLevel; status bar must auto-refresh.
+        let targetCPU = "\(appState.t("settings.menubar.cpu")) 23%"
+        let targetMem = "\(appState.t("settings.menubar.memory")) 61%"
+        let targetBat = "\(appState.t("settings.menubar.battery")) 95%"
+        for _ in 0..<24 {
+            appState.vitals = makeVitals(cpu: 23, mem: 61)
+            appState.battery = makeBattery(percent: 95, onAC: false, inhibited: false)
+            try? await Task.sleep(for: .milliseconds(15))
+            if let help = button.accessibilityHelp(),
+               help.contains(targetCPU), help.contains(targetMem), help.contains(targetBat) {
+                return (true, "postAlignObs=true")
+            }
+        }
+        return (false, "postAlignObs=false help=\(button.accessibilityHelp() ?? "nil")")
     }
 }

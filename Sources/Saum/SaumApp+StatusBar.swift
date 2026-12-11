@@ -659,8 +659,7 @@ extension AppDelegate {
     }
 
     func refreshStatusBarImageNow() {
-        guard let state = appState else { return }
-        renderStatusBar(from: state)
+        if isTrackingStatusBar { restartStatusBarObservation() } else if let state = appState { renderStatusBar(from: state) }
     }
 
     func renderStatusBar(from state: AppState) {
@@ -749,25 +748,26 @@ extension AppDelegate {
             readouts.append("\(state.t(metric.titleKey)) \(item.text)\(unit)")
         }
         if !state.prefs.menuBarDotOnly {
-            if let v = state.vitals {
+            let v = state.vitals
+            if let v {
                 if state.prefs.showMenuBarCPU { append(.cpu(v.cpuTotalPercent)) }
                 if state.prefs.showMenuBarMemory { append(.memory(v.memoryUsedPercent, v.memoryPressure)) }
                 if state.prefs.showMenuBarGPU, let gpu = v.gpuUtilizationPercent { append(.gpu(gpu)) }
-                if state.prefs.showMenuBarBattery, let bat = state.battery {
-                    let batteryState = MenuBarReading.batteryState(
-                        for: bat,
-                        isDischargeActive: state.isDischargeActive,
-                        chargeLimitEnabled: state.prefs.chargeLimitEnabled
-                    )
-                    append(.battery(bat.chargePercent, batteryState))
-                }
+            }
+            if state.prefs.showMenuBarBattery, let bat = state.battery {
+                let bState = MenuBarReading.batteryState(
+                    for: bat, isDischargeActive: state.isDischargeActive, chargeLimitEnabled: state.prefs.chargeLimitEnabled
+                )
+                append(.battery(bat.chargePercent, bState))
+            }
+            if let v {
                 if state.prefs.showMenuBarPowerWatts, let watts = v.systemPowerW { append(.power(watts)) }
                 if state.prefs.showMenuBarTemp, let degrees = v.socPeakTempC { append(.temperature(degrees)) }
             }
             if state.prefs.showMenuBarFanRPM, let fan = state.fans.first {
                 append(.fan(rpm: fan.actualRPM, maximum: fan.maxRPM, manual: state.hasManualFans))
             }
-            if state.prefs.showMenuBarNetwork, let v = state.vitals {
+            if state.prefs.showMenuBarNetwork, let v {
                 append(.network(rxBytesPerSec: v.netRxBytesPerSec, txBytesPerSec: v.netTxBytesPerSec))
             }
         }
