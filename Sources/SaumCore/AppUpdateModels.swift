@@ -15,9 +15,9 @@ public enum UpdateChannel: String, Codable, CaseIterable, Identifiable, Sendable
 /// Semantic version parsed from Git tags (`v1.0.0`, `v1.1.0-beta.1`) or `CFBundleShortVersionString`,
 /// paired with optional Apple-style release codename display (e.g. `Primrose 1.0`, `Primrose 1.1-beta.1`).
 public struct AppVersionInfo: Equatable, Hashable, Comparable, Sendable {
-    public static let fallbackShortVersion = "1.0.0"
-    public static let fallbackCodename = "Primrose"
-    public static let fallbackBuildNumber = "23"
+    public static let fallbackShortVersion = "1.1.0"
+    public static let fallbackCodename = "Camellia"
+    public static let fallbackBuildNumber = "24"
 
     public let major: Int
     public let minor: Int
