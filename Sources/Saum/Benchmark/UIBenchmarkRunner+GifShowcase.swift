@@ -2,11 +2,75 @@ import AppKit
 import Darwin
 import Foundation
 import QuartzCore
+import SceneKit
 import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
 extension UIBenchmarkRunner {
+    private func compositeSceneKitSubviews(of root: NSView, into rep: NSBitmapImageRep) {
+        var scnViews: [SCNView] = []
+        func collect(_ node: NSView) {
+            if let scn = node as? SCNView, !node.isHidden, node.alphaValue > 0.01,
+               node.bounds.width > 1, node.bounds.height > 1 {
+                scnViews.append(scn)
+            }
+            for sub in node.subviews { collect(sub) }
+        }
+        collect(root)
+        guard !scnViews.isEmpty, let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        ctx.imageInterpolation = .high
+        for scn in scnViews {
+            let snap = scn.snapshot()
+            var rect = scn.convert(scn.bounds, to: root)
+            if root.isFlipped {
+                rect.origin.y = root.bounds.height - rect.maxY
+            }
+            snap.draw(in: rect, from: .zero, operation: .sourceOver, fraction: scn.alphaValue)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private func captureGifSequence(
+        view: NSView,
+        dir: URL,
+        subdir: String,
+        totalFrames: Int,
+        intervalMs: Int = 40,
+        compositeSceneKit: Bool = false,
+        logTag: String = "GIF_SHOWCASE_SEQ",
+        events: [Int: () -> Void]
+    ) async {
+        let folder = dir.appendingPathComponent(subdir, isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let start = ContinuousClock.now
+        for frame in 0..<totalFrames {
+            if let trigger = events[frame] { trigger() }
+            if frame > 0 {
+                try? await Task.sleep(until: start.advanced(by: .milliseconds(frame * intervalMs)), clock: .continuous)
+            }
+            autoreleasepool {
+                view.layoutSubtreeIfNeeded()
+                let bounds = view.bounds
+                guard bounds.width > 1, bounds.height > 1,
+                      let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+                view.cacheDisplay(in: bounds, to: rep)
+                if compositeSceneKit {
+                    compositeSceneKitSubviews(of: view, into: rep)
+                }
+                if let pngData = rep.representation(using: .png, properties: [:]) {
+                    let dest = folder.appendingPathComponent(String(format: "frame_%04d.png", frame))
+                    try? pngData.write(to: dest)
+                }
+            }
+        }
+        log("\(logTag) \(subdir) frames=\(totalFrames)")
+    }
+
     func runGifShowcase() async {
         guard let dir = captureDirectory,
               let hooks = featureHooks,
@@ -38,6 +102,8 @@ extension UIBenchmarkRunner {
         appState.prefs.notchShowLyrics = true
         appState.prefs.notchShowCollapsedLyrics = true
         appState.prefs.notchShowNetworkStatus = true
+        appState.prefs.notchShowDownloads = true
+        appState.prefs.notchAirPodsCaseOpenPopup = true
         appState.prefs.menuBarIcons[.cpu] = .cpuLabel
         appState.prefs.menuBarIcons[.memory] = .ramLabel
         appState.prefs.menuBarIcons[.battery] = .cells
@@ -57,33 +123,18 @@ extension UIBenchmarkRunner {
             subdir: String,
             totalFrames: Int,
             intervalMs: Int = 40,
+            compositeSceneKit: Bool = false,
             events: [Int: () -> Void]
         ) async {
-            let folder = dir.appendingPathComponent(subdir, isDirectory: true)
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-
-            let start = ContinuousClock.now
-            for frame in 0..<totalFrames {
-                if let trigger = events[frame] {
-                    trigger()
-                }
-                if frame > 0 {
-                    try? await Task.sleep(until: start.advanced(by: .milliseconds(frame * intervalMs)), clock: .continuous)
-                }
-                autoreleasepool {
-                    view.layoutSubtreeIfNeeded()
-                    let bounds = view.bounds
-                    guard bounds.width > 1, bounds.height > 1,
-                          let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
-                    view.cacheDisplay(in: bounds, to: rep)
-                    if let pngData = rep.representation(using: .png, properties: [:]) {
-                        let dest = folder.appendingPathComponent(String(format: "frame_%04d.png", frame))
-                        try? pngData.write(to: dest)
-                    }
-                }
-            }
-            log("GIF_SHOWCASE_SEQ \(subdir) frames=\(totalFrames)")
+            await captureGifSequence(
+                view: view,
+                dir: dir,
+                subdir: subdir,
+                totalFrames: totalFrames,
+                intervalMs: intervalMs,
+                compositeSceneKit: compositeSceneKit,
+                events: events
+            )
         }
 
         // 1. AirPods Sequential Wear / Case Return + Wired Headphones
@@ -224,6 +275,7 @@ extension UIBenchmarkRunner {
                 176: { controller.previewCollapse() }
             ]
         )
+        controller.model.privacySensorSnapshot = PrivacySensorSnapshot()
 
         // 5c. Now Playing Music Card (Resting Cover + GPU Spectrum -> Hover -> Expanded -> Pause Shrink -> Track Switch -> Collapse)
         controller.previewCollapse()
@@ -401,6 +453,75 @@ extension UIBenchmarkRunner {
             ]
         )
 
+        // 10. Downloads Progress Wings -> Live Download Card -> Completed Card
+        controller.cancelTimer()
+        controller.model.privacySensorSnapshot = PrivacySensorSnapshot()
+        controller.model.isCapsLockActive = false
+        controller.injectBenchSampleData(focusActive: false, sampleEvents: [])
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+        let dlDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+        let dmgURL = dlDir.appendingPathComponent("Saum-1.1.0-macos-arm64.dmg")
+        let dlStart = Date()
+        func makeDownload(_ mb: Int64, speed: Double?, phase: DownloadPhase) -> DownloadProgressItem {
+            DownloadProgressItem(
+                id: "Saum-1.1.0-macos-arm64.dmg", displayName: "Saum-1.1.0-macos-arm64.dmg",
+                destinationURL: dmgURL, folderURL: dlDir, bytesReceived: mb * 1_000_000,
+                totalBytes: 24_000_000, bytesPerSecond: speed.map { $0 * 1_000_000 }, phase: phase,
+                startedAt: dlStart, updatedAt: Date(), completedAt: phase == .completed ? Date() : nil, sourceKind: .safari
+            )
+        }
+        await captureSequence(
+            subdir: "seq_downloads",
+            totalFrames: 196,
+            events: [
+                8: {
+                    controller.model.activeDownload = makeDownload(4, speed: 6, phase: .downloading)
+                    controller.model.activeDownloadCount = 1
+                },
+                24: { controller.model.activeDownload = makeDownload(9, speed: 9, phase: .downloading) },
+                42: { controller.model.activeDownload = makeDownload(14, speed: 11, phase: .downloading) },
+                58: {
+                    let item = makeDownload(16, speed: 12, phase: .downloading)
+                    controller.model.activeDownload = item
+                    controller.showDownload(item)
+                },
+                78: {
+                    let item = makeDownload(20, speed: 13, phase: .downloading)
+                    controller.model.activeDownload = item
+                    controller.model.downloadCardItem = item
+                },
+                98: {
+                    let item = makeDownload(23, speed: 12, phase: .downloading)
+                    controller.model.activeDownload = item
+                    controller.model.downloadCardItem = item
+                },
+                114: {
+                    controller.model.activeDownload = nil
+                    controller.model.activeDownloadCount = 0
+                    controller.showDownload(makeDownload(24, speed: nil, phase: .completed))
+                },
+                172: { controller.previewCollapse() }
+            ]
+        )
+
+        // 11. 3D AirPods Case-Open Rotating Showcase -> Connected Handoff & AirPods Max 3D Stage
+        controller.model.activeDownload = nil
+        controller.model.activeDownloadCount = 0
+        controller.previewCollapse()
+        try? await Task.sleep(for: .milliseconds(320))
+        await captureSequence(
+            subdir: "seq_airpods_3d",
+            totalFrames: 210,
+            compositeSceneKit: true,
+            events: [
+                8: { controller.performSampleEffect(.airPodsCaseOpen) },
+                112: { controller.previewCollapse() },
+                126: { controller.performSampleEffect(.airPodsMaxShowcase) },
+                192: { controller.previewCollapse() }
+            ]
+        )
+
         appState.language = savedLang
         appState.prefs = savedPrefs
         hooks.syncNotchState()
@@ -445,31 +566,15 @@ extension UIBenchmarkRunner {
             intervalMs: Int = 40,
             events: [Int: () -> Void]
         ) async {
-            let folder = dir.appendingPathComponent(subdir, isDirectory: true)
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-
-            let start = ContinuousClock.now
-            for frame in 0..<totalFrames {
-                if let trigger = events[frame] {
-                    trigger()
-                }
-                if frame > 0 {
-                    try? await Task.sleep(until: start.advanced(by: .milliseconds(frame * intervalMs)), clock: .continuous)
-                }
-                autoreleasepool {
-                    view.layoutSubtreeIfNeeded()
-                    let bounds = view.bounds
-                    guard bounds.width > 1, bounds.height > 1,
-                          let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
-                    view.cacheDisplay(in: bounds, to: rep)
-                    if let pngData = rep.representation(using: .png, properties: [:]) {
-                        let dest = folder.appendingPathComponent(String(format: "frame_%04d.png", frame))
-                        try? pngData.write(to: dest)
-                    }
-                }
-            }
-            log("GIF_LIVE_SEQ \(subdir) frames=\(totalFrames)")
+            await captureGifSequence(
+                view: view,
+                dir: dir,
+                subdir: subdir,
+                totalFrames: totalFrames,
+                intervalMs: intervalMs,
+                logTag: "GIF_LIVE_SEQ",
+                events: events
+            )
         }
 
         // 1. Live QQ Music Song with Real Album Cover + Real QRC Word-Timed Apple Music Sing Lyrics
