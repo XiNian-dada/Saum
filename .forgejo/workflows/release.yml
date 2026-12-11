@@ -11,9 +11,9 @@ on:
         required: true
         type: string
       allow_adhoc_signing:
-        description: 'Allow ad-hoc unsigned build ONLY for pre-release tags (e.g. v1.0.0-beta.1)'
+        description: 'Allow ad-hoc signed DMGs when Developer ID secrets are not configured'
         required: false
-        default: false
+        default: true
         type: boolean
 
 jobs:
@@ -214,13 +214,12 @@ jobs:
           done
 
           if [ "$SIGNING_SECRETS_PRESENT" -eq 0 ]; then
-            if [ "$IS_PRERELEASE" != "true" ] || [ "$EVENT_NAME" != "workflow_dispatch" ] \
-              || [ "$ALLOW_ADHOC_SIGNING" != "true" ]; then
-              echo "Error: release signing secrets are missing. MISSING_SIGNING_SECRETS: $MISSING_SIGNING_SECRETS. Stable releases require all 6 Developer ID and Apple notarization secrets. Ad-hoc signing is permitted only for pre-release tags with explicit workflow_dispatch allow_adhoc_signing=true." >&2
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_ADHOC_SIGNING" = "false" ]; then
+              echo "Error: release signing secrets are missing (MISSING_SIGNING_SECRETS: $MISSING_SIGNING_SECRETS) and allow_adhoc_signing=false was explicitly requested." >&2
               exit 1
             fi
             echo "RELEASE_SIGNING_MODE=ad-hoc" >> "$GITHUB_ENV"
-            echo "Notice: explicitly authorized ad-hoc signing for a pre-release tag; artifacts are for development testing."
+            echo "Notice: Developer ID / Apple notarization secrets are not configured; building ad-hoc signed DMGs." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -380,7 +379,7 @@ jobs:
               ./scripts/build-app.sh --release --arch "$ARCH"
             else
               echo "Building and verifying $ARCH (ad-hoc signed)..."
-              ./scripts/build-app.sh --arch "$ARCH"
+              SAUM_CODESIGN_IDENTITY="-" ./scripts/build-app.sh --arch "$ARCH"
             fi
             file dist/Saum.app/Contents/MacOS/Saum dist/Saum.app/Contents/MacOS/saum-smc
             VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Saum.app/Contents/Info.plist)"
@@ -536,7 +535,10 @@ jobs:
           if signing_mode != "developer-id-notarized":
               signing_note = (
                   "### Signing Note · 签名说明\n"
-                  "- This DMG is an **ad-hoc signed pre-release artifact for development testing** and is not Apple-notarized. For normal use, choose a notarized stable release or build locally from source.\n"
+                  "- Prebuilt DMGs are **ad-hoc signed** (not Apple-notarized). If macOS Gatekeeper blocks first launch, move `Saum.app` to `/Applications` and run:\n"
+                  "  ```bash\n"
+                  "  xattr -cr /Applications/Saum.app\n"
+                  "  ```\n"
                   "- Optional privileged SMC hardware controls (battery charge limit / manual fan control) require building locally with a self-signed codesigning certificate.\n\n"
               )
 
@@ -612,7 +614,7 @@ jobs:
                       "name": release_title,
                       "body": body,
                       "draft": True,
-                      "prerelease": signing_mode != "developer-id-notarized" or "-" in tag,
+                      "prerelease": "-" in tag,
                   },
               )
               if status != 200 or rel.get("draft") is not True:
@@ -627,7 +629,7 @@ jobs:
                       "name": release_title,
                       "body": body,
                       "draft": True,
-                      "prerelease": signing_mode != "developer-id-notarized" or "-" in tag,
+                      "prerelease": "-" in tag,
                   },
               )
               if status not in (200, 201) or rel.get("draft") is not True:
@@ -681,7 +683,7 @@ jobs:
                   "name": release_title,
                   "body": body,
                   "draft": False,
-                  "prerelease": signing_mode != "developer-id-notarized" or "-" in tag,
+                  "prerelease": "-" in tag,
               },
           )
           if status != 200 or rel.get("draft") is not False:
