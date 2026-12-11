@@ -388,7 +388,7 @@ final class NotchIslandTests: XCTestCase {
                     isHovering: isHovering, sideClearance: 210
                 )
                 let expected = baseWing + (isHovering ? 6 : 0)
-                XCTAssertFalse(layout.showsBadgesBelowNotch)
+                XCTAssertFalse(layout.hidesEarBadges)
                 XCTAssertEqual(layout.wingWidth, expected)
                 XCTAssertEqual(layout.earRadius, isHovering ? 7 : 6)
                 let leftWall = center - layout.bodyWidth / 2
@@ -416,53 +416,50 @@ final class NotchIslandTests: XCTestCase {
                 notchWidth: cutout.width, hasSchedule: true, hasSystemHint: true,
                 isHovering: isHovering, sideClearance: clearance
             )
-            XCTAssertFalse(layout.showsBadgesBelowNotch)
+            XCTAssertFalse(layout.hidesEarBadges)
             XCTAssertEqual(layout.wingWidth, isHovering ? 32 : 33)
             XCTAssertEqual(cutout.midX + layout.shapeWidth / 2, rightItem.minX - 4)
         }
     }
 
-    func testRestingNotchKeepsBadgesBelowTheCutoutWhenTheMenuBarIsCrowded() {
+    func testRestingNotchTucksEarBadgesWhenTheMenuBarIsCrowded() {
         for clearance: CGFloat in [0, 21, 36] {
             for isHovering in [false, true] {
                 let layout = NotchRestingLayout(
-                    notchWidth: 185, hasSchedule: true, hasSystemHint: true,
-                    isHovering: isHovering, sideClearance: clearance
+                    notchWidth: 185, hasSchedule: true, hasSystemHint: true, isHovering: isHovering, sideClearance: clearance
                 )
-                XCTAssertTrue(layout.showsBadgesBelowNotch)
+                XCTAssertTrue(layout.hidesEarBadges)
+                if !isHovering {
+                    XCTAssertEqual(layout.wingWidth, 0)
+                    XCTAssertEqual(layout.bodyWidth, 185)
+                }
                 XCTAssertLessThanOrEqual((layout.shapeWidth - 185) / 2, clearance)
             }
         }
-        let noBadges = NotchRestingLayout(
-            notchWidth: 185, hasSchedule: false, hasSystemHint: false, isHovering: false, sideClearance: 0
-        )
-        XCTAssertFalse(noBadges.showsBadgesBelowNotch)
+        let noBadges = NotchRestingLayout(notchWidth: 185, hasSchedule: false, hasSystemHint: false, isHovering: false, sideClearance: 0)
+        XCTAssertFalse(noBadges.hidesEarBadges)
         XCTAssertEqual(noBadges.shapeWidth, 185)
 
-        // Music album cover requires concentric >= 30pt wing clearance (drops below notch if tighter)
-        // and expands to a spacious concentric 38pt wing on 32pt notch (42pt on 37pt notch).
+        // Music album cover requires concentric >= 30pt wing clearance (tucks into notch if tighter).
         let crowdedMusic = NotchRestingLayout(
-            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
-            isHovering: false, sideClearance: 32, compactLeftBadge: true
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true, isHovering: false, sideClearance: 32, compactLeftBadge: true
         )
-        XCTAssertTrue(crowdedMusic.showsBadgesBelowNotch)
+        XCTAssertTrue(crowdedMusic.hidesEarBadges)
+        XCTAssertEqual(crowdedMusic.wingWidth, 0)
         let compactMusic = NotchRestingLayout(
-            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
-            isHovering: false, sideClearance: 38, compactLeftBadge: true
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true, isHovering: false, sideClearance: 38, compactLeftBadge: true
         )
-        XCTAssertFalse(compactMusic.showsBadgesBelowNotch)
+        XCTAssertFalse(compactMusic.hidesEarBadges)
         XCTAssertEqual(compactMusic.wingWidth, 32)
         let spaciousMusic = NotchRestingLayout(
-            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
-            isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 32
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true, isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 32
         )
-        XCTAssertFalse(spaciousMusic.showsBadgesBelowNotch)
+        XCTAssertFalse(spaciousMusic.hidesEarBadges)
         XCTAssertEqual(spaciousMusic.wingWidth, 38)
         let tallNotchMusic = NotchRestingLayout(
-            notchWidth: 185, hasSchedule: true, hasSystemHint: true,
-            isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 37
+            notchWidth: 185, hasSchedule: true, hasSystemHint: true, isHovering: false, sideClearance: 60, compactLeftBadge: true, notchHeight: 37
         )
-        XCTAssertFalse(tallNotchMusic.showsBadgesBelowNotch)
+        XCTAssertFalse(tallNotchMusic.hidesEarBadges)
         XCTAssertEqual(tallNotchMusic.wingWidth, 42)
     }
 
@@ -867,17 +864,18 @@ final class NotchIslandTests: XCTestCase {
         XCTAssertEqual(narrowUSB.wing, 32)
 
         // Solo right-ear Focus moon stays tucked beside the notch whenever >= 31pt of clearance exists,
-        // and only drops below the notch when a visible status item crowds closer than 31pt.
+        // and tucks into the flush notch silhouette when a visible status item crowds closer than 31pt.
         let focusWithRoom = NotchRestingLayout(
             notchWidth: 185, hasSchedule: false, hasSystemHint: true, isHovering: false, sideClearance: 96
         )
-        XCTAssertFalse(focusWithRoom.showsBadgesBelowNotch)
+        XCTAssertFalse(focusWithRoom.hidesEarBadges)
         XCTAssertEqual(focusWithRoom.wingWidth, 30)
 
         let focusTight = NotchRestingLayout(
             notchWidth: 185, hasSchedule: false, hasSystemHint: true, isHovering: false, sideClearance: 24
         )
-        XCTAssertTrue(focusTight.showsBadgesBelowNotch)
+        XCTAssertTrue(focusTight.hidesEarBadges)
+        XCTAssertEqual(focusTight.wingWidth, 0)
     }
 
     func testCardShrinkHoverKeepsCardOpenUntilPointerMovesIntoShrunkCardOrExits() {

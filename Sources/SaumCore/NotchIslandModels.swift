@@ -113,10 +113,11 @@ public enum NotchRubberBand {
 
 /// Resting peninsula geometry, centered on the physical notch regardless of which badge is visible.
 package struct NotchRestingLayout {
-    package static let belowNotchChinHeight: CGFloat = 24
     package let wingWidth: CGFloat
     package let earRadius: CGFloat
-    package let showsBadgesBelowNotch: Bool
+    /// True when the menu bar flanking the physical notch lacks enough room for side wings,
+    /// so left/right ear badges tuck away cleanly into the pure hardware notch silhouette (never extending below).
+    package let hidesEarBadges: Bool
     private let notchWidth: CGFloat
 
     package init(
@@ -135,13 +136,14 @@ package struct NotchRestingLayout {
         let compactWing = max(36, min(42, notchHeight.rounded() + 6))
         let preferredWing: CGFloat = hasSchedule ? (compactLeftBadge ? compactWing : 40) : (hasSystemHint ? 30 : 0)
         let minimumWing: CGFloat = hasSchedule ? 30 : (hasSystemHint ? 24 : 0)
-        // Keep badges in the same row when the hover transition adds one point to the flare.
-        let belowNotch = minimumWing > 0 && sideClearance < minimumWing + 7
-        showsBadgesBelowNotch = belowNotch
+        // Keep badges in the same row when the hover transition adds one point to the flare;
+        // when tighter, tuck ear badges inside the physical notch rather than extending below it.
+        let tucked = minimumWing > 0 && sideClearance < minimumWing + 7
+        hidesEarBadges = tucked
         earRadius = min(preferredRadius, sideClearance)
         let availableWing = max(0, sideClearance - earRadius)
         let hoverExpansion: CGFloat = isHovering ? 6 : 0
-        wingWidth = min(availableWing, (belowNotch ? 0 : preferredWing) + hoverExpansion)
+        wingWidth = min(availableWing, (tucked ? 0 : preferredWing) + hoverExpansion)
     }
 
     package var bodyWidth: CGFloat { notchWidth + 2 * wingWidth }

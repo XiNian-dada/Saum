@@ -79,15 +79,15 @@ struct NotchIslandSurfaceView: View {
         case .notificationStack, .downloadProgress: return 20
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 17
         case .hoverPeek:
-            let belowNotch = model.restingLayout(isHovering: true).showsBadgesBelowNotch
-            if model.hasCollapsedChinContent || belowNotch { return 15 }
+            if model.hasCollapsedChinContent { return 15 }
+            if model.restingLayout(isHovering: true).hidesEarBadges { return 14 }
             let hoverBand = model.notchHeight + 7
             if model.hasScheduleBadge || model.hasTimerBadge || model.hasKeepAwakeBadge { return min(19.5, hoverBand * 0.5) }
             return model.showsNowPlayingArtworkOnLeftEar ? min(16.5, hoverBand * 0.5) : 14
         case .focusHUD, .volumeHUD: return 14
         case .collapsed:
-            let belowNotch = model.restingLayout(isHovering: false).showsBadgesBelowNotch
-            if model.hasCollapsedChinContent || belowNotch { return 14 }
+            if model.hasCollapsedChinContent { return 14 }
+            if model.restingLayout(isHovering: false).hidesEarBadges { return 11 }
             // True Apple concentric outer radius: matches inner circular ring (r=9 + inset=7 => 16)
             // or rounded album cover squircle (r=7 + inset=6 => 13).
             if model.hasScheduleBadge || model.hasTimerBadge || model.hasKeepAwakeBadge { return min(15.5, model.notchHeight * 0.5) }
@@ -99,8 +99,7 @@ struct NotchIslandSurfaceView: View {
     var elevation: NotchElevation {
         switch model.phase {
         case .collapsed:
-            let belowNotch = model.restingLayout(isHovering: false).showsBadgesBelowNotch
-            return (model.hasCollapsedChinContent || belowNotch) ? .resting : .flush
+            return model.hasCollapsedChinContent ? .resting : .flush
         case .hoverPeek, .focusHUD, .volumeHUD, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
             return .peek
         case .schedulePeek, .notificationStack, .downloadProgress:

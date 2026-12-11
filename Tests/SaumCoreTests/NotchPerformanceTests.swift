@@ -41,8 +41,7 @@ final class NotchPerformanceTests: XCTestCase {
         XCTAssertNil(NotchOTPExtractor.extract(from: "Your code costs $1234"))
     }
 
-    func testCrowdedRestingBelowNotchChinHeightMatchesCompactLyricStrip() {
-        XCTAssertEqual(NotchRestingLayout.belowNotchChinHeight, 24)
+    func testCrowdedRestingTucksEarBadgesIntoFlushNotchSilhouette() {
         let soloFocusCrowded = NotchRestingLayout(
             notchWidth: 185,
             hasSchedule: false,
@@ -50,8 +49,9 @@ final class NotchPerformanceTests: XCTestCase {
             isHovering: false,
             sideClearance: 0
         )
-        XCTAssertTrue(soloFocusCrowded.showsBadgesBelowNotch)
+        XCTAssertTrue(soloFocusCrowded.hidesEarBadges)
         XCTAssertEqual(soloFocusCrowded.wingWidth, 0)
         XCTAssertEqual(soloFocusCrowded.bodyWidth, 185)
+        XCTAssertEqual(soloFocusCrowded.shapeWidth, 185)
     }
 }

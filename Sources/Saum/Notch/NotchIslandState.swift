@@ -325,12 +325,7 @@ final class NotchIslandModel {
         case .notificationStack, .downloadProgress: return 11
         case .schedulePeek, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent: return 10
         case .focusHUD, .volumeHUD: return 8
-        case .collapsed, .hoverPeek:
-            let layout = restingLayout(isHovering: phase == .hoverPeek)
-            if layout.showsBadgesBelowNotch {
-                return phase == .hoverPeek ? 7 : 6
-            }
-            return layout.earRadius
+        case .collapsed, .hoverPeek: return restingLayout(isHovering: phase == .hoverPeek).earRadius
         }
     }
 
@@ -379,11 +374,7 @@ final class NotchIslandModel {
         case .systemEvent:
             return notchWidth + 2 * ((systemEventWingWidth ?? 0) + currentEarRadius)
         case .collapsed, .hoverPeek:
-            let layout = restingLayout(isHovering: phase == .hoverPeek)
-            if layout.showsBadgesBelowNotch {
-                return max(layout.shapeWidth, notchWidth + 2 * currentEarRadius)
-            }
-            return layout.shapeWidth
+            return restingLayout(isHovering: phase == .hoverPeek).shapeWidth
         }
     }
 
@@ -499,11 +490,9 @@ final class NotchIslandModel {
             return max(notchHeight + 4, 38)
         case .collapsed, .hoverPeek:
             let isHovering = phase == .hoverPeek
-            let badgeRow: CGFloat = restingLayout(isHovering: isHovering).showsBadgesBelowNotch
-                ? NotchRestingLayout.belowNotchChinHeight : 0
             let chinHeight: CGFloat = hasCollapsedChinContent ? 24 : 0
-            let hoverBreath: CGFloat = isHovering ? ((hasCollapsedChinContent || badgeRow > 0) ? 4 : 7) : 0
-            return notchHeight + badgeRow + chinHeight + hoverBreath
+            let hoverBreath: CGFloat = isHovering ? (hasCollapsedChinContent ? 4 : 7) : 0
+            return notchHeight + chinHeight + hoverBreath
         }
     }
 

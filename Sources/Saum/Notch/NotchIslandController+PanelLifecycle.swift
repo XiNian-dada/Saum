@@ -411,7 +411,8 @@ extension NotchIslandController {
         // Prefer exact safeAreaInsets.top when present (matches hardware bezel bottom to the pixel).
         let safeTop = screen.safeAreaInsets.top
         model.notchHeight = (geo.hasHardwareNotch && safeTop >= 22 && safeTop <= 50) ? safeTop : geo.notchHeight
-        if let coordinates = notchMenuBarCoordinates(on: screen) {
+        if let coordinates = notchMenuBarCoordinates(on: screen),
+           isTransientOverflowRevealActiveProvider?() != true || model.restingSideClearance == .greatestFiniteMagnitude {
             model.restingSideClearance = NotchRestingLayout.sideClearance(
                 cutout: coordinates.cutout, menuBar: coordinates.bar,
                 statusFrames: MenuBarOverflowController.visibleStatusFrames(excludingWindowIDs: excludedBarrierWindowIDs())

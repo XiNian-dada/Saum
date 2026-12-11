@@ -10,254 +10,243 @@ extension NotchIslandSurfaceView {
         let isHovering = (model.phase == .hoverPeek)
         let layout = model.restingLayout(isHovering: isHovering)
 
-        if model.hasLeftEarContent || model.hasRightEarContent {
-            if layout.showsBadgesBelowNotch {
-                crowdedBelowNotchStatusStrip(isHovering: isHovering)
-            } else {
-                let baseWing = model.restingLayout(isHovering: false).wingWidth
-                let earBandHeight: CGFloat = (!layout.showsBadgesBelowNotch && !model.hasCollapsedChinContent)
-                    ? model.currentHeight
-                    : model.notchHeight
-                let ringSize: CGFloat = min(18, max(16, floor(min(baseWing - 12, model.notchHeight - 13))))
-                let ringConcentricInset = max(5.5, (earBandHeight - ringSize) * 0.5)
-                let artSize: CGFloat = min(20, max(16, floor(min(baseWing - 12, model.notchHeight - 12))))
-                let artConcentricInset = max(5.0, (earBandHeight - artSize) * 0.5)
-                let leftOuterInset: CGFloat = model.showsNowPlayingArtworkOnLeftEar ? artConcentricInset : ringConcentricInset
-                let badgeHoverScale: CGFloat = (isHovering && !reduceMotion) ? 1.018 : 1.0
-                HStack(spacing: 0) {
-                    // Keep schedule and system badges on their original sides, nestled concentrically into the outer corners
-                    // in both collapsed and hover-peek states (scale around the badge's own center, never shifting toward the wall).
-                    ZStack(alignment: layout.showsBadgesBelowNotch ? .center : .leading) {
-                        Color.clear
-                        if let urgent = model.scheduleDigest.urgentEvent {
-                            let now = model.clockTick
-                            let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
-                            let inProgress = urgent.isInProgress(at: now)
-                            let tooltipText: String = {
-                                if inProgress {
-                                    let rem = SaumFormat.remainingMinutes(urgent.remainingSeconds(at: now), language: appState.language)
-                                    return "\(urgent.title) · \(appState.f("notch.calendar.ends_in_fmt", rem))"
-                                }
-                                let lead = SaumFormat.remainingMinutes(max(0, urgent.startDate.timeIntervalSince(now)), language: appState.language)
-                                return "\(urgent.title) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
-                            }()
+        if (model.hasLeftEarContent || model.hasRightEarContent) && !layout.hidesEarBadges {
+            let baseWing = model.restingLayout(isHovering: false).wingWidth
+            let earBandHeight: CGFloat = !model.hasCollapsedChinContent
+                ? model.currentHeight
+                : model.notchHeight
+            let ringSize: CGFloat = min(18, max(16, floor(min(baseWing - 12, model.notchHeight - 13))))
+            let ringConcentricInset = max(5.5, (earBandHeight - ringSize) * 0.5)
+            let artSize: CGFloat = min(20, max(16, floor(min(baseWing - 12, model.notchHeight - 12))))
+            let artConcentricInset = max(5.0, (earBandHeight - artSize) * 0.5)
+            let leftOuterInset: CGFloat = model.showsNowPlayingArtworkOnLeftEar ? artConcentricInset : ringConcentricInset
+            let badgeHoverScale: CGFloat = (isHovering && !reduceMotion) ? 1.018 : 1.0
+            HStack(spacing: 0) {
+                // Keep schedule and system badges on their original sides, nestled concentrically into the outer corners
+                // in both collapsed and hover-peek states (scale around the badge's own center, never shifting toward the wall).
+                ZStack(alignment: .leading) {
+                    Color.clear
+                    if let urgent = model.scheduleDigest.urgentEvent {
+                        let now = model.clockTick
+                        let color = Color(red: urgent.colorRed, green: urgent.colorGreen, blue: urgent.colorBlue)
+                        let inProgress = urgent.isInProgress(at: now)
+                        let tooltipText: String = {
+                            if inProgress {
+                                let rem = SaumFormat.remainingMinutes(urgent.remainingSeconds(at: now), language: appState.language)
+                                return "\(urgent.title) · \(appState.f("notch.calendar.ends_in_fmt", rem))"
+                            }
+                            let lead = SaumFormat.remainingMinutes(max(0, urgent.startDate.timeIntervalSince(now)), language: appState.language)
+                            return "\(urgent.title) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
+                        }()
 
-                            Group {
-                                if inProgress {
-                                    // Clean, text-free thicker countdown ring for in-progress events
-                                    ScheduleCountdownRing(
-                                        remainingFraction: urgent.remainingFraction(at: now),
-                                        color: color,
-                                        size: ringSize,
-                                        lineWidth: 3.2
+                        Group {
+                            if inProgress {
+                                // Clean, text-free thicker countdown ring for in-progress events
+                                ScheduleCountdownRing(
+                                    remainingFraction: urgent.remainingFraction(at: now),
+                                    color: color,
+                                    size: ringSize,
+                                    lineWidth: 3.2
+                                )
+                            } else {
+                                // Crisp thicker dashed ring for imminent upcoming events (no cramped inner digits)
+                                Circle()
+                                    .inset(by: 1.3)
+                                    .fill(color.opacity(0.12))
+                                    .overlay(
+                                        Circle()
+                                            .inset(by: 1.3)
+                                            .stroke(
+                                                color.opacity(0.86),
+                                                style: StrokeStyle(lineWidth: 2.6, lineCap: .round, dash: [3.6, 3.2])
+                                            )
                                     )
-                                } else {
-                                    // Crisp thicker dashed ring for imminent upcoming events (no cramped inner digits)
-                                    Circle()
-                                        .inset(by: 1.3)
-                                        .fill(color.opacity(0.12))
-                                        .overlay(
-                                            Circle()
-                                                .inset(by: 1.3)
-                                                .stroke(
-                                                    color.opacity(0.86),
-                                                    style: StrokeStyle(lineWidth: 2.6, lineCap: .round, dash: [3.6, 3.2])
-                                                )
-                                        )
-                                }
                             }
-                            .frame(width: ringSize, height: ringSize)
-                            .scaleEffect(badgeHoverScale)
-                            .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
-                            .help(tooltipText)
-                            .accessibilityLabel(tooltipText)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
-                        } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
-                            let now = model.clockTick
-                            let baseTint = timer.isBreak ? SaumPalette.normal : SaumPalette.warning
-                            let timerTitle = appState.t(timer.isBreak ? "notch.timer.break_title" : "notch.timer.title")
-                            ScheduleCountdownRing(
-                                remainingFraction: timer.remainingFraction(at: now),
-                                color: timer.isPaused ? baseTint.opacity(0.45) : baseTint,
-                                size: ringSize,
-                                lineWidth: 3.2
-                            )
-                            .frame(width: ringSize, height: ringSize)
-                            .scaleEffect(badgeHoverScale)
-                            .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
-                            .help("\(timerTitle) · \(timer.formattedClock(at: now))")
-                            .accessibilityLabel("\(timerTitle) \(timer.formattedClock(at: now))")
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
-                        } else if let awake = model.keepAwakeState {
-                            let now = model.clockTick
-                            let tint = SaumPalette.warning
-                            let statusTip = "\(appState.t("keep_awake.title")) · \(awake.formattedStatusSummary(at: now, language: appState.language))"
-                            ZStack {
-                                if let fraction = awake.remainingFraction(at: now) {
-                                    ScheduleCountdownRing(
-                                        remainingFraction: fraction,
-                                        color: tint.opacity(0.68),
-                                        size: ringSize,
-                                        lineWidth: 2.2
-                                    )
-                                } else {
-                                    Circle()
-                                        .inset(by: 1.1)
-                                        .stroke(tint.opacity(0.42), lineWidth: 1.8)
-                                }
-                                Image(systemName: "cup.and.saucer.fill")
-                                    .font(NotchType.micro)
-                                    .foregroundStyle(tint.opacity(0.84))
-                            }
-                            .frame(width: ringSize, height: ringSize)
-                            .scaleEffect(badgeHoverScale)
-                            .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
-                            .help(statusTip)
-                            .accessibilityLabel(statusTip)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
-                        } else if model.showsDownloadWings, let item = model.activeDownload {
-                            NotchDownloadWingView(item: item, showsValue: false)
-                                .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
-                                .onTapGesture(perform: onOpenDownload)
-                        } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
-                            let concentricRadius = max(5.0, min(7.5, bottomRadius - artConcentricInset))
-                            NotchRestingArtworkBadge(
-                                artwork: model.nowPlayingArtwork,
-                                accentColor: Color(nsColor: model.nowPlayingAccentColor),
-                                sourceSymbol: track.source.symbolName,
-                                size: artSize,
-                                cornerRadius: concentricRadius
-                            )
-                            .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: reduceMotion ? nil : nowPlayingNamespace))
-                            .scaleEffect((track.isPlaying || reduceMotion ? 1.0 : 0.94) * badgeHoverScale)
-                            .opacity(track.isPlaying ? 1.0 : 0.64)
-                            .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.emphasis, reduceMotion: reduceMotion), value: track.isPlaying)
-                            .padding(.leading, layout.showsBadgesBelowNotch ? 0 : leftOuterInset)
-                            .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
-                            .accessibilityLabel("\(track.title) \(track.subtitle)")
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                         }
-                    }
-                    .frame(width: layout.showsBadgesBelowNotch
-                        ? (model.hasLeftEarContent ? (model.hasRightEarContent ? model.notchWidth / 2 : model.notchWidth) : 0)
-                        : layout.wingWidth)
-
-                    if !layout.showsBadgesBelowNotch {
-                        Color.clear.frame(width: model.notchWidth)
-                    }
-
-                    let rightOuterInset: CGFloat = {
-                        let maxSafeInset = max(6.0, layout.wingWidth - 20.0)
-                        let ideal: CGFloat
-                        if model.showsNowPlayingSpectrumOnRightEar {
-                            ideal = max(6.0, (earBandHeight - 16) * 0.5)
-                        } else if model.showsPrivacyDotOnRightEar {
-                            let dotCount = (model.privacySensorSnapshot.screenRecordingActive ? 1 : 0)
-                                + ((model.privacySensorSnapshot.cameraActive || model.privacySensorSnapshot.microphoneActive) ? 1 : 0)
-                            ideal = dotCount > 1 ? max(6.0, (earBandHeight - 16) * 0.5) : max(8.0, (earBandHeight - 10) * 0.5)
-                        } else {
-                            ideal = max(7.0, (earBandHeight - 14) * 0.5)
-                        }
-                        return min(ideal, maxSafeInset)
-                    }()
-                    ZStack(alignment: layout.showsBadgesBelowNotch ? .center : .trailing) {
-                        Color.clear
-                        if model.showsPrivacyDotOnRightEar {
-                            let snap = model.privacySensorSnapshot
-                            let screenDotColor = SaumPalette.screenRecordingInUse
-                            let camDotColor = SaumPalette.cameraInUse
-                            let micDotColor = SaumPalette.microphoneInUse
-                            let dotColors: [Color] = {
-                                var result: [Color] = []
-                                if snap.screenRecordingActive { result.append(screenDotColor) }
-                                if snap.cameraActive {
-                                    result.append(camDotColor)
-                                } else if snap.microphoneActive {
-                                    result.append(micDotColor)
-                                }
-                                return result
-                            }()
-                            let dotLabels: [String] = {
-                                var result: [String] = []
-                                if snap.screenRecordingActive { result.append(appState.t("notch.privacy.dot.screen_recording")) }
-                                if snap.cameraActive {
-                                    result.append(appState.t("notch.privacy.dot.camera"))
-                                } else if snap.microphoneActive {
-                                    result.append(appState.t("notch.privacy.dot.mic"))
-                                }
-                                return result
-                            }()
-                            let dotDiameter: CGFloat = dotColors.count > 1 ? 5.5 : 6.5
-                            HStack(spacing: 3) {
-                                ForEach(dotColors.indices, id: \.self) { index in
-                                    let color = dotColors[index]
-                                    Circle()
-                                        .fill(color)
-                                        .frame(width: dotDiameter, height: dotDiameter)
-                                        .shadow(color: color.opacity(0.65), radius: 3, x: 0, y: 0)
-                                }
+                        .frame(width: ringSize, height: ringSize)
+                        .scaleEffect(badgeHoverScale)
+                        .padding(.leading, leftOuterInset)
+                        .help(tooltipText)
+                        .accessibilityLabel(tooltipText)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                    } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
+                        let now = model.clockTick
+                        let baseTint = timer.isBreak ? SaumPalette.normal : SaumPalette.warning
+                        let timerTitle = appState.t(timer.isBreak ? "notch.timer.break_title" : "notch.timer.title")
+                        ScheduleCountdownRing(
+                            remainingFraction: timer.remainingFraction(at: now),
+                            color: timer.isPaused ? baseTint.opacity(0.45) : baseTint,
+                            size: ringSize,
+                            lineWidth: 3.2
+                        )
+                        .frame(width: ringSize, height: ringSize)
+                        .scaleEffect(badgeHoverScale)
+                        .padding(.leading, leftOuterInset)
+                        .help("\(timerTitle) · \(timer.formattedClock(at: now))")
+                        .accessibilityLabel("\(timerTitle) \(timer.formattedClock(at: now))")
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                    } else if let awake = model.keepAwakeState {
+                        let now = model.clockTick
+                        let tint = SaumPalette.warning
+                        let statusTip = "\(appState.t("keep_awake.title")) · \(awake.formattedStatusSummary(at: now, language: appState.language))"
+                        ZStack {
+                            if let fraction = awake.remainingFraction(at: now) {
+                                ScheduleCountdownRing(
+                                    remainingFraction: fraction,
+                                    color: tint.opacity(0.68),
+                                    size: ringSize,
+                                    lineWidth: 2.2
+                                )
+                            } else {
+                                Circle()
+                                    .inset(by: 1.1)
+                                    .stroke(tint.opacity(0.42), lineWidth: 1.8)
                             }
-                            .scaleEffect(badgeHoverScale)
-                            .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
-                            .help(dotLabels.joined(separator: " · "))
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text(verbatim: dotLabels.joined(separator: " · ")))
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
-                        } else if model.showsCapsLockOnRightEar {
-                            Image(systemName: "capslock.fill")
-                                .symbolRenderingMode(.monochrome)
-                                .font(NotchType.caption.weight(.semibold))
-                                .foregroundStyle(SaumPalette.normal)
-                                .frame(width: 14, height: 14)
-                                .scaleEffect(badgeHoverScale)
-                                .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
-                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
-                        } else if model.showsFocusOnRightEar {
-                            Image(systemName: model.focusState.symbolName)
-                                .symbolRenderingMode(.monochrome)
-                                .font(NotchType.caption.weight(.semibold))
-                                .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
-                                .frame(width: 14, height: 14)
-                                .scaleEffect(badgeHoverScale)
-                                .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
-                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
-                        } else if model.showsDownloadWings, let item = model.activeDownload {
-                            NotchDownloadWingView(item: item, showsValue: true)
-                                .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
-                                .onTapGesture(perform: onOpenDownload)
-                        } else if model.showsNowPlayingSpectrumOnRightEar {
-                            let track = model.nowPlayingTrack
-                            let playing = track?.isPlaying == true
-                            let activeLyrics: SongLyrics? = track.flatMap { t in
-                                model.nowPlayingLyrics?.id == MusicRecordingKey(t) ? model.nowPlayingLyrics?.lyrics : nil
-                            }
-                            NotchMiniSpectrumView(
-                                tint: model.nowPlayingAccentColor,
-                                isPlaying: playing,
-                                reduceMotion: reduceMotion,
-                                barWidth: 2.0,
-                                spacing: 1.8,
-                                maxHeight: 12,
-                                track: track,
-                                lyrics: activeLyrics
-                            )
-                            .frame(width: 16, height: 14)
-                            .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.spectrum", namespace: reduceMotion ? nil : nowPlayingNamespace))
-                            .scaleEffect(badgeHoverScale)
-                            .opacity(playing ? 1.0 : 0.48)
-                            .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.micro, reduceMotion: reduceMotion), value: playing)
-                            .padding(.trailing, layout.showsBadgesBelowNotch ? 0 : rightOuterInset)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                            Image(systemName: "cup.and.saucer.fill")
+                                .font(NotchType.micro)
+                                .foregroundStyle(tint.opacity(0.84))
                         }
+                        .frame(width: ringSize, height: ringSize)
+                        .scaleEffect(badgeHoverScale)
+                        .padding(.leading, leftOuterInset)
+                        .help(statusTip)
+                        .accessibilityLabel(statusTip)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                    } else if model.showsDownloadWings, let item = model.activeDownload {
+                        NotchDownloadWingView(item: item, showsValue: false)
+                            .padding(.leading, leftOuterInset)
+                            .onTapGesture(perform: onOpenDownload)
+                    } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
+                        let concentricRadius = max(5.0, min(7.5, bottomRadius - artConcentricInset))
+                        NotchRestingArtworkBadge(
+                            artwork: model.nowPlayingArtwork,
+                            accentColor: Color(nsColor: model.nowPlayingAccentColor),
+                            sourceSymbol: track.source.symbolName,
+                            size: artSize,
+                            cornerRadius: concentricRadius
+                        )
+                        .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: reduceMotion ? nil : nowPlayingNamespace))
+                        .scaleEffect((track.isPlaying || reduceMotion ? 1.0 : 0.94) * badgeHoverScale)
+                        .opacity(track.isPlaying ? 1.0 : 0.64)
+                        .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.emphasis, reduceMotion: reduceMotion), value: track.isPlaying)
+                        .padding(.leading, leftOuterInset)
+                        .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
+                        .accessibilityLabel("\(track.title) \(track.subtitle)")
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                     }
-                    .frame(width: layout.showsBadgesBelowNotch
-                        ? (model.hasRightEarContent ? (model.hasLeftEarContent ? model.notchWidth / 2 : model.notchWidth) : 0)
-                        : layout.wingWidth)
                 }
-                .frame(height: layout.showsBadgesBelowNotch ? 29 : earBandHeight)
-                .padding(.top, layout.showsBadgesBelowNotch ? model.notchHeight : 0)
-                .frame(height: model.currentHeight, alignment: .top)
+                .frame(width: layout.wingWidth)
+
+                Color.clear.frame(width: model.notchWidth)
+
+                let rightOuterInset: CGFloat = {
+                    let maxSafeInset = max(6.0, layout.wingWidth - 20.0)
+                    let ideal: CGFloat
+                    if model.showsNowPlayingSpectrumOnRightEar {
+                        ideal = max(6.0, (earBandHeight - 16) * 0.5)
+                    } else if model.showsPrivacyDotOnRightEar {
+                        let dotCount = (model.privacySensorSnapshot.screenRecordingActive ? 1 : 0)
+                            + ((model.privacySensorSnapshot.cameraActive || model.privacySensorSnapshot.microphoneActive) ? 1 : 0)
+                        ideal = dotCount > 1 ? max(6.0, (earBandHeight - 16) * 0.5) : max(8.0, (earBandHeight - 10) * 0.5)
+                    } else {
+                        ideal = max(7.0, (earBandHeight - 14) * 0.5)
+                    }
+                    return min(ideal, maxSafeInset)
+                }()
+                ZStack(alignment: .trailing) {
+                    Color.clear
+                    if model.showsPrivacyDotOnRightEar {
+                        let snap = model.privacySensorSnapshot
+                        let screenDotColor = SaumPalette.screenRecordingInUse
+                        let camDotColor = SaumPalette.cameraInUse
+                        let micDotColor = SaumPalette.microphoneInUse
+                        let dotColors: [Color] = {
+                            var result: [Color] = []
+                            if snap.screenRecordingActive { result.append(screenDotColor) }
+                            if snap.cameraActive {
+                                result.append(camDotColor)
+                            } else if snap.microphoneActive {
+                                result.append(micDotColor)
+                            }
+                            return result
+                        }()
+                        let dotLabels: [String] = {
+                            var result: [String] = []
+                            if snap.screenRecordingActive { result.append(appState.t("notch.privacy.dot.screen_recording")) }
+                            if snap.cameraActive {
+                                result.append(appState.t("notch.privacy.dot.camera"))
+                            } else if snap.microphoneActive {
+                                result.append(appState.t("notch.privacy.dot.mic"))
+                            }
+                            return result
+                        }()
+                        let dotDiameter: CGFloat = dotColors.count > 1 ? 5.5 : 6.5
+                        HStack(spacing: 3) {
+                            ForEach(dotColors.indices, id: \.self) { index in
+                                let color = dotColors[index]
+                                Circle()
+                                    .fill(color)
+                                    .frame(width: dotDiameter, height: dotDiameter)
+                                    .shadow(color: color.opacity(0.65), radius: 3, x: 0, y: 0)
+                            }
+                        }
+                        .scaleEffect(badgeHoverScale)
+                        .padding(.trailing, rightOuterInset)
+                        .help(dotLabels.joined(separator: " · "))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(verbatim: dotLabels.joined(separator: " · ")))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                    } else if model.showsCapsLockOnRightEar {
+                        Image(systemName: "capslock.fill")
+                            .symbolRenderingMode(.monochrome)
+                            .font(NotchType.caption.weight(.semibold))
+                            .foregroundStyle(SaumPalette.normal)
+                            .frame(width: 14, height: 14)
+                            .scaleEffect(badgeHoverScale)
+                            .padding(.trailing, rightOuterInset)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                    } else if model.showsFocusOnRightEar {
+                        Image(systemName: model.focusState.symbolName)
+                            .symbolRenderingMode(.monochrome)
+                            .font(NotchType.caption.weight(.semibold))
+                            .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
+                            .frame(width: 14, height: 14)
+                            .scaleEffect(badgeHoverScale)
+                            .padding(.trailing, rightOuterInset)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                    } else if model.showsDownloadWings, let item = model.activeDownload {
+                        NotchDownloadWingView(item: item, showsValue: true)
+                            .padding(.trailing, rightOuterInset)
+                            .onTapGesture(perform: onOpenDownload)
+                    } else if model.showsNowPlayingSpectrumOnRightEar {
+                        let track = model.nowPlayingTrack
+                        let playing = track?.isPlaying == true
+                        let activeLyrics: SongLyrics? = track.flatMap { t in
+                            model.nowPlayingLyrics?.id == MusicRecordingKey(t) ? model.nowPlayingLyrics?.lyrics : nil
+                        }
+                        NotchMiniSpectrumView(
+                            tint: model.nowPlayingAccentColor,
+                            isPlaying: playing,
+                            reduceMotion: reduceMotion,
+                            barWidth: 2.0,
+                            spacing: 1.8,
+                            maxHeight: 12,
+                            track: track,
+                            lyrics: activeLyrics
+                        )
+                        .frame(width: 16, height: 14)
+                        .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.spectrum", namespace: reduceMotion ? nil : nowPlayingNamespace))
+                        .scaleEffect(badgeHoverScale)
+                        .opacity(playing ? 1.0 : 0.48)
+                        .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.micro, reduceMotion: reduceMotion), value: playing)
+                        .padding(.trailing, rightOuterInset)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                    }
+                }
+                .frame(width: layout.wingWidth)
             }
+            .frame(height: earBandHeight)
+            .frame(height: model.currentHeight, alignment: .top)
         } else {
             Color.clear
                 .frame(height: model.currentHeight)
@@ -268,8 +257,6 @@ extension NotchIslandSurfaceView {
 
     var collapsedAndHoverContent: some View {
         let isHovering = (model.phase == .hoverPeek)
-        let layout = model.restingLayout(isHovering: isHovering)
-        let badgeRow: CGFloat = layout.showsBadgesBelowNotch ? NotchRestingLayout.belowNotchChinHeight : 0
         return ZStack(alignment: .top) {
             collapsedWingStrip
             if model.hasActiveCountdownHint, let hint = model.activeCountdownHint {
@@ -282,7 +269,7 @@ extension NotchIslandSurfaceView {
                 .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0, anchor: .center)
                 .offset(y: (isHovering && !reduceMotion) ? 2.0 : 0)
                 .padding(.horizontal, max(14, earRadius + 14))
-                .padding(.top, model.notchHeight + badgeRow)
+                .padding(.top, model.notchHeight)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
             } else if model.hasCollapsedLyricContent, let track = model.nowPlayingTrack {
                 let rec = MusicRecordingKey(track)
@@ -296,7 +283,7 @@ extension NotchIslandSurfaceView {
                 .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0, anchor: .center)
                 .offset(y: (isHovering && !reduceMotion) ? 2.0 : 0)
                 .padding(.horizontal, max(14, earRadius + 14))
-                .padding(.top, model.notchHeight + badgeRow)
+                .padding(.top, model.notchHeight)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
             }
             if isHovering && !model.hasCollapsedChinContent {
