@@ -5,6 +5,16 @@ import SaumCore
 enum MenuBarReading {
     enum BatteryState { case onBattery, charging, plugged, paused, discharging }
 
+    static func batterySymbol(percent: Int) -> String {
+        switch percent {
+        case ..<13: "battery.0percent"
+        case 13..<38: "battery.25percent"
+        case 38..<63: "battery.50percent"
+        case 63..<88: "battery.75percent"
+        default: "battery.100percent"
+        }
+    }
+
     static func batteryState(
         for bat: BatteryTelemetry,
         isDischargeActive: Bool,
@@ -95,13 +105,7 @@ enum MenuBarReading {
             text = String(format: "%.0f%%", Self.sanitizedRounded(v))
         case let .battery(percent, state):
             let pct = min(100, max(0, percent))
-            var symbol = switch pct {
-            case ..<13: "battery.0percent"
-            case 13..<38: "battery.25percent"
-            case 38..<63: "battery.50percent"
-            case 63..<88: "battery.75percent"
-            default: "battery.100percent"
-            }
+            var symbol = Self.batterySymbol(percent: pct)
             switch state {
             case .discharging:
                 overlay = "bolt.slash.circle.fill"

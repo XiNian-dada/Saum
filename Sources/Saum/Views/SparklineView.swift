@@ -5,19 +5,20 @@ struct SparklineView: View {
     let values: [Double]
     var maxValue: Double = 100
     let color: Color
+    var chartHeight: CGFloat = 24
 
     var body: some View {
         Canvas { context, size in
             guard values.count >= 2, maxValue > 0 else { return }
 
-            let width = size.width
+            let width = max(0, size.width - 5)
             let height = size.height
             let stepX = width / CGFloat(values.count - 1)
 
             let points: [CGPoint] = values.enumerated().map { idx, raw in
-                let x = CGFloat(idx) * stepX
+                let x = 2.5 + CGFloat(idx) * stepX
                 let clamped = min(max(raw / maxValue, 0), 1)
-                let y = height - CGFloat(clamped) * (height - 4) - 2
+                let y = height - CGFloat(clamped) * (height - 6) - 3
                 return CGPoint(x: x, y: y)
             }
 
@@ -54,8 +55,8 @@ struct SparklineView: View {
                 context.fill(
                     fillPath,
                     with: .linearGradient(
-                        Gradient(colors: [color.opacity(0.22), .clear]),
-                        startPoint: CGPoint(x: 0, y: 0),
+                        Gradient(colors: [color.opacity(0.24), .clear]),
+                        startPoint: CGPoint(x: 0, y: linePath.boundingRect.minY),
                         endPoint: CGPoint(x: 0, y: height)
                     )
                 )
@@ -65,10 +66,10 @@ struct SparklineView: View {
                     style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
                 )
 
-                let dotRect = CGRect(x: last.x - 1.75, y: last.y - 1.75, width: 3.5, height: 3.5)
+                let dotRect = CGRect(x: last.x - 2.5, y: last.y - 2.5, width: 5, height: 5)
                 context.fill(Path(ellipseIn: dotRect), with: .color(color))
             }
         }
-        .frame(height: 24)
+        .frame(height: chartHeight)
     }
 }

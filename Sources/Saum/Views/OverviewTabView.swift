@@ -5,7 +5,7 @@ struct OverviewTabView: View {
     @Bindable var state: AppState
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             OverviewAnomaliesSection(state: state)
             OverviewPrimaryVitalsSection(state: state)
 
@@ -26,134 +26,110 @@ struct OverviewTabView: View {
 
 private struct OverviewPrimaryVitalsSection: View {
     let state: AppState
+    @Environment(\.colorScheme) private var colorScheme
 
-    private enum PrimaryVitalKind: String, Identifiable {
-        case cpu, memory, disk, battery
-        var id: String { rawValue }
+    private var statusContrast: Color {
+        colorScheme == .light ? Color(white: 0.62) : .white
     }
 
     var body: some View {
-        let cards = visiblePrimaryCards
-        if !cards.isEmpty {
-            SurfaceCard(padding: 4) {
-                VStack(spacing: 0) {
-                    metricRow(cards.prefix(2))
-                    if cards.count > 2 {
-                        Divider().padding(.horizontal, 12)
-                        metricRow(cards.dropFirst(2))
+        if state.prefs.showOverviewCPU || state.prefs.showOverviewMemory {
+            HStack(spacing: 8) {
+                if state.prefs.showOverviewCPU {
+                    Button {
+                        state.temporarilyRevealedTabs.insert(.processes)
+                        state.processSortMode = .cpu
+                        state.selectedTab = .processes
+                    } label: {
+                        cpuCard
+                    }
+                }
+                if state.prefs.showOverviewMemory {
+                    Button {
+                        state.openMemoryReclaim()
+                    } label: {
+                        memoryCard
                     }
                 }
             }
+            .buttonStyle(OverviewMetricButtonStyle())
         }
-    }
-
-    private func metricRow(_ cards: ArraySlice<PrimaryVitalKind>) -> some View {
-        let chartHeight: CGFloat = cards.contains(.cpu) || cards.contains(.memory) ? 28 : 12
-        return HStack(spacing: 0) {
-            ForEach(cards) { kind in
-                primaryCardView(for: kind, chartHeight: chartHeight)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .overlay {
-            if cards.count == 2 {
-                HStack { Divider() }.padding(.vertical, 12)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    private var visiblePrimaryCards: [PrimaryVitalKind] {
-        var list: [PrimaryVitalKind] = []
-        if state.prefs.showOverviewCPU { list.append(.cpu) }
-        if state.prefs.showOverviewMemory { list.append(.memory) }
-        if state.prefs.showOverviewDisk { list.append(.disk) }
-        if state.prefs.showOverviewBattery, state.battery != nil { list.append(.battery) }
-        return list
-    }
-
-    @ViewBuilder
-    private func primaryCardView(for kind: PrimaryVitalKind, chartHeight: CGFloat) -> some View {
-        switch kind {
-        case .cpu:
-            Button {
-                state.temporarilyRevealedTabs.insert(.processes)
-                state.processSortMode = .cpu
-                state.selectedTab = .processes
-            } label: {
-                cpuCard
-            }.buttonStyle(.plain)
-        case .memory:
-            Button {
-                state.openMemoryReclaim()
-            } label: {
-                memoryCard
-            }.buttonStyle(.plain)
-        case .disk:
-            Button {
-                state.temporarilyRevealedTabs.insert(.ports)
-                state.selectedPortsSection = .logs
-                state.selectedTab = .ports
-            } label: {
-                diskCard(chartHeight: chartHeight)
-            }.buttonStyle(.plain)
-        case .battery:
-            if let bat = state.battery {
-                batteryCard(bat, chartHeight: chartHeight)
+        let battery = state.prefs.showOverviewBattery ? state.battery : nil
+        if state.prefs.showOverviewDisk || battery != nil {
+            SurfaceCard(padding: 4) {
+                VStack(spacing: 0) {
+                    if state.prefs.showOverviewDisk {
+                        Button {
+                            state.temporarilyRevealedTabs.insert(.ports)
+                            state.selectedPortsSection = .logs
+                            state.selectedTab = .ports
+                        } label: {
+                            diskCard
+                        }
+                    }
+                    if let battery {
+                        if state.prefs.showOverviewDisk {
+                            Divider().padding(.leading, 58).padding(.trailing, 12)
+                        }
+                        batteryCard(battery)
+                    }
+                }
+                .buttonStyle(OverviewMetricButtonStyle())
             }
         }
     }
 
     private func metricTile<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6, content: content)
+        VStack(alignment: .leading, spacing: 3, content: content)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .interactiveRow(cornerRadius: SaumRadius.subcard)
     }
 
     private func reading(_ value: String?, detail: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(value ?? "—")
-                .font(.system(size: 21, weight: .medium))
+                .font(.system(size: 33, weight: .medium, design: .rounded))
                 .layoutPriority(1)
             if let detail {
                 Text(detail)
-                    .font(.subheadline)
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(Color.readableSecondary)
             }
         }
         .monospacedDigit()
-        .frame(height: 26, alignment: .leading)
+        .frame(height: 39, alignment: .leading)
     }
 
     private var cpuCard: some View {
         metricTile {
             Group {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(state.t("overview.cpu"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                    Label(state.t("overview.cpu"), systemImage: "cpu")
+                        .font(.body.weight(.semibold))
                     Spacer()
                     if let temp = state.vitals?.socPeakTempC {
                         Text(state.f("overview.soc_temp_fmt", PopoverTemperatureFormatter.format(temp)))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(temp >= 95 ? SaumPalette.critical : (temp >= 75 ? SaumPalette.warning : Color.readableSecondary))
+                            .colorMultiply(statusContrast)
                             .monospacedDigit()
                     }
                 }
                 .frame(height: 18)
 
-                reading(state.vitals.map { String(format: "%.1f%%", $0.cpuTotalPercent) })
+                reading(state.vitals.map { String(format: "%.1f", $0.cpuTotalPercent) }, detail: state.vitals == nil ? nil : "%")
 
                 Group {
                     if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
                         SparklineView(
                             values: state.cpuHistory,
                             maxValue: 100,
-                            color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor
+                            color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor,
+                            chartHeight: 34
                         )
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(state.t("overview.cpu"))
@@ -165,7 +141,7 @@ private struct OverviewPrimaryVitalsSection: View {
                         )
                     }
                 }
-                .frame(height: 28, alignment: .center)
+                .frame(height: state.prefs.showOverviewSparklines ? 34 : 14)
 
                 vitalFooterCaption(state.vitals.map { state.f("overview.load_fmt", $0.load1, $0.load5, $0.load15) })
             }
@@ -176,29 +152,28 @@ private struct OverviewPrimaryVitalsSection: View {
         metricTile {
             Group {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(state.t("overview.memory"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                    Label(state.t("overview.memory"), systemImage: "memorychip")
+                        .font(.body.weight(.semibold))
                     Spacer()
                     if let v = state.vitals {
                         Text(v.memoryPressure.localizedLabel(language: state.language))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(v.memoryPressure == .normal ? Color.readableSecondary : pressureColor(v.memoryPressure))
+                            .colorMultiply(statusContrast)
                     }
                 }
                 .frame(height: 18)
 
-                reading(
-                    state.vitals.map { SaumFormat.bytes($0.memoryUsedBytes) },
-                    detail: state.vitals.map { "/ \(SaumFormat.bytes($0.memoryTotalBytes))" }
-                )
+                let used = state.vitals.map { SaumFormat.bytes($0.memoryUsedBytes).split(separator: " ") }
+                reading(used?.first.map(String.init), detail: state.vitals.map { "\(used?.last ?? "") / \(SaumFormat.bytes($0.memoryTotalBytes))" })
 
                 Group {
                     if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
                         SparklineView(
                             values: state.memoryHistory,
                             maxValue: 100,
-                            color: pressureColor(state.vitals?.memoryPressure ?? .normal)
+                            color: pressureColor(state.vitals?.memoryPressure ?? .normal),
+                            chartHeight: 34
                         )
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(state.t("overview.memory"))
@@ -210,43 +185,25 @@ private struct OverviewPrimaryVitalsSection: View {
                         )
                     }
                 }
-                .frame(height: 28, alignment: .center)
+                .frame(height: state.prefs.showOverviewSparklines ? 34 : 14)
 
                 vitalFooterCaption(state.vitals.map { state.f("overview.comp_swap_fmt", SaumFormat.bytes($0.memoryCompressedBytes), SaumFormat.bytes($0.swapUsedBytes)) })
             }
         }
     }
 
-    private func diskCard(chartHeight: CGFloat) -> some View {
-        metricTile {
-            Group {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(state.t("overview.disk"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                    Spacer()
-                    if let v = state.vitals {
-                        Text(state.f("overview.used_of_fmt", v.diskUsedPercent, SaumFormat.bytes(v.diskTotalBytes)))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-                }
-                .frame(height: 18)
-
-                reading(state.vitals.map { state.f("overview.free_fmt", SaumFormat.bytes($0.diskFreeBytes)) })
-
-                AnimatedGaugeBar(
-                    progress: (state.vitals?.diskUsedPercent ?? 0) / 100.0,
-                    tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? SaumPalette.warning : .accentColor,
-                    height: 4
-                )
-                .frame(height: chartHeight)
-
-                vitalFooterCaption(state.vitals.map { state.f("overview.disk_io_fmt", SaumFormat.rate($0.diskReadBytesPerSec), SaumFormat.rate($0.diskWriteBytesPerSec)) })
-            }
-        }
+    private var diskCard: some View {
+        let vitals = state.vitals
+        let percent = vitals?.diskUsedPercent ?? 0
+        return OverviewCapacityRow(
+            symbol: "internaldrive.fill",
+            percent: percent,
+            tint: percent > 90 ? SaumPalette.warning : .accentColor,
+            title: state.t("overview.disk"),
+            detail: vitals.map { state.f("overview.used_of_fmt", $0.diskUsedPercent, SaumFormat.bytes($0.diskTotalBytes)) },
+            value: vitals.map { state.f("overview.free_fmt", SaumFormat.bytes($0.diskFreeBytes)) },
+            caption: vitals.map { state.f("overview.disk_io_fmt", SaumFormat.rate($0.diskReadBytesPerSec), SaumFormat.rate($0.diskWriteBytesPerSec)) }
+        )
     }
 
     private func vitalFooterCaption(_ text: String?) -> some View {
@@ -258,7 +215,7 @@ private struct OverviewPrimaryVitalsSection: View {
             .frame(height: 15, alignment: .leading)
     }
 
-    private func batteryCard(_ bat: BatteryTelemetry, chartHeight: CGFloat) -> some View {
+    private func batteryCard(_ bat: BatteryTelemetry) -> some View {
         let isAtConfiguredLimit = state.prefs.chargeLimitEnabled
             && bat.chargePercent + state.prefs.chargeHysteresisPercent >= state.prefs.chargeLimitPercent
         let isInhibitedBelowLimit = bat.isChargingInhibitedSMC && !isAtConfiguredLimit
@@ -291,67 +248,30 @@ private struct OverviewPrimaryVitalsSection: View {
             return bat.isCharging ? SaumPalette.normal : .accentColor
         }()
 
+        let description: String
+        if state.prefs.chargeLimitEnabled {
+            description = state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent)
+        } else if let temp = bat.batteryTempC {
+            description = state.f("overview.battery_temp_cycles_fmt", PopoverTemperatureFormatter.format(temp), bat.cycleCount)
+        } else {
+            description = state.f("overview.battery_cycles_fmt", bat.cycleCount)
+        }
         return Button {
             state.temporarilyRevealedTabs.insert(.battery)
             state.selectedTab = .battery
         } label: {
-            metricTile {
-                Group {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(state.t("overview.battery"))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
-                        Spacer()
-                        Text(statusText)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(statusTextColor)
-                            .lineLimit(1)
-                    }
-                    .frame(height: 18)
-
-                    HStack(alignment: .firstTextBaseline) {
-                        reading("\(bat.chargePercent)%")
-                        Spacer()
-                        if let sysW = bat.systemPowerW {
-                            Text(state.f("overview.power_fmt", sysW))
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                        }
-                    }
-
-                    AnimatedGaugeBar(
-                        progress: Double(bat.chargePercent) / 100.0,
-                        tint: tintColor,
-                        height: 4
-                    )
-                    .frame(height: chartHeight)
-
-                    Group {
-                        if state.prefs.chargeLimitEnabled {
-                            Text(state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent))
-                                .font(.subheadline)
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        } else if let temp = bat.batteryTempC {
-                            Text(state.f("overview.battery_temp_cycles_fmt", PopoverTemperatureFormatter.format(temp), bat.cycleCount))
-                                .font(.subheadline)
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        } else {
-                            Text(state.f("overview.battery_cycles_fmt", bat.cycleCount))
-                                .font(.subheadline)
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                        }
-                    }
-                    .frame(height: 15, alignment: .leading)
-                }
-            }
+            OverviewCapacityRow(
+                symbol: bat.isCharging ? "bolt.fill" : MenuBarReading.batterySymbol(percent: bat.chargePercent),
+                percent: Double(bat.chargePercent),
+                tint: tintColor,
+                title: state.t("overview.battery"),
+                detail: statusText,
+                value: "\(bat.chargePercent)%",
+                caption: [bat.systemPowerW.map { state.f("overview.power_fmt", $0) }, description].compactMap { $0 }.joined(separator: " · "),
+                detailColor: statusTextColor,
+                detailContrast: statusContrast
+            )
         }
-        .buttonStyle(.plain)
     }
 
     private func pressureColor(_ level: MemoryPressureLevel) -> Color {
@@ -365,6 +285,63 @@ private struct OverviewPrimaryVitalsSection: View {
 
 }
 
+private struct OverviewMetricButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .animation(reduceMotion ? nil : SaumMotion.gentle, value: configuration.isPressed)
+    }
+}
+
+private struct OverviewCapacityRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let symbol: String
+    let percent: Double
+    let tint: Color
+    let title: String
+    let detail: String?
+    let value: String?
+    let caption: String?
+    var detailColor: Color = .readableSecondary
+    var detailContrast: Color = .white
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().stroke(Color.primary.opacity(contrast == .increased ? 0.24 : 0.10), lineWidth: 3)
+                Circle()
+                    .trim(from: 0, to: min(max(percent / 100, 0), 1))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(reduceMotion ? nil : SaumMotion.gentle, value: percent)
+                Image(systemName: symbol).font(.system(size: 13, weight: .medium))
+            }
+            .frame(width: 34, height: 34)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.body.weight(.semibold))
+                Text(detail ?? "—").foregroundStyle(detailColor).colorMultiply(detailContrast)
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(value ?? "—").font(.body.weight(.semibold))
+                Text(caption ?? "—").foregroundStyle(Color.readableSecondary)
+            }
+        }
+        .font(.subheadline)
+        .lineLimit(1)
+        .minimumScaleFactor(0.84)
+        .monospacedDigit()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .interactiveRow(cornerRadius: SaumRadius.subcard)
+    }
+}
+
 private struct OverviewNetAndFansSection: View {
     let state: AppState
 
@@ -376,7 +353,7 @@ private struct OverviewNetAndFansSection: View {
                         Image(systemName: "arrow.up.arrow.down")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
-                        Text(state.t("overview.net_fans"))
+                        Text(state.t("settings.menubar.network"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                     }
@@ -439,7 +416,8 @@ private struct OverviewNetAndFansSection: View {
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(Color.readableSecondary)
                                 if !state.fans.isEmpty {
-                                    Text((state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language))
+                                    let mode = (state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language)
+                                    Text("\(state.t("tab.fans")) · \(mode)")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(Color.readableSecondary)
                                 }
