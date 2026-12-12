@@ -8,6 +8,7 @@
   <link rel="icon" href="../assets/app-icon.png">
   <link rel="preload" href="alpenglow.webp" as="image">
   <link rel="stylesheet" href="style.css">
+  <script src="captures/frames.js" defer></script>
   <script src="main.js" defer></script>
 </head>
 <body>
@@ -21,19 +22,10 @@
     <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20M4 6.5h16M4 17.5h16"/></symbol>
     <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4.7q0-2.3 2-1.1l13 7.3q1.8 1.1 0 2.2L8 20.4q-2 1.2-2-1.1Z"/></symbol>
     <symbol id="pause" viewBox="0 0 24 24"><rect x="5" y="3" width="4.5" height="18" rx="1" fill="currentColor"/><rect x="14.5" y="3" width="4.5" height="18" rx="1" fill="currentColor"/></symbol>
-    <symbol id="next" viewBox="0 0 24 24"><path fill="currentColor" d="M2 5v14l10-7zm10 0v14l10-7z"/></symbol>
-    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
-    <symbol id="music" viewBox="0 0 24 24"><path d="M9 17V5l11-2v12M9 9l11-2"/><g fill="currentColor"><ellipse cx="6" cy="18" rx="3" ry="2.6"/><ellipse cx="17" cy="16" rx="3" ry="2.6"/></g></symbol>
-    <symbol id="buds" viewBox="0 0 24 24"><path d="M8 6a3.4 3.4 0 1 0-4 5.4V19a1.5 1.5 0 0 0 3 0v-8a4 4 0 0 0 2-1h1V6zm8 0a3.4 3.4 0 1 1 4 5.4V19a1.5 1.5 0 0 1-3 0v-8a4 4 0 0 1-2-1h-1V6z"/></symbol>
-    <symbol id="download" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.7"/><path d="M12 6.5v10m-4-4 4 4 4-4"/></symbol>
-    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M7 2v4m10-4v4M3 9h18M8 13h.5m3.5 0h.5m3.5 0h.5M8 17h.5m3.5 0h.5"/></symbol>
     <symbol id="battery" viewBox="0 0 26 24"><rect x="1" y="6" width="21" height="12" rx="3"/><path d="M25 11v2"/><rect x="4" y="9" width="12" height="6" rx="1" fill="currentColor" stroke="none"/></symbol>
-    <symbol id="wifi" viewBox="0 0 24 24"><path stroke-width="2.6" d="M1 8q11-9 22 0M5 12q7-6 14 0M9 16q3-3 6 0M12 19h0"/></symbol>
-    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="control" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="3.5"/><rect x="2" y="14" width="20" height="7" rx="3.5"/><path stroke-width="3" d="M6 6.5h0m12 11h0"/></symbol>
-    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="replay" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></symbol>
     <symbol id="cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></symbol>
   </svg>
@@ -59,124 +51,62 @@
       <p><span data-en="Notch Island, menu bar organization ">灵动半岛、顶栏收纳与系统监控，</span><span data-en="and system monitoring for Mac.">专为 Mac 打造。</span></p>
       <div class="actions">
         <button class="primary" data-install><svg><use href="#apple"/></svg><span data-en="Download for Mac">下载 Mac 版</span></button>
-        <button class="secondary" id="watch"><svg><use href="#play"/></svg><span data-en="Watch demo">观看演示</span></button>
+        <button class="secondary" id="watch"><svg><use href="#play"/></svg><span data-en="Watch film">观看短片</span></button>
       </div>
 
-      <div class="device" id="island">
-        <div class="display">
-          <div class="menubar" aria-hidden="true">
-            <svg><use href="#apple"/></svg><b data-en="Finder">访达</b>
-            <span data-en="File　 Edit　 View　 Go">文件　 编辑　 显示　 前往</span>
-            <svg class="power"><use href="#battery"/></svg><svg><use href="#wifi"/></svg>
-            <svg class="utility"><use href="#search"/></svg><svg class="utility"><use href="#control"/></svg>
-            <time data-en="Mon Jun 9　9:41 AM">6月9日 周一 09:41</time>
-          </div>
-          <div class="notch" data-scene="music">
-            <button id="fold" aria-expanded="true" aria-label="收起灵动半岛" data-label="Collapse Notch Island">
-              <svg class="mini"><use href="#music"/></svg>
-              <svg><use href="#chevron"/></svg>
-            </button>
-            <div id="panels">
-              <div id="music-panel">
-                <div class="track">
-                  <div class="cover"></div>
-                  <div><strong id="title">Afterglow</strong><small id="artist">The Slow Hours</small></div>
-                  <div class="spectrum" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-                </div>
-                <div class="scrub">
-                  <span id="elapsed">1:24</span>
-                  <input type="range" min="0" max="224" value="84" id="position" aria-label="模拟播放进度" data-label="Simulated playback position">
-                  <span id="remaining">−2:20</span>
-                </div>
-                <div class="transport">
-                  <button id="prev" aria-label="上一首" data-label="Previous"><svg><use href="#next"/></svg></button>
-                  <button id="toggle" aria-label="暂停" data-label="Pause"><svg><use href="#pause"/></svg></button>
-                  <button id="skip" aria-label="下一首" data-label="Next"><svg><use href="#next"/></svg></button>
-                </div>
-              </div>
-              <div id="buds-panel" hidden>
-                <strong>AirPods Pro</strong>
-                <div class="cells">
-                  <div><b class="ear"></b><small data-en="Left">左耳</small>92%</div>
-                  <div><b class="case"></b><small data-en="Case">充电盒</small>78%</div>
-                  <div><b class="ear right"></b><small data-en="Right">右耳</small>95%</div>
-                </div>
-              </div>
-              <div id="download-panel" hidden>
-                <div class="track">
-                  <svg><use href="#download"/></svg>
-                  <div><strong>Alpenglow.zip</strong><small id="transfer"></small></div>
-                  <button id="restart" aria-label="重新演示下载" data-label="Replay download"><svg><use href="#replay"/></svg></button>
-                </div>
-                <progress max="100" value="25"></progress>
-              </div>
-              <div id="calendar-panel" hidden>
-                <div id="week"></div>
-                <div class="appointment"><strong></strong><small></small></div>
-              </div>
-              <div id="battery-panel" hidden>
-                <div class="track">
-                  <svg><use href="#battery"/></svg>
-                  <div><strong data-en="Charge limit reached">已达到充电上限</strong><small data-en="Connected to power">电源适配器已接入</small></div>
-                  <strong>80%</strong>
-                </div>
-              </div>
+      <figure id="island">
+        <div class="device">
+          <div class="display">
+            <div class="surface">
+              <canvas width="1088" height="672" role="img" aria-label="灵动半岛原生录制" data-label="Native Notch Island recording"></canvas>
+              <div id="hotspots"></div>
+            </div>
+            <div class="scenes" role="group" aria-label="选择录制场景" data-label="Choose a recording">
+              <button data-clip="now_playing" aria-pressed="true" data-en="Music">音乐</button>
+              <button data-clip="airpods_3d" aria-pressed="false">AirPods</button>
+              <button data-clip="workspace" aria-pressed="false" data-en="Calendar">日程</button>
+              <button data-clip="downloads" aria-pressed="false" data-en="Downloads">下载</button>
+              <label><span data-en="More">更多</span>
+                <select id="clips" aria-label="全部录制场景" data-label="All recordings"></select>
+              </label>
             </div>
           </div>
-          <div class="scenes" role="group" aria-label="交互模拟" data-label="Interactive simulation">
-            <button data-scene="music" aria-pressed="true"><svg><use href="#music"/></svg><span data-en="Music">音乐</span></button>
-            <button data-scene="buds" aria-pressed="false"><svg><use href="#buds"/></svg><span>AirPods</span></button>
-            <button data-scene="download" aria-pressed="false"><svg><use href="#download"/></svg><span data-en="Downloads">下载</span></button>
-            <button data-scene="calendar" aria-pressed="false"><svg><use href="#calendar"/></svg><span data-en="Calendar">日程</span></button>
-            <button data-scene="battery" aria-pressed="false"><svg><use href="#battery"/></svg><span data-en="Power">电池</span></button>
-          </div>
         </div>
-      </div>
-      <p class="caption" data-en="Interactive preview · Try the controls or switch scenes. Playback is silent.">交互预览 · 试试切歌、收起半岛或切换场景。音乐为静音模拟。</p>
+        <figcaption>
+          <div class="transport">
+            <button id="toggle" aria-label="播放" data-label="Play"><svg><use href="#play"/></svg></button>
+            <button id="restart" aria-label="重播" data-label="Restart"><svg><use href="#replay"/></svg></button>
+            <input id="position" type="range" min="0" max="209" value="0" aria-label="逐帧查看" data-label="Scrub through frames">
+            <output for="position"></output>
+          </div>
+          <p id="description" aria-live="polite"></p>
+          <small data-en="Native SaumBench recordings · Sample events · 25 fps">SaumBench 原生界面录制 · 示例事件 · 25 帧 / 秒</small>
+        </figcaption>
+      </figure>
     </section>
 
     <section class="features wrap" id="features">
-      <div class="description">
+      <div>
         <h2 data-en="A closer look at your Mac.">顶栏之下，一目了然。</h2>
         <div class="options">
-          <button aria-pressed="true" data-feature="shelf">
-            <svg><use href="#control"/></svg><strong data-en="Menu bar shelf">顶栏收纳</strong>
-            <span data-en="Keep essentials in sight. Reveal the rest in a second row with a click or shortcut.">把常用图标留在顶栏，其余收到第二行。点击或按下快捷键，随时取用。</span>
-          </button>
-          <button aria-pressed="false" data-feature="monitor">
+          <button aria-pressed="true" data-panel="overview">
             <svg><use href="#cpu"/></svg><strong data-en="System monitoring">系统监控</strong>
-            <span data-en="Watch CPU, memory and network activity. Follow a spike back to the app and its child processes.">查看 CPU、内存和网速。遇到占用突增，按应用展开进程树，找到具体的子进程。</span>
+            <span data-en="Check CPU, memory and disk activity together. Open the process tree to investigate a spike.">在概览里查看 CPU、内存和磁盘状态。遇到占用突增，打开进程树，找到具体的子进程。</span>
           </button>
-          <button aria-pressed="false" data-feature="charge">
+          <button aria-pressed="false" data-panel="shelf">
+            <svg><use href="#control"/></svg><strong data-en="Menu bar shelf">顶栏收纳</strong>
+            <span data-en="Keep everyday controls in sight. Bring up the extra row with a click or shortcut.">把常用图标留在顶栏，其余收到第二行。点击或按下快捷键，随时取用。</span>
+          </button>
+          <button aria-pressed="false" data-panel="battery">
             <svg><use href="#battery"/></svg><strong data-en="Battery controls">电池管理</strong>
-            <span data-en="Set a charging limit on supported Macs, or top up to 100% before heading out. Hardware changes require authorization.">长时间接电时，在支持的机型上设定充电上限。出门前可以临时充满，硬件控制需单独授权。</span>
+            <span data-en="On supported Macs, set a charging limit or top up before heading out. Hardware controls require separate authorization.">长时间接电时，在支持的机型上设定充电上限。出门前可以临时充满，硬件控制需单独授权。</span>
           </button>
         </div>
       </div>
-      <div class="demo">
-        <div id="shelf" class="mock">
-          <div class="topline">
-            <button aria-expanded="true" id="more" aria-label="切换扩展顶栏" data-label="Toggle shelf"><svg><use href="#chevron"/></svg></button>
-            <svg><use href="#cpu"/></svg> 12% <svg><use href="#battery"/></svg><svg><use href="#wifi"/></svg><svg><use href="#control"/></svg> 09:41
-          </div>
-          <div class="extra"><svg><use href="#music"/></svg><svg><use href="#calendar"/></svg><svg><use href="#buds"/></svg><svg><use href="#download"/></svg><svg><use href="#search"/></svg></div>
-        </div>
-        <div id="monitor" class="mock" hidden>
-          <div><b data-en="Processes">进程</b><b>CPU</b><b data-en="Memory">内存</b></div>
-          <details open>
-            <summary><b>Safari</b><span>8.5%</span><span>972 MB</span></summary>
-            <div><span>WebKit</span><span>6.1%</span><span>720 MB</span></div>
-            <div><span>Safari</span><span>2.4%</span><span>252 MB</span></div>
-          </details>
-          <div><b data-en="Finder">访达</b><span>1.3%</span><span>134 MB</span></div>
-        </div>
-        <div id="charge" class="mock" hidden>
-          <svg><use href="#battery"/></svg>
-          <strong data-en="Charging limit">充电上限</strong><output for="limit">80%</output>
-          <input type="range" id="limit" min="50" max="95" value="80" aria-label="模拟充电上限" data-label="Simulated charging limit">
-        </div>
-        <small data-en="Interactive preview · Sample data only">交互预览 · 仅使用示例数据</small>
-      </div>
+      <figure class="capture">
+        <img src="captures/overview.webp" alt="系统概览" loading="lazy">
+        <figcaption data-en="Native screenshots · Sample data · Battery detail cropped">原生界面截图 · 含示例数据 · 电池页为局部</figcaption>
+      </figure>
     </section>
 
     <section class="faq wrap" id="faq">
@@ -184,7 +114,7 @@
       <div>
         <details>
           <summary data-en="Does my Mac need a notch?">没有刘海的 Mac 也能用吗？</summary>
-          <p data-en="Yes. Saum supports macOS 14 Sonoma and later on Apple silicon and Intel. Only Notch Island requires a built-in MacBook display with a physical notch.">可以。Saum 支持运行 macOS 14 Sonoma 或更高版本的 Apple 芯片和 Intel Mac。只有灵动半岛需要带物理刘海的 MacBook 内建显示屏，外接屏也能用顶栏收纳和系统监控。</p>
+          <p data-en="No. Saum supports macOS 14 Sonoma and later on Apple silicon and Intel. Only Notch Island requires a built-in MacBook display with a physical notch.">可以。Saum 支持运行 macOS 14 Sonoma 或更高版本的 Apple 芯片和 Intel Mac。只有灵动半岛需要带物理刘海的 MacBook 内建显示屏，外接屏也能用顶栏收纳和系统监控。</p>
         </details>
         <details>
           <summary data-en="Which music players work with Saum?">灵动半岛支持哪些播放器？</summary>
@@ -208,6 +138,11 @@
     </section>
   </main>
 
+  <dialog id="film" aria-label="Saum 介绍短片" data-label="Saum product film">
+    <button class="close" aria-label="关闭" data-label="Close"><svg><use href="#close"/></svg></button>
+    <video controls playsinline preload="none" width="1920" height="1080" src="captures/intro.mp4"></video>
+  </dialog>
+
   <dialog id="install" aria-labelledby="install-title">
     <button class="close" aria-label="关闭" data-label="Close"><svg><use href="#close"/></svg></button>
     <img src="../assets/app-icon.png" alt="" width="70" height="70">
@@ -217,17 +152,6 @@
     <div class="arch"><b>Intel</b><code>x86_64.dmg</code></div>
     <p data-en="Requires macOS 14 or later. Open the DMG and drag Saum into Applications.">需要 macOS 14 或更高版本。打开安装包，将 Saum 拖入「应用程序」。</p>
     <a class="primary" href="https://github.com/XiNian-dada/Saum/releases" target="_blank" rel="noopener noreferrer"><span data-en="View GitHub Releases">前往 GitHub 发布页</span><svg><use href="#arrow"/></svg></a>
-  </dialog>
-
-  <dialog id="gallery" aria-labelledby="gallery-title">
-    <button class="close" aria-label="关闭" data-label="Close"><svg><use href="#close"/></svg></button>
-    <h2 id="gallery-title" data-en="Notch Island in action">灵动半岛实录</h2>
-    <div class="footage"><img alt=""></div>
-    <div class="pager">
-      <button aria-label="上一个演示" data-label="Previous demo"><svg><use href="#chevron"/></svg></button>
-      <span aria-live="polite"></span>
-      <button aria-label="下一个演示" data-label="Next demo"><svg><use href="#chevron"/></svg></button>
-    </div>
   </dialog>
 </body>
 </html>
