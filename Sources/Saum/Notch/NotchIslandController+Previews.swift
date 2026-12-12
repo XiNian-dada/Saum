@@ -119,6 +119,7 @@ extension NotchIslandController {
         guard removeSettingsPreview() else { return }
         if isSurfaceActive {
             showPendingPeripheralIfPossible()
+            presentPendingDownload()
             if model.phase == .expanded { installDismissMonitors() }
         }
         syncPanelVisibility()

@@ -441,6 +441,8 @@ extension NotchIslandController {
 
     func cancelPendingTimers() {
         if isPreviewSurface { settingsPreviewTask?.cancel(); settingsPreviewTask = nil }
+        downloadDismissTask?.cancel()
+        downloadDismissTask = nil
         usbUpdateTask?.cancel()
         delayedNotificationTask?.cancel()
         hoverEnterTask?.cancel()

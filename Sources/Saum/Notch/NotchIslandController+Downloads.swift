@@ -39,15 +39,20 @@ extension NotchIslandController {
     }
 
     func presentPendingDownload() {
-        guard isSurfaceActive, !isSuppressedForCleaningMode, let item = pendingCompletedDownload else { return }
-        guard Date.now.timeIntervalSince(item.completedAt ?? item.updatedAt) <= 30 else {
-            pendingCompletedDownload = nil
-            return
-        }
-        guard [.collapsed, .hoverPeek, .downloadProgress].contains(model.phase), !model.isPersistentSchedulePeek,
-              !model.hasActiveCountdownHint, model.activeTimer == nil else { return }
-        pendingCompletedDownload = nil
+        guard [.collapsed, .hoverPeek, .downloadProgress].contains(model.phase),
+              !model.isPersistentSchedulePeek, let item = takePendingDownload() else { return }
         showDownload(item)
+    }
+
+    func takePendingDownload() -> DownloadProgressItem? {
+        guard isSurfaceActive, !isSuppressedForCleaningMode, settingsPreview == nil,
+              !model.hasActiveCountdownHint, model.activeTimer == nil,
+              let item = pendingCompletedDownload else { return nil }
+        pendingCompletedDownload = nil
+        guard Date.now.timeIntervalSince(item.completedAt ?? item.updatedAt) <= 30 else {
+            return nil
+        }
+        return item
     }
 
     func openActiveDownload() {

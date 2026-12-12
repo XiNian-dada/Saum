@@ -38,7 +38,7 @@ extension AnyTransition {
             )
             .animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .modifier(
-                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.9, scale: min(0.94, scale), offsetY: -offsetY * 0.45, opacity: 0),
+                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.5, scale: max(0.98, scale), offsetY: -offsetY * 0.3, opacity: 0),
                 identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
             )
             .animation(SaumMotion.Notch.exit)

@@ -211,9 +211,9 @@ struct NotchIslandSurfaceView: View {
         }
     }
 
-    func topAnchorTransition(offsetY: CGFloat, scale: CGFloat = 0.94) -> AnyTransition {
+    func topAnchorTransition(offsetY: CGFloat) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
-        return .notchMorph(offsetY: offsetY, scale: scale, blurRadius: 5.5)
+        return .notchMorph(offsetY: offsetY, scale: 0.97, blurRadius: 3)
     }
 
     var body: some View {
@@ -296,14 +296,14 @@ struct NotchIslandSurfaceView: View {
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
                             .id(hud.id)
-                            .transition(topAnchorTransition(offsetY: 3, scale: 0.96))
+                            .transition(topAnchorTransition(offsetY: 2))
                     }
                 case .usbConnection:
                     if let device = model.usbNotice {
                         usbConnectionCard(device)
                             .frame(height: height, alignment: .top)
                             .id(device.id)
-                            .transition(topAnchorTransition(offsetY: 5, scale: 0.95))
+                            .transition(topAnchorTransition(offsetY: 4))
                     }
                 case .audioConnection:
                     if let notice = model.audioNotice {
@@ -375,7 +375,7 @@ struct NotchIslandSurfaceView: View {
                             totalHeight: height,
                             reduceMotion: reduceMotion
                         )
-                        .transition(topAnchorTransition(offsetY: 3, scale: 0.96))
+                        .transition(topAnchorTransition(offsetY: 2))
                     }
                 case .systemEvent:
                     if let event = model.systemEvent {
@@ -399,11 +399,11 @@ struct NotchIslandSurfaceView: View {
                 case .schedulePeek:
                     if let event = model.previewEvent {
                         subNotchSchedulePeek(event)
-                            .transition(topAnchorTransition(offsetY: 6, scale: 0.95))
+                            .transition(topAnchorTransition(offsetY: 4))
                     }
                 case .notificationStack:
                     notificationStackContent
-                        .transition(topAnchorTransition(offsetY: 6, scale: 0.95))
+                        .transition(topAnchorTransition(offsetY: 4))
                 case .dropShelf:
                     NotchDropShelfContentView(
                         items: model.dropShelfItems,
@@ -430,7 +430,7 @@ struct NotchIslandSurfaceView: View {
                         isBenchMode: isBenchMode
                     )
                     .offset(y: rubberStretch * 0.35)
-                    .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                    .transition(topAnchorTransition(offsetY: 6))
                 case .nowPlaying:
                     if let track = model.nowPlayingTrack {
                         let activeOutputSymbol = model.audioRoutingSnapshot.outputDevices
@@ -466,14 +466,14 @@ struct NotchIslandSurfaceView: View {
                             onCollapse: onCollapse
                         )
                         .offset(y: rubberStretch * 0.35)
-                        .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                        .transition(topAnchorTransition(offsetY: 6))
                     }
                 case .downloadProgress:
                     if let item = model.downloadCardItem {
                         NotchDownloadCardView(item: item, activeCount: model.activeDownloadCount, reduceMotion: reduceMotion,
                             language: appState.language, earRadius: earRadius, notchHeight: model.notchHeight,
                             onReveal: { onRevealDownload(item) }, onOpenFolder: { onOpenDownloadFolder(item) }, onCollapse: onCollapse)
-                            .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                            .transition(topAnchorTransition(offsetY: 6))
                     }
                 case .mirror:
                     if let mirrorController {
@@ -489,12 +489,12 @@ struct NotchIslandSurfaceView: View {
                             onOpenAgenda: onOpenAgendaFromMusic,
                             onCollapse: onCollapse
                         )
-                        .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                        .transition(topAnchorTransition(offsetY: 6))
                     }
                 case .expanded:
                     expandedContent
                         .offset(y: rubberStretch * 0.35)
-                        .transition(topAnchorTransition(offsetY: 8, scale: 0.95))
+                        .transition(topAnchorTransition(offsetY: 6))
                 }
             }
             .frame(width: width, height: renderedHeight)

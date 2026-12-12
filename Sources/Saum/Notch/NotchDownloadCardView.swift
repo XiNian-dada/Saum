@@ -16,14 +16,24 @@ struct NotchDownloadCardView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                Image(systemName: item.phase == .completed ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                ZStack {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(NotchInk.primary)
+                        .opacity(isCompleted ? 0 : 1)
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(SaumPalette.normal)
+                        .opacity(isCompleted ? 1 : 0)
+                }
                     .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(item.phase == .completed ? SaumPalette.normal : NotchInk.primary)
                     .frame(width: 30, height: 30)
+                    .animation(statusAnimation, value: isCompleted)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.tail)
-                    Text(status).font(NotchType.callout).foregroundStyle(NotchInk.tertiary)
+                    Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.middle)
+                        .help(item.displayName)
+                    Text(status).font(NotchType.callout).monospacedDigit().foregroundStyle(NotchInk.tertiary)
                         .lineLimit(1).contentTransition(.opacity)
+                        .animation(statusAnimation, value: isCompleted)
                 }
                 Spacer(minLength: 4)
                 Button(action: onOpenFolder) {
@@ -33,34 +43,38 @@ struct NotchDownloadCardView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.string("notch.download.open_folder", language: language))
             }
-            if item.phase == .downloading {
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.12))
-                        if let fraction = item.fraction {
-                            Capsule().fill(Color.white.opacity(0.88)).frame(width: geometry.size.width * fraction)
-                        } else {
-                            Capsule().fill(Color.white.opacity(0.45)).frame(width: geometry.size.width * 0.34)
-                                .offset(x: reduceMotion ? 0 : (shimmer ? geometry.size.width * 0.66 : 0))
+            if !isCompleted {
+                VStack(spacing: 12) {
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.12))
+                            if let fraction = item.fraction {
+                                Capsule().fill(Color.white.opacity(0.88)).frame(width: geometry.size.width * fraction)
+                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: fraction)
+                            } else {
+                                Capsule().fill(Color.white.opacity(0.45)).frame(width: geometry.size.width * 0.34)
+                                    .offset(x: reduceMotion ? geometry.size.width * 0.33 : (shimmer ? geometry.size.width * 0.66 : 0))
+                            }
                         }
+                        .clipShape(Capsule())
                     }
-                    .clipShape(Capsule())
+                    .frame(height: 3)
+                    HStack {
+                        Text(item.formattedSizeSummary)
+                        Spacer()
+                        Text(item.formattedSpeed ?? "")
+                        if activeCount > 1 { Text("+\(activeCount - 1)") }
+                    }
+                    .font(NotchType.caption.monospacedDigit())
+                    .foregroundStyle(NotchInk.tertiary)
                 }
-                .frame(height: 3)
-                HStack {
-                    Text(item.formattedSizeSummary)
-                    Spacer()
-                    Text(item.formattedSpeed ?? "")
-                    if activeCount > 1 { Text("+\(activeCount - 1)") }
-                }
-                .font(NotchType.caption.monospacedDigit())
-                .foregroundStyle(NotchInk.tertiary)
+                .transition(.opacity.animation(statusAnimation))
             }
         }
         .padding(.horizontal, earRadius + 16)
         .padding(.top, notchHeight + 12)
         .padding(.bottom, 17)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture { if item.phase == .completed { onReveal() } }
         .task(id: animatesIndeterminateProgress) {
@@ -74,6 +88,12 @@ struct NotchDownloadCardView: View {
 
     private var animatesIndeterminateProgress: Bool {
         item.phase == .downloading && item.fraction == nil && !reduceMotion
+    }
+
+    private var isCompleted: Bool { item.phase == .completed }
+
+    private var statusAnimation: Animation {
+        .easeOut(duration: reduceMotion ? 0.12 : 0.2)
     }
 
     private var status: String {
@@ -97,12 +117,13 @@ struct NotchDownloadWingView: View {
                 .font(NotchType.micro).monospacedDigit().lineLimit(1)
         } else {
             ZStack {
-                Circle().stroke(NotchInk.quaternary.opacity(pulse ? 0.75 : 1), lineWidth: 1.5)
+                Circle().stroke(NotchInk.quaternary.opacity(!reduceMotion && pulse ? 0.75 : 1), lineWidth: 1.5)
                 if let fraction = item.fraction {
                     Circle().trim(from: 0, to: fraction).stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
                 Image(systemName: "arrow.down.to.line").font(.system(size: 10, weight: .medium))
+                    .frame(width: 18, height: 18)
                     .scaleEffect(item.fraction == nil && !reduceMotion && pulse ? 0.9 : 1)
             }
             .frame(width: 18, height: 18)

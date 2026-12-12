@@ -472,6 +472,7 @@ extension NotchIslandController {
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
         downloadDismissTask?.cancel()
+        if userInitiated { pendingCompletedDownload = nil }
         stopMirrorIfNeeded()
         (panel as? NotchGesturePanel)?.escapeHotkey.unregister()
         let previousPhase = model.phase
@@ -560,10 +561,17 @@ extension NotchIslandController {
                     nowPlayingMonitor.armPauseTuckIfPaused()
                 }
             }
-            withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.collapse) {
+            let download = takePendingDownload()
+            let motion = download == nil ? SaumMotion.Notch.collapse : SaumMotion.Notch.morph
+            withAnimation(rm ? SaumMotion.Notch.reducedFade : motion) {
                 model.clearTransientPayloads([.allTransients, .expandedControls], resetDayOffset: true)
                 model.isDropTargeted = false
-                model.phase = .collapsed
+                model.downloadCardItem = download
+                model.phase = download == nil ? .collapsed : .downloadProgress
+            }
+            if download != nil {
+                syncPanelVisibility()
+                scheduleDownloadDismiss()
             }
             onPeripheralPreviewCollapsed?()
             onPeripheralPreviewCollapsed = nil
@@ -575,7 +583,6 @@ extension NotchIslandController {
         syncNowPlayingTick()
         syncNowPlayingLyricsIfNeeded()
         syncPanelMousePassThrough()
-        presentPendingDownload()
     }
 
     func stepDay(by delta: Int, haptic: Bool = false) {
