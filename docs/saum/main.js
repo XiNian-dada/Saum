@@ -154,6 +154,7 @@ function draw(number) {
   }
   current = number;
   position.value = current;
+  position.style.setProperty("--played", `${100 * current / Math.max(1, Number(position.max))}%`);
   find("output").value = `${(current * frameMs / 1000).toFixed(2)} s`;
   all("#moments button").forEach(button => {
     if (current === Number(button.dataset.frame)) button.setAttribute("aria-current", "true");
@@ -256,14 +257,43 @@ reducedMotion.onchange = () => {
 
 all("[data-panel]").forEach(button => {
   button.onclick = () => {
+    if (button.getAttribute("aria-pressed") === "true") return;
     all("[data-panel]").forEach(item => item.setAttribute("aria-pressed", item === button));
     const image = find(".capture img");
     image.src = `captures/${button.dataset.panel}.webp`;
     image.alt = button.querySelector("strong").textContent;
+    if (!reducedMotion.matches) image.animate([{opacity: .4, transform: "translateY(5px)"}, {opacity: 1, transform: "none"}], {duration: 240, easing: "ease-out"});
+    updateCaption();
   };
 });
+function updateCaption() {
+  find(".capture figcaption").textContent = find('[data-panel="battery"]').getAttribute("aria-pressed") === "true"
+    ? text("电池页局部 · 含示例数据", "Battery detail · Sample data")
+    : text("原生界面截图 · 含示例数据", "Native screenshots with sample data");
+}
+const chapters = [...all(".chapters button")];
+function highlightChapter() {
+  const active = chapters.findLast(button => Number(button.dataset.time) <= video.currentTime + .001);
+  if (!active || active.hasAttribute("aria-current")) return;
+  chapters.forEach(button => button.removeAttribute("aria-current"));
+  active.setAttribute("aria-current", "true");
+  const strip = active.parentElement;
+  if (active.offsetLeft < strip.scrollLeft || active.offsetLeft + active.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+    strip.scrollTo({left: active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2, behavior: reducedMotion.matches ? "instant" : "smooth"});
+  }
+}
+chapters.forEach(button => {
+  button.onclick = () => {
+    video.currentTime = Number(button.dataset.time);
+    highlightChapter();
+    video.play().catch(() => video.focus());
+  };
+});
+video.addEventListener("timeupdate", highlightChapter);
 find("#watch").onclick = () => {
   film.showModal();
+  if (video.ended) video.currentTime = 0;
+  highlightChapter();
   schedule();
   video.play().catch(() => video.focus());
 };
@@ -295,6 +325,7 @@ find("#language").onclick = () => {
   all("[data-en]").forEach(element => element.textContent = text(element.dataset.zh, element.dataset.en));
   all("[data-label]").forEach(element => label(element, element.dataset.zhLabel, element.dataset.label));
   find(".capture img").alt = find(".options [aria-pressed=true] strong").textContent;
+  updateCaption();
   populateScenes();
   if (atlas) {
     buildHotspots();

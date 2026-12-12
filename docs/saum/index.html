@@ -6,7 +6,7 @@
   <meta name="description" content="Saum 是原生 macOS 菜单栏工具。在灵动半岛切歌、看日程与下载进度，收纳顶栏图标，查看系统负载。">
   <title>Saum — The Edge, refined.</title>
   <link rel="icon" href="../assets/app-icon.png">
-  <link rel="preload" href="alpenglow.webp" as="image">
+  <link rel="preload" href="edge.webp" as="image">
   <link rel="stylesheet" href="style.css">
   <script src="captures/frames.js" defer></script>
   <script src="main.js" defer></script>
@@ -48,10 +48,10 @@
   <main>
     <section class="hero">
       <h1>Saum</h1>
-      <p><span data-en="Notch Island, menu bar organization ">灵动半岛、顶栏收纳与系统监控，</span><span data-en="and system monitoring for Mac.">专为 Mac 打造。</span></p>
+      <p><span data-en="Music, events and downloads. ">音乐、日程、下载进度，</span><span data-en="Right at the top of your Mac.">抬眼就在 Mac 顶端。</span></p>
       <div class="actions">
         <button class="primary" data-install><svg><use href="#apple"/></svg><span data-en="Download for Mac">下载 Mac 版</span></button>
-        <button class="secondary" id="watch"><svg><use href="#play"/></svg><span data-en="Watch film">观看短片</span></button>
+        <button class="secondary" id="watch"><svg><use href="#play"/></svg><span data-en="Watch film">观看短片</span><small>0:48</small></button>
       </div>
 
       <figure id="island">
@@ -81,14 +81,14 @@
           </div>
           <div id="moments" role="group" aria-label="定位实录画面" data-label="Jump to a recorded moment" hidden></div>
           <p id="description" aria-live="polite"></p>
-          <small data-en="Native SaumBench recordings · Sample events · 25 fps">SaumBench 原生界面录制 · 示例事件 · 25 帧 / 秒</small>
+          <small data-en="Native Saum recordings with sample events">Saum 原生界面录制 · 使用示例事件</small>
         </figcaption>
       </figure>
     </section>
 
     <section class="features wrap" id="features">
       <div>
-        <h2 data-en="A closer look at your Mac.">顶栏之下，一目了然。</h2>
+        <h2><span data-en="Your Mac,">顶栏之下，</span><br><span data-en="at a glance.">一目了然。</span></h2>
         <div class="options">
           <button aria-pressed="true" data-panel="overview">
             <svg><use href="#cpu"/></svg><strong data-en="System monitoring">系统监控</strong>
@@ -106,7 +106,7 @@
       </div>
       <figure class="capture">
         <img src="captures/overview.webp" alt="系统概览" loading="lazy">
-        <figcaption data-en="Native screenshots · Sample data · Battery detail cropped">原生界面截图 · 含示例数据 · 电池页为局部</figcaption>
+        <figcaption data-en="Native screenshots with sample data">原生界面截图 · 含示例数据</figcaption>
       </figure>
     </section>
 
@@ -142,6 +142,19 @@
   <dialog id="film" aria-label="Saum 介绍短片" data-label="Saum product film">
     <button class="close" aria-label="关闭" data-label="Close"><svg><use href="#close"/></svg></button>
     <video controls playsinline preload="none" width="1920" height="1080" src="captures/intro.mp4"></video>
+    <div class="chapters" role="group" aria-label="影片章节" data-label="Film chapters">
+      <button data-time="0">Saum</button>
+      <button data-time="4.8" data-en="Music">音乐</button>
+      <button data-time="12">AirPods</button>
+      <button data-time="15.6" data-en="Calendar">日程</button>
+      <button data-time="20.4" data-en="Downloads">下载</button>
+      <button data-time="25.2" data-en="Devices">外设</button>
+      <button data-time="28.8" data-en="Volume">音量</button>
+      <button data-time="31.2" data-en="Battery">电池</button>
+      <button data-time="33.6" data-en="Menu bar">顶栏</button>
+      <button data-time="37.2" data-en="Monitor">监控</button>
+      <button data-time="43.2" data-en="Finale">片尾</button>
+    </div>
   </dialog>
 
   <dialog id="install" aria-labelledby="install-title">
