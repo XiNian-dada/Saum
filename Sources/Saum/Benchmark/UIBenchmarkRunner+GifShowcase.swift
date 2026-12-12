@@ -293,8 +293,6 @@ extension UIBenchmarkRunner {
             snapshotDate: Date(),
             isPlaying: true
         )
-        let musicTrack1Paused = musicTrack1.updating(isPlaying: false, elapsed: 80, snapshotDate: Date())
-        let musicTrack1Resumed = musicTrack1.updating(isPlaying: true, elapsed: 80, snapshotDate: Date())
         let musicTrack2 = NowPlayingTrack(
             source: .spotify,
             trackID: "gif:starlight",
@@ -307,6 +305,10 @@ extension UIBenchmarkRunner {
             isPlaying: true
         )
         let musicLyrics1 = NotchNowPlayingCardView.previewSyncedLyrics(for: musicTrack1, language: .zhHans)
+        func setPlayback(_ playing: Bool) {
+            let track = controller.model.nowPlayingTrack?.updating(isPlaying: playing)
+            controller.injectBenchNowPlaying(track: track, artwork: cover1.image, accent: cover1.accent, lyrics: musicLyrics1)
+        }
         let musicLyrics2 = NotchNowPlayingCardView.previewSyncedLyrics(for: musicTrack2, language: .zhHans)
         let darkAccent = NSColor(srgbRed: 0.12, green: 0.07, blue: 0.19, alpha: 1)
 
@@ -317,8 +319,8 @@ extension UIBenchmarkRunner {
                 6: { controller.injectBenchNowPlaying(track: musicTrack1, artwork: cover1.image, accent: cover1.accent, lyrics: musicLyrics1) },
                 28: { controller.previewHoverPeek() },
                 46: { controller.openNowPlayingForBench() },
-                88: { controller.injectBenchNowPlaying(track: musicTrack1Paused, artwork: cover1.image, accent: cover1.accent, lyrics: musicLyrics1) },
-                118: { controller.injectBenchNowPlaying(track: musicTrack1Resumed, artwork: cover1.image, accent: cover1.accent, lyrics: musicLyrics1) },
+                88: { setPlayback(false) },
+                118: { setPlayback(true) },
                 146: {
                     let track = musicTrack2.updating(elapsed: musicTrack2.elapsedAtSnapshot, snapshotDate: Date())
                     controller.injectBenchNowPlaying(track: track, artwork: cover2.image, accent: cover2.accent, lyrics: musicLyrics2)

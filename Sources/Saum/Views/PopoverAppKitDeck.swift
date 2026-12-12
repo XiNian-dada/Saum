@@ -92,6 +92,10 @@ final class TabSlidingPillNSView: NSView {
         let targetY = bounds.height * 0.5
         let radius = bounds.height * 0.5
 
+        if !animated, pillLayer.position == CGPoint(x: targetX, y: targetY),
+           pillLayer.bounds.size == CGSize(width: itemWidth, height: bounds.height) {
+            return
+        }
         if animated {
             let fromPos = pillLayer.presentation()?.position ?? pillLayer.position
 
@@ -106,7 +110,7 @@ final class TabSlidingPillNSView: NSView {
             slide.fromValue = fromPos.x
             slide.toValue = targetX
             slide.duration = 0.22
-            slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.82, 0.24, 1)
             pillLayer.add(slide, forKey: "slidePill")
         } else {
             pillLayer.removeAnimation(forKey: "slidePill")
@@ -215,6 +219,11 @@ final class AppKitTabDeckNSView: NSView {
             prevHost.removeFromSuperview()
         }
 
+        let returningLayer = hosts[selectedTab].flatMap { host in
+            host.superview === self ? host.layer?.presentation() : nil
+        }
+        let startOffset = returningLayer?.transform.m41 ?? direction * 16
+        let startOpacity = returningLayer?.opacity ?? 0
         let activeHost: NSHostingView<AnyView>
         if let cached = hosts[selectedTab] {
             if cached.superview !== self {
@@ -255,35 +264,35 @@ final class AppKitTabDeckNSView: NSView {
             if let prevHost = outgoingHost, prevHost.superview === self, prevHost !== activeHost {
                 prevHost.wantsLayer = true
                 if let prevLayer = prevHost.layer {
+                    let currentOffset = prevLayer.presentation()?.transform.m41 ?? 0
+                    let currentOpacity = prevLayer.presentation()?.opacity ?? prevLayer.opacity
                     prevLayer.removeAllAnimations()
                     let exitSlide = CABasicAnimation(keyPath: "transform.translation.x")
-                    exitSlide.fromValue = CGFloat(0)
-                    exitSlide.toValue = -direction * 14.0
-                    exitSlide.duration = 0.14
-                    exitSlide.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.0, 0.67, 1.0)
+                    exitSlide.fromValue = currentOffset
+                    exitSlide.toValue = -direction * 10
+                    exitSlide.duration = 0.16
+                    exitSlide.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
                     let exitFade = CABasicAnimation(keyPath: "opacity")
-                    exitFade.fromValue = Float(1.0)
+                    exitFade.fromValue = currentOpacity
                     exitFade.toValue = Float(0.0)
-                    exitFade.duration = 0.13
+                    exitFade.duration = 0.16
                     exitFade.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
                     let exitGroup = CAAnimationGroup()
                     exitGroup.animations = [exitSlide, exitFade]
-                    exitGroup.duration = 0.14
+                    exitGroup.duration = 0.16
 
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
                     CATransaction.setCompletionBlock { [weak self, weak prevHost] in
                         Task { @MainActor in
-                            guard let self, let prevHost else { return }
+                            guard let self, let prevHost, self.transitionGeneration == gen else { return }
                             // Detach inactive host so it stops processing SwiftUI invalidations while cached.
                             if self.hosts[self.mountedTab ?? selectedTab] !== prevHost {
                                 prevHost.layer?.opacity = 1
                                 prevHost.isHidden = false
                                 prevHost.removeFromSuperview()
-                            } else if self.transitionGeneration == gen {
-                                prevHost.layer?.opacity = 1
                             }
                         }
                     }
@@ -298,24 +307,21 @@ final class AppKitTabDeckNSView: NSView {
                 hostLayer.removeAllAnimations()
                 hostLayer.opacity = 1
 
-                let glide = CASpringAnimation(keyPath: "transform.translation.x")
-                glide.fromValue = direction * 20.0
+                let glide = CABasicAnimation(keyPath: "transform.translation.x")
+                glide.fromValue = startOffset
                 glide.toValue = 0.0
-                glide.mass = 1.0
-                glide.stiffness = 390.0
-                glide.damping = 29.0
-                glide.initialVelocity = 0.0
-                glide.duration = glide.settlingDuration
+                glide.duration = 0.22
+                glide.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.82, 0.24, 1)
 
                 let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = Float(0.0)
+                fade.fromValue = startOpacity
                 fade.toValue = Float(1.0)
                 fade.duration = 0.15
                 fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
                 let group = CAAnimationGroup()
                 group.animations = [glide, fade]
-                group.duration = max(glide.settlingDuration, fade.duration)
+                group.duration = glide.duration
                 hostLayer.add(group, forKey: "saumTabGlide")
             }
         }

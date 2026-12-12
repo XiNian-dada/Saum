@@ -171,7 +171,7 @@ struct NotchAirPodsShowcaseCard: View {
         }()
         let targetWingCenterY: CGFloat = targetWingWidth != nil ? (notchHeight * 0.5) : (notchHeight + 16)
         let restingHeroCenterX = cardWidth * 0.5
-        let restingHeroCenterY = topBarHeight + 60
+        let restingHeroCenterY = topBarHeight + 56
         let morphOffsetX = isShrinkingToWing ? (targetWingCenterX - restingHeroCenterX) : 0
         let morphOffsetY = isShrinkingToWing ? (targetWingCenterY - restingHeroCenterY) : 0
         let targetGlyphScale: CGFloat = {
@@ -182,14 +182,14 @@ struct NotchAirPodsShowcaseCard: View {
         ZStack(alignment: .top) {
             // Top bar flanking the hardware notch (fades swiftly during Stage 3 wing shrink)
             HStack(spacing: 0) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Circle()
                         .fill(Color(red: 0.28, green: 0.88, blue: 0.48))
-                        .frame(width: 5.5, height: 5.5)
-                        .shadow(color: Color(red: 0.28, green: 0.88, blue: 0.48).opacity(0.65), radius: 3)
+                        .frame(width: 4, height: 4)
+                        .accessibilityHidden(true)
                     Text(L10n.string(!packet.model.hasChargingCase ? "notch.airpods.over_ear_badge" : "notch.airpods.case_open_badge", language: language))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.76))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.58))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
@@ -202,17 +202,17 @@ struct NotchAirPodsShowcaseCard: View {
                     Spacer(minLength: 0)
                     Button(action: onDismiss) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.68))
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.56))
                             .frame(width: 24, height: 24)
                             .contentShape(Circle())
-                            .background(Circle().fill(.white.opacity(0.11)))
+                            .background(Circle().fill(.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
                     .help(L10n.string("notch.dismiss", language: language))
                 }
-                .padding(.trailing, max(14, earRadius + 8))
+                .padding(.trailing, max(16, earRadius + 10))
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(height: topBarHeight)
@@ -223,23 +223,23 @@ struct NotchAirPodsShowcaseCard: View {
             // Stage 3 smoothly shrinks into left wing while cross-dissolving from 3D to 2D.
             heroStage
                 .frame(width: 176, height: 112)
-                .scaleEffect(isShrinkingToWing ? targetGlyphScale : (appeared ? 1.0 : 0.94))
-                .offset(x: morphOffsetX, y: topBarHeight + 4 + morphOffsetY)
+                .scaleEffect(isShrinkingToWing ? targetGlyphScale : (appeared || reduceMotion ? 1.0 : 0.96))
+                .offset(x: morphOffsetX, y: topBarHeight + morphOffsetY)
                 .opacity(isShrinkingToWing ? 1.0 : (appeared ? 1.0 : 0))
                 .animation(
-                    reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.04),
+                    reduceMotion ? nil : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.04),
                     value: isShrinkingToWing
                 )
 
             // Bottom device name, L/R/Case battery rings, and optional Connect action.
-            VStack(spacing: 7) {
+            VStack(spacing: 6) {
                 Text(verbatim: displayName)
-                    .font(.system(size: 13, weight: NotchType.titleWeight(for: language)))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .font(.system(size: 14, weight: NotchType.titleWeight(for: language)))
+                    .foregroundStyle(.white.opacity(0.96))
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                HStack(spacing: 14) {
+                HStack(spacing: 8) {
                     if !packet.model.hasChargingCase {
                         if let mainPct = packet.leftPercent ?? packet.rightPercent ?? packet.casePercent {
                             batteryBadge(
@@ -280,20 +280,27 @@ struct NotchAirPodsShowcaseCard: View {
                         HStack(spacing: 5) {
                             Image(systemName: isConnecting ? "waveform" : packet.model.deviceSymbolName)
                                 .font(.system(size: 10, weight: .semibold))
+                                .frame(width: 14)
                             Text(L10n.string(isConnecting ? "notch.airpods.connecting" : "notch.airpods.connect", language: language))
                                 .font(.system(size: 11, weight: .semibold))
                         }
-                        .foregroundStyle(.white.opacity(0.94))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 4.5)
+                        .foregroundStyle(.white.opacity(isConnecting ? 0.62 : 0.90))
+                        .padding(.horizontal, 16)
+                        .frame(minWidth: 104, minHeight: 26)
                         .contentShape(Capsule())
                         .background(
                             Capsule(style: .continuous)
-                                .fill(.white.opacity(isConnecting ? 0.22 : 0.14))
+                                .fill(
+                                    LinearGradient(
+                                        colors: [.white.opacity(0.16), .white.opacity(0.09)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(.white.opacity(0.16), lineWidth: 0.6)
+                                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
                         )
                     }
                     .buttonStyle(.plain)
@@ -301,10 +308,12 @@ struct NotchAirPodsShowcaseCard: View {
                     .disabled(isConnecting)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, topBarHeight + 112)
+            .padding(.horizontal, max(24, earRadius + 16))
+            .padding(.top, topBarHeight + 108)
             .opacity(isShrinkingToWing ? 0 : (appeared ? 1.0 : 0))
-            .offset(y: isShrinkingToWing ? -8 : (appeared ? 0 : 6))
+            .offset(y: reduceMotion ? 0 : (isShrinkingToWing ? -4 : (appeared ? 0 : 4)))
+            .allowsHitTesting(appeared && !isPreparingOrShrinking)
+            .accessibilityHidden(isShrinkingToWing)
             .animation(reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.18), value: isShrinkingToWing)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -313,10 +322,10 @@ struct NotchAirPodsShowcaseCard: View {
                 appeared = true
                 lidOpened = true
             } else {
-                withAnimation(.spring(duration: 0.44, bounce: 0.14)) {
+                withAnimation(.spring(duration: 0.28, bounce: 0.04)) {
                     appeared = true
                 }
-                withAnimation(.spring(duration: 0.62, bounce: 0.18).delay(0.08)) {
+                withAnimation(.spring(duration: 0.30, bounce: 0.06)) {
                     lidOpened = true
                 }
             }
@@ -443,41 +452,47 @@ struct NotchAirPodsShowcaseCard: View {
         let clamped = min(100, max(0, percent))
         let tint = NotchBatteryRingView<EmptyView>.ringColor(percent: clamped, isCharging: charging)
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 6) {
             NotchBatteryRingView(
                 percent: clamped,
                 isCharging: charging,
-                size: 20,
-                lineWidth: 2.0,
-                trackOpacity: 0.15
+                size: 18,
+                lineWidth: 1.75,
+                trackOpacity: 0.12
             ) {
                 if isHeadset {
                     Image(systemName: packet.model.deviceSymbolName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
                 } else if isCase {
                     Image(systemName: packet.model.caseSymbolName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
                 } else {
                     Text(verbatim: label)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.90))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.78))
                 }
             }
 
-            HStack(spacing: 2) {
-                Text(verbatim: "\(clamped)%")
-                    .font(NotchType.caption)
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text(verbatim: "\(clamped)")
+                    .font(.system(size: 12, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(.white.opacity(0.84))
+                Text(verbatim: "%")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.46))
                 if charging {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(tint)
+                        .padding(.leading, 2)
                 }
             }
         }
+        .frame(width: 72, height: 20)
+        .accessibilityElement(children: .combine)
     }
 }
 

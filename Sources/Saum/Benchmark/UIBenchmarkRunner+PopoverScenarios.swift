@@ -113,7 +113,7 @@ extension UIBenchmarkRunner {
                     if let root = popoverProvider()?.contentViewController?.view,
                        let deck = tabDeck(in: root) {
                         deckObservations += 1
-                        maxCachedTabs = max(maxCachedTabs, deck.subviews.count)
+                        maxCachedTabs = max(maxCachedTabs, deck.hosts.count)
                     }
                 }
                 let lruVerified = deckObservations == tabs.count && maxCachedTabs == 2
@@ -123,14 +123,13 @@ extension UIBenchmarkRunner {
 
             // 3b. Rapid real-world bounce between Overview <-> Processes (12 switches hitting 2-Tab LRU)
             await measure("3b_tab_bounce_overview_procs_12x") {
-                var switches = 0
                 let pair: [AppState.Tab] = [.overview, .processes]
-                for i in 0..<12 {
-                    appState.selectedTab = pair[i % 2]
-                    switches += 1
-                    try? await Task.sleep(for: .milliseconds(220))
+                for index in 0..<12 {
+                    appState.selectedTab = pair[index % 2]
+                    try? await Task.sleep(for: .milliseconds(index < 6 ? 220 : 65))
                 }
-                return "switches=\(switches)"
+                try? await Task.sleep(for: .milliseconds(300))
+                return verifyTabBounce()
             }
         }
 
@@ -547,13 +546,7 @@ extension UIBenchmarkRunner {
                             pb.releaseGlobally()
                         }
                         if effect == .nowPlaying, let preview = hooks.settingsPreviewController() {
-                            if !preview.model.showLyrics {
-                                recordAssertionFailure("now playing preview did not enable lyrics")
-                            }
-                            try? await Task.sleep(for: .milliseconds(360))
-                            if let view = preview.panelContentViewForBench {
-                                captureViewSnapshot(view, filename: "02_music_\(effect.rawValue).png")
-                            }
+                            await verifyMusicPreview(preview)
                         }
                         if [.usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.usbLayout?.usesWings != true {

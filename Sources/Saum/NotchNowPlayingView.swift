@@ -27,49 +27,29 @@ struct NotchMiniSpectrumView: View {
     private static let phaseA: [Double] = [0.2, 1.7, 3.4, 5.1]
     private static let phaseB: [Double] = [1.1, 2.9, 0.6, 4.3]
 
-    private var color: Color { Color(nsColor: tint) }
-
     var body: some View {
         let active = isPlaying && !reduceMotion
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
+            let time = timeline.date.timeIntervalSinceReferenceDate
             let vocalEnergy = active ? vocalEnergyBoost(at: timeline.date) : 0.0
-            Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
-                let count = 4
-                let totalW = CGFloat(count) * barWidth + CGFloat(count - 1) * spacing
-                let startX = (size.width - totalW) * 0.5
-                let midY = size.height * 0.5
-                let barColor = color
-
-                for idx in 0..<count {
-                    let fraction: CGFloat
-                    if !isPlaying {
-                        fraction = Self.restingFractions[idx]
-                    } else if reduceMotion {
-                        fraction = max(0.42, Self.restingFractions[idx] * 1.4)
-                    } else {
-                        let w1 = sin(t * Self.freqA[idx] + Self.phaseA[idx])
-                        let w2 = sin(t * Self.freqB[idx] + Self.phaseB[idx]) * 0.52
-                        let w3 = sin(t * Self.freqC[idx] + Double(idx) * 1.3) * 0.34
-                        // Normalize smooth multi-harmonic sum into [0, 1] with gentle groove compression.
-                        let raw = min(max((w1 + w2 + w3 + 1.86) / 3.72, 0), 1)
-                        let shaped = raw * raw * (3 - 2 * raw)
-                        let dynamicFloor = 0.22 + 0.10 * vocalEnergy
-                        let dynamicCeil = min(1.0, (0.86 + 0.14 * vocalEnergy) * Self.barWeights[idx])
-                        fraction = CGFloat(dynamicFloor + shaped * max(0.16, dynamicCeil - dynamicFloor))
-                    }
-
-                    let h = max(barWidth, maxHeight * fraction)
-                    let rect = CGRect(
-                        x: startX + CGFloat(idx) * (barWidth + spacing),
-                        y: midY - h * 0.5,
-                        width: barWidth,
-                        height: h
-                    )
-                    let path = Path(roundedRect: rect, cornerRadius: barWidth * 0.5, style: .continuous)
-                    ctx.fill(path, with: .color(barColor))
-                }
+            let fractions: [CGFloat] = (0..<4).map { idx in
+                if reduceMotion { return max(0.42, Self.restingFractions[idx] * 1.4) }
+                let waveA = sin(time * Self.freqA[idx] + Self.phaseA[idx])
+                let waveB = sin(time * Self.freqB[idx] + Self.phaseB[idx]) * 0.52
+                let waveC = sin(time * Self.freqC[idx] + Double(idx) * 1.3) * 0.34
+                let raw = min(max((waveA + waveB + waveC + 1.86) / 3.72, 0), 1)
+                let shaped = raw * raw * (3 - 2 * raw)
+                let dynamicFloor = 0.22 + 0.10 * vocalEnergy
+                let dynamicCeil = min(1.0, (0.86 + 0.14 * vocalEnergy) * Self.barWeights[idx])
+                return CGFloat(dynamicFloor + shaped * max(0.16, dynamicCeil - dynamicFloor))
             }
+            NotchSpectrumCanvas(
+                tint: tint, fractions: fractions, restingFractions: Self.restingFractions,
+                barWidth: barWidth, spacing: spacing, maxHeight: maxHeight, playback: isPlaying ? 1 : 0
+            )
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isPlaying)
+            .opacity(isPlaying ? 1 : 0.48)
+            .animation(.easeOut(duration: 0.15), value: isPlaying)
         }
     }
 
@@ -93,6 +73,32 @@ struct NotchMiniSpectrumView: View {
             return 0.35
         }
         return 0.65
+    }
+}
+
+private struct NotchSpectrumCanvas: View, Animatable {
+    let tint: NSColor
+    let fractions: [CGFloat]
+    let restingFractions: [CGFloat]
+    let barWidth: CGFloat
+    let spacing: CGFloat
+    let maxHeight: CGFloat
+    var playback: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { playback }
+        set { playback = newValue }
+    }
+    var body: some View {
+        Canvas { context, size in
+            let totalWidth = CGFloat(fractions.count) * (barWidth + spacing) - spacing
+            for index in fractions.indices {
+                let fraction = restingFractions[index] + (fractions[index] - restingFractions[index]) * playback
+                let height = max(barWidth, maxHeight * fraction)
+                let rect = CGRect(x: (size.width - totalWidth) / 2 + CGFloat(index) * (barWidth + spacing),
+                                  y: (size.height - height) / 2, width: barWidth, height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2), with: .color(Color(nsColor: tint)))
+            }
+        }
     }
 }
 
@@ -210,7 +216,7 @@ struct NotchNowPlayingCardView: View {
         let canSeek = track.canSeek && track.duration > 1.0
         let slideDir: CGFloat = skipDirection >= 0 ? 1 : -1
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             // Top flanking header bar (aligned with physical hardware notch)
             HStack(spacing: 0) {
                 Button(action: onOpenPlayer) {
@@ -282,7 +288,7 @@ struct NotchNowPlayingCardView: View {
             .frame(height: topBarHeight)
 
             // Hero Track Row: Cover with Apple pause-compression + Directional Track Metadata + Live GPU Spectrum
-            HStack(alignment: .center, spacing: 11) {
+            HStack(alignment: .center, spacing: 13) {
                 Button(action: onOpenPlayer) {
                     ZStack {
                         if let artwork {
@@ -310,7 +316,7 @@ struct NotchNowPlayingCardView: View {
                     ))
                     .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: track.trackID)
                     .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: artwork.map(ObjectIdentifier.init))
-                    .frame(width: 46, height: 46)
+                    .frame(width: 48, height: 48)
                     .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
@@ -319,23 +325,23 @@ struct NotchNowPlayingCardView: View {
                     .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: matchedNamespace))
                     .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.94)
                     .opacity(track.isPlaying ? 1.0 : 0.80)
-                    .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: track.isPlaying)
+                    .animation(reduceMotion ? .easeOut(duration: 0.15) : SaumMotion.Notch.emphasis, value: track.isPlaying)
                     .frame(width: 48, height: 48)
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
                 .overlay(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.12).allowsHitTesting(false))
                 .help(L10n.string("notch.music.open_player", language: language))
 
-                VStack(alignment: .leading, spacing: 2.5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: track.title)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.97))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if !track.subtitle.isEmpty {
                         Text(verbatim: track.subtitle)
                             .font(NotchType.callout.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.64))
+                            .foregroundStyle(.white.opacity(0.56))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     } else if !track.isPlaying {
@@ -435,7 +441,7 @@ struct NotchNowPlayingCardView: View {
 
             // Centered Plush Apple Dynamic Island Transport Controls (soft-rounded sculpted glyphs, zero sharp tips)
             ZStack {
-                HStack(spacing: 24) {
+                HStack(spacing: 20) {
                     Spacer(minLength: 0)
                     NotchTransportButton(
                         kind: .previous, reduceMotion: reduceMotion,
@@ -504,8 +510,6 @@ struct NotchNowPlayingCardView: View {
     }
 }
 
-/// Authentic native Apple Music transport controls: crisp SF Symbols inside borderless
-/// continuous-corner squircle hover regions with tactile press compression (no puffy circular pills).
 private struct NotchTransportButton: View {
     enum Kind: Equatable {
         case previous
@@ -536,28 +540,36 @@ private struct NotchTransportButton: View {
     }
 
     var body: some View {
-        let dir = direction
-        let primary = (dir == 0)
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let direction = self.direction
+        let primary = direction == 0
+        let shape = RoundedRectangle(cornerRadius: primary ? 17 : 10, style: .continuous)
         Button {
             taps &+= 1
             action()
         } label: {
-            Image(systemName: symbolName)
-                .font(.system(size: primary ? 22 : 17, weight: .semibold))
-                .foregroundStyle(.white.opacity(primary ? 0.98 : 0.88))
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace.downUp.byLayer))
-                .offset(x: symbolName == "play.fill" ? 1.2 : 0)
-                .frame(width: primary ? 40 : 36, height: 34)
+            ZStack {
+                ForEach(primary ? ["play.fill", "pause.fill"] : [symbolName], id: \.self) { symbol in
+                    Image(systemName: symbol)
+                        .offset(x: symbol == "play.fill" ? 1.2 : 0)
+                        .frame(width: 24, height: 24)
+                        .scaleEffect(reduceMotion || symbol == symbolName ? 1 : 0.94)
+                        .opacity(symbol == symbolName ? 1 : 0)
+                }
+            }
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(primary ? Color.black.opacity(0.92) : Color.white.opacity(0.86))
+                .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.22), value: kind)
+                .frame(width: primary ? 34 : 36, height: 34)
                 .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
                     glyph
                         .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.14)
-                        .offset(x: reduceMotion ? 0 : dir * 3.0 * pulse)
+                        .offset(x: reduceMotion ? 0 : direction * 3.0 * pulse)
                         .background(shape.fill(.white.opacity(0.18 * pulse)))
                 } keyframes: { _ in
                     CubicKeyframe(1, duration: 0.08)
                     CubicKeyframe(0, duration: 0.18)
                 }
+                .background(shape.fill(primary ? Color.white.opacity(0.94) : Color.clear))
                 .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.11))
                 .clipShape(shape)
                 .contentShape(shape)
