@@ -189,6 +189,16 @@ extension AppState {
             now: now
         )
 
+        applyAnomalySnapshot(filtered)
+        if prefs.notificationsEnabled {
+            NotificationManager.shared.notifyIfNeeded(anomalies: filtered.active)
+        }
+        if prefs.notchIslandEnabled && prefs.notchNotificationMode != .off {
+            forwardNotchAlertsIfNeeded(anomalies: filtered.active)
+        }
+    }
+
+    func applyAnomalySnapshot(_ filtered: FilteredAnomalies) {
         if self.healthLevel != filtered.level {
             self.healthLevel = filtered.level
         }
@@ -226,13 +236,6 @@ extension AppState {
         }
         if self.portsLogsAlertLevel != nextPortsLogsLevel {
             self.portsLogsAlertLevel = nextPortsLogsLevel
-        }
-
-        if prefs.notificationsEnabled {
-            NotificationManager.shared.notifyIfNeeded(anomalies: filtered.active)
-        }
-        if prefs.notchIslandEnabled && prefs.notchNotificationMode != .off {
-            forwardNotchAlertsIfNeeded(anomalies: filtered.active)
         }
     }
 

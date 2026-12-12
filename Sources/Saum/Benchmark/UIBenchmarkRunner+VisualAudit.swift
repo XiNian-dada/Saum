@@ -14,7 +14,10 @@ extension UIBenchmarkRunner {
         let savedFans = appState.fans
         let savedPorts = appState.listeningPorts
         let savedStartup = appState.startupItems
-        let savedAnomalies = appState.anomalies
+        let savedAnomalies = FilteredAnomalies(
+            level: appState.healthLevel, active: appState.anomalies, suppressed: appState.suppressedAnomalies,
+            criticalCount: appState.criticalAnomalyCount, warningCount: appState.warningAnomalyCount
+        )
 
         let darkBg = NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 1.0)
         let lightBg = NSColor(calibratedRed: 0.94, green: 0.94, blue: 0.96, alpha: 1.0)
@@ -40,52 +43,44 @@ extension UIBenchmarkRunner {
         openAction()
         try? await Task.sleep(for: .milliseconds(300))
 
-        // Inject realistic mixed warning + critical anomalies so Overview & Tab indicators show real severity shapes
-        let stressAnomalies: [Anomaly] = [
-            Anomaly(
-                id: "audit-crit-cpu",
-                muteKey: "cpu:webkit",
-                severity: .critical,
-                title: "高 CPU 占用：com.apple.WebKit.WebContent.DevelopmentHelper (98765)",
-                detail: "CPU 142% 已持续 12m",
-                advice: "进程持续高占用 CPU，可定位进程树排查或发送 SIGTERM 终止。",
-                category: .cpu,
-                target: .process(pid: 98765, name: "com.apple.WebKit.WebContent.DevelopmentHelper", canTerminate: true)
-            ),
-            Anomaly(
-                id: "audit-warn-port",
-                muteKey: "port:哔哩哔哩:63339",
-                severity: .warning,
-                title: "哔哩哔哩 正在监听端口 63339",
-                detail: "局域网中的其他设备可能连接此端口（*:63339）",
-                advice: "监听在所有网卡地址，如为常用可信应用可直接信任端口。",
-                category: .network,
-                target: .listeningPort(id: "audit-port-1", command: "哔哩哔哩", pid: 6182, port: 63339, address: "*", user: NSUserName())
-            )
-        ]
-        appState.anomalies = stressAnomalies
+        func injectAlerts() {
+            let process = "com.apple.WebKit.WebContent.DevelopmentHelper"
+            let alerts = [
+                Anomaly(
+                    id: "audit-crit-cpu", muteKey: "cpu:webkit", severity: .critical,
+                    title: appState.f("anomaly.cpu.title_fmt", process, 98765),
+                    detail: appState.f("anomaly.cpu.detail_fmt", 142.0, "12m"),
+                    advice: appState.t("anomaly.advice.cpu"), category: .cpu,
+                    target: .process(pid: 98765, name: process, canTerminate: true)
+                ),
+                Anomaly(
+                    id: "audit-warn-port", muteKey: "port:Bilibili:63339", severity: .warning,
+                    title: appState.f("anomaly.port.title_fmt", "Bilibili", 63339),
+                    detail: appState.f("anomaly.port.detail_fmt", "*:63339", appState.t("ports.badge.wildcard")),
+                    advice: appState.t("anomaly.advice.port"), category: .network,
+                    target: .listeningPort(id: "audit-port-1", command: "Bilibili", pid: 6182, port: 63339, address: "*", user: NSUserName())
+                )
+            ]
+            appState.applyAnomalySnapshot(AnomalyEngine.filter(anomalies: alerts, mutedKeys: [], snoozedUntil: [:]))
+        }
 
         // 1. Overview: Dark ZH (+ Grayscale), Light ZH, Increase Contrast Dark ZH, Dark EN
         appState.showSettings = false
         appState.selectedTab = .overview
         appState.language = .zhHans
         setAppearance(darkApp)
-        await capturePopover("va_01_overview_dark_zh.png", bg: darkBg, grayName: "va_01_overview_dark_zh_gray.png") {
-            self.appState.anomalies = stressAnomalies
+        await capturePopover("va_01_overview_quiet_zh.png", bg: darkBg) {
+            self.appState.applyAnomalySnapshot(AnomalyEngine.filter(anomalies: [], mutedKeys: [], snoozedUntil: [:]))
         }
+        await capturePopover("va_01_overview_dark_zh.png", bg: darkBg, grayName: "va_01_overview_dark_zh_gray.png", beforeCapture: injectAlerts)
         setAppearance(lightApp)
-        await capturePopover("va_01_overview_light_zh.png", bg: lightBg) {
-            self.appState.anomalies = stressAnomalies
-        }
+        await capturePopover("va_01_overview_light_zh.png", bg: lightBg, beforeCapture: injectAlerts)
         setAppearance(hcDarkApp)
-        await capturePopover("va_01_overview_hc_dark_zh.png", bg: darkBg) {
-            self.appState.anomalies = stressAnomalies
-        }
+        await capturePopover("va_01_overview_hc_dark_zh.png", bg: darkBg, beforeCapture: injectAlerts)
         appState.language = .en
         setAppearance(darkApp)
-        await capturePopover("va_01_overview_dark_en.png", bg: darkBg) {
-            self.appState.anomalies = stressAnomalies
-        }
+        await capturePopover("va_01_overview_dark_en.png", bg: darkBg, beforeCapture: injectAlerts)
+        appState.applyAnomalySnapshot(savedAnomalies)
 
         // 2. Battery: Dark ZH (+ Grayscale), Light ZH, Dark EN (charge limit active at 80%)
         appState.prefs.chargeLimitEnabled = true
@@ -300,7 +295,7 @@ extension UIBenchmarkRunner {
             }
             await captureWindowSnapshot(settingsWin, filename: "va_07_settings_bottom.png")
         }
-        // 8. Notch Island: 57m collapsed in ZH & EN + Expanded with long `>>` hierarchical location + Grayscale
+        await auditDownloadHandoff()
         if let hooks = featureHooks {
             closeAction()
             appState.prefs.notchIslandEnabled = true
@@ -536,7 +531,7 @@ extension UIBenchmarkRunner {
         appState.fans = savedFans
         appState.listeningPorts = savedPorts
         appState.startupItems = savedStartup
-        appState.anomalies = savedAnomalies
+        appState.applyAnomalySnapshot(savedAnomalies)
         appState.language = savedLang
         appState.prefs = savedPrefs
         log("VISUAL_AUDIT_DONE")
