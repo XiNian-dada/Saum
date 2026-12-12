@@ -143,6 +143,10 @@ canvas { width: 100%; height: auto; display: block }
 .transport input { flex: 1; min-width: 0; height: 36px; accent-color: #23232e }
 output { font-size: 13px; width: 55px; text-align: right; font-variant-numeric: tabular-nums }
 figcaption { font-size: 14px; color: var(--secondary); line-height: 1.8 }
+#moments:not([hidden]) { display: flex; justify-content: center; gap: 2px }
+#moments button { padding: 6px clamp(6px, 2vw, 14px); font-size: 13px; border-radius: 20px }
+#moments button:hover, #moments button[aria-current] { background: #1111260c; color: #19191e }
+#moments:not([hidden]) + #description { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
 #description { font-size: 15px; color: #28282e; font-weight: 500 }
 .wrap { width: min(86%, 1100px); margin: 110px auto; display: grid; grid-template-columns: 42% 1fr; gap: 6% }
 h2 { font-size: clamp(34px, 3.15vw, 48px); line-height: 1.15; letter-spacing: -.045em; font-weight: 650 }

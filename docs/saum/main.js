@@ -39,10 +39,10 @@ document.addEventListener("keydown", event => {
 
 const scenes = {
   now_playing: ["音乐与歌词", "Music & lyrics", 68],
-  airpods_3d: ["AirPods 开盖", "AirPods case", 38],
+  airpods_3d: ["AirPods 开盖与头戴式耳机", "AirPods case & AirPods Max", 38],
   workspace: ["七日日程", "Calendar", 46],
   downloads: ["下载进度", "Downloads", 78],
-  airpods: ["佩戴与回盒", "Ear detection", 36],
+  airpods: ["佩戴、回盒与有线耳机", "Ear detection, case & wired audio", 36],
   usb_display: ["USB 与外接屏", "USB & displays", 66],
   power_battery: ["电源与电池", "Power & battery", 77],
   bluetooth_hid: ["蓝牙键鼠", "Bluetooth devices", 29],
@@ -53,12 +53,17 @@ const scenes = {
   weather: ["天气提醒", "Weather", 36],
 };
 
+const moments = {
+  airpods_3d: [[38, "开盖", "Open case"], [85, "取出", "Lift out"], [114, "收进左翼", "Left wing"], [180, "AirPods Max", "AirPods Max"]],
+  airpods: [[20, "单耳", "One ear"], [42, "双耳", "Both ears"], [65, "回盒", "Return"], [80, "合盖", "Closed"], [125, "有线耳机", "Wired"]]
+};
+
 const hotspots = [
   ["now_playing", 15, 45, 543, 36, 450, 72, 46, 68, "展开音乐卡片", "Expand player"],
-  ["now_playing", 56, 87, 543, 426, 92, 82, 88, 104, "暂停", "Pause"],
-  ["now_playing", 94, 117, 543, 426, 92, 82, 118, 137, "继续播放", "Resume"],
-  ["now_playing", 126, 145, 543, 426, 92, 82, 88, 104, "暂停", "Pause"],
-  ["now_playing", 56, 145, 668, 426, 96, 82, 146, 172, "切到下一首", "Next track"],
+  ["now_playing", 56, 87, 544, 422, 92, 82, 88, 104, "暂停", "Pause"],
+  ["now_playing", 94, 117, 544, 422, 92, 82, 118, 137, "继续播放", "Resume"],
+  ["now_playing", 126, 145, 544, 422, 92, 82, 88, 104, "暂停", "Pause"],
+  ["now_playing", 56, 145, 654, 422, 96, 82, 146, 172, "切到下一首", "Next track"],
   ["now_playing", 56, 185, 908, 24, 86, 58, 186, 205, "收起", "Collapse"],
   ["workspace", 0, 27, 544, 32, 400, 64, 12, 46, "展开日程", "Open calendar"],
   ["workspace", 39, 57, 723, 125, 54, 65, 58, 74, "查看明天", "Tomorrow"],
@@ -91,6 +96,18 @@ function updateControls() {
 }
 
 function buildHotspots() {
+  const markers = find("#moments");
+  markers.hidden = !moments[scene];
+  markers.replaceChildren(...(moments[scene] || []).map(([frame, chinese, translation]) => {
+    const button = document.createElement("button");
+    button.textContent = text(chinese, translation);
+    button.dataset.frame = frame;
+    button.onclick = () => {
+      draw(frame);
+      play(false);
+    };
+    return button;
+  }));
   const container = find("#hotspots");
   container.replaceChildren();
   for (const [name, first, last, left, top, width, height, from, to, chinese, translation] of hotspots) {
@@ -137,7 +154,11 @@ function draw(number) {
   }
   current = number;
   position.value = current;
-  find("output").value = `${((current + 1) * frameMs / 1000).toFixed(2)} s`;
+  find("output").value = `${(current * frameMs / 1000).toFixed(2)} s`;
+  all("#moments button").forEach(button => {
+    if (current === Number(button.dataset.frame)) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  });
   all("#hotspots button").forEach(button => {
     button.hidden = current < Number(button.dataset.first) || current > Number(button.dataset.last);
   });
@@ -169,7 +190,10 @@ function play(enabled) {
 
 async function loadScene(name, autoplay) {
   const request = ++sequence;
-  if (playing) play(false);
+  if (playing) {
+    play(false);
+    select.value = name;
+  }
   const image = new Image();
   image.src = `captures/${name}.webp`;
   try {
@@ -187,6 +211,7 @@ async function loadScene(name, autoplay) {
   stopAt = capturedFrames[name].length - 1;
   position.max = stopAt;
   buildHotspots();
+  autoplay = autoplay && !reducedMotion.matches;
   draw(autoplay ? 0 : scenes[name][2]);
   play(autoplay);
 }
