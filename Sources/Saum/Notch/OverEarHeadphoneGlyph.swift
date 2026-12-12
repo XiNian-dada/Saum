@@ -5,7 +5,6 @@ import SaumCore
 
 /// Pure SwiftUI vector over-ear headphones in Saum's crisp luminous peripheral language (no charging case).
 /// - AirPods Max: open knit-mesh canopy headband + brushed aluminum earcups + Digital Crown nub.
-/// - Beats Over-Ear: continuous satin-graphite arch headband + folding hinge collars + oval cushions + crimson accent.
 struct OverEarHeadphoneGlyph: View, Animatable {
     let model: AirPodsModel
     var progress: CGFloat
@@ -205,7 +204,6 @@ private struct OverEarHeadphoneCanvas: View {
             )
         }
 
-        // Sculpted oval leatherette earcups + subtle crimson Beats medallion dot.
         let cupFill: GraphicsContext.Shading = .linearGradient(
             Gradient(colors: [Color(white: 0.46), Color(white: 0.22)]),
             startPoint: CGPoint(x: 0, y: -5.5),
@@ -215,6 +213,7 @@ private struct OverEarHeadphoneCanvas: View {
             var cupCtx = ctx
             cupCtx.translateBy(x: cx + CGFloat(sign) * w * 0.275, y: h * 0.72)
             cupCtx.rotate(by: .degrees(sign * -14))
+            if model == .beatsSolo4 { cupCtx.scaleBy(x: 0.89, y: 0.84) }
 
             // Padded oval inner leatherette cushion.
             let padRect = CGRect(x: sign < 0 ? 0.4 : -4.2, y: -5.2, width: 3.8, height: 10.4)
@@ -226,12 +225,8 @@ private struct OverEarHeadphoneCanvas: View {
             cupCtx.fill(Path(ellipseIn: shellRect), with: cupFill)
             cupCtx.stroke(Path(ellipseIn: shellRect), with: .color(.white.opacity(0.40)), lineWidth: 0.5)
 
-            // Subtle Beats crimson medallion dot on the outer curve.
-            let dotX: CGFloat = sign < 0 ? -2.2 : 0.6
-            cupCtx.fill(
-                Path(ellipseIn: CGRect(x: dotX, y: -0.9, width: 1.6, height: 1.8)),
-                with: .color(Color(red: 0.91, green: 0.18, blue: 0.24))
-            )
+            let mark = CGRect(x: sign < 0 ? -2.1 : 0.5, y: -1.2, width: 1.6, height: 2.4)
+            cupCtx.stroke(BeatsMark().path(in: mark), with: .color(.white.opacity(0.7)), lineWidth: 0.38)
         }
     }
 
@@ -268,10 +263,8 @@ private struct OverEarHeadphoneCanvas: View {
             let budRect = CGRect(x: ex - 2.3, y: h * 0.14, width: 4.6, height: 4.6)
             ctx.fill(Path(ellipseIn: budRect), with: .color(Color(white: 0.32)))
             ctx.stroke(Path(ellipseIn: budRect), with: .color(.white.opacity(0.40)), lineWidth: 0.45)
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: ex - 0.75, y: h * 0.14 + 1.55, width: 1.5, height: 1.5)),
-                with: .color(Color(red: 0.91, green: 0.18, blue: 0.24))
-            )
+            let mark = CGRect(x: ex - 0.8, y: budRect.midY - 1.2, width: 1.6, height: 2.4)
+            ctx.stroke(BeatsMark().path(in: mark), with: .color(.white.opacity(0.8)), lineWidth: 0.38)
         }
     }
 
@@ -292,16 +285,12 @@ private struct OverEarHeadphoneCanvas: View {
         )
         ctx.stroke(pillPath, with: .color(.white.opacity(0.42)), lineWidth: 0.55)
 
-        // Inner front acoustic grille zone + signature crimson Beats center dot.
         let grilleRect = pillRect.insetBy(dx: 2.0, dy: 1.8)
         ctx.fill(
             Path(roundedRect: grilleRect, cornerRadius: grilleRect.height * 0.5),
             with: .color(Color(white: 0.15).opacity(0.82))
         )
-        let dotSize: CGFloat = 2.4
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: w * 0.5 - dotSize * 0.5, y: h * 0.5 - dotSize * 0.5, width: dotSize, height: dotSize)),
-            with: .color(Color(red: 0.91, green: 0.18, blue: 0.24))
-        )
+        let mark = CGRect(x: pillRect.midX - 1.3, y: pillRect.midY - 1.95, width: 2.6, height: 3.9)
+        ctx.stroke(BeatsMark().path(in: mark), with: .color(.white.opacity(0.85)), lineWidth: 0.58)
     }
 }

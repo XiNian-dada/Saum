@@ -47,11 +47,21 @@ extension UIBenchmarkRunner {
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
+        let capture = compositeSceneKit ? await windowCapture(for: view.window) : nil
         let start = ContinuousClock.now
         for frame in 0..<totalFrames {
             if let trigger = events[frame] { trigger() }
             if frame > 0 {
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(frame * intervalMs)), clock: .continuous)
+            }
+            if let capture {
+                guard let image = try? await SCScreenshotManager.captureImage(contentFilter: capture.filter, configuration: capture.configuration) else {
+                    recordAssertionFailure("Window capture failed for \(subdir) frame \(frame)")
+                    return
+                }
+                let dest = folder.appendingPathComponent(String(format: "frame_%04d.png", frame))
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: dest)
+                continue
             }
             autoreleasepool {
                 view.layoutSubtreeIfNeeded()
@@ -119,13 +129,7 @@ extension UIBenchmarkRunner {
             return
         }
 
-        func captureSequence(
-            subdir: String,
-            totalFrames: Int,
-            intervalMs: Int = 40,
-            compositeSceneKit: Bool = false,
-            events: [Int: () -> Void]
-        ) async {
+        func captureSequence(subdir: String, totalFrames: Int, intervalMs: Int = 40, compositeSceneKit: Bool = false, events: [Int: () -> Void]) async {
             await captureGifSequence(
                 view: view,
                 dir: dir,
@@ -507,23 +511,16 @@ extension UIBenchmarkRunner {
             ]
         )
 
-        // 11. 3D AirPods Case-Open Rotating Showcase -> Connected Handoff & AirPods Max 3D Stage
         controller.model.activeDownload = nil
         controller.model.activeDownloadCount = 0
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(320))
-        await captureSequence(
-            subdir: "seq_airpods_3d",
-            totalFrames: 210,
-            compositeSceneKit: true,
-            events: [
-                8: { controller.performSampleEffect(.airPodsCaseOpen) },
-                112: { controller.previewCollapse() },
-                126: { controller.performSampleEffect(.airPodsMaxShowcase) },
-                192: { controller.previewCollapse() }
-            ]
-        )
-
+        await captureSequence(subdir: "seq_airpods_3d", totalFrames: 210, compositeSceneKit: true, events: [
+            8: { controller.performSampleEffect(.airPodsCaseOpen) },
+            112: { controller.previewCollapse() },
+            126: { controller.performSampleEffect(.airPodsMaxShowcase) },
+            192: { controller.previewCollapse() }
+        ])
         appState.language = savedLang
         appState.prefs = savedPrefs
         hooks.syncNotchState()

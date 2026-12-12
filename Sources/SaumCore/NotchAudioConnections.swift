@@ -48,7 +48,11 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
         case .airPodsMax: return "airpodsmax"
         case .powerbeatsPro2: return "beats.powerbeatspro.chargingcase"
         case .powerbeatsFit: return "beats.fitpro.chargingcase"
-        case .beatsSoloBuds, .beatsStudioBudsPlus, .beatsEarbuds: return "beats.studiobuds.chargingcase"
+        case .beatsSoloBuds:
+            if #available(macOS 15, *) { return "beats.solobuds.chargingcase" }
+            return "beats.studiobuds.chargingcase"
+        case .beatsStudioBudsPlus: return "beats.studiobuds.chargingcase"
+        case .beatsEarbuds: return "earbuds.case"
         case .beatsStudioPro, .beatsSolo4, .beatsHeadphones: return "beats.headphones"
         case .beatsFlex: return "beats.earphones"
         case .beatsPill:
@@ -73,7 +77,12 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
         case .airPodsMax: return "airpodsmax"
         case .powerbeatsPro2: return "beats.powerbeatspro"
         case .powerbeatsFit: return "beats.fitpro"
-        case .beatsSoloBuds, .beatsStudioBudsPlus, .beatsFlex, .beatsEarbuds: return "beats.earphones"
+        case .beatsSoloBuds:
+            if #available(macOS 15, *) { return "beats.solobuds" }
+            return "beats.studiobuds"
+        case .beatsStudioBudsPlus: return "beats.studiobuds"
+        case .beatsEarbuds: return "earbuds"
+        case .beatsFlex: return "beats.earphones"
         case .beatsStudioPro, .beatsSolo4, .beatsHeadphones: return "beats.headphones"
         case .beatsPill:
             if #available(macOS 15.0, *) {
@@ -295,6 +304,16 @@ package struct NotchAudioNotice: Sendable, Equatable {
     package let battery: Battery?
     package let placement: Placement
     package let previousPlacement: Placement?
+
+    package func artworkModel(title: String) -> AirPodsModel? {
+        guard kind == .airPods else { return nil }
+        if let model { return model }
+        if let productID, let hardware = AirPodsModel(appleProductID: productID) { return hardware }
+        if let inferred = AirPodsModel.infer(from: [displayName, title]) { return inferred }
+        let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let compact = (name.isEmpty ? title : name).lowercased().filter { $0.isLetter || $0.isNumber }
+        return compact == "airpods" ? .airPodsGen1_2 : nil
+    }
 
     package init(id: String, kind: Kind, model: AirPodsModel? = nil, productID: UInt16? = nil,
                  displayName: String? = nil, battery: Battery? = nil,

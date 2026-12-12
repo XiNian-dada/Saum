@@ -266,7 +266,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                     } else {
                         poseUnit = seq.liftProgress
                     }
-                    let easePose = 1.0 - pow(1.0 - poseUnit, 2.8)
+                    let easePose = poseUnit * poseUnit * (3 - 2 * poseUnit)
 
                     if self.hasStartedLift || self.hasMidFlightPoseRetarget {
                         let lerp = { (a: CGFloat, b: CGFloat) -> CGFloat in a + (b - a) * CGFloat(easePose) }
@@ -381,7 +381,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             coord.isAligningToFront = false
             coord.hasAlignedToFront = false
             coord.rig?.pivotNode.removeAllActions()
-            coord.rig?.pivotNode.eulerAngles = alignToFront ? SCNVector3Zero : SCNVector3(0.14, -0.28, 0)
+            if let rig = coord.rig { rig.pivotNode.eulerAngles = alignToFront ? SCNVector3Zero : rig.showcaseAngles }
             coord.snapPose(
                 lidOpen: targetPose.lidOpen ? 1 : 0,
                 leftLift: targetPose.leftLifted ? 1 : 0,
@@ -404,7 +404,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                 coord.stopTimers()
                 coord.isAligningToFront = false
                 coord.hasAlignedToFront = false
-                coord.rig?.pivotNode.eulerAngles = SCNVector3(0.14, -0.28, 0)
+                if let rig = coord.rig { rig.pivotNode.eulerAngles = rig.showcaseAngles }
             }
             nsView.isPlaying = true
             if let pivot = coord.rig?.pivotNode {
@@ -455,7 +455,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coordinator.rig = rig
 
         if coordinator.latestReduceMotion {
-            rig.pivotNode.eulerAngles = coordinator.latestAlignToFront ? SCNVector3Zero : SCNVector3(0.14, -0.28, 0)
+            rig.pivotNode.eulerAngles = coordinator.latestAlignToFront ? SCNVector3Zero : rig.showcaseAngles
             coordinator.snapPose(
                 lidOpen: coordinator.latestTargetPose.lidOpen ? 1 : 0,
                 leftLift: coordinator.latestTargetPose.leftLifted ? 1 : 0,
@@ -464,7 +464,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             view.scene = rig.scene
             view.isPlaying = false
         } else {
-            rig.pivotNode.eulerAngles = SCNVector3(0.14, -0.28, 0)
+            rig.pivotNode.eulerAngles = rig.showcaseAngles
             if rig.isOverEar {
                 coordinator.snapPose(lidOpen: 1, leftLift: 0, rightLift: 0)
                 view.scene = rig.scene

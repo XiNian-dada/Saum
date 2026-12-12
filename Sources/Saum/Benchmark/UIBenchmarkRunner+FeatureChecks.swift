@@ -106,21 +106,20 @@ extension UIBenchmarkRunner {
                 }
                 return Double(bright) / (region.width * region.height)
             }
-            // The raised vector earbud heads occupy opposite upper corners flanking the open case;
-            // lid center is bright only when shut; lower case body stays bright across both states.
             let leftLight = brightFraction(x: -19.0, y: 3.2, width: 6.2, height: 6.2)
             let rightLight = brightFraction(x: 12.8, y: 3.2, width: 6.2, height: 6.2)
-            let lidLight = brightFraction(x: -1.8, y: 9.6, width: 3.6, height: 2.6)
+            let rows = stride(from: CGFloat(0), to: 28, by: 0.5).filter { brightFraction(x: -2, y: $0, width: 4, height: 0.5) >= 0.5 }
+            let shellHeight = (rows.last ?? 0) - (rows.first ?? 0) + 0.5
             let bodyLight = brightFraction(x: -6.0, y: 18.0, width: 4.0, height: 3.5)
             let actualLeft = leftLight >= 0.25
             let actualRight = rightLight >= 0.25
-            let actualLidOpen = lidLight < 0.50
+            let actualLidOpen = shellHeight >= 18.5
             let verified = (leftLifted == nil || actualLeft == leftLifted) && (rightLifted == nil || actualRight == rightLifted)
                 && actualLidOpen == lidOpen && bodyLight >= 0.60
             let source = frame.windowServer ? "window-server" : "hosted-view"
-            log(String(format: "AUDIO_PLACEMENT %@ source=%@ left=%@ (%.2f) right=%@ (%.2f) lidOpen=%@ (%.2f) body=%.2f verified=%@",
+            log(String(format: "AUDIO_PLACEMENT %@ source=%@ left=%@ (%.2f) right=%@ (%.2f) lidOpen=%@ height=%.2f body=%.2f verified=%@",
                        name, source, String(actualLeft), leftLight, String(actualRight), rightLight,
-                       String(actualLidOpen), lidLight, bodyLight, String(verified)))
+                       String(actualLidOpen), shellHeight, bodyLight, String(verified)))
             return verified
         }
         let accessibleApp = AXUIElementCreateApplication(getpid())

@@ -30,6 +30,11 @@ struct AirPodsCasePose {
 }
 
 struct AirPodsCaseSpec: Sendable {
+    static let bottomEdge: CGFloat = 27.2
+    static let closedLiftY: CGFloat = -2.6
+    static let viewingPitch: CGFloat = 0.14
+    var seatedCenterY: CGFloat { Self.bottomEdge - bodyHeight + 2.65 }
+    var liftedCenter: CGPoint { CGPoint(x: budOriginSpreadX + budSpreadX, y: seatedCenterY + budLiftY) }
     let width: CGFloat
     let bodyHeight: CGFloat
     let lidHeight: CGFloat
@@ -42,88 +47,80 @@ struct AirPodsCaseSpec: Sendable {
     let budSeatedTilt: CGFloat
     let isDarkShell: Bool
     let hidesClosedLED: Bool
-    let hasLanyardLoop: Bool
     let budCanvasSize: CGSize
 
-    /// Physical millimeter ratios scaled into the `54 × 28` Dynamic Island wing stage:
-    /// - AirPods 1/2: 44.3 × 53.5 × 21.3 mm (0.828 : 1.000 : 0.398 tall slender case, 36% lid)
-    /// - AirPods 3:   54.4 × 46.4 × 21.38 mm (1.172 : 1.000 : 0.461 compact rounded case, 37% lid)
-    /// - AirPods 4:   50.1 × 46.2 × 21.2 mm (1.084 : 1.000 : 0.459 compact case, 37% lid, hidden closed LED)
-    /// - AirPods Pro 1/2: 60.6 × 45.2 mm (1.34:1 wide Pro case; Pro 2 adds lanyard loop)
-    /// - AirPods Pro 3:   62.2 × 47.2 mm (1.32:1 broader Pro 3 case, hidden closed LED)
-    /// - Beats Fit Pro:   59.0 × 46.0 mm (1.28:1 dark satin pebble clamshell)
     static func spec(for model: AirPodsModel) -> AirPodsCaseSpec {
         switch model {
         case .airPodsGen1_2:
             AirPodsCaseSpec(
                 width: 16.23, bodyHeight: 12.54, lidHeight: 7.06, cornerRadius: 4.4, caseDepth: 7.80,
-                lidOpenScaleY: 1.36, budOriginSpreadX: 3.55, budSpreadX: 11.8, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 9.2, height: 15.2)
+                lidOpenScaleY: 1.14, budOriginSpreadX: 3.55, budSpreadX: 11.8, budLiftY: -9.6,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false,
+                budCanvasSize: CGSize(width: 9.2, height: 16.4)
             )
         case .airPodsGen3:
             AirPodsCaseSpec(
                 width: 20.63, bodyHeight: 11.09, lidHeight: 6.51, cornerRadius: 4.8, caseDepth: 8.11,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.55, budSpreadX: 11.2, budLiftY: -10.2,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 10.6, height: 13.0)
+                lidOpenScaleY: 1.24, budOriginSpreadX: 4.55, budSpreadX: 11.2, budLiftY: -10.2,
+                budSeatedTilt: -0.26, isDarkShell: false, hidesClosedLED: false,
+                budCanvasSize: CGSize(width: 10, height: 12.9)
             )
         case .airPodsGen4:
             AirPodsCaseSpec(
                 width: 18.99, bodyHeight: 11.04, lidHeight: 6.48, cornerRadius: 4.7, caseDepth: 8.04,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.20, budSpreadX: 11.2, budLiftY: -10.2,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 10.4, height: 12.7)
+                lidOpenScaleY: 1.18, budOriginSpreadX: 4.20, budSpreadX: 11.2, budLiftY: -10.2,
+                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true,
+                budCanvasSize: CGSize(width: 9.6, height: 12.7)
             )
         case .airPodsPro1:
             AirPodsCaseSpec(
                 width: 22.8, bodyHeight: 10.8, lidHeight: 6.6, cornerRadius: 5.0, caseDepth: 9.6,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 11.4, height: 13.4)
+                lidOpenScaleY: 1.18, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
+                budSeatedTilt: -0.32, isDarkShell: false, hidesClosedLED: false,
+                budCanvasSize: CGSize(width: 12.4, height: 12.9)
             )
         case .airPodsPro3:
             AirPodsCaseSpec(
                 width: 23.4, bodyHeight: 11.2, lidHeight: 6.6, cornerRadius: 5.1, caseDepth: 9.6,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.9, budSpreadX: 11.4, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: true, hasLanyardLoop: true,
-                budCanvasSize: CGSize(width: 11.4, height: 13.6)
+                lidOpenScaleY: 1.20, budOriginSpreadX: 4.9, budSpreadX: 11.4, budLiftY: -10.4,
+                budSeatedTilt: -0.29, isDarkShell: false, hidesClosedLED: true,
+                budCanvasSize: CGSize(width: 10.4, height: 13.5)
             )
-        case .beatsSoloBuds:
+        case .beatsSoloBuds, .beatsEarbuds:
             AirPodsCaseSpec(
-                width: 20.6, bodyHeight: 9.4, lidHeight: 5.8, cornerRadius: 5.2, caseDepth: 9.6,
-                lidOpenScaleY: 1.40, budOriginSpreadX: 4.5, budSpreadX: 11.0, budLiftY: -9.8,
-                budSeatedTilt: 0.34, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 11.0, height: 12.2)
+                width: 24, bodyHeight: 8.0, lidHeight: 5.2, cornerRadius: 6.5, caseDepth: 12,
+                lidOpenScaleY: 1.32, budOriginSpreadX: 5.1, budSpreadX: 10.4, budLiftY: -11.2,
+                budSeatedTilt: -0.55, isDarkShell: true, hidesClosedLED: true,
+                budCanvasSize: CGSize(width: 9.0, height: 9.0)
             )
         case .beatsStudioBudsPlus:
             AirPodsCaseSpec(
-                width: 21.2, bodyHeight: 10.4, lidHeight: 6.4, cornerRadius: 6.2, caseDepth: 10.0,
-                lidOpenScaleY: 1.42, budOriginSpreadX: 4.6, budSpreadX: 11.2, budLiftY: -10.0,
-                budSeatedTilt: 0.34, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 11.2, height: 12.6)
+                width: 23.6, bodyHeight: 11.6, lidHeight: 4.4, cornerRadius: 8.2, caseDepth: 10,
+                lidOpenScaleY: 1.34, budOriginSpreadX: 4.6, budSpreadX: 11.2, budLiftY: -8.8,
+                budSeatedTilt: -0.24, isDarkShell: true, hidesClosedLED: false,
+                budCanvasSize: CGSize(width: 8.4, height: 8.0)
             )
         case .powerbeatsPro2:
             AirPodsCaseSpec(
-                width: 22.8, bodyHeight: 10.8, lidHeight: 6.8, cornerRadius: 5.4, caseDepth: 11.0,
-                lidOpenScaleY: 1.42, budOriginSpreadX: 5.0, budSpreadX: 11.4, budLiftY: -10.2,
-                budSeatedTilt: 0.32, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 11.6, height: 12.8)
+                width: 21.4, bodyHeight: 5.6, lidHeight: 5.4, cornerRadius: 5.4, caseDepth: 20,
+                lidOpenScaleY: 3.0, budOriginSpreadX: 5.0, budSpreadX: 11.4, budLiftY: -15.4,
+                budSeatedTilt: -0.72, isDarkShell: true, hidesClosedLED: false,
+                budCanvasSize: CGSize(width: 13.8, height: 12.8)
             )
-        case .powerbeatsFit, .beatsEarbuds:
+        case .powerbeatsFit:
             AirPodsCaseSpec(
-                width: 22.0, bodyHeight: 10.2, lidHeight: 6.4, cornerRadius: 6.4, caseDepth: 10.4,
-                lidOpenScaleY: 1.42, budOriginSpreadX: 4.8, budSpreadX: 11.2, budLiftY: -10.0,
-                budSeatedTilt: 0.36, isDarkShell: true, hidesClosedLED: false, hasLanyardLoop: false,
-                budCanvasSize: CGSize(width: 11.4, height: 12.6)
+                width: 21, bodyHeight: 5.2, lidHeight: 5.8, cornerRadius: 5.4, caseDepth: 20,
+                lidOpenScaleY: 2.74, budOriginSpreadX: 4.2, budSpreadX: 11.8, budLiftY: -15.0,
+                budSeatedTilt: -0.42, isDarkShell: true, hidesClosedLED: false,
+                budCanvasSize: CGSize(width: 9.7, height: 11.6)
             )
         default:
             // AirPods Pro 2 (canonical Pro default)
             AirPodsCaseSpec(
                 width: 22.8, bodyHeight: 10.8, lidHeight: 6.6, cornerRadius: 5.0, caseDepth: 9.6,
-                lidOpenScaleY: 1.44, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
-                budSeatedTilt: 0, isDarkShell: false, hidesClosedLED: false, hasLanyardLoop: true,
-                budCanvasSize: CGSize(width: 11.4, height: 13.4)
+                lidOpenScaleY: 1.18, budOriginSpreadX: 4.7, budSpreadX: 11.4, budLiftY: -10.4,
+                budSeatedTilt: -0.32, isDarkShell: false, hidesClosedLED: false,
+                budCanvasSize: CGSize(width: 12.6, height: 12.9)
             )
         }
     }
@@ -176,16 +173,31 @@ struct AirPodsCaseGlyph: View {
         startPoint: .top,
         endPoint: .bottom
     )
-    private static let activeLED = Color(red: 0.20, green: 0.86, blue: 0.42)
 
     var body: some View {
         let g = spec
         let centerX: CGFloat = 27.0
         // Optically center the closed case in the wing; settle downward on open for lid & lifted-earbud headroom.
-        let closedLiftY: CGFloat = pose.lidOpen ? 0.0 : -2.6
-        let bottomEdge: CGFloat = 27.2
-        let bodyTopY = bottomEdge - g.bodyHeight
-        let bodyCenterY = bottomEdge - g.bodyHeight * 0.5
+        let closedLiftY: CGFloat = pose.lidOpen ? 0.0 : AirPodsCaseSpec.closedLiftY
+        let seated = pose.lidOpen && !pose.leftLifted && !pose.rightLifted
+        let raisedBy: CGFloat = switch model {
+        case .airPodsGen1_2: 2.4
+        case .beatsSoloBuds, .beatsEarbuds: 5.7
+        case .beatsStudioBudsPlus: 4.2
+        case .powerbeatsPro2: 1.7
+        case .powerbeatsFit: 2.4
+        default: 3.5
+        }
+        let bottomEdge = AirPodsCaseSpec.bottomEdge - (seated ? raisedBy : 0)
+        let openHeight: CGFloat = switch model {
+        case .powerbeatsPro2, .powerbeatsFit: 6.3
+        case .beatsSoloBuds, .beatsEarbuds: 8.0
+        case .beatsStudioBudsPlus: 11.7
+        default: g.bodyHeight + 0.9
+        }
+        let bodyHeight = pose.lidOpen ? openHeight : g.bodyHeight
+        let bodyTopY = bottomEdge - bodyHeight
+        let bodyCenterY = bottomEdge - bodyHeight * 0.5
         let seamY = bodyTopY + 0.25
         let lidCenterY = bodyTopY - g.lidHeight * 0.5 + 0.15
         let lidBottomCorner: CGFloat = pose.lidOpen ? g.cornerRadius * 0.82 : 0.6
@@ -205,32 +217,44 @@ struct AirPodsCaseGlyph: View {
                 .overlay { lidShape.fill(cylindricalEdgeShade).opacity(pose.lidOpen ? 0 : 1) }
                 .overlay {
                     ZStack {
-                        lidShape.fill(Self.cavityGradient)
-                        // Subtle twin recessed earbud moldings inside the open lid cavity.
-                        HStack(spacing: g.width * 0.09) {
-                            Ellipse()
-                                .fill(Color.black.opacity(0.46))
-                                .frame(width: g.width * 0.31, height: g.lidHeight * 0.62)
-                            Ellipse()
-                                .fill(Color.black.opacity(0.46))
-                                .frame(width: g.width * 0.31, height: g.lidHeight * 0.62)
+                        lidShape.fill(g.isDarkShell ? Self.cavityGradient : shellGradient)
+                        if model != .powerbeatsFit && model != .powerbeatsPro2 {
+                            HStack(spacing: g.width * 0.05) {
+                                ForEach(0..<2) { _ in
+                                    RoundedRectangle(cornerRadius: g.lidHeight * 0.46, style: .continuous)
+                                        .fill(LinearGradient(colors: [.black.opacity(g.isDarkShell ? 0.46 : 0.32), .clear], startPoint: .top, endPoint: .bottom))
+                                        .frame(width: g.width * 0.4, height: g.lidHeight * 0.88)
+                                }
+                            }
+                            .offset(y: -0.2)
                         }
-                        .offset(y: -0.2)
                     }
                     .clipShape(lidShape)
                     .opacity(pose.lidOpen ? 1 : 0)
                 }
                 .overlay {
                     lidShape.strokeBorder(
-                        Color.white.opacity(pose.lidOpen ? 0.80 : (g.isDarkShell ? 0.34 : 0.48)),
-                        lineWidth: pose.lidOpen ? 0.85 : 0.55
+                        Color.white.opacity(g.isDarkShell ? 0.32 : (pose.lidOpen ? 0.80 : 0.48)),
+                        lineWidth: pose.lidOpen && !g.isDarkShell ? 0.85 : 0.55
                     )
                 }
-                .frame(width: g.width, height: g.lidHeight)
-                .scaleEffect(x: pose.lidOpen ? 0.94 : 1.0, y: pose.lidOpen ? g.lidOpenScaleY : 1.0, anchor: .bottom)
-                .position(x: centerX, y: lidCenterY)
+                .frame(width: g.width, height: g.lidHeight * (pose.lidOpen ? g.lidOpenScaleY : 1))
+                .scaleEffect(x: pose.lidOpen ? 0.92 : 1, y: 1)
+                .position(x: centerX, y: lidCenterY - (pose.lidOpen ? g.lidHeight * (g.lidOpenScaleY - 1) / 2 : 0))
 
-            // Subtle rear metallic hinge pill visible along the open tray rim.
+            Ellipse()
+                .fill(shellGradient)
+                .overlay {
+                    HStack(spacing: g.width * 0.1) {
+                        ForEach(0..<2) { _ in
+                            Ellipse().fill(.black.opacity(g.isDarkShell ? 0.6 : 0.26)).frame(width: g.width * 0.31)
+                        }
+                    }
+                }
+                .frame(width: g.width - 0.25, height: g.caseDepth * sin(AirPodsCaseSpec.viewingPitch))
+                .position(x: centerX, y: bodyTopY)
+                .opacity(pose.lidOpen ? 1 : 0)
+
             Capsule()
                 .fill(Color(white: g.isDarkShell ? 0.46 : 0.72).opacity(pose.lidOpen ? 0.52 : 0))
                 .frame(width: g.width * 0.28, height: 0.9)
@@ -238,8 +262,8 @@ struct AirPodsCaseGlyph: View {
 
             // Left and right vector earbuds sit behind the front lower case wall until they clear the rim.
             ZStack {
-                earbud(right: false, lifted: pose.leftLifted, spec: g, centerX: centerX, seamY: seamY)
-                earbud(right: true, lifted: pose.rightLifted, spec: g, centerX: centerX, seamY: seamY)
+                earbud(right: false, lifted: pose.leftLifted, spec: g, centerX: centerX, rimY: bodyTopY)
+                earbud(right: true, lifted: pose.rightLifted, spec: g, centerX: centerX, rimY: bodyTopY)
             }
             .opacity(pose.lidOpen ? 1 : 0)
 
@@ -257,57 +281,51 @@ struct AirPodsCaseGlyph: View {
                 .overlay {
                     bodyShape.strokeBorder(Color.white.opacity(g.isDarkShell ? 0.30 : 0.48), lineWidth: 0.55)
                 }
-                .frame(width: g.width, height: g.bodyHeight)
+                .frame(width: g.width, height: bodyHeight)
                 .position(x: centerX, y: bodyCenterY)
 
             // Crisp horizontal lid seam and shallow centered thumb-lip recess (softens once lid opens).
             Capsule()
-                .fill(.black.opacity(g.isDarkShell ? 0.58 : 0.30))
-                .frame(width: g.width - 1.2, height: 0.55)
+                .fill(.black.opacity(pose.lidOpen ? 0.06 : (g.isDarkShell ? 0.42 : 0.16)))
+                .frame(width: g.width - 1.2, height: 0.32)
                 .position(x: centerX, y: seamY)
             Capsule()
-                .fill(.black.opacity((g.isDarkShell ? 0.66 : 0.44) * (pose.lidOpen ? 0.16 : 1.0)))
-                .frame(width: min(5.8, g.width * 0.28), height: 0.95)
+                .fill(.black.opacity(pose.lidOpen ? 0 : 0.14))
+                .frame(width: g.width * 0.42, height: 0.52)
                 .position(x: centerX, y: seamY + 0.15)
 
-            // Signature AirPods Pro 2 / Pro 3 right-side lanyard loop slot detail.
-            if g.hasLanyardLoop {
-                VStack(spacing: 0.7) {
-                    Capsule().fill(Color.black.opacity(0.36)).frame(width: 0.7, height: 1.2)
-                    Capsule().fill(Color.black.opacity(0.36)).frame(width: 0.7, height: 1.2)
-                }
-                .position(x: centerX + g.width * 0.5 - 0.55, y: bodyCenterY - 0.2)
+            if model == .beatsStudioBudsPlus {
+                BeatsMark().stroke(BeatsMark.gold, lineWidth: 0.45)
+                    .frame(width: 1.8, height: 2.7)
+                    .position(x: centerX, y: bodyTopY + 4.2)
             }
-
-            // Front status LED (flush hidden on closed AirPods 4 / Pro 3; emerald glow when open).
-            let closedLEDColor: Color = g.hidesClosedLED
-                ? .clear
-                : (g.isDarkShell ? .white.opacity(0.30) : .black.opacity(0.34))
-            Circle()
-                .fill(pose.lidOpen ? Self.activeLED : closedLEDColor)
-                .frame(width: 1.7, height: 1.7)
-                .shadow(color: pose.lidOpen ? Self.activeLED.opacity(0.85) : .clear, radius: 1.8)
-                .position(x: centerX, y: bodyCenterY + 0.3)
+            if !g.hidesClosedLED {
+                Circle()
+                    .fill(g.isDarkShell ? .white.opacity(0.45) : .black.opacity(0.30))
+                    .frame(width: 0.58, height: 0.58)
+                    .position(x: centerX, y: bodyTopY + bodyHeight * (g.isDarkShell ? 0.66 : 0.29))
+            }
         }
         .compositingGroup()
         .offset(y: closedLiftY)
         .frame(width: 54, height: 28)
     }
 
-    private func earbud(right: Bool, lifted: Bool, spec g: AirPodsCaseSpec, centerX: CGFloat, seamY: CGFloat) -> some View {
+    private func earbud(right: Bool, lifted: Bool, spec g: AirPodsCaseSpec, centerX: CGFloat, rimY: CGFloat) -> some View {
         let direction: CGFloat = right ? 1 : -1
-        let startY = seamY + 2.4
+        let inset: CGFloat = switch model {
+        case .airPodsGen1_2: 3.2
+        case .powerbeatsPro2: 1.6
+        case .powerbeatsFit: -0.65
+        case .airPodsPro1, .airPodsPro2, .airPodsPro3, .airPodsGen3: 0.95
+        default: 0.25
+        }
+        let seatedY = rimY + inset
         return AirPodsVectorEarbud(model: model, right: right)
             .modifier(
-                AirPodsEarLift(
-                    lift: lifted ? 1 : 0,
-                    direction: direction,
-                    spreadX: g.budSpreadX,
-                    liftY: g.budLiftY,
-                    seatedTilt: g.budSeatedTilt
-                )
+                AirPodsEarLift(lift: lifted ? 1 : 0, direction: direction, spec: g, seatedY: seatedY)
             )
-            .position(x: centerX + direction * g.budOriginSpreadX, y: startY)
+            .position(x: centerX + direction * g.budOriginSpreadX, y: seatedY)
     }
 }
 
@@ -322,38 +340,24 @@ struct AirPodsEarLift: GeometryEffect {
     nonisolated static func metrics(
         lift: CGFloat,
         direction: CGFloat,
-        spreadX: CGFloat,
-        liftY: CGFloat,
-        seatedTilt: CGFloat
+        spec: AirPodsCaseSpec,
+        seatedY: CGFloat
     ) -> Metrics {
         let unit = min(max(lift, 0), 1)
         let arc = max(0, lift)
-        let tx = direction * spreadX * arc * arc
-        let ty = liftY * lift
-        let angle = direction * (seatedTilt * (1 - unit) + 0.18 * sin(unit * .pi))
+        let tx = direction * spec.budSpreadX * arc * arc
+        let ty = (spec.liftedCenter.y - seatedY) * lift
+        let convergence = spec.liftedCenter.x * CGFloat(AirPods3DSceneRig.unitScale) * sin(AirPodsCaseSpec.viewingPitch) / CGFloat(AirPods3DSceneRig.cameraZ)
+        let tilt = spec.isDarkShell ? 0.18 * sin(unit * .pi) : convergence * unit
+        let angle = direction * (spec.budSeatedTilt * (1 - unit) + tilt)
         let scale = 0.86 + 0.14 * unit
         return Metrics(tx: tx, ty: ty, angle: angle, scale: scale)
     }
 
-    nonisolated static func metrics(
-        lift: CGFloat,
-        direction: CGFloat,
-        spec: AirPodsCaseSpec
-    ) -> Metrics {
-        metrics(
-            lift: lift,
-            direction: direction,
-            spreadX: spec.budSpreadX,
-            liftY: spec.budLiftY,
-            seatedTilt: spec.budSeatedTilt
-        )
-    }
-
     var lift: CGFloat
     let direction: CGFloat
-    var spreadX: CGFloat = 11.4
-    var liftY: CGFloat = -10.4
-    var seatedTilt: CGFloat = 0
+    let spec: AirPodsCaseSpec
+    let seatedY: CGFloat
 
     nonisolated var animatableData: CGFloat {
         get { lift }
@@ -362,13 +366,7 @@ struct AirPodsEarLift: GeometryEffect {
 
     nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
         // Lead vertically to clear the front rim, then fan along a clean arc with subtle mid-flight tilt.
-        let m = Self.metrics(
-            lift: lift,
-            direction: direction,
-            spreadX: spreadX,
-            liftY: liftY,
-            seatedTilt: seatedTilt
-        )
+        let m = Self.metrics(lift: lift, direction: direction, spec: spec, seatedY: seatedY)
         let cx = size.width * 0.5
         let cy = size.height * 0.5
         var transform = CGAffineTransform(translationX: m.tx + cx, y: m.ty + cy)
@@ -387,7 +385,7 @@ struct AirPodsEarLift: GeometryEffect {
 /// - AirPods 3 / 4 / Pro 1 / Pro 2 / Pro 3 / Beats Fit Pro: Left speaker/silicone tip points RIGHT (inward);
 ///   Right speaker/silicone tip points LEFT (inward), matching the real front-facing charging case.
 /// - AirPods 1 / 2: classic tall slender silhouette with long vertical stem & round acoustic head.
-private struct AirPodsVectorEarbud: View {
+struct AirPodsVectorEarbud: View {
     let model: AirPodsModel
     let right: Bool
 
@@ -415,7 +413,7 @@ private struct AirPodsVectorEarbud: View {
             case .airPodsPro3:
                 drawPro(in: &ctx, size: canvasSize, generation: 3)
             case .beatsEarbuds, .powerbeatsPro2, .powerbeatsFit, .beatsSoloBuds, .beatsStudioBudsPlus:
-                drawBeatsFitPro(in: &ctx, size: canvasSize)
+                drawBeats(in: ctx, size: canvasSize)
             default:
                 drawPro(in: &ctx, size: canvasSize, generation: 2)
             }
@@ -441,7 +439,7 @@ private struct AirPodsVectorEarbud: View {
 
     private func siliconeFill(in rect: CGRect) -> GraphicsContext.Shading {
         .linearGradient(
-            Gradient(colors: [Color(white: 0.95), Color(white: 0.80)]),
+            Gradient(colors: [Color.white, Color(white: 0.91)]),
             startPoint: CGPoint(x: rect.minX, y: rect.minY),
             endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
         )
@@ -489,14 +487,14 @@ private struct AirPodsVectorEarbud: View {
         ctx.stroke(head, with: .color(.white.opacity(0.42)), lineWidth: 0.45)
 
         // Optical sensor dot + top curved side vent.
-        let sensor = CGRect(x: w * 0.26, y: h * 0.20, width: 1.35, height: 1.35)
+        let sensor = CGRect(x: w * 0.26, y: h * 0.20, width: 0.72, height: 0.72)
         ctx.fill(Path(ellipseIn: sensor), with: .color(Color(white: 0.16)))
 
         var ventCtx = ctx
         ventCtx.translateBy(x: w * 0.63, y: h * 0.13)
         ventCtx.rotate(by: .degrees(38))
         ventCtx.fill(
-            Path(roundedRect: CGRect(x: -1.1, y: -0.4, width: 2.2, height: 0.8), cornerRadius: 0.4),
+            Path(roundedRect: CGRect(x: -0.65, y: -0.22, width: 1.3, height: 0.44), cornerRadius: 0.22),
             with: .color(Color(white: 0.20))
         )
     }
@@ -544,7 +542,7 @@ private struct AirPodsVectorEarbud: View {
         ventCtx.translateBy(x: w * 0.34, y: h * 0.24)
         ventCtx.rotate(by: .degrees(32))
         ventCtx.fill(
-            Path(roundedRect: CGRect(x: -1.7, y: -0.95, width: 3.4, height: 1.9), cornerRadius: 0.95),
+            Path(roundedRect: CGRect(x: -1.32, y: -0.76, width: 2.64, height: 1.52), cornerRadius: 0.76),
             with: .color(Color(white: 0.14))
         )
 
@@ -618,7 +616,7 @@ private struct AirPodsVectorEarbud: View {
         speakerCtx.translateBy(x: w * 0.80, y: h * 0.40)
         speakerCtx.rotate(by: .degrees(20))
         speakerCtx.fill(
-            Path(ellipseIn: CGRect(x: -0.85, y: -1.7, width: 1.7, height: 3.4)),
+            Path(ellipseIn: CGRect(x: -0.43, y: -1.4, width: 0.86, height: 2.8)),
             with: .color(Color(white: 0.14))
         )
     }
@@ -630,9 +628,9 @@ private struct AirPodsVectorEarbud: View {
         let h = size.height
 
         // Short Pro stem on outer-left.
-        let stemRect = CGRect(x: w * 0.17, y: h * 0.37, width: w * 0.24, height: h * 0.60)
+        let stemRect = CGRect(x: w * 0.17, y: h * 0.37, width: w * 0.24, height: h * 0.58)
         ctx.fill(Path(roundedRect: stemRect, cornerRadius: w * 0.12), with: stemFill(x0: stemRect.minX, x1: stemRect.maxX))
-        let capRect = CGRect(x: stemRect.minX + 0.15, y: stemRect.maxY - 1.15, width: stemRect.width - 0.3, height: 1.15)
+        let capRect = CGRect(x: stemRect.minX + 0.15, y: stemRect.maxY - 0.78, width: stemRect.width - 0.3, height: 0.78)
         ctx.fill(Path(roundedRect: capRect, cornerRadius: 0.55), with: .color(Color(white: 0.64)))
 
         // Sculpted porcelain main acoustic body (Pro 3 is slightly sleeker/tapered).
@@ -684,7 +682,7 @@ private struct AirPodsVectorEarbud: View {
         )
         tip.closeSubpath()
         ctx.fill(tip, with: siliconeFill(in: tipRect))
-        ctx.stroke(tip, with: .color(Color(white: 0.68).opacity(0.85)), lineWidth: 0.45)
+        ctx.stroke(tip, with: .color(Color(white: 0.78)), lineWidth: 0.22)
 
         // Subtle curved collar seam separating silicone tip from glossy porcelain shell.
         var collar = Path()
@@ -693,14 +691,14 @@ private struct AirPodsVectorEarbud: View {
             to: CGPoint(x: w * 0.64, y: h * 0.57),
             control: CGPoint(x: w * 0.54, y: h * 0.39)
         )
-        ctx.stroke(collar, with: .color(Color(white: 0.55).opacity(0.60)), lineWidth: 0.55)
+        ctx.stroke(collar, with: .color(Color(white: 0.65).opacity(0.52)), lineWidth: 0.26)
 
         // Dark recessed acoustic port on the inward tip face.
         var portCtx = ctx
-        portCtx.translateBy(x: w * 0.84, y: h * 0.41)
+        portCtx.translateBy(x: w * 0.885, y: h * 0.41)
         portCtx.rotate(by: .degrees(24))
-        let portW: CGFloat = generation == 1 ? 1.55 : 1.35
-        let portH: CGFloat = generation == 1 ? 2.75 : 2.55
+        let portW: CGFloat = generation == 3 ? 0.64 : 0.43
+        let portH: CGFloat = generation == 3 ? 1.8 : 1.5
         portCtx.fill(
             Path(ellipseIn: CGRect(x: -portW * 0.5, y: -portH * 0.5, width: portW, height: portH)),
             with: .color(Color(white: 0.34))
@@ -729,83 +727,14 @@ private struct AirPodsVectorEarbud: View {
                 Path(roundedRect: CGRect(x: -1.35, y: -0.62, width: 2.7, height: 1.24), cornerRadius: 0.62),
                 with: .color(Color(white: 0.14))
             )
-            var topVent = ctx
-            topVent.translateBy(x: w * 0.42, y: h * 0.11)
-            topVent.rotate(by: .degrees(-12))
-            topVent.fill(
-                Path(roundedRect: CGRect(x: -1.1, y: -0.38, width: 2.2, height: 0.76), cornerRadius: 0.38),
-                with: .color(Color(white: 0.18))
-            )
         } else {
             ventCtx.translateBy(x: w * 0.28, y: h * 0.22)
             ventCtx.rotate(by: .degrees(34))
             ventCtx.fill(
-                Path(roundedRect: CGRect(x: -1.25, y: -0.78, width: 2.5, height: 1.56), cornerRadius: 0.78),
+                Path(roundedRect: CGRect(x: -0.9, y: -0.54, width: 1.8, height: 1.08), cornerRadius: 0.54),
                 with: .color(Color(white: 0.14))
             )
         }
     }
 
-    // Beats Fit Pro / Studio Buds: stemless satin-graphite ergonomic shell, sweeping curved secure-fit wingtip,
-    // inward-facing silicone ear tip (Left points RIGHT), and unmistakable subtle Beats crimson accent.
-    private func drawBeatsFitPro(in ctx: inout GraphicsContext, size: CGSize) {
-        let w = size.width
-        let h = size.height
-
-        let graphiteFill: GraphicsContext.Shading = .linearGradient(
-            Gradient(colors: [Color(white: 0.46), Color(white: 0.20)]),
-            startPoint: CGPoint(x: 0, y: 0),
-            endPoint: CGPoint(x: 0, y: h)
-        )
-
-        // Sweeping curved secure-fit wingtip arching above the shell.
-        var wing = Path()
-        wing.move(to: CGPoint(x: w * 0.14, y: h * 0.42))
-        wing.addCurve(
-            to: CGPoint(x: w * 0.54, y: h * 0.05),
-            control1: CGPoint(x: w * 0.08, y: h * 0.14),
-            control2: CGPoint(x: w * 0.30, y: h * 0.02)
-        )
-        wing.addCurve(
-            to: CGPoint(x: w * 0.44, y: h * 0.20),
-            control1: CGPoint(x: w * 0.62, y: h * 0.08),
-            control2: CGPoint(x: w * 0.56, y: h * 0.18)
-        )
-        wing.addCurve(
-            to: CGPoint(x: w * 0.28, y: h * 0.40),
-            control1: CGPoint(x: w * 0.30, y: h * 0.20),
-            control2: CGPoint(x: w * 0.24, y: h * 0.28)
-        )
-        wing.closeSubpath()
-        ctx.fill(wing, with: .color(Color(white: 0.36)))
-        ctx.stroke(wing, with: .color(.white.opacity(0.32)), lineWidth: 0.45)
-
-        // Compact rounded stemless acoustic body.
-        let bodyRect = CGRect(x: w * 0.08, y: h * 0.30, width: w * 0.60, height: h * 0.58)
-        let bodyPath = Path(roundedRect: bodyRect, cornerRadius: w * 0.26)
-        ctx.fill(bodyPath, with: graphiteFill)
-        ctx.stroke(bodyPath, with: .color(.white.opacity(0.38)), lineWidth: 0.5)
-
-        // Inward-facing dark silicone ear tip pointing RIGHT.
-        var tip = Path()
-        tip.move(to: CGPoint(x: w * 0.62, y: h * 0.38))
-        tip.addCurve(
-            to: CGPoint(x: w * 0.94, y: h * 0.56),
-            control1: CGPoint(x: w * 0.78, y: h * 0.36),
-            control2: CGPoint(x: w * 0.95, y: h * 0.45)
-        )
-        tip.addCurve(
-            to: CGPoint(x: w * 0.64, y: h * 0.80),
-            control1: CGPoint(x: w * 0.94, y: h * 0.70),
-            control2: CGPoint(x: w * 0.78, y: h * 0.82)
-        )
-        tip.closeSubpath()
-        ctx.fill(tip, with: .color(Color(white: 0.52)))
-        ctx.stroke(tip, with: .color(.white.opacity(0.34)), lineWidth: 0.45)
-
-        // Subtle signature Beats crimson acoustic medallion dot on the outer face.
-        let dotRect = CGRect(x: w * 0.28, y: h * 0.52, width: 2.1, height: 2.1)
-        ctx.fill(Path(ellipseIn: dotRect), with: .color(Color(red: 0.91, green: 0.18, blue: 0.24)))
-    }
 }
-

@@ -30,9 +30,7 @@ final class AirPods3DSceneRig {
     let budsContainerNode: SCNNode
     let leftBudNode: SCNNode
     let rightBudNode: SCNNode
-    let ledNode: SCNNode
-    let ledMaterial: SCNMaterial
-    let ledPreservesDiffuseTexture: Bool
+    var showcaseAngles: SCNVector3 { SCNVector3(isOverEar ? 0.14 : 0, -0.28, 0) }
 
     private let seamY: Float
     private let closedLidAngle: Float
@@ -40,20 +38,16 @@ final class AirPods3DSceneRig {
     private let baseRootOffsetY: Float
     private let leftBudRestPosition: SCNVector3
     private let rightBudRestPosition: SCNVector3
-    private let leftBudRestEulerAngles: SCNVector3
-    private let rightBudRestEulerAngles: SCNVector3
+    private let leftRestOrientation: simd_quatf
+    private let rightRestOrientation: simd_quatf
+    private let leftLiftedOrientation: simd_quatf
+    private let rightLiftedOrientation: simd_quatf
     private let leftBudRestScale: SCNVector3
     private let rightBudRestScale: SCNVector3
-    private let bundledBudWidth: CGFloat
-    private let bundledBudHeight: CGFloat
-    private let bundledBudDepth: CGFloat
-    private let leftBudLocalMaxY: CGFloat
-    private let rightBudLocalMaxY: CGFloat
-    private let bundledModelScale: CGFloat
-    private let bundledModelOffsetY: CGFloat
-    private var currentLidOpen: CGFloat = 0
-    private var currentLeftLift: CGFloat = 0
-    private var currentRightLift: CGFloat = 0
+    private let liftedOffsetY: CGFloat
+    private let closedOffsetY: CGFloat
+    private let leftTarget: SCNVector3
+    private let rightTarget: SCNVector3
 
     init(
         model: AirPodsModel,
@@ -86,29 +80,56 @@ final class AirPods3DSceneRig {
         self.budsContainerNode = budsContainerNode
         self.leftBudNode = leftBudNode
         self.rightBudNode = rightBudNode
-        self.ledNode = ledNode
-        self.ledMaterial = ledMaterial
-        self.ledPreservesDiffuseTexture = ledPreservesDiffuseTexture
+        if !isOverEar {
+            ledNode.isHidden = spec.hidesClosedLED
+            ledMaterial.emission.contents = NSColor.black
+            if !ledPreservesDiffuseTexture {
+                ledMaterial.diffuse.contents = NSColor(white: 0.36, alpha: 1)
+            }
+        }
         self.seamY = seamY
         self.closedLidAngle = closedLidAngle
         self.openLidAngle = openLidAngle
         self.baseRootOffsetY = baseRootOffsetY
         self.leftBudRestPosition = leftBudNode.position
         self.rightBudRestPosition = rightBudNode.position
-        self.leftBudRestEulerAngles = leftBudNode.eulerAngles
-        self.rightBudRestEulerAngles = rightBudNode.eulerAngles
+        leftRestOrientation = leftBudNode.simdOrientation
+        rightRestOrientation = rightBudNode.simdOrientation
+        leftLiftedOrientation = Self.liftedOrientation(model, mirror: 1)
+        rightLiftedOrientation = Self.liftedOrientation(model, mirror: -1)
         self.leftBudRestScale = leftBudNode.scale
         self.rightBudRestScale = rightBudNode.scale
-        let leftBounds = leftBudNode.boundingBox
-        let rightBounds = rightBudNode.boundingBox
-        self.bundledBudWidth = max(leftBounds.max.x - leftBounds.min.x, rightBounds.max.x - rightBounds.min.x)
-        self.bundledBudHeight = max(leftBounds.max.y - leftBounds.min.y, rightBounds.max.y - rightBounds.min.y)
-        self.bundledBudDepth = max(leftBounds.max.z - leftBounds.min.z, rightBounds.max.z - rightBounds.min.z)
-        self.leftBudLocalMaxY = leftBounds.max.y
-        self.rightBudLocalMaxY = rightBounds.max.y
-        let modelRootNode = pivotNode.childNode(withName: "modelRoot", recursively: false)
-        self.bundledModelScale = modelRootNode?.scale.y ?? 1.0
-        self.bundledModelOffsetY = modelRootNode?.position.y ?? 0.0
+        let unit = CGFloat(Self.unitScale)
+        let camera = CGFloat(Self.cameraZ)
+        func projectedUnit(at depth: CGFloat) -> CGFloat { unit * (1 - depth / camera) }
+        if let body = pivotNode.childNode(withName: "caseBody", recursively: true) {
+            let bounds = body.boundingBox
+            let bottom = body.convertPosition(SCNVector3(0, bounds.min.y, (bounds.min.z + bounds.max.z) / 2), to: pivotNode)
+            let scale = projectedUnit(at: bottom.z)
+            let offset = (14 - AirPodsCaseSpec.bottomEdge) * scale - bottom.y
+            liftedOffsetY = offset
+            closedOffsetY = offset - AirPodsCaseSpec.closedLiftY * scale
+        } else {
+            liftedOffsetY = CGFloat(baseRootOffsetY)
+            closedOffsetY = CGFloat(baseRootOffsetY)
+        }
+        let drop = liftedOffsetY
+        func target(for bud: SCNNode, direction: CGFloat) -> SCNVector3 {
+            guard let parent = bud.parent else { return bud.position }
+            let depth = parent.convertPosition(bud.position, to: pivotNode).z
+            let scale = projectedUnit(at: depth)
+            let center = spec.liftedCenter
+            let opticalInset: CGFloat = switch model {
+            case .airPodsGen3: 1.15
+            case .airPodsGen4: 0.85
+            case .airPodsPro1, .airPodsPro2: 0.45
+            default: 0
+            }
+            let point = SCNVector3(direction * (center.x + opticalInset) * scale, (14 - center.y) * scale - drop, depth)
+            return parent.convertPosition(point, from: pivotNode)
+        }
+        leftTarget = target(for: leftBudNode, direction: -1)
+        rightTarget = target(for: rightBudNode, direction: 1)
         applyPose(lidOpen: isOverEar ? 1 : 0, leftLift: 0, rightLift: 0)
     }
 
@@ -120,100 +141,76 @@ final class AirPods3DSceneRig {
         let clampedLid = min(max(lidOpen, 0), 1)
         let clampedLeft = min(max(leftLift, 0), 1)
         let clampedRight = min(max(rightLift, 0), 1)
-        currentLidOpen = clampedLid
-        currentLeftLift = clampedLeft
-        currentRightLift = clampedRight
-
-        // Keep open/closed silhouette centered cleanly inside the 176x112 showcase stage.
-        if abs(closedLidAngle) < 0.01 {
-            // Authored closed (e.g. AirPods 1/2): shift gently downward as lid flips up.
-            rootOffsetNode.position = SCNVector3(0, baseRootOffsetY - Float(clampedLid) * 0.22, 0)
-        } else {
-            // Authored open: shift gently upward when closed so the compact lower body stays centered.
-            rootOffsetNode.position = SCNVector3(0, baseRootOffsetY + Float(1.0 - clampedLid) * 0.14, 0)
-        }
+        let seatedY = CGFloat(baseRootOffsetY) - (abs(closedLidAngle) < 0.01 ? 0.22 : 0)
+        let lift = max(clampedLeft, clampedRight)
+        let openY = seatedY + (liftedOffsetY - seatedY) * lift
+        rootOffsetNode.position = SCNVector3(0, closedOffsetY + (openY - closedOffsetY) * clampedLid, 0)
+        rootOffsetNode.eulerAngles.x = AirPodsCaseSpec.viewingPitch * clampedLid
 
         // Hinged lid interpolates smoothly between closed and open hinge angle.
         let lidAngle = closedLidAngle + Float(clampedLid) * (openLidAngle - closedLidAngle)
-        lidPivotNode.eulerAngles.x = CGFloat(lidAngle)
+        lidPivotNode.eulerAngles.x = CGFloat(lidAngle) + (spec.isDarkShell ? 0 : 0.10 * lift * clampedLid)
 
         // Keep seated buds hidden while the lid is nearly closed so tips never poke through the outer shell.
         let innerVisibility = Float(min(1.0, max(0.0, (clampedLid - 0.18) / 0.20)))
         budsContainerNode.isHidden = innerVisibility <= 0.001
         budsContainerNode.opacity = CGFloat(innerVisibility)
 
-        // Emerald status LED illuminates on lid open; flush-hidden when closed on AirPods 4 / Pro 3.
-        if spec.hidesClosedLED {
-            let isClosed = clampedLid <= 0.02
-            ledNode.isHidden = isClosed
-            ledNode.opacity = isClosed ? 0.0 : CGFloat(min(1.0, clampedLid * 3.0))
-        } else {
-            ledNode.isHidden = false
-            ledNode.opacity = 1.0
-        }
-        let ledBlend = CGFloat(min(1.0, clampedLid * 2.2))
-        if ledPreservesDiffuseTexture {
-            ledMaterial.emission.contents = NSColor(
-                srgbRed: 0.10 * ledBlend,
-                green: 0.68 * ledBlend,
-                blue: 0.30 * ledBlend,
-                alpha: 1.0
-            )
-        } else {
-            let activeEmissive = NSColor(srgbRed: 0.14, green: 0.92, blue: 0.44, alpha: 1.0)
-            let idleColor = NSColor(white: spec.isDarkShell ? 0.34 : 0.36, alpha: 1.0)
-            ledMaterial.diffuse.contents = ledBlend > 0.08
-                ? activeEmissive.blended(withFraction: 1.0 - ledBlend, of: idleColor) ?? activeEmissive
-                : idleColor
-            ledMaterial.emission.contents = NSColor(
-                srgbRed: 0.16 * ledBlend,
-                green: 0.90 * ledBlend,
-                blue: 0.44 * ledBlend,
-                alpha: 1.0
-            )
-        }
-
         positionEarbud(leftBudNode, right: false, lift: clampedLeft)
         positionEarbud(rightBudNode, right: true, lift: clampedRight)
     }
 
+    private static func liftedOrientation(_ model: AirPodsModel, mirror: Float) -> simd_quatf {
+        let up = SIMD3<Float>(0, 1, 0)
+        func alignStem(_ localAxis: SIMD3<Float>, yaw: Float) -> simd_quatf {
+            let axis = SIMD3(localAxis.x * mirror, localAxis.y, localAxis.z)
+            return simd_quatf(angle: yaw * mirror, axis: up) * simd_quatf(from: simd_normalize(axis), to: up)
+        }
+        func earhook(pitch: Float, yaw: Float) -> simd_quatf {
+            simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+                * simd_quatf(angle: 0.15 * mirror, axis: SIMD3(0, 0, 1))
+                * simd_quatf(angle: yaw * mirror, axis: up)
+        }
+        switch model {
+        case .airPodsGen3: return alignStem(SIMD3(-0.24056, 0.96668, -0.08751), yaw: -0.44)
+        case .airPodsGen4: return alignStem(SIMD3(-0.12652, 0.98941, -0.07107), yaw: -0.45)
+        case .airPodsPro1: return alignStem(SIMD3(-0.13958, 0.86626, -0.47970), yaw: -0.52)
+        case .airPodsPro2: return alignStem(SIMD3(-0.13836, 0.84645, -0.51417), yaw: -0.53)
+        case .airPodsPro3: return alignStem(SIMD3(-0.27834, 0.89370, -0.35189), yaw: -0.47)
+        case .powerbeatsPro2: return earhook(pitch: -0.48, yaw: -0.25)
+        case .powerbeatsFit: return earhook(pitch: 1.1, yaw: -0.45)
+        case .beatsSoloBuds, .beatsEarbuds, .beatsStudioBudsPlus: return earhook(pitch: 0.94, yaw: -0.45)
+        default: return simd_quatf(angle: 0, axis: up)
+        }
+    }
+
     private func positionEarbud(_ node: SCNNode, right: Bool, lift: CGFloat) {
         guard usesBundledAsset else { return }
-        let direction: CGFloat = right ? 1 : -1
         let clamped = min(max(lift, 0), 1)
         let rest = right ? rightBudRestPosition : leftBudRestPosition
-        let restEulerAngles = right ? rightBudRestEulerAngles : leftBudRestEulerAngles
+        let restOrientation = right ? rightRestOrientation : leftRestOrientation
         let restScale = right ? rightBudRestScale : leftBudRestScale
         if clamped <= 0.0001 {
             node.position = rest
-            node.eulerAngles = restEulerAngles
+            node.simdOrientation = restOrientation
             node.scale = restScale
             return
         }
-        let ease = clamped * clamped * (3.0 - 2.0 * clamped)
-        // Lift high enough to clear the stem cleanly from the case rim while preserving
-        // comfortable headroom inside the 176×112 showcase stage (visible half-height ~1.78 SCN).
-        let openRootOffsetY: CGFloat = abs(closedLidAngle) < 0.01
-            ? CGFloat(baseRootOffsetY - 0.22)
-            : CGFloat(baseRootOffsetY)
-        let localBudTop = rest.y + (right ? rightBudLocalMaxY : leftBudLocalMaxY) * 1.06
-        let maxHeadroomLift = max(
-            0.32,
-            (1.56 - openRootOffsetY - bundledModelOffsetY) / max(0.1, bundledModelScale) - localBudTop
+        let target = right ? rightTarget : leftTarget
+        let arc = sin(clamped * .pi)
+        let spread = clamped * clamped
+        let clearance: CGFloat = spec.isDarkShell ? 1.1 : 1.55
+        let rise = clamped + clearance * clamped * (1 - clamped)
+        let turn = 1 - pow(1 - clamped, 3)
+        node.position = SCNVector3(
+            rest.x + (target.x - rest.x) * spread,
+            rest.y + (target.y - rest.y) * rise,
+            rest.z + 0.08 * arc
         )
-        let desiredLift = max(0.24, bundledBudHeight * 0.80)
-        let liftY = min(desiredLift, maxHeadroomLift) * ease
-        let spreadX = direction * max(0.05, bundledBudWidth * 0.18) * ease
-        let depth = max(0.1, bundledBudDepth)
-        let arcZ = depth * (0.14 * sin(clamped * .pi) + 0.06 * ease)
-        node.position = SCNVector3(rest.x + spreadX, rest.y + liftY, rest.z + arcZ)
-        node.eulerAngles = SCNVector3(
-            restEulerAngles.x,
-            restEulerAngles.y,
-            restEulerAngles.z + CGFloat(-direction * 0.12 * ease)
-        )
-        let s = CGFloat(1.0 + 0.06 * ease)
-        node.scale = SCNVector3(restScale.x * s, restScale.y * s, restScale.z * s)
+        let orientation = right ? rightLiftedOrientation : leftLiftedOrientation
+        node.simdOrientation = simd_slerp(restOrientation, orientation, Float(turn))
+        let scale = 1 + (spec.isDarkShell ? 0.18 : 0.04) * clamped
+        node.scale = SCNVector3(restScale.x * scale, restScale.y * scale, restScale.z * scale)
     }
 }
 
@@ -269,9 +266,9 @@ enum AirPodsSceneKitBuilder {
             BundledModelConfig(assetName: "airpods_max", closedLidAngle: 0, openLidAngle: 0, scale: 1.0, offset: SCNVector3Zero, baseRootOffsetY: 0)
         case .powerbeatsPro2:
             BundledModelConfig(assetName: "powerbeats_pro_2", closedLidAngle: 1.8064, openLidAngle: 0.0, scale: 0.90, offset: SCNVector3(0, -0.08, 0.20), baseRootOffsetY: 0)
-        case .powerbeatsFit, .beatsEarbuds:
+        case .powerbeatsFit:
             BundledModelConfig(assetName: "powerbeats_fit", closedLidAngle: 1.7628, openLidAngle: 0.0, scale: 0.92, offset: SCNVector3(0, -0.08, 0.18), baseRootOffsetY: 0)
-        case .beatsSoloBuds:
+        case .beatsSoloBuds, .beatsEarbuds:
             BundledModelConfig(assetName: "beats_solo_buds", closedLidAngle: 2.0508, openLidAngle: 0.0, scale: 1.08, offset: SCNVector3(0, -0.02, 0.16), baseRootOffsetY: 0)
         case .beatsStudioBudsPlus:
             BundledModelConfig(assetName: "beats_studio_buds_plus", closedLidAngle: 2.0246, openLidAngle: 0.0, scale: 1.04, offset: SCNVector3(0, -0.02, 0.18), baseRootOffsetY: 0)
@@ -631,7 +628,7 @@ enum AirPodsSceneKitBuilder {
 
         let tileW = 352
         let tileH = 224
-        let sheetW = tileW * 3
+        let sheetW = tileW * (model.hasChargingCase ? 4 : 3)
         let sheetH = tileH * 2
         let cs = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
@@ -647,7 +644,7 @@ enum AirPodsSceneKitBuilder {
         ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: sheetW, height: sheetH))
 
-        let poses: [(pitch: Float, yaw: Float, leftLift: CGFloat, col: Int, row: Int)] = [
+        var poses: [(pitch: Float, yaw: Float, leftLift: CGFloat, col: Int, row: Int)] = [
             (0.06, 0.0, 0.0, 0, 1),     // Front, seated
             (0.14, -0.38, 0.0, 1, 1),   // 3/4 left, seated
             (0.14, 0.38, 0.0, 0, 0),    // 3/4 right, seated
@@ -658,11 +655,16 @@ enum AirPodsSceneKitBuilder {
             (0.08, Float.pi * 0.5, 0.0, 2, 0)        // Side profile, both buds seated
         ]
 
+        if model.hasChargingCase {
+            poses.append((0, 0, 0, 3, 1))
+            poses.append((0, 0, 1, 3, 0))
+        }
         for p in poses {
             SCNTransaction.begin()
             SCNTransaction.animationDuration = 0
-            rig.pivotNode.eulerAngles = SCNVector3(p.pitch, p.yaw, 0)
-            rig.applyPose(lidOpen: 1.0, leftLift: p.leftLift, rightLift: 0.0)
+            let pitch = model.hasChargingCase && p.col < 2 ? 0 : p.pitch
+            rig.pivotNode.eulerAngles = SCNVector3(pitch, p.yaw, 0)
+            rig.applyPose(lidOpen: 1.0, leftLift: p.leftLift, rightLift: p.col == 3 ? 1 : 0)
             SCNTransaction.commit()
 
             let snap = renderer.snapshot(atTime: 0, with: CGSize(width: tileW, height: tileH), antialiasingMode: .multisampling4X)

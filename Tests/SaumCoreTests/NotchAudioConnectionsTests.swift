@@ -2,6 +2,16 @@ import XCTest
 @testable import SaumCore
 
 final class NotchAudioConnectionsTests: XCTestCase {
+    func testArtworkUsesHardwareBeforeNamesAndKeepsUnknownDevicesGeneric() {
+        let renamed = NotchAudioNotice(id: "1", kind: .airPods, productID: 0x2026, displayName: "AirPods Pro")
+        XCTAssertEqual(renamed.artworkModel(title: "AirPods Pro"), .beatsSoloBuds)
+        let unknown = NotchAudioNotice(id: "2", kind: .airPods, displayName: "FreeClip")
+        XCTAssertNil(unknown.artworkModel(title: "AirPods"))
+        XCTAssertNil(NotchAudioNotice(id: "3", kind: .headphones).artworkModel(title: "AirPods Pro"))
+        XCTAssertEqual(NotchAudioNotice(id: "4", kind: .airPods).artworkModel(title: "AirPods"), .airPodsGen1_2)
+        XCTAssertNotEqual(AirPodsModel.beatsStudioBudsPlus.deviceSymbolName, AirPodsModel.beatsFlex.deviceSymbolName)
+    }
+
     func testHALPlacementMapsTheCurrentPrimarySideAndKeepsUnknownValuesUnknown() {
         typealias Placement = NotchAudioNotice.Placement
         XCTAssertEqual(Placement(halStates: [1, 3], primarySide: 1), .init(left: true, right: false))

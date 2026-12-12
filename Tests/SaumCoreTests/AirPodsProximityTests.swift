@@ -277,6 +277,12 @@ final class AirPodsProximityTests: XCTestCase {
         let atMid = AirPodsTurntableAlignment.videoAndVectorOpacities(for: 0.5)
         XCTAssertGreaterThan(atMid.video, 0.40)
         XCTAssertGreaterThan(atMid.vector, 0.50)
+        for step in 0...100 {
+            let layers = AirPodsTurntableAlignment.videoAndVectorOpacities(for: Double(step) / 100)
+            let coverage = layers.vector + layers.video * (1 - layers.vector)
+            XCTAssertGreaterThanOrEqual(coverage, 0.90)
+            XCTAssertLessThanOrEqual(coverage, 1)
+        }
     }
 
     func testSingleEarWornBLEPlacementKeepsFullSeatedCounterpartInsideCase() throws {

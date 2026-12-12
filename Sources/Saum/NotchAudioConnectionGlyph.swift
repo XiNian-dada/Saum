@@ -32,6 +32,7 @@ struct NotchAudioConnectionCard: View {
     }
 
     var body: some View {
+        let readoutOpacity: Double = seamlessFromShowcase && !reduceMotion && !batteryRingAppeared ? 0 : 1
         Group {
             if let wingWidth {
                 VStack(spacing: 0) {
@@ -39,6 +40,7 @@ struct NotchAudioConnectionCard: View {
                         glyph.frame(width: wingWidth).scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
                         Color.clear.frame(width: notchWidth)
                         indicator.frame(width: wingWidth)
+                            .opacity(readoutOpacity)
                     }
                     .frame(height: notchHeight)
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -50,6 +52,7 @@ struct NotchAudioConnectionCard: View {
                     }
                     .padding(.bottom, 6)
                     .frame(height: Self.wideDetailsHeight, alignment: .center)
+                    .opacity(readoutOpacity)
                     .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
                 }
             } else {
@@ -57,7 +60,9 @@ struct NotchAudioConnectionCard: View {
                     HStack(spacing: 5) {
                         glyph.frame(width: 32).scaleEffect(0.79)
                         nameLabel.frame(maxWidth: .infinity)
+                            .opacity(readoutOpacity)
                         indicator.frame(width: 32).scaleEffect(0.90)
+                            .opacity(readoutOpacity)
                     }
                     .frame(height: notice.battery?.hasEarReadings == true ? 28 : 34)
                     if notice.battery?.hasEarReadings == true {
@@ -68,6 +73,7 @@ struct NotchAudioConnectionCard: View {
                         }
                         .padding(.horizontal, 4)
                         .frame(height: 18, alignment: .center)
+                        .opacity(readoutOpacity)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -79,7 +85,7 @@ struct NotchAudioConnectionCard: View {
         }
         .onAppear {
             if !reduceMotion {
-                withAnimation(NotchMotionTokens.glyphSequence.delay(0.10)) {
+                withAnimation(seamlessFromShowcase ? SaumMotion.Notch.content : NotchMotionTokens.glyphSequence.delay(0.10)) {
                     batteryRingAppeared = true
                 }
             } else {
@@ -129,20 +135,8 @@ struct NotchAudioConnectionCard: View {
             .minimumScaleFactor(0.85)
     }
 
-    private var resolvedModel: AirPodsModel {
-        if let explicit = notice.model {
-            return explicit
-        }
-        if let inferred = AirPodsModel.infer(from: [notice.displayName, title]) {
-            return inferred
-        }
-        let compact = [notice.displayName, title]
-            .compactMap { $0?.lowercased().filter { $0.isLetter || $0.isNumber } }
-            .first { !$0.isEmpty } ?? ""
-        if compact == "airpods" {
-            return .airPodsGen1_2
-        }
-        return .airPodsPro2
+    private var resolvedModel: AirPodsModel? {
+        notice.artworkModel(title: title)
     }
 
     @ViewBuilder
@@ -150,13 +144,13 @@ struct NotchAudioConnectionCard: View {
         if notice.kind == .headphones {
             WiredHeadphoneGlyph(progress: (reduceMotion || wiredLinked) ? 1 : 0)
                 .accessibilityHidden(true)
-        } else if !resolvedModel.hasChargingCase {
+        } else if let resolvedModel, !resolvedModel.hasChargingCase {
             OverEarHeadphoneGlyph(
                 model: resolvedModel,
                 progress: (reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1 : 0
             )
             .accessibilityHidden(true)
-        } else {
+        } else if let resolvedModel {
             let basePose = sequencer.pose ?? AirPodsCasePose(placement: initialPose ?? notice.previousPlacement)
             AirPodsCaseGlyph(
                 model: resolvedModel,
@@ -169,6 +163,10 @@ struct NotchAudioConnectionCard: View {
                 }
             }
             .accessibilityHidden(true)
+        } else {
+            Image(systemName: "earbuds")
+                .font(.system(size: 19, weight: .medium))
+                .accessibilityHidden(true)
         }
     }
 
@@ -197,9 +195,11 @@ struct NotchAudioConnectionCard: View {
     private var indicator: some View {
         let battery = notice.battery
         let main = battery?.hasEarReadings == true ? nil : battery?.mainPercent
-        let caseSymbol = resolvedModel.caseSymbolName
-        let deviceSymbol = resolvedModel.deviceSymbolName
-        if let caseLevel = battery?.casePercent, resolvedModel.hasChargingCase {
+        let model = resolvedModel
+        let caseSymbol = model?.caseSymbolName ?? "earbuds.case"
+        let deviceSymbol = model?.deviceSymbolName ?? "earbuds"
+        let hasCase = model?.hasChargingCase ?? (notice.kind == .airPods)
+        if let caseLevel = battery?.casePercent, hasCase {
             if let main {
                 VStack(alignment: .trailing, spacing: 1) {
                     compactLevel(main, symbol: deviceSymbol)
@@ -228,12 +228,12 @@ struct NotchAudioConnectionCard: View {
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
             }
             .animation(reduceMotion ? nil : NotchMotionTokens.glyphSettle, value: trimProgress)
-        } else if resolvedModel.hasChargingCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
+        } else if hasCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
             Image(systemName: caseSymbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
                 .scaleEffect((reduceMotion || batteryRingAppeared) ? 1.0 : 0.94)
-        } else if !resolvedModel.hasChargingCase {
+        } else if model?.hasChargingCase == false {
             Image(systemName: deviceSymbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white.opacity(0.92))

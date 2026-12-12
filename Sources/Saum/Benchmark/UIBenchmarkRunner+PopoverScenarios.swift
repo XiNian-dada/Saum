@@ -598,12 +598,7 @@ extension UIBenchmarkRunner {
                         }
                         if effect == .airPodsCaseOpen, let preview = hooks.settingsPreviewController() {
                             if let dir = captureDirectory {
-                                let showcaseModels: [AirPodsModel] = [
-                                    .airPodsPro3, .airPodsPro2, .airPodsPro1, .airPodsGen4, .airPodsGen3, .airPodsGen1_2, .airPodsMax,
-                                    .powerbeatsPro2, .powerbeatsFit, .beatsSoloBuds, .beatsStudioBudsPlus, .beatsStudioPro,
-                                    .beatsSolo4, .beatsFlex, .beatsPill
-                                ]
-                                for m in showcaseModels {
+                                for m in AirPodsModel.allCases {
                                     AirPodsSceneKitBuilder.renderMultiAngleVerificationSheet(
                                         for: m,
                                         to: dir.appendingPathComponent("02_audio_3D_\(m.rawValue)_angles.png")

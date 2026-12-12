@@ -323,7 +323,9 @@ struct NotchIslandSurfaceView: View {
                         )
                         .frame(height: height, alignment: .top)
                         .id(model.audioCardSessionID ?? notice.id)
-                        .transition((audioReduceMotion || model.audioSeamlessFromShowcase) ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3))
+                        .transition(model.audioSeamlessFromShowcase
+                            ? .asymmetric(insertion: .identity, removal: .opacity)
+                            : (audioReduceMotion ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3)))
                     }
                 case .airPodsShowcase:
                     if let showcase = model.airPodsShowcase {

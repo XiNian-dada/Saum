@@ -88,7 +88,7 @@ enum AirPodsShowcaseAssetResolver {
         case .beatsSolo4: ["beats-solo-4", "beats_solo_4", "beats-headphones", "beats"]
         case .beatsFlex: ["beats-flex", "beats_flex", "beats"]
         case .beatsPill: ["beats-pill", "beats_pill", "beats"]
-        case .beatsEarbuds: ["beats-fit-pro", "beats-earbuds", "beats"]
+        case .beatsEarbuds: ["beats-earbuds", "beats"]
         case .beatsHeadphones: ["beats-headphones", "beats"]
         }
     }

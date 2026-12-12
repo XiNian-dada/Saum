@@ -159,7 +159,7 @@ public enum AirPodsTurntableAlignment: Sendable {
     public static func videoAndVectorOpacities(for blend: Double) -> (video: Double, vector: Double) {
         guard blend.isFinite else { return (1.0, 0.0) }
         let b = min(1.0, max(0.0, blend))
-        return (video: pow(1.0 - b, 1.15), vector: pow(b, 0.82))
+        return (video: 1 - b * b * b, vector: pow(b, 0.82))
     }
 
     private static func smoothstep(edge0: Double, edge1: Double, x: Double) -> Double {

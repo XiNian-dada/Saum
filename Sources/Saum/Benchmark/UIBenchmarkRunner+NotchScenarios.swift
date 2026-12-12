@@ -309,7 +309,7 @@ extension UIBenchmarkRunner {
 
                 appState.prefs.notchShowAudioConnections = true
                 hooks.syncNotchState()
-                if !(await verifyResidentAudioConnection(controller)) { recordAssertionFailure("menubar_appearance verification failed1") }
+                if !(await verifyResidentAudioConnection(controller)) { recordAssertionFailure("audio_connection verification failed") }
                 controller.receiveAudioEvent(wired)
                 controller.receiveAudioEvent(wireless)
                 let holdsFirst = controller.model.audioNotice == wired
