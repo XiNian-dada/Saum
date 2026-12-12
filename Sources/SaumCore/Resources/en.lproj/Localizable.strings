@@ -687,6 +687,8 @@
 "settings.notch.perm.focus_basic" = "Shows Focus status; authorize for custom Focus names";
 "settings.notch.perm.focus_granted" = "Shows Focus status and custom Focus names";
 "settings.notch.preview_menu" = "Animation Previews";
+"settings.notch.quick_preview" = "Preview";
+"settings.notch.preview_section_fmt" = "Preview %@";
 "settings.notch.preview_hint" = "Choose a sample to play on the notch.";
 "settings.notch.usb" = "USB Devices";
 "settings.notch.preview.usbDrive" = "USB Drive";

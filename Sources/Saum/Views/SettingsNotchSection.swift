@@ -11,9 +11,42 @@ extension SettingsView {
             || state.prefs.notchNotificationMode == .notificationDatabase
     }
 
+    private func notchHeader(_ key: String, samples: [NotchPreviewEffect]) -> some View {
+        HStack {
+            Text(state.t(key))
+            Spacer()
+            if state.hasHardwareNotchScreen, samples.count == 1, let sample = samples.first {
+                Button {
+                    state.onPreviewNotchEffect?(sample)
+                } label: {
+                    Label(state.t("settings.notch.quick_preview"), systemImage: "play.circle")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(state.t("settings.notch.preview_hint"))
+                .accessibilityLabel(state.f("settings.notch.preview_section_fmt", state.t(key)))
+            } else if state.hasHardwareNotchScreen {
+                Menu {
+                    ForEach(samples, id: \.rawValue) { effect in
+                        Button(state.t(effect.titleKey)) {
+                            state.onPreviewNotchEffect?(effect)
+                        }
+                    }
+                } label: {
+                    Label(state.t("settings.notch.quick_preview"), systemImage: "play.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .controlSize(.small)
+                .help(state.t("settings.notch.preview_hint"))
+                .accessibilityLabel(state.f("settings.notch.preview_section_fmt", state.t(key)))
+            }
+        }
+    }
+
     @ViewBuilder
     var notchFormSections: some View {
-        Section(state.t("settings.notch.section.core")) {
+        Section {
             if state.isAtollRunning {
                 Label {
                     Text(state.t("settings.notch.atoll_conflict"))
@@ -56,11 +89,13 @@ extension SettingsView {
                 )
                 focusTimerPresetsRow
             }
+        } header: {
+            notchHeader("settings.notch.section.core", samples: [.hover, .expand, .schedule, .dropShelf])
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchIslandEnabled)
 
         if state.prefs.notchIslandEnabled {
-            Section(state.t("settings.notch.group.peripherals")) {
+            Section {
                 Toggle(state.t("settings.notch.audio"), isOn: $state.prefs.notchShowAudioConnections)
                 Toggle(state.t("settings.notch.bluetooth_hid"), isOn: $state.prefs.notchShowBluetoothPeripherals)
                 Toggle(state.t("settings.notch.usb"), isOn: $state.prefs.notchShowUSBConnections)
@@ -83,10 +118,14 @@ extension SettingsView {
                         }
                     }
                 }
+            } header: {
+                notchHeader("settings.notch.group.peripherals", samples: [
+                    .airPodsConnect, .airPodsCaseOpen, .bluetoothKeyboard, .usbDrive, .usbEject, .displayConnect
+                ])
             }
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchAirPodsCaseOpenPopup)
 
-            Section(state.t("settings.notch.group.system_hud")) {
+            Section {
                 Toggle(state.t("settings.notch.downloads"), isOn: $state.prefs.notchShowDownloads)
                 Toggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
                 Toggle(state.t("settings.notch.brightness_hud"), isOn: $state.prefs.notchShowBrightnessHUD)
@@ -94,6 +133,10 @@ extension SettingsView {
                 Toggle(state.t("settings.notch.battery_milestones"), isOn: $state.prefs.notchShowBatteryMilestones)
                 Toggle(state.t("settings.notch.privacy_indicators"), isOn: $state.prefs.notchShowPrivacyIndicators)
                 Toggle(state.t("settings.notch.network_status"), isOn: $state.prefs.notchShowNetworkStatus)
+            } header: {
+                notchHeader("settings.notch.group.system_hud", samples: [
+                    .downloadProgress, .downloadComplete, .volumeUp, .brightnessDisplay, .focusWork, .batteryLimitReached, .privacyCamera, .networkOffline
+                ])
             }
 
             Section {
@@ -118,7 +161,7 @@ extension SettingsView {
                     )
                 }
             } header: {
-                Text(state.t("settings.notch.section.music"))
+                notchHeader("settings.notch.section.music", samples: [.nowPlaying])
             }
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchShowNowPlaying)
 

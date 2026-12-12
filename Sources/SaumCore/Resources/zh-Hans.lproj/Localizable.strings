@@ -687,6 +687,8 @@
 "settings.notch.perm.focus_basic" = "可显示专注状态；授权后可显示专注模式名称";
 "settings.notch.perm.focus_granted" = "已显示专注状态与具体模式名称";
 "settings.notch.preview_menu" = "动画预览";
+"settings.notch.quick_preview" = "预览";
+"settings.notch.preview_section_fmt" = "预览%@";
 "settings.notch.preview_hint" = "选择一个示例，在屏幕顶部的刘海播放。";
 "settings.notch.usb" = "USB 设备";
 "settings.notch.preview.usbDrive" = "U 盘";
