@@ -2,6 +2,45 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+extension View {
+    func popoverTool() -> some View {
+        frame(width: 28, height: 28)
+            .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.09))
+            .contentShape(Circle())
+    }
+}
+
+struct PopoverRefreshButton: View {
+    let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turns = 0
+
+    var body: some View {
+        Button {
+            if !reduceMotion {
+                withAnimation(.easeOut(duration: 0.28)) { turns += 1 }
+            }
+            state.refreshAllNow()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.readableSecondary)
+                    .rotationEffect(.degrees(reduceMotion ? 0 : Double(turns) * 360))
+                    .accessibilityLabel(state.t("header.refresh.help"))
+                FooterTimestampLabel(state: state)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .interactiveRow()
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("r", modifiers: .command)
+        .help(state.t("header.refresh.help"))
+    }
+}
+
 struct PopoverPinButton: View {
     @Bindable var state: AppState
     @State private var pinned = false
@@ -19,11 +58,10 @@ struct PopoverPinButton: View {
         } label: {
             Image(systemName: pinned ? "pin.fill" : "pin")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(pinned ? Color.accentColor : Color.primary)
+                .foregroundStyle(pinned ? Color.accentColor : Color.readableSecondary)
+                .popoverTool()
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
-        .controlSize(.regular)
+        .buttonStyle(.plain)
         .accessibilityLabel(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .help(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .onChange(of: state.isPopoverOpen) { _, open in

@@ -35,23 +35,30 @@ private struct OverviewPrimaryVitalsSection: View {
     var body: some View {
         let cards = visiblePrimaryCards
         if !cards.isEmpty {
-            let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-            if cards.count == 1 {
-                primaryCardView(for: cards[0])
-            } else if cards.count == 3 {
-                VStack(spacing: 12) {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        primaryCardView(for: cards[0])
-                        primaryCardView(for: cards[1])
-                    }
-                    primaryCardView(for: cards[2])
-                }
-            } else {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(cards) { kind in
-                        primaryCardView(for: kind)
+            SurfaceCard(padding: 4) {
+                VStack(spacing: 0) {
+                    metricRow(cards.prefix(2))
+                    if cards.count > 2 {
+                        Divider().padding(.horizontal, 12)
+                        metricRow(cards.dropFirst(2))
                     }
                 }
+            }
+        }
+    }
+
+    private func metricRow(_ cards: ArraySlice<PrimaryVitalKind>) -> some View {
+        let chartHeight: CGFloat = cards.contains(.cpu) || cards.contains(.memory) ? 28 : 12
+        return HStack(spacing: 0) {
+            ForEach(cards) { kind in
+                primaryCardView(for: kind, chartHeight: chartHeight)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .overlay {
+            if cards.count == 2 {
+                HStack { Divider() }.padding(.vertical, 12)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -66,7 +73,7 @@ private struct OverviewPrimaryVitalsSection: View {
     }
 
     @ViewBuilder
-    private func primaryCardView(for kind: PrimaryVitalKind) -> some View {
+    private func primaryCardView(for kind: PrimaryVitalKind, chartHeight: CGFloat) -> some View {
         switch kind {
         case .cpu:
             Button {
@@ -74,13 +81,13 @@ private struct OverviewPrimaryVitalsSection: View {
                 state.processSortMode = .cpu
                 state.selectedTab = .processes
             } label: {
-                cpuCard.interactiveRow(cornerRadius: SaumRadius.card)
+                cpuCard
             }.buttonStyle(.plain)
         case .memory:
             Button {
                 state.openMemoryReclaim()
             } label: {
-                memoryCard.interactiveRow(cornerRadius: SaumRadius.card)
+                memoryCard
             }.buttonStyle(.plain)
         case .disk:
             Button {
@@ -88,18 +95,43 @@ private struct OverviewPrimaryVitalsSection: View {
                 state.selectedPortsSection = .logs
                 state.selectedTab = .ports
             } label: {
-                diskCard.interactiveRow(cornerRadius: SaumRadius.card)
+                diskCard(chartHeight: chartHeight)
             }.buttonStyle(.plain)
         case .battery:
             if let bat = state.battery {
-                batteryCard(bat)
+                batteryCard(bat, chartHeight: chartHeight)
             }
         }
     }
 
+    private func metricTile<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6, content: content)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .interactiveRow(cornerRadius: SaumRadius.subcard)
+    }
+
+    private func reading(_ value: String?, detail: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(value ?? "—")
+                .font(.system(size: 21, weight: .medium))
+                .layoutPriority(1)
+            if let detail {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.readableSecondary)
+            }
+        }
+        .monospacedDigit()
+        .frame(height: 26, alignment: .leading)
+    }
+
     private var cpuCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        metricTile {
+            Group {
                 HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.cpu"))
                         .font(.subheadline.weight(.semibold))
@@ -114,17 +146,7 @@ private struct OverviewPrimaryVitalsSection: View {
                 }
                 .frame(height: 18)
 
-                Group {
-                    if let v = state.vitals {
-                        Text(String(format: "%.1f%%", v.cpuTotalPercent))
-                            .font(.title2.weight(.semibold))
-                            .monospacedDigit()
-                    } else {
-                        Text("—")
-                            .font(.title2.weight(.semibold))
-                    }
-                }
-                .frame(height: 24, alignment: .leading)
+                reading(state.vitals.map { String(format: "%.1f%%", $0.cpuTotalPercent) })
 
                 Group {
                     if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
@@ -151,8 +173,8 @@ private struct OverviewPrimaryVitalsSection: View {
     }
 
     private var memoryCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        metricTile {
+            Group {
                 HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.memory"))
                         .font(.subheadline.weight(.semibold))
@@ -166,24 +188,10 @@ private struct OverviewPrimaryVitalsSection: View {
                 }
                 .frame(height: 18)
 
-                Group {
-                    if let v = state.vitals {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(SaumFormat.bytes(v.memoryUsedBytes))
-                                .font(.title2.weight(.semibold))
-                                .monospacedDigit()
-                            Text("/ \(SaumFormat.bytes(v.memoryTotalBytes))")
-                                .font(.subheadline)
-                                .foregroundStyle(Color.readableSecondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        }
-                    } else {
-                        Text("—")
-                            .font(.title2.weight(.semibold))
-                    }
-                }
-                .frame(height: 24, alignment: .leading)
+                reading(
+                    state.vitals.map { SaumFormat.bytes($0.memoryUsedBytes) },
+                    detail: state.vitals.map { "/ \(SaumFormat.bytes($0.memoryTotalBytes))" }
+                )
 
                 Group {
                     if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
@@ -209,9 +217,9 @@ private struct OverviewPrimaryVitalsSection: View {
         }
     }
 
-    private var diskCard: some View {
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+    private func diskCard(chartHeight: CGFloat) -> some View {
+        metricTile {
+            Group {
                 HStack(alignment: .firstTextBaseline) {
                     Text(state.t("overview.disk"))
                         .font(.subheadline.weight(.semibold))
@@ -227,24 +235,14 @@ private struct OverviewPrimaryVitalsSection: View {
                 }
                 .frame(height: 18)
 
-                Group {
-                    if let v = state.vitals {
-                        Text(state.f("overview.free_fmt", SaumFormat.bytes(v.diskFreeBytes)))
-                            .font(.title2.weight(.semibold))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    } else {
-                        Text("—")
-                            .font(.title2.weight(.semibold))
-                    }
-                }
-                .frame(height: 24, alignment: .leading)
+                reading(state.vitals.map { state.f("overview.free_fmt", SaumFormat.bytes($0.diskFreeBytes)) })
 
                 AnimatedGaugeBar(
                     progress: (state.vitals?.diskUsedPercent ?? 0) / 100.0,
-                    tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? SaumPalette.warning : .accentColor
+                    tint: (state.vitals?.diskUsedPercent ?? 0) > 90 ? SaumPalette.warning : .accentColor,
+                    height: 4
                 )
-                .frame(height: 28, alignment: .center)
+                .frame(height: chartHeight)
 
                 vitalFooterCaption(state.vitals.map { state.f("overview.disk_io_fmt", SaumFormat.rate($0.diskReadBytesPerSec), SaumFormat.rate($0.diskWriteBytesPerSec)) })
             }
@@ -260,7 +258,7 @@ private struct OverviewPrimaryVitalsSection: View {
             .frame(height: 15, alignment: .leading)
     }
 
-    private func batteryCard(_ bat: BatteryTelemetry) -> some View {
+    private func batteryCard(_ bat: BatteryTelemetry, chartHeight: CGFloat) -> some View {
         let isAtConfiguredLimit = state.prefs.chargeLimitEnabled
             && bat.chargePercent + state.prefs.chargeHysteresisPercent >= state.prefs.chargeLimitPercent
         let isInhibitedBelowLimit = bat.isChargingInhibitedSMC && !isAtConfiguredLimit
@@ -297,8 +295,8 @@ private struct OverviewPrimaryVitalsSection: View {
             state.temporarilyRevealedTabs.insert(.battery)
             state.selectedTab = .battery
         } label: {
-            SurfaceCard(padding: 14) {
-                VStack(alignment: .leading, spacing: 8) {
+            metricTile {
+                Group {
                     HStack(alignment: .firstTextBaseline) {
                         Text(state.t("overview.battery"))
                             .font(.subheadline.weight(.semibold))
@@ -312,9 +310,7 @@ private struct OverviewPrimaryVitalsSection: View {
                     .frame(height: 18)
 
                     HStack(alignment: .firstTextBaseline) {
-                        Text("\(bat.chargePercent)%")
-                            .font(.title2.weight(.semibold))
-                            .monospacedDigit()
+                        reading("\(bat.chargePercent)%")
                         Spacer()
                         if let sysW = bat.systemPowerW {
                             Text(state.f("overview.power_fmt", sysW))
@@ -323,13 +319,13 @@ private struct OverviewPrimaryVitalsSection: View {
                                 .monospacedDigit()
                         }
                     }
-                    .frame(height: 24, alignment: .leading)
 
                     AnimatedGaugeBar(
                         progress: Double(bat.chargePercent) / 100.0,
-                        tint: tintColor
+                        tint: tintColor,
+                        height: 4
                     )
-                    .frame(height: 28, alignment: .center)
+                    .frame(height: chartHeight)
 
                     Group {
                         if state.prefs.chargeLimitEnabled {
@@ -354,7 +350,6 @@ private struct OverviewPrimaryVitalsSection: View {
                     .frame(height: 15, alignment: .leading)
                 }
             }
-            .interactiveRow(cornerRadius: SaumRadius.card)
         }
         .buttonStyle(.plain)
     }

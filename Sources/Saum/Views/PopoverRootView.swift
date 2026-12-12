@@ -87,7 +87,6 @@ struct PopoverRootView: View {
 struct PopoverHeaderBar: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var refreshSpinCount = 0
 
     var body: some View {
         HStack(spacing: 10) {
@@ -112,9 +111,9 @@ struct PopoverHeaderBar: View {
             )
 
             Spacer()
-            PopoverPinButton(state: state)
-            LiquidGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                PopoverPinButton(state: state)
+                Group {
                     Menu {
                         Picker(state.t("keep_awake.title"), selection: Binding(
                             get: { PopoverKeepAwakeMenu.selectedOptionID(state.keepAwakeState) ?? "" },
@@ -145,14 +144,12 @@ struct PopoverHeaderBar: View {
                             .foregroundStyle(
                                 state.keepAwakeState != nil
                                     ? SaumPalette.info
-                                    : Color.primary
+                                    : Color.readableSecondary
                             )
+                            .popoverTool()
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.regular)
                     .help(state.keepAwakeState?.formattedStatusSummary(at: Date(), language: state.language) ?? state.t("keep_awake.help"))
                     .accessibilityLabel(state.t("keep_awake.title"))
 
@@ -169,43 +166,21 @@ struct PopoverHeaderBar: View {
                     } label: {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
                             .font(.callout.weight(.medium))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.readableSecondary)
                             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                            .popoverTool()
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.regular)
                     .help(state.t("settings.section.profiles"))
                     .accessibilityLabel(state.t("settings.section.profiles"))
-
-                    Button {
-                        if !reduceMotion {
-                            withAnimation(SaumMotion.snappy) {
-                                refreshSpinCount += 1
-                            }
-                        }
-                        state.refreshAllNow()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.regular)
-                    .keyboardShortcut("r", modifiers: .command)
-                    .help(state.t("header.refresh.help"))
-                    .accessibilityLabel(state.t("header.refresh.help"))
 
                     Button {
                         state.openSettings(section: state.hasAvailableUnignoredUpdate ? .general : nil)
                     } label: {
                         Image(systemName: "gearshape")
                             .font(.callout.weight(.medium))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.readableSecondary)
                             .overlay(alignment: .topTrailing) {
                                 if state.hasAvailableUnignoredUpdate {
                                     Circle()
@@ -214,10 +189,8 @@ struct PopoverHeaderBar: View {
                                         .offset(x: 3, y: -2)
                                 }
                             }
+                            .popoverTool()
                     }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.regular)
                     .keyboardShortcut(",", modifiers: .command)
                     .help(
                         state.availableUnignoredUpdate.map {
@@ -226,6 +199,7 @@ struct PopoverHeaderBar: View {
                     )
                     .accessibilityLabel(state.t("settings.title"))
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 16)
@@ -562,30 +536,25 @@ struct PopoverTabBar: View {
                     guard state.selectedTab != tab else { return }
                     state.selectedTab = tab
                 } label: {
-                    Text(tabTitle(for: tab))
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7.5)
-                        .padding(.horizontal, 3)
-                        .contentShape(Capsule())
-                        .background(
-                        HoverHighlightBackdrop(
-                            isCapsule: true,
-                            hoverAlpha: colorScheme == .dark ? 0.065 : 0.050
-                        )
-                    )
-                    .overlay(alignment: .topTrailing) {
+                    HStack(spacing: 3) {
+                        Text(tabTitle(for: tab))
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                         if let alertLevel {
                             Image(systemName: alertLevel == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                .font(.caption2.weight(.bold))
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(alertLevel == .critical ? SaumPalette.critical : SaumPalette.warning)
-                                .padding(.top, 3)
-                                .padding(.trailing, 4)
-                                .allowsHitTesting(false)
+                                .fixedSize()
+                                .accessibilityHidden(true)
                         }
                     }
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .padding(.vertical, 7.5)
+                    .padding(.horizontal, 3)
+                    .contentShape(Capsule())
+                    .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: colorScheme == .dark ? 0.065 : 0.050))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
@@ -664,7 +633,7 @@ struct PopoverFooterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            FooterTimestampLabel(state: state)
+            PopoverRefreshButton(state: state)
 
             Spacer()
 

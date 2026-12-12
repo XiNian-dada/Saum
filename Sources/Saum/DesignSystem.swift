@@ -229,11 +229,12 @@ struct HealthPill: View {
             Image(systemName: statusSymbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(containerColor)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .animation(reduceMotion ? nil : SaumMotion.smooth, value: statusSymbol)
             Text(statusText)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.readableSecondary)
-                .contentTransition(.opacity)
+                .lineLimit(1)
                 .monospacedDigit()
         }
         .padding(.horizontal, 10)
@@ -253,8 +254,6 @@ struct HealthPill: View {
         )
         .contentShape(Capsule())
         .clipShape(Capsule())
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: criticalCount)
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: warningCount)
 
         if hasAlerts, let onTap {
             Button(action: onTap) {
