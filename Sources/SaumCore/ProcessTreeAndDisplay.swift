@@ -326,16 +326,19 @@ public enum ProcessDisplayDeriver {
 
         if isTreeMode {
             let filteredRoots: [ProcessNode]
+            let matchedCount: Int
             if trimmedQuery.isEmpty {
                 filteredRoots = roots
+                matchedCount = flatEntries.count
             } else {
-                filteredRoots = roots.compactMap { filterNode($0, query: trimmedQuery) }
+                let search = ProcessSearchQuery(trimmedQuery)
+                let matches = search.matchingPIDs(in: flatEntries)
+                matchedCount = matches.count
+                filteredRoots = roots.compactMap { filterNode($0) { matches.contains($0.pid) } }
             }
             guard !filteredRoots.isEmpty else {
                 return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
             }
-            let matchedCount = trimmedQuery.isEmpty ? flatEntries.count :
-                flatEntries.count(where: { matchesQuery($0, query: trimmedQuery) })
             let visibleRoots = (hoverOrder?.orderedNodes(filteredRoots) ?? filteredRoots).prefix(maxTreeRoots)
             let forceExpand = !trimmedQuery.isEmpty
             let rows = flattenTree(
@@ -354,7 +357,8 @@ public enum ProcessDisplayDeriver {
             if trimmedQuery.isEmpty {
                 matching = flatEntries
             } else {
-                matching = flatEntries.filter { matchesQuery($0, query: trimmedQuery) }
+                let search = ProcessSearchQuery(trimmedQuery)
+                matching = flatEntries.filter(search.matches)
             }
             let matchedCount = matching.count
             guard matchedCount > 0 else {
@@ -414,8 +418,12 @@ public enum ProcessDisplayDeriver {
     }
 
     public static func filterNode(_ node: ProcessNode, query: String) -> ProcessNode? {
-        let filteredChildren = node.children.compactMap { filterNode($0, query: query) }
-        if matchesQuery(node.entry, query: query) || !filteredChildren.isEmpty {
+        filterNode(node, matches: ProcessSearchQuery(query).matches)
+    }
+
+    private static func filterNode(_ node: ProcessNode, matches: (ProcessEntry) -> Bool) -> ProcessNode? {
+        let filteredChildren = node.children.compactMap { filterNode($0, matches: matches) }
+        if !filteredChildren.isEmpty || matches(node.entry) {
             return ProcessNode(
                 entry: node.entry,
                 children: filteredChildren,
@@ -430,15 +438,7 @@ public enum ProcessDisplayDeriver {
     }
 
     public static func matchesQuery(_ entry: ProcessEntry, query: String) -> Bool {
-        if query.lowercased().hasPrefix("pid:"), let pid = Int32(query.dropFirst(4)) {
-            return entry.pid == pid
-        }
-        if entry.name.localizedCaseInsensitiveContains(query) { return true }
-        if let app = entry.appGroupName, app.localizedCaseInsensitiveContains(query) { return true }
-        if let ctx = entry.contextDetail, ctx.localizedCaseInsensitiveContains(query) { return true }
-        if entry.commandLine.localizedCaseInsensitiveContains(query) { return true }
-        if String(entry.pid).contains(query) { return true }
-        return false
+        ProcessSearchQuery(query).matches(entry)
     }
 
     private static func flattenTree(
