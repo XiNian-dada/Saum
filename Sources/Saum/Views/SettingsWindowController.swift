@@ -5,10 +5,16 @@ import SaumCore
 @MainActor
 private final class SettingsShortcutWindow: NSWindow {
     var selectSection: ((Int) -> Void)?
+    weak var searchField: NSSearchField?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let recorder = firstResponder as? ShortcutRecorderButton, recorder.recording {
             return recorder.performKeyEquivalent(with: event)
+        }
+        if event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+           event.charactersIgnoringModifiers == "f", let searchField {
+            searchField.selectText(nil)
+            return true
         }
         if event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
            let characters = event.charactersIgnoringModifiers, let index = Int(characters), (1...6).contains(index) {
@@ -88,7 +94,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         tb.selectedItemIdentifier = Self.itemIdentifier(for: appState.selectedSettingsSection)
         win.toolbar = tb
 
-        let vc = NSHostingController(rootView: SettingsView(state: appState))
+        let vc = NSHostingController(rootView: SettingsView(state: appState, registerSearch: { [weak win] field in
+            win?.searchField = field
+        }))
         win.contentViewController = vc
         win.setContentSize(contentSize)
         win.title = appState.t(Self.titleKey(for: appState.selectedSettingsSection))
@@ -211,7 +219,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         sectionToolbarIdentifiers.first(where: { $0.value == identifier })?.key
     }
 
-    private static func titleKey(for section: AppState.SettingsSection) -> String {
+    static func titleKey(for section: AppState.SettingsSection) -> String {
         switch section {
         case .general: return "settings.group.general"
         case .monitoring: return "settings.group.monitoring"
@@ -222,7 +230,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
     }
 
-    private static func symbolName(for section: AppState.SettingsSection) -> String {
+    static func symbolName(for section: AppState.SettingsSection) -> String {
         switch section {
         case .general: return "gearshape"
         case .monitoring: return "gauge.with.dots.needle.67percent"

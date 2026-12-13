@@ -50,6 +50,7 @@ struct SettingsClipboardSection: View {
                 Text(state.t("settings.clipboard.enable"))
                 Text(state.t("settings.clipboard.enable.subtitle"))
             }
+            .settingsAnchor("settings.clipboard.enable")
 
             Picker(state.t("settings.clipboard.max_items"), selection: setting(\.clipboardMaxItems)) {
                 ForEach(ClipboardCaptureLimits.allowedHistoryCounts, id: \.self) { count in
@@ -96,6 +97,7 @@ struct SettingsClipboardSection: View {
                 Text(state.t("settings.clipboard.ignore_concealed"))
                 Text(state.t("settings.clipboard.ignore_concealed.subtitle"))
             }
+            .settingsAnchor("settings.clipboard.section.privacy")
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(state.t("settings.clipboard.excluded_apps"))
@@ -159,6 +161,7 @@ struct SettingsClipboardSection: View {
             Button(state.t("settings.clipboard.clear_unpinned"), role: .destructive) {
                 confirmsClearUnpinned = true
             }
+            .settingsAnchor("settings.clipboard.section.storage")
 
             Button(state.t("settings.clipboard.clear_all"), role: .destructive) {
                 confirmsClearAll = true

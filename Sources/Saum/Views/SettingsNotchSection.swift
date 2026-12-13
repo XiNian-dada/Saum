@@ -76,12 +76,14 @@ extension SettingsView {
                     ? $state.prefs.notchIslandEnabled
                     : $state.prefs.notchIslandEnabled.animation(SaumMotion.smooth)
             )
+            .settingsAnchor("settings.notch.section.core")
 
             if state.prefs.notchIslandEnabled {
                 Toggle(state.t("settings.notch.hover_expand"), isOn: $state.prefs.notchHoverToExpand)
                 Toggle(state.t("settings.notch.drop_shelf"), isOn: $state.prefs.notchDropShelfEnabled)
                 Toggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
                 SettingsNotchToolsView(state: state)
+                    .settingsAnchor("settings.notch.pinned_tools")
                 Toggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
                 alignedSwitchRow(
                     state.t("settings.notch.countdown_hints"),
@@ -98,6 +100,7 @@ extension SettingsView {
         if state.prefs.notchIslandEnabled {
             Section {
                 Toggle(state.t("settings.notch.audio"), isOn: $state.prefs.notchShowAudioConnections)
+                    .settingsAnchor("settings.notch.group.peripherals")
                 Toggle(state.t("settings.notch.bluetooth_hid"), isOn: $state.prefs.notchShowBluetoothPeripherals)
                 Toggle(state.t("settings.notch.usb"), isOn: $state.prefs.notchShowUSBConnections)
                 Toggle(state.t("settings.notch.displays"), isOn: $state.prefs.notchShowDisplayConnections)
@@ -128,6 +131,7 @@ extension SettingsView {
 
             Section {
                 Toggle(state.t("settings.notch.downloads"), isOn: $state.prefs.notchShowDownloads)
+                    .settingsAnchor("settings.notch.group.system_hud")
                 Toggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
                 Toggle(state.t("settings.notch.brightness_hud"), isOn: $state.prefs.notchShowBrightnessHUD)
                 Toggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
@@ -147,6 +151,7 @@ extension SettingsView {
                         ? $state.prefs.notchShowNowPlaying
                         : $state.prefs.notchShowNowPlaying.animation(SaumMotion.smooth)
                 )
+                .settingsAnchor("settings.notch.section.music")
 
                 if state.prefs.notchShowNowPlaying {
                     alignedSwitchRow(state.t("settings.notch.artwork"), subtitle: state.t("settings.notch.artwork.help"), isOn: $state.prefs.notchOnlineArtwork)
@@ -173,6 +178,7 @@ extension SettingsView {
                         ? $state.prefs.notchShowWeatherGreeting
                         : $state.prefs.notchShowWeatherGreeting.animation(SaumMotion.smooth)
                 )
+                .settingsAnchor("settings.notch.section.weather")
 
                 if state.prefs.notchShowWeatherGreeting {
                     weatherGreetingSettingsBlock
@@ -199,6 +205,7 @@ extension SettingsView {
                     Text(state.t("settings.notch.notif_mode.db")).tag(NotchNotificationMode.notificationDatabase)
                 }
                 .pickerStyle(.menu)
+                .settingsAnchor("settings.notch.section.notifications")
 
                 if state.prefs.notchNotificationMode != .off {
                     if state.prefs.notchNotificationMode == .accessibilityBanner
@@ -338,6 +345,7 @@ extension SettingsView {
                         .background(Color.primary.opacity(0.06), in: Capsule())
                 }
             }
+            .settingsAnchor("settings.notch.preview_menu")
         }
     }
 
@@ -664,85 +672,5 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
         } else {
             button
         }
-    }
-}
-
-private struct SettingsPreviewFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 5
-    var verticalSpacing: CGFloat = 5
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(proposal: proposal, subviews: subviews).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let arrangement = arrange(
-            proposal: ProposedViewSize(width: bounds.width, height: bounds.height),
-            subviews: subviews
-        )
-        for (subview, position) in zip(subviews, arrangement.positions) {
-            subview.place(
-                at: CGPoint(x: bounds.minX + position.x, y: bounds.minY + position.y),
-                proposal: .unspecified
-            )
-        }
-    }
-
-    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (size: CGSize, positions: [CGPoint]) {
-        let maxWidth = proposal.width ?? .infinity
-        var positions: [CGPoint] = []
-        positions.reserveCapacity(subviews.count)
-
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        var usedWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0 && currentX + size.width > maxWidth {
-                currentX = 0
-                currentY += lineHeight + verticalSpacing
-                lineHeight = 0
-            }
-            positions.append(CGPoint(x: currentX, y: currentY))
-            lineHeight = max(lineHeight, size.height)
-            usedWidth = max(usedWidth, currentX + size.width)
-            currentX += size.width + horizontalSpacing
-        }
-
-        let totalHeight = subviews.isEmpty ? 0 : currentY + lineHeight
-        let totalWidth = maxWidth.isFinite ? maxWidth : usedWidth
-        return (CGSize(width: totalWidth, height: totalHeight), positions)
-    }
-}
-
-private struct SettingsPreviewChipButtonStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    let isDisabled: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        let shape = RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
-        let fillColor: Color = {
-            if configuration.isPressed {
-                return Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.11)
-            }
-            return Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
-        }()
-        let strokeColor = Color.primary.opacity(isHighContrast ? 0.36 : 0.12)
-
-        configuration.label
-            .font(.caption)
-            .foregroundStyle(isDisabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(fillColor, in: shape)
-            .overlay(
-                shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.0 : 0.5)
-            )
-            .opacity(isDisabled ? 0.65 : (configuration.isPressed ? 0.85 : 1.0))
-            .contentShape(shape)
     }
 }

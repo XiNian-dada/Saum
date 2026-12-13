@@ -1526,6 +1526,9 @@
 "memory.reclaim.confirm.batch_message_fmt" = "所选项目：%@\n合计内存足迹：%@，包含已压缩和已换出的页面。\nSaum 会请求应用正常退出，并向后台进程发送 SIGTERM；拒绝正常退出的应用也可能收到 SIGTERM。请先检查未保存的工作。";
 "error.memory.purge_unavailable" = "此系统未提供 macOS purge 命令。";
 
+"settings.search.placeholder" = "搜索设置";
+"settings.search.empty" = "找不到相关设置";
+"settings.search.enable_notch" = "需先启用灵动半岛";
 "settings.notch.pinned_tools" = "固定工具";
 "settings.notch.unpin_tool" = "取消固定";
 "settings.notch.add_tool" = "固定第四个工具";

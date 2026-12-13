@@ -49,6 +49,7 @@ struct MenuBarAppearanceView: View {
                     state.t($0.metric.titleKey) + " " + state.t(icons[$0.metric].titleKey) + " " + $0.text
                 }.joined(separator: ", "))
             }
+            .settingsAnchor("settings.appearance.preview")
         } header: {
             HStack {
                 Text(state.t("settings.appearance.preview"))
@@ -77,6 +78,7 @@ struct MenuBarAppearanceView: View {
                 .accessibilityIdentifier("appearance.reset")
                 .disabled(icons == .init())
             }
+            .settingsAnchor("settings.appearance.reset")
         }
     }
 

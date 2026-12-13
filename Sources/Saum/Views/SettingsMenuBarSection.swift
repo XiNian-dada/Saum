@@ -13,6 +13,7 @@ extension SettingsView {
                     ? $state.prefs.menuBarDotOnly
                     : $state.prefs.menuBarDotOnly.animation(SaumMotion.smooth)
             )
+            .settingsAnchor("settings.section.menubar")
 
             if !state.prefs.menuBarDotOnly {
                 alignedColumnToggle(state.t("settings.menubar.cpu"), icon: metricIcon(.cpu), isOn: $state.prefs.showMenuBarCPU)
@@ -35,6 +36,7 @@ extension SettingsView {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            .settingsAnchor("settings.section.shelf")
 
             if state.prefs.menuBarShelfMode != .off {
                 let isOverflowBar = state.prefs.menuBarShelfMode == .bartenderBar

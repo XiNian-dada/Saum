@@ -4,6 +4,7 @@ import SaumCore
 
 struct SettingsView: View {
     @Bindable var state: AppState
+    let registerSearch: (NSSearchField) -> Void
     @Environment(\.displayScale) var displayScale
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var weatherCityQuery = ""
@@ -15,6 +16,17 @@ struct SettingsView: View {
     @State private var cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
 
     var body: some View {
+        SearchableSettings(state: state, registerSearch: registerSearch) {
+            settingsForm
+        }
+        .onChange(of: state.language) { _, _ in
+            state.onSettingsSectionChanged?(state.selectedSettingsSection)
+            AppDelegate.sharedDelegate.installMainMenu()
+        }
+        .task { await state.refreshNotificationAuthorization() }
+    }
+
+    private var settingsForm: some View {
         Form {
             switch state.selectedSettingsSection {
             case .general:
@@ -33,11 +45,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: state.language) { _, _ in
-            state.onSettingsSectionChanged?(state.selectedSettingsSection)
-            AppDelegate.sharedDelegate.installMainMenu()
-        }
-        .task { await state.refreshNotificationAuthorization() }
     }
 
     // MARK: - General
@@ -51,11 +58,13 @@ struct SettingsView: View {
                 Text(state.t("settings.language.en")).tag(AppLanguage.en)
             }
             .pickerStyle(.menu)
+            .settingsAnchor("settings.language")
 
             Toggle(state.t("settings.launch_at_login"), isOn: Binding(
                 get: { state.launchAtLogin },
                 set: { state.setLaunchAtLogin($0) }
             ))
+            .settingsAnchor("settings.launch_at_login")
             if let message = state.launchAtLoginMessage {
                 Text(message)
                     .font(.caption)
@@ -63,6 +72,7 @@ struct SettingsView: View {
             }
 
             Toggle(state.t("settings.haptic_feedback"), isOn: $state.prefs.hapticFeedbackEnabled)
+                .settingsAnchor("settings.haptic_feedback")
 
             LabeledContent(state.t("settings.general.onboarding")) {
                 Button(state.t("settings.general.replay_onboarding")) {
@@ -94,6 +104,7 @@ struct SettingsView: View {
             }
         } header: {
             Text(state.t("cleaning.title"))
+                .settingsAnchor("cleaning.title")
         } footer: {
             Text(state.t("cleaning.emergency_hint"))
         }
@@ -132,6 +143,7 @@ struct SettingsView: View {
             }
         } header: {
             Text(state.t("settings.section.profiles"))
+                .settingsAnchor("settings.section.profiles")
         } footer: {
             Text(state.t("settings.profiles.subtitle"))
         }
@@ -144,6 +156,7 @@ struct SettingsView: View {
                     ? $state.prefs.globalHotkeysEnabled
                     : $state.prefs.globalHotkeysEnabled.animation(SaumMotion.smooth)
             )
+            .settingsAnchor("settings.section.hotkeys")
 
             if state.prefs.globalHotkeysEnabled {
                 hotkeyRow(.togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
@@ -203,6 +216,7 @@ struct SettingsView: View {
                 .disabled(isChecking)
             }
             .padding(.vertical, 4)
+            .settingsAnchor("settings.section.updates")
 
             Picker(state.t("settings.updates.channel"), selection: $state.prefs.updateChannel) {
                 Text(state.t("settings.updates.channel.stable")).tag(UpdateChannel.stable)
@@ -350,6 +364,7 @@ struct SettingsView: View {
                 )
             )
             .disabled(state.isRequestingNotificationAuthorization)
+            .settingsAnchor("settings.section.alerts")
 
             if let message = state.notificationAuthorizationMessage {
                 Text(message)
@@ -431,6 +446,7 @@ struct SettingsView: View {
                 Text(state.t("battery.energy.threshold.high")).tag(HighEnergyThreshold.high)
             }
             .pickerStyle(.menu)
+            .settingsAnchor("settings.section.energy")
 
             alignedSwitchRow(
                 state.t("settings.energy_include_system"),
@@ -441,6 +457,7 @@ struct SettingsView: View {
 
         Section(state.t("settings.section.tabs")) {
             Toggle(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
+                .settingsAnchor("settings.section.tabs")
             Toggle(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
             Toggle(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
             Toggle(state.t("settings.tabs.startup"), isOn: $state.prefs.showStartupTab)
@@ -452,6 +469,7 @@ struct SettingsView: View {
 
         Section(state.t("settings.section.overview")) {
             Toggle(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
+                .settingsAnchor("settings.section.overview")
             Toggle(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
             Toggle(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
             Toggle(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
