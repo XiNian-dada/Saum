@@ -183,6 +183,7 @@ extension NotchIslandController {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             guard let self else { return event }
             if event.keyCode == 53 { // Escape
+                if self.model.phase == .dropShelf && DropShelfTileActions.dismissPreview(in: self.panel) { return nil }
                 self.collapse(userInitiated: true)
                 return nil
             }

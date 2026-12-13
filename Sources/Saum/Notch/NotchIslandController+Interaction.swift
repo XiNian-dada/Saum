@@ -333,6 +333,7 @@ extension NotchIslandController {
             gesturePanel.allowsKeyboardFocus = eligible
             let pointerInside = isPointInsideIsland(NSEvent.mouseLocation, currentlyInside: isPointerInsideIsland)
             gesturePanel.escapeHotkey.sync(active: eligible, pointerInside: pointerInside) { [weak self] in
+                if DropShelfTileActions.dismissPreview(in: self?.panel) { return }
                 self?.collapse(userInitiated: true)
             }
         }
@@ -441,7 +442,7 @@ extension NotchIslandController {
                 try? await Task.sleep(for: .milliseconds(targetPhase == .expanded ? 360 : 520))
                 guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland,
                       !self.isAudioOutputMenuPresented, self.model.phase == targetPhase else { return }
-                if targetPhase == .dropShelf && self.model.isDropTargeted { return }
+                if targetPhase == .dropShelf && (self.model.isDropTargeted || DropShelfTileActions.isPreviewing(in: self.panel)) { return }
                 self.collapse()
             }
         case .collapsed, .focusHUD, .volumeHUD, .airPodsShowcase, .mirror:

@@ -1525,3 +1525,5 @@
 "memory.reclaim.confirm.more_names_fmt" = "%@，…";
 "memory.reclaim.confirm.batch_message_fmt" = "所选项目：%@\n合计内存足迹：%@，包含已压缩和已换出的页面。\nSaum 会请求应用正常退出，并向后台进程发送 SIGTERM；拒绝正常退出的应用也可能收到 SIGTERM。请先检查未保存的工作。";
 "error.memory.purge_unavailable" = "此系统未提供 macOS purge 命令。";
+
+"notch.drop.space_preview" = "空格键快速查看";

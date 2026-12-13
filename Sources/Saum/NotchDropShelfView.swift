@@ -149,9 +149,7 @@ enum NotchDropShelfOutgoingDragState {
     }
 }
 
-/// Native AppKit multi-file drag handle so dragging a file chip or the "Drag All" pill
-/// delivers real `NSURL` drag items to Finder, Mail, Telegram, Slack, browsers, or any macOS target,
-/// with tactile press callbacks and Apple Finder-style fanned multi-item drag previews.
+/// Native file dragging with Finder-style multi-item previews and tactile press callbacks.
 private struct NotchNativeFileDragOverlay: NSViewRepresentable {
     let urls: [URL]
     let previewIcons: [NSImage?]
@@ -286,6 +284,7 @@ struct NotchDropShelfContentView: View {
     @State private var isDragAllPressed = false
     @State private var isEmptyHovered = false
     @State private var selection = NotchDropShelfSelection()
+    @State private var previewActions = DropShelfTileActions()
 
     var body: some View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
@@ -420,7 +419,6 @@ struct NotchDropShelfContentView: View {
                 .help(L10n.string("notch.drop.add_files", language: language))
             } else {
                 let selectedItems = selection.selectedItems(in: items)
-                // Horizontal scrollable file chips + bottom drag-all strip
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(items) { item in
@@ -435,7 +433,10 @@ struct NotchDropShelfContentView: View {
                                 onRemove: { onRemoveItem(item.id) },
                                 isSelected: selection.selectedIDs.contains(item.id),
                                 dragItems: selection.selectedIDs.contains(item.id) && !selectedItems.isEmpty ? selectedItems : [item],
-                                onCommandClick: { selection.click(id: item.id, extending: true) },
+                                onCommandClick: {
+                                    selection.click(id: item.id, extending: true)
+                                    if !isBenchMode { previewActions.focusSelection() }
+                                },
                                 isBenchMode: isBenchMode
                             )
                             .transition(
@@ -456,6 +457,7 @@ struct NotchDropShelfContentView: View {
                     .padding(.vertical, 4)
                 }
                 .frame(height: 84)
+                .background(DropShelfTileAnchor(actions: previewActions, selectedURLs: selectedItems.map(\.url)))
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -481,7 +483,7 @@ struct NotchDropShelfContentView: View {
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
 
                 HStack(spacing: 6) {
-                    Text(verbatim: statusMessage ?? L10n.string("notch.drop.drag_out_hint", language: language))
+                    Text(verbatim: statusMessage ?? L10n.string(selectedItems.isEmpty ? "notch.drop.drag_out_hint" : "notch.drop.space_preview", language: language))
                         .font(NotchType.caption)
                         .foregroundStyle(
                             statusMessage != nil
@@ -571,8 +573,6 @@ struct NotchDropShelfContentView: View {
         .accessibilityIdentifier("notch.drop.shelf")
     }
 }
-/// Individual stowed file tile with QuickLook thumbnail framing, single-shot arrival sheen,
-/// pure-CALayer hover highlight, and tactile press compression.
 private struct DropShelfItemTile: View {
     let item: NotchDropItem
     let icon: NSImage?
@@ -708,7 +708,7 @@ private struct DropShelfItemTile: View {
         .contextMenu {
             Button(L10n.string("notch.drop.quick_look", language: language), systemImage: "eye") {
                 guard !isBenchMode else { return }
-                actions.showPreview(url: item.url)
+                actions.showPreview(urls: dragItems.map(\.url))
             }
             Button(L10n.string("notch.drop.copy", language: language), systemImage: "doc.on.doc") {
                 guard !isBenchMode, !NotchDropShelfOutgoingDragState.isBenchMode else { return }
