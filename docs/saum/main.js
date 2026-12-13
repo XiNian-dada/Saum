@@ -189,7 +189,19 @@ function play(enabled) {
   updateControls();
 }
 
-async function loadScene(name, autoplay) {
+function fadePreviousScene() {
+  find(".outgoing")?.remove();
+  if (!atlas || reducedMotion.matches) return;
+  const previous = surface.cloneNode();
+  previous.className = "outgoing";
+  previous.setAttribute("aria-hidden", "true");
+  previous.getContext("2d").drawImage(surface, 0, 0);
+  surface.after(previous);
+  const transition = previous.animate([{opacity: 1}, {opacity: 0}], {duration: 200, easing: "ease-out"});
+  transition.onfinish = () => previous.remove();
+}
+
+async function loadScene(name, autoplay, start = 0) {
   const request = ++sequence;
   if (playing) {
     play(false);
@@ -206,6 +218,7 @@ async function loadScene(name, autoplay) {
     return;
   }
   if (request !== sequence) return;
+  fadePreviousScene();
   scene = name;
   atlas = image;
   current = -1;
@@ -213,7 +226,7 @@ async function loadScene(name, autoplay) {
   position.max = stopAt;
   buildHotspots();
   autoplay = autoplay && !reducedMotion.matches;
-  draw(autoplay ? 0 : scenes[name][2]);
+  draw(autoplay ? start : scenes[name][2]);
   play(autoplay);
 }
 
@@ -227,7 +240,8 @@ populateScenes();
 loadScene("now_playing", false);
 select.onchange = () => loadScene(select.value, !reducedMotion.matches);
 all("[data-clip]").forEach(button => {
-  button.onclick = () => loadScene(button.dataset.clip, !reducedMotion.matches);
+  const clip = button.dataset.clip;
+  button.onclick = () => loadScene(clip, true, clip === "privacy_drop" ? 126 : 0);
 });
 position.oninput = () => {
   if (!atlas) return;
@@ -267,9 +281,11 @@ all("[data-panel]").forEach(button => {
   };
 });
 function updateCaption() {
-  find(".capture figcaption").textContent = find('[data-panel="battery"]').getAttribute("aria-pressed") === "true"
-    ? text("电池页局部 · 含示例数据", "Battery detail · Sample data")
-    : text("原生界面截图 · 含示例数据", "Native screenshots with sample data");
+  const panel = find('.options [aria-pressed="true"]').dataset.panel;
+  const caption = find(".capture figcaption");
+  if (panel === "process") caption.textContent = text("进程树模拟界面 · 含示例数据", "Simulated process tree · Sample data");
+  else if (panel === "battery") caption.textContent = text("电池页局部 · 含示例数据", "Battery detail · Sample data");
+  else caption.textContent = text("原生界面截图 · 含示例数据", "Native screenshots with sample data");
 }
 const chapters = [...all(".chapters button")];
 function highlightChapter() {
