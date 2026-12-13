@@ -10,8 +10,7 @@ extension NotchIslandController {
             downloadDismissTask?.cancel()
             downloadDismissTask = nil
             pendingCompletedDownload = nil
-            model.activeDownload = nil
-            model.activeDownloadCount = 0
+            model.downloadSelection = DownloadSelectionState()
             if model.phase == .downloadProgress {
                 collapse()
             } else {
@@ -21,18 +20,23 @@ extension NotchIslandController {
         }
         downloadMonitor.onChange = { [weak self] active, completed in
             guard let self else { return }
-            model.activeDownload = active.first
-            model.activeDownloadCount = active.count
-            if model.phase == .downloadProgress, let current = model.downloadCardItem,
-               let updated = active.first(where: { $0.id == current.id }) {
-                model.downloadCardItem = updated
-            }
-            if let latest = completed.last {
+            let current = model.phase == .downloadProgress ? model.downloadCardItem : nil
+            let updated = model.downloadSelection.update(active: active, completed: completed, displayed: current)
+            if let latest = completed.last(where: { $0.id != updated?.id || $0.startedAt != updated?.startedAt }) {
                 pendingCompletedDownload = latest
+            }
+            if let current {
+                if let updated {
+                    if updated.id != current.id || updated.startedAt != current.startedAt || updated.phase != current.phase {
+                        showDownload(updated)
+                    } else {
+                        model.downloadCardItem = updated
+                    }
+                } else {
+                    collapse()
+                }
+            } else {
                 presentPendingDownload()
-            } else if model.phase == .downloadProgress, model.downloadCardItem?.phase == .downloading,
-                      !active.contains(where: { $0.id == model.downloadCardItem?.id }) {
-                collapse()
             }
         }
         downloadMonitor.start()
@@ -74,27 +78,32 @@ extension NotchIslandController {
 
     func scheduleDownloadDismiss() {
         downloadDismissTask?.cancel()
-        guard model.phase == .downloadProgress, !isPointerInsideIsland else { return }
+        guard model.phase == .downloadProgress, !isPointerInsideIsland, !model.isDownloadInteractionActive else { return }
         downloadDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(5500))
-            guard !Task.isCancelled, let self, model.phase == .downloadProgress, !isPointerInsideIsland else { return }
+            await self?.allowPointerApproach()
+            guard !Task.isCancelled, let self, model.phase == .downloadProgress,
+                  !isPointerInsideIsland, !model.isDownloadInteractionActive else { return }
             collapse()
         }
     }
 
     func revealDownloadInFinder(_ item: DownloadProgressItem) {
-        if isPreviewSurface { return }
-        if FileManager.default.fileExists(atPath: item.destinationURL.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([item.destinationURL])
+        let allowed = !isPreviewSurface && !appState.suppressPreferencesPersistence
+        guard let folder = DownloadFileAccess.folderURL(for: item, allowsFileAccess: allowed) else { return }
+        if let url = DownloadFileAccess.completedFileURL(for: item, allowsFileAccess: allowed,
+            fileExists: { FileManager.default.fileExists(atPath: $0.path) }) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
         } else {
-            NSWorkspace.shared.open(item.folderURL)
+            NSWorkspace.shared.open(folder)
         }
         collapse(userInitiated: true)
     }
 
     func openDownloadFolder(_ item: DownloadProgressItem) {
-        if isPreviewSurface { return }
-        NSWorkspace.shared.open(item.folderURL)
+        guard let folder = DownloadFileAccess.folderURL(for: item,
+            allowsFileAccess: !isPreviewSurface && !appState.suppressPreferencesPersistence) else { return }
+        NSWorkspace.shared.open(folder)
         collapse(userInitiated: true)
     }
 
@@ -104,7 +113,7 @@ extension NotchIslandController {
             destinationURL: folder.appendingPathComponent("Saum.dmg"), folderURL: folder,
             bytesReceived: completed ? 100_000_000 : 42_000_000, totalBytes: 100_000_000,
             bytesPerSecond: completed ? nil : 12_000_000, phase: completed ? .completed : .downloading,
-            startedAt: .now, updatedAt: .now, completedAt: completed ? .now : nil, sourceKind: .safari)
+            startedAt: .now, updatedAt: .now, completedAt: completed ? .now : nil, sourceKind: .safari, isPreview: true)
         showDownload(item)
     }
 }

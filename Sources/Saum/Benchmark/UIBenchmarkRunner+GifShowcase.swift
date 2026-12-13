@@ -474,7 +474,7 @@ extension UIBenchmarkRunner {
                 id: "Saum-1.1.0-macos-arm64.dmg", displayName: "Saum-1.1.0-macos-arm64.dmg",
                 destinationURL: dmgURL, folderURL: dlDir, bytesReceived: mb * 1_000_000,
                 totalBytes: 24_000_000, bytesPerSecond: speed.map { $0 * 1_000_000 }, phase: phase,
-                startedAt: dlStart, updatedAt: Date(), completedAt: phase == .completed ? Date() : nil, sourceKind: .safari
+                startedAt: dlStart, updatedAt: Date(), completedAt: phase == .completed ? Date() : nil, sourceKind: .safari, isPreview: true
             )
         }
         await captureSequence(
@@ -482,37 +482,34 @@ extension UIBenchmarkRunner {
             totalFrames: 196,
             events: [
                 8: {
-                    controller.model.activeDownload = makeDownload(4, speed: 6, phase: .downloading)
-                    controller.model.activeDownloadCount = 1
+                    controller.model.downloadSelection.update(active: [makeDownload(4, speed: 6, phase: .downloading)], completed: [], displayed: nil)
                 },
-                24: { controller.model.activeDownload = makeDownload(9, speed: 9, phase: .downloading) },
-                42: { controller.model.activeDownload = makeDownload(14, speed: 11, phase: .downloading) },
+                24: { controller.model.downloadSelection.update(active: [makeDownload(9, speed: 9, phase: .downloading)], completed: [], displayed: nil) },
+                42: { controller.model.downloadSelection.update(active: [makeDownload(14, speed: 11, phase: .downloading)], completed: [], displayed: nil) },
                 58: {
                     let item = makeDownload(16, speed: 12, phase: .downloading)
-                    controller.model.activeDownload = item
+                    controller.model.downloadSelection.update(active: [item], completed: [], displayed: nil)
                     controller.showDownload(item)
                 },
                 78: {
                     let item = makeDownload(20, speed: 13, phase: .downloading)
-                    controller.model.activeDownload = item
+                    controller.model.downloadSelection.update(active: [item], completed: [], displayed: nil)
                     controller.model.downloadCardItem = item
                 },
                 98: {
                     let item = makeDownload(23, speed: 12, phase: .downloading)
-                    controller.model.activeDownload = item
+                    controller.model.downloadSelection.update(active: [item], completed: [], displayed: nil)
                     controller.model.downloadCardItem = item
                 },
                 114: {
-                    controller.model.activeDownload = nil
-                    controller.model.activeDownloadCount = 0
+                    controller.model.downloadSelection = DownloadSelectionState()
                     controller.showDownload(makeDownload(24, speed: nil, phase: .completed))
                 },
                 172: { controller.previewCollapse() }
             ]
         )
 
-        controller.model.activeDownload = nil
-        controller.model.activeDownloadCount = 0
+        controller.model.downloadSelection = DownloadSelectionState()
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(320))
         await captureSequence(subdir: "seq_airpods_3d", totalFrames: 210, compositeSceneKit: true, events: [

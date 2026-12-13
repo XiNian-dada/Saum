@@ -662,7 +662,10 @@
 "settings.notch.preview.downloadProgress" = "下载进度";
 "settings.notch.preview.downloadComplete" = "下载完成";
 "notch.download.open_folder" = "打开下载文件夹";
-"notch.download.complete" = "下载完成 · 点按在访达中显示";
+"notch.download.choose_active" = "切换正在下载的文件";
+"notch.download.drag_hint" = "拖出文件，或点按在访达中显示";
+"notch.download.complete" = "下载完成 · 点按查看或拖出";
+"notch.download.preview_complete" = "下载完成";
 "notch.download.percent_fmt" = "已下载 %d%%";
 "notch.download.downloading" = "正在下载";
 "settings.notch.enable.subtitle" = "悬停微放大、点按展开，支持日程倒计时与系统状态";

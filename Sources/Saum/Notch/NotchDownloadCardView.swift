@@ -3,44 +3,69 @@ import SaumCore
 
 struct NotchDownloadCardView: View {
     let item: DownloadProgressItem
-    let activeCount: Int
+    let activeItems: [DownloadProgressItem]
+    let allowsFileAccess: Bool
     let reduceMotion: Bool
     let language: AppLanguage
     let earRadius: CGFloat
     let notchHeight: CGFloat
     let onReveal: () -> Void
     let onOpenFolder: () -> Void
+    let onSelect: (DownloadProgressItem) -> Void
+    let fileURL: () -> URL?
+    let onInteractionChanged: (Bool) -> Void
     let onCollapse: () -> Void
     @State private var shimmer = false
 
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                ZStack {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .foregroundStyle(NotchInk.primary)
-                        .opacity(isCompleted ? 0 : 1)
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(SaumPalette.normal)
-                        .opacity(isCompleted ? 1 : 0)
-                }
-                    .font(.system(size: 24, weight: .medium))
-                    .frame(width: 30, height: 30)
-                    .animation(statusAnimation, value: isCompleted)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.middle)
-                        .help(item.displayName)
-                    Text(status).font(NotchType.callout).monospacedDigit().foregroundStyle(NotchInk.tertiary)
-                        .lineLimit(1).contentTransition(.opacity)
+                HStack(spacing: 12) {
+                    ZStack {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(NotchInk.primary)
+                            .opacity(isCompleted ? 0 : 1)
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(SaumPalette.normal)
+                            .opacity(isCompleted ? 1 : 0)
+                    }
+                        .font(.system(size: 24, weight: .medium))
+                        .frame(width: 30, height: 30)
                         .animation(statusAnimation, value: isCompleted)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.middle)
+                            .help(item.displayName)
+                        Text(status).font(NotchType.callout).monospacedDigit().foregroundStyle(NotchInk.tertiary)
+                            .lineLimit(1).contentTransition(.opacity)
+                            .animation(statusAnimation, value: isCompleted)
+                    }
                 }
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .overlay {
+                    if isCompleted, allowsFileAccess, !item.isPreview {
+                        NotchDownloadFileDragSource(fileURL: fileURL, onReveal: onReveal, onInteractionChanged: onInteractionChanged)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(item.displayName)
+                            .accessibilityHint(L10n.string("notch.download.drag_hint", language: language))
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { onReveal() }
+                    }
+                }
+                .help(isCompleted && allowsFileAccess && !item.isPreview ? L10n.string("notch.download.drag_hint", language: language) : item.displayName)
+                if otherCount > 0 {
+                    NotchDownloadPicker(items: activeItems, displayed: item, otherCount: otherCount,
+                        accessibilityTitle: L10n.string("notch.download.choose_active", language: language),
+                        onSelect: onSelect, onInteractionChanged: onInteractionChanged)
+                        .frame(width: 30, height: 30)
+                }
                 Button(action: onOpenFolder) {
                     Image(systemName: "folder").font(.system(size: 14, weight: .medium))
                         .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30)
                 }
                 .buttonStyle(.plain)
+                .disabled(!allowsFileAccess || item.isPreview)
                 .accessibilityLabel(L10n.string("notch.download.open_folder", language: language))
             }
             if !isCompleted {
@@ -63,7 +88,6 @@ struct NotchDownloadCardView: View {
                         Text(item.formattedSizeSummary)
                         Spacer()
                         Text(item.formattedSpeed ?? "")
-                        if activeCount > 1 { Text("+\(activeCount - 1)") }
                     }
                     .font(NotchType.caption.monospacedDigit())
                     .foregroundStyle(NotchInk.tertiary)
@@ -76,7 +100,6 @@ struct NotchDownloadCardView: View {
         .padding(.bottom, 17)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
-        .onTapGesture { if item.phase == .completed { onReveal() } }
         .task(id: animatesIndeterminateProgress) {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -92,12 +115,18 @@ struct NotchDownloadCardView: View {
 
     private var isCompleted: Bool { item.phase == .completed }
 
+    private var otherCount: Int {
+        activeItems.filter { $0.id != item.id || $0.startedAt != item.startedAt }.count
+    }
+
     private var statusAnimation: Animation {
         .easeOut(duration: reduceMotion ? 0.12 : 0.2)
     }
 
     private var status: String {
-        if item.phase == .completed { return L10n.string("notch.download.complete", language: language) }
+        if item.phase == .completed {
+            return L10n.string(item.isPreview || !allowsFileAccess ? "notch.download.preview_complete" : "notch.download.complete", language: language)
+        }
         if let percent = item.percentInt {
             return String(format: L10n.string("notch.download.percent_fmt", language: language), percent)
         }

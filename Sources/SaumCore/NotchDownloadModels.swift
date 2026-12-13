@@ -42,6 +42,7 @@ public struct DownloadProgressItem: Identifiable, Equatable, Sendable {
     public var updatedAt: Date
     public var completedAt: Date?
     public var sourceKind: DownloadSourceKind
+    public var isPreview: Bool
 
     public var fraction: Double? {
         guard let totalBytes, totalBytes > 0 else { return nil }
@@ -60,7 +61,7 @@ public struct DownloadProgressItem: Identifiable, Equatable, Sendable {
 
     public init(id: String, displayName: String, destinationURL: URL, folderURL: URL, bytesReceived: Int64,
                 totalBytes: Int64?, bytesPerSecond: Double?, phase: DownloadPhase, startedAt: Date,
-                updatedAt: Date, completedAt: Date? = nil, sourceKind: DownloadSourceKind) {
+                updatedAt: Date, completedAt: Date? = nil, sourceKind: DownloadSourceKind, isPreview: Bool = false) {
         self.id = id
         self.displayName = displayName
         self.destinationURL = destinationURL
@@ -73,6 +74,7 @@ public struct DownloadProgressItem: Identifiable, Equatable, Sendable {
         self.updatedAt = updatedAt
         self.completedAt = completedAt
         self.sourceKind = sourceKind
+        self.isPreview = isPreview
     }
 }
 

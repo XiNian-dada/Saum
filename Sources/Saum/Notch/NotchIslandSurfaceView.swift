@@ -472,9 +472,25 @@ struct NotchIslandSurfaceView: View {
                     }
                 case .downloadProgress:
                     if let item = model.downloadCardItem {
-                        NotchDownloadCardView(item: item, activeCount: model.activeDownloadCount, reduceMotion: reduceMotion,
+                        NotchDownloadCardView(item: item, activeItems: model.downloadSelection.activeItems,
+                            allowsFileAccess: !previewMusic && !isBenchMode && !appState.suppressPreferencesPersistence, reduceMotion: reduceMotion,
                             language: appState.language, earRadius: earRadius, notchHeight: model.notchHeight,
-                            onReveal: { onRevealDownload(item) }, onOpenFolder: { onOpenDownloadFolder(item) }, onCollapse: onCollapse)
+                            onReveal: {
+                                guard model.phase == .downloadProgress, model.downloadCardItem == item else { return }
+                                onRevealDownload(item)
+                            }, onOpenFolder: { onOpenDownloadFolder(item) },
+                            onSelect: { picked in
+                                guard model.phase == .downloadProgress,
+                                      model.downloadSelection.activeItems.contains(where: { $0.id == picked.id && $0.startedAt == picked.startedAt }),
+                                      let selected = model.downloadSelection.select(id: picked.id) else { return }
+                                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.2)) { model.downloadCardItem = selected }
+                            },
+                            fileURL: {
+                                guard model.phase == .downloadProgress, model.downloadCardItem == item else { return nil }
+                                return DownloadFileAccess.completedFileURL(for: item,
+                                    allowsFileAccess: !previewMusic && !isBenchMode && !appState.suppressPreferencesPersistence,
+                                    fileExists: { FileManager.default.fileExists(atPath: $0.path) })
+                            }, onInteractionChanged: { model.onDownloadInteractionChanged?($0) }, onCollapse: onCollapse)
                             .transition(topAnchorTransition(offsetY: 6))
                     }
                 case .mirror:

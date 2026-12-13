@@ -198,6 +198,11 @@ final class NotchIslandController {
         self.weatherMonitor = NotchWeatherMonitor(language: appState.language)
         self.isPreviewSurface = isPreviewSurface || isEmbeddedShowcase
         self.isEmbeddedShowcase = isEmbeddedShowcase
+        model.onDownloadInteractionChanged = { [weak self] active in
+            guard let self, model.phase == .downloadProgress else { return }
+            model.isDownloadInteractionActive = active
+            scheduleDownloadDismiss()
+        }
         guard !self.isPreviewSurface else { return }
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 

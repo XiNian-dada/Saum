@@ -662,7 +662,10 @@
 "settings.notch.preview.downloadProgress" = "Download Progress";
 "settings.notch.preview.downloadComplete" = "Download Complete";
 "notch.download.open_folder" = "Open Downloads folder";
-"notch.download.complete" = "Download complete · Click to reveal in Finder";
+"notch.download.choose_active" = "Switch active download";
+"notch.download.drag_hint" = "Drag the file out or click to reveal it in Finder";
+"notch.download.complete" = "Downloaded · Click to reveal or drag out";
+"notch.download.preview_complete" = "Download complete";
 "notch.download.percent_fmt" = "%d%% downloaded";
 "notch.download.downloading" = "Downloading";
 "settings.notch.enable.subtitle" = "Hover peek & click to expand with schedule countdown and status";

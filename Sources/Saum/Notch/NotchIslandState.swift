@@ -180,9 +180,12 @@ final class NotchIslandModel {
     var volumeState: NotchVolumeState?
     var volumeBoundaryImpulse: Int = 0
     var systemEvent: NotchSystemEventPayload?
-    var activeDownload: DownloadProgressItem?
-    var activeDownloadCount = 0
+    var downloadSelection = DownloadSelectionState()
+    var activeDownload: DownloadProgressItem? { downloadSelection.selectedItem }
+    var activeDownloadCount: Int { downloadSelection.activeItems.count }
     var downloadCardItem: DownloadProgressItem?
+    var isDownloadInteractionActive = false
+    var onDownloadInteractionChanged: ((Bool) -> Void)?
     var systemEventWingWidth: CGFloat?
     var systemEventDetailsRevealed = false
     var activeTimer: NotchTimerState?
@@ -578,6 +581,7 @@ final class NotchIslandModel {
         }
         if effective.contains(.download) {
             downloadCardItem = nil
+            isDownloadInteractionActive = false
         }
         if effective.contains(.schedulePeek) {
             previewEvent = nil
