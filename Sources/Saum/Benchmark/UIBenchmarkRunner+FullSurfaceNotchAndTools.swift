@@ -271,14 +271,21 @@ extension UIBenchmarkRunner {
                 _ = try? await store.upsert(item)
             }
         }
-        let monitor = ClipboardMonitor(store: store)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let monitor = ClipboardMonitor(store: store, pasteboard: pasteboard)
         var enabledPrefs = appState.prefs
         enabledPrefs.clipboardHistoryEnabled = true
+        enabledPrefs.clipboardExcludedBundleIDs = []
+        appState.prefs = enabledPrefs
         monitor.sync(prefs: enabledPrefs, isBenchMode: false)
         for _ in 0..<40 where !monitor.hasVerifiedStoreContents {
             try? await Task.sleep(for: .milliseconds(25))
         }
+        let previousLanguage = appState.language
         for (appearance, suffix) in [(NSAppearance(named: .darkAqua), "dark"), (NSAppearance(named: .aqua), "light")] {
+            appState.language = suffix == "dark" ? .zhHans : .en
+            if suffix == "light" { monitor.updateRecording(.pause(.untilUnlock)) }
             let view = ClipboardPanelView(monitor: monitor, appState: appState, onSelect: { _, _ in },
                 onCopyOnly: { _ in }, onSendToDropShelf: { _ in }, onEnable: {}, onSettings: {}, onClose: {})
             await captureMountedSwiftUIPanel(
@@ -288,6 +295,27 @@ extension UIBenchmarkRunner {
                 background: NSColor(calibratedWhite: suffix == "dark" ? 0.08 : 0.94, alpha: 1),
                 filename: "fs_07_clipboard_\(suffix).png"
             )
+        }
+        appState.language = previousLanguage
+        pasteboard.clearContents()
+        pasteboard.setString("Paused pasteboard", forType: .string)
+        monitor.recordExternalCopy(text: "Paused external copy")
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        monitor.updateRecording(.unlock)
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        try? await Task.sleep(for: .milliseconds(250))
+        if monitor.items.count != texts.count || !monitor.recording.canRecord {
+            recordAssertionFailure("Clipboard pause leaked content or failed to resume")
+        }
+        pasteboard.clearContents()
+        pasteboard.setString("Resumed copy", forType: .string)
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        for _ in 0..<40 where monitor.items.count == texts.count {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        if monitor.items.count != texts.count + 1 || !monitor.items.contains(where: { $0.textContent == "Resumed copy" }) {
+            recordAssertionFailure("Clipboard did not capture exactly the first new copy after resume")
         }
         var disabledPrefs = enabledPrefs
         disabledPrefs.clipboardHistoryEnabled = false

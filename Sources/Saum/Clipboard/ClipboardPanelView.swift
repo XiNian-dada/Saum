@@ -110,7 +110,9 @@ struct ClipboardPanelView: View {
             return .handled
         }
         .onKeyPress(.escape) {
-            if !query.isEmpty {
+            if clearConfirmation {
+                clearConfirmation = false
+            } else if !query.isEmpty {
                 query = ""
             } else if category != .all {
                 category = .all
@@ -196,6 +198,9 @@ struct ClipboardPanelView: View {
                 }
                 .buttonStyle(.plain)
                 .help(appState.t("settings.clipboard.auto_paste.needs_ax"))
+            }
+            if monitor.isMonitoring {
+                ClipboardRecordingControl(monitor: monitor, appState: appState)
             }
             headerIconButton("gearshape", labelKey: "settings.title", action: onSettings)
             headerIconButton("xmark", labelKey: "clipboard.preview.close", action: onClose)
@@ -539,8 +544,8 @@ struct ClipboardPanelView: View {
                 .monospacedDigit()
             Spacer()
             if !clearConfirmation {
-                Text(appState.t(willAutoPaste ? "clipboard.footer.hints.paste" : "clipboard.footer.hints"))
-                    .lineLimit(1)
+                ClipboardShortcutHints(appState: appState, kind: selected?.kind, searching: !query.isEmpty,
+                                       filtered: category != .all, autoPaste: willAutoPaste)
             }
             if willAutoPaste, let selected {
                 Button {
@@ -699,7 +704,7 @@ struct ClipboardPanelView: View {
 
     private func choose(plain: Bool) {
         if let selected {
-            onSelect(selected, plain)
+            onSelect(selected, plain && selected.kind.supportsPlainText)
         }
     }
 }

@@ -5,6 +5,7 @@ import Foundation
 public enum ClipboardItemKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case text, link, color, image, file
     public var id: String { rawValue }
+    public var supportsPlainText: Bool { self != .image && self != .file }
 }
 
 public enum ClipboardFilterCategory: String, CaseIterable, Identifiable, Sendable {

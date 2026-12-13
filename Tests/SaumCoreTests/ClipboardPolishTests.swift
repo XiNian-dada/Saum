@@ -5,6 +5,39 @@ import XCTest
 
 @MainActor
 final class ClipboardPolishTests: XCTestCase {
+    func testTimedPauseSurvivesUnlockAndExpiresWhileAsleep() {
+        let now = Date.now
+        let deadline = now.addingTimeInterval(900)
+        var state = ClipboardRecordingState()
+        state.handle(.pause(.until(deadline)), now: now)
+        state.handle(.lock, now: now)
+        state.handle(.unlock, now: now)
+        XCTAssertFalse(state.canRecord)
+        state.handle(.sleep, now: now)
+        state.handle(.lock, now: deadline)
+        XCTAssertNil(state.manualPause)
+        state.handle(.wake, now: deadline)
+        XCTAssertFalse(state.canRecord)
+        state.handle(.unlock, now: deadline)
+        XCTAssertTrue(state.canRecord)
+    }
+
+    func testPauseUntilUnlockAndManualResumeRespectSystemPause() {
+        var state = ClipboardRecordingState()
+        state.handle(.pause(.untilUnlock))
+        state.handle(.sleep)
+        state.handle(.wake)
+        XCTAssertFalse(state.canRecord)
+        state.handle(.unlock)
+        XCTAssertTrue(state.canRecord)
+        state.handle(.pause(.untilUnlock))
+        state.handle(.lock)
+        state.handle(.resume)
+        XCTAssertFalse(state.canRecord)
+        state.handle(.unlock)
+        XCTAssertTrue(state.canRecord)
+    }
+
     func testProgressiveBufferLoadsShortTextInInitialPass() {
         var buffer = ClipboardProgressiveTextBuffer(fullText: "short clipboard text")
         XCTAssertEqual(buffer.loadInitial(), "short clipboard text")

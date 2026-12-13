@@ -32,11 +32,14 @@ final class ClipboardMonitor {
     private var monitorGeneration: UInt64 = 0
     private var storeOpened = false
     private var lastChangeCount = 0
-    private var isPaused = false
+    private let pasteboard: NSPasteboard
+    private(set) var recording = ClipboardRecordingState()
+    private var resumeTask: Task<Void, Never>?
     private var previousActiveBundleID: String?
     private var previousActiveAppName: String?
 
-    init(store: ClipboardHistoryStore = ClipboardHistoryStore()) {
+    init(store: ClipboardHistoryStore = ClipboardHistoryStore(), pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
         self.store = store
         operationCoordinator = ClipboardOperationCoordinator(store: store)
     }
@@ -74,10 +77,6 @@ final class ClipboardMonitor {
                 storeOpened = true
                 await refreshFromStore()
                 guard !Task.isCancelled, self.isMonitoring, self.monitorGeneration == generation else { return }
-                lastChangeCount = NSPasteboard.general.changeCount
-                let activeApp = NSWorkspace.shared.frontmostApplication
-                previousActiveBundleID = activeApp?.bundleIdentifier
-                previousActiveAppName = activeApp?.localizedName
                 installObservers()
                 startTimer()
                 startTask = nil
@@ -101,7 +100,9 @@ final class ClipboardMonitor {
         observers.removeAll()
         ingestTask?.cancel()
         ingestTask = nil
-        isPaused = false
+        resumeTask?.cancel()
+        resumeTask = nil
+        recording = ClipboardRecordingState()
         isMonitoring = false
         releasePanelPayloadCache()
     }
@@ -111,7 +112,7 @@ final class ClipboardMonitor {
         sourceAppName: String? = "Saum",
         sourceBundleID: String? = Bundle.main.bundleIdentifier
     ) {
-        guard isMonitoring,
+        guard isMonitoring, recording.canRecord,
               let item = ClipboardItem.makeText(
                   text,
                   sourceAppName: sourceAppName,
@@ -124,7 +125,6 @@ final class ClipboardMonitor {
 
     func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
         let item = await fullItem(for: item)
-        let pasteboard = NSPasteboard.general
         if let text = item.textContent {
             let representation = NSPasteboardItem()
             guard representation.setString(text, forType: .string) else { return false }
@@ -341,7 +341,12 @@ final class ClipboardMonitor {
     }
 
     private func startTimer() {
-        guard timer == nil, !isPaused else { return }
+        guard timer == nil, recording.canRecord, isMonitoring, !observers.isEmpty else { return }
+        // Establish a fresh baseline without reading anything copied during the pause.
+        lastChangeCount = pasteboard.changeCount
+        let activeApp = NSWorkspace.shared.frontmostApplication
+        previousActiveBundleID = activeApp?.bundleIdentifier
+        previousActiveAppName = activeApp?.localizedName
         let source = DispatchSource.makeTimerSource(queue: .main)
         source.schedule(
             deadline: .now() + .milliseconds(750),
@@ -356,8 +361,9 @@ final class ClipboardMonitor {
     }
 
     private func checkPasteboard(fromAppActivation: Bool = false) {
-        let pasteboard = NSPasteboard.general
-        guard fromAppActivation || pasteboard.changeCount != lastChangeCount else { return }
+        guard isMonitoring, recording.canRecord else { return }
+        let changed = pasteboard.changeCount != lastChangeCount
+        guard fromAppActivation || changed else { return }
         let app = NSWorkspace.shared.frontmostApplication
         defer {
             if fromAppActivation {
@@ -365,6 +371,7 @@ final class ClipboardMonitor {
                 previousActiveAppName = app?.localizedName
             }
         }
+        guard changed else { return }
         lastChangeCount = pasteboard.changeCount
         let types = Set((pasteboard.types ?? []).map(\.rawValue))
         let excludedBundleIDs = Set(currentPrefs.clipboardExcludedBundleIDs)
@@ -532,11 +539,11 @@ final class ClipboardMonitor {
         addObserver(center, NSWorkspace.didActivateApplicationNotification) {
             $0.checkPasteboard(fromAppActivation: true)
         }
-        addObserver(center, NSWorkspace.willSleepNotification) { $0.pause() }
-        addObserver(center, NSWorkspace.didWakeNotification) { $0.resume() }
+        addObserver(center, NSWorkspace.willSleepNotification) { $0.updateRecording(.sleep) }
+        addObserver(center, NSWorkspace.didWakeNotification) { $0.updateRecording(.wake) }
         let distributed = DistributedNotificationCenter.default()
-        addObserver(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.pause() }
-        addObserver(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.resume() }
+        addObserver(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.updateRecording(.lock) }
+        addObserver(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.updateRecording(.unlock) }
     }
 
     private func addObserver(
@@ -554,14 +561,23 @@ final class ClipboardMonitor {
         observers.append((center, token))
     }
 
-    private func pause() {
-        isPaused = true
+    func updateRecording(_ event: ClipboardRecordingState.Event) {
+        guard isMonitoring else { return }
+        recording.handle(event)
+        resumeTask?.cancel()
+        resumeTask = nil
+        if recording.canRecord {
+            startTimer()
+            return
+        }
         timer?.cancel()
         timer = nil
-    }
-
-    private func resume() {
-        isPaused = false
-        startTimer()
+        if case .until(let deadline) = recording.manualPause {
+            resumeTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                self?.updateRecording(.resume)
+            }
+        }
     }
 }
