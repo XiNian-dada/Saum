@@ -329,30 +329,34 @@ final class AppKitTabDeckNSView: NSView {
 
     func buildHost(for tab: AppState.Tab) -> NSHostingView<AnyView> {
         let state = self.state
-        let content: AnyView = switch tab {
+        let wrapped: AnyView = switch tab {
         case .overview:
-            AnyView(OverviewTabView(state: state))
+            Self.scrollable(OverviewTabView(state: state))
         case .processes:
-            AnyView(ProcessesTabView(state: state))
+            AnyView(ScrollViewReader { proxy in
+                Self.scrollable(ProcessesTabView(state: state, scrollProxy: proxy))
+            })
         case .battery:
-            AnyView(BatteryTabView(state: state))
+            Self.scrollable(BatteryTabView(state: state))
         case .fans:
-            AnyView(FansTabView(state: state))
+            Self.scrollable(FansTabView(state: state))
         case .startup:
-            AnyView(StartupTabView(state: state))
+            Self.scrollable(StartupTabView(state: state))
         case .ports:
-            AnyView(PortsLogsTabView(state: state))
+            Self.scrollable(PortsLogsTabView(state: state))
         }
+        let host = NSHostingView(rootView: wrapped)
+        host.sizingOptions = []
+        return host
+    }
 
-        let wrapped = AnyView(
+    private static func scrollable(_ content: some View) -> AnyView {
+        AnyView(
             ScrollView {
-                content
+                AnyView(content)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             }
         )
-        let host = NSHostingView(rootView: wrapped)
-        host.sizingOptions = []
-        return host
     }
 }

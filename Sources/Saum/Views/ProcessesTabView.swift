@@ -3,10 +3,16 @@ import SaumCore
 
 struct ProcessesTabView: View {
     @Bindable var state: AppState
+    let scrollProxy: ScrollViewProxy
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
+    @FocusState private var listFocused: Bool
+    @State private var keyboardPID: Int32?
+    @State private var listHovered = false
     @State private var processPendingTermination: PendingProcessTermination?
+
+    private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .processes }
 
     var body: some View {
         let display = state.derivedProcessDisplay
@@ -18,6 +24,10 @@ struct ProcessesTabView: View {
                 emptyStateCard
             } else {
                 rowsList(display: display)
+                    .focusable()
+                    .focused($listFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .space, .return], action: navigate)
             }
         }
         .onAppear {
@@ -26,20 +36,98 @@ struct ProcessesTabView: View {
         .onChange(of: state.focusedProcessPID) { _, _ in
             state.consumeFocusedProcessPID()
         }
-        .onChange(of: state.selectedTab) { _, _ in state.setProcessListHovered(false) }
-        .onDisappear { state.setProcessListHovered(false) }
+        .onChange(of: isActive) { _, active in if !active { endNavigation() } }
+        .onDisappear { endNavigation() }
+        .onChange(of: listFocused) { _, focused in
+            if !focused { keyboardPID = nil }
+            state.setProcessListHovered(isActive && (listHovered || keyboardPID != nil))
+        }
+        .onChange(of: keyboardPID.map { pid in display.rows.contains { $0.id == pid } }) { _, present in
+            if present == false { focusSearch() }
+        }
         .processTerminationDialog($processPendingTermination, state: state)
         .background {
-            Button(state.t("processes.search_placeholder")) { searchFocused = true }
-                .keyboardShortcut("f", modifiers: .command).hidden()
+            if isActive {
+                Button(state.t("processes.search_placeholder"), action: focusSearch)
+                    .keyboardShortcut("f", modifiers: .command).hidden()
+            }
         }
         .onExitCommand {
-            if !state.processSearchQuery.isEmpty {
+            guard isActive, processPendingTermination == nil else { return }
+            if let pid = state.inspectedProcessPID, display.rows.contains(where: { $0.id == pid }) {
+                state.toggleProcessInspected(pid: pid)
+            } else if !state.processSearchQuery.isEmpty {
                 state.processSearchQuery = ""
+                focusSearch()
             } else {
                 AppDelegate.sharedDelegate.popover?.performClose(nil)
             }
         }
+    }
+
+    private enum Anchor: Hashable { case search }
+
+    private func endNavigation() {
+        searchFocused = false
+        listFocused = false
+        listHovered = false
+        keyboardPID = nil
+        state.setProcessListHovered(false)
+    }
+
+    private func focusSearch() {
+        guard isActive else { return }
+        scrollProxy.scrollTo(Anchor.search)
+        searchFocused = true
+    }
+
+    private func select(_ pid: Int32) {
+        keyboardPID = pid
+        listFocused = true
+        state.setProcessListHovered(true)
+        scrollProxy.scrollTo(pid)
+    }
+
+    private func navigate(_ press: KeyPress) -> KeyPress.Result {
+        guard isActive, processPendingTermination == nil,
+              press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return .ignored }
+        let rows = state.derivedProcessDisplay.rows
+        guard let first = rows.first else { return .ignored }
+        if searchFocused {
+            guard press.key == .downArrow, (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return .ignored }
+            select(first.id)
+            return .handled
+        }
+        guard listFocused else { return .ignored }
+        guard let index = rows.firstIndex(where: { $0.id == keyboardPID }) else {
+            select(first.id)
+            return .handled
+        }
+        let row = rows[index]
+        switch press.key {
+        case .upArrow:
+            if index == 0 { focusSearch() } else { select(rows[index - 1].id) }
+        case .downArrow:
+            if index + 1 < rows.count { select(rows[index + 1].id) }
+        case .space, .return:
+            guard press.phase == .down else { return .handled }
+            state.toggleProcessInspected(pid: row.id)
+            if !row.isInspected { scrollProxy.scrollTo(row.id, anchor: .top) }
+        case .leftArrow, .rightArrow:
+            guard state.processViewMode == .tree else { return .ignored }
+            let expand = press.key == .rightArrow
+            // Search forces matching branches open. Move through that path without changing saved expansion.
+            if row.hasChildren, state.processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               row.isExpanded != expand {
+                if state.expandedProcessPIDs.contains(row.id) != expand { state.toggleProcessExpanded(pid: row.id) }
+            } else if expand, index + 1 < rows.count, rows[index + 1].depth > row.depth {
+                select(rows[index + 1].id)
+            } else if !expand, let parent = rows[..<index].last(where: { $0.depth < row.depth }) {
+                select(parent.id)
+            }
+        default: return .ignored
+        }
+        return .handled
     }
 
     private func controlsCard(display: DerivedProcessDisplay) -> some View {
@@ -51,6 +139,8 @@ struct ProcessesTabView: View {
                     clearLabel: state.t("processes.clear_search"),
                     focused: $searchFocused
                 )
+                .id(Anchor.search)
+                .onKeyPress(keys: [.downArrow], action: navigate)
 
                 HStack(spacing: 8) {
                     Picker(state.t("processes.mode.a11y"), selection: $state.processViewMode) {
@@ -155,6 +245,7 @@ struct ProcessesTabView: View {
                         let isKeepingAwake = state.isKeepingAwakeForProcess(pid: row.id)
                         ProcessRowCell(
                             row: row,
+                            isSelected: keyboardPID == row.id,
                             isSpotlighted: state.recentlyLocatedProcessPID == row.id,
                             isTerminating: state.terminatingPIDs.contains(row.id),
                             canForceKill: forceTarget != nil,
@@ -170,7 +261,10 @@ struct ProcessesTabView: View {
                             watchingBadgeTooltip: watchingBadgeTooltip,
                             keepAwakeBadgeTooltip: keepAwakeBadgeTooltip,
                             onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
-                            onToggleInspect: { state.toggleProcessInspected(pid: row.id) },
+                            onToggleInspect: {
+                                if listFocused { keyboardPID = row.id }
+                                state.toggleProcessInspected(pid: row.id)
+                            },
                             onRequestForceKill: {
                                 if let target = state.forceKillEligibleTargetsByPID[row.id] {
                                     processPendingTermination = .forceKill(target)
@@ -178,6 +272,7 @@ struct ProcessesTabView: View {
                             }
                         )
                         .equatable()
+                        .id(row.id)
                         .contextMenu {
                             Button(state.t("processes.copy_pid")) {
                                 SystemActions.copyToClipboard(String(row.id))
@@ -248,7 +343,9 @@ struct ProcessesTabView: View {
                 }
                 .contentShape(Rectangle())
                 .onHover { hovering in
-                    state.setProcessListHovered(hovering)
+                    guard isActive else { return }
+                    listHovered = hovering
+                    state.setProcessListHovered(hovering || keyboardPID != nil)
                 }
             }
         }
@@ -268,6 +365,7 @@ struct ProcessesTabView: View {
 private struct ProcessRowCell: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: DerivedProcessRow
+    let isSelected: Bool
     let isSpotlighted: Bool
     let isTerminating: Bool
     let canForceKill: Bool
@@ -288,6 +386,7 @@ private struct ProcessRowCell: View, Equatable {
 
     nonisolated static func == (lhs: ProcessRowCell, rhs: ProcessRowCell) -> Bool {
         lhs.row == rhs.row
+            && lhs.isSelected == rhs.isSelected
             && lhs.isSpotlighted == rhs.isSpotlighted
             && lhs.isTerminating == rhs.isTerminating
             && lhs.canForceKill == rhs.canForceKill
@@ -397,6 +496,7 @@ private struct ProcessRowCell: View, Equatable {
             .buttonStyle(.plain)
             .help(inspectTooltip)
             .accessibilityLabel(String(format: inspectDetailFormat, row.title))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint(inspectTooltip)
             .accessibilityValue("\(row.isInspected ? expandedLabel : collapsedLabel), \(row.cpuText), \(row.rssText)")
 
@@ -410,12 +510,12 @@ private struct ProcessRowCell: View, Equatable {
         .padding(.leading, CGFloat(min(row.depth, 5) * 14))
         .background(
             RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                .fill(Color.accentColor.opacity(isSpotlighted ? 0.22 : (row.isInspected ? 0.09 : 0.0)))
+                .fill(Color.accentColor.opacity(isSpotlighted || isSelected ? 0.22 : (row.isInspected ? 0.09 : 0.0)))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSpotlighted)
         )
         .overlay(
             RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(isSpotlighted ? 0.62 : 0.0), lineWidth: 1.2)
+                .strokeBorder(Color.accentColor.opacity(isSpotlighted || isSelected ? 0.62 : 0.0), lineWidth: 1.2)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSpotlighted)
         )
         .interactiveRow(cornerRadius: SaumRadius.row)

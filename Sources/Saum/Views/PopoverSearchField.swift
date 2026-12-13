@@ -8,6 +8,7 @@ struct PopoverSearchField: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         HStack(spacing: 8) {
@@ -36,16 +37,21 @@ struct PopoverSearchField: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
             }
         }
+        .frame(minHeight: 24)
         .animation(reduceMotion ? nil : SaumMotion.snappy, value: text.isEmpty)
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 5)
         .background(
             Capsule()
                 .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.35 : 0.72))
         )
         .overlay(
             Capsule()
-                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.11), lineWidth: 0.7)
+                .strokeBorder(
+                    focused.wrappedValue ? Color(nsColor: .keyboardFocusIndicatorColor) : Color.primary.opacity(contrast == .increased ? 0.45 : (colorScheme == .dark ? 0.14 : 0.11)),
+                    lineWidth: focused.wrappedValue ? 2.5 : 0.7
+                )
+                .allowsHitTesting(false)
         )
     }
 }
