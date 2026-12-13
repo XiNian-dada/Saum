@@ -103,6 +103,12 @@ public struct HardwareProbePlan: Sendable, Equatable {
     public var requiresAnyHardwareProbe: Bool {
         !smcOptions.isEmpty || readSmartBattery
     }
+
+    public func covers(_ requestedPlan: HardwareProbePlan) -> Bool {
+        smcOptions.isSuperset(of: requestedPlan.smcOptions)
+            && (!requestedPlan.readSmartBattery || readSmartBattery)
+            && (!useLightweightClosedVitals || requestedPlan.useLightweightClosedVitals)
+    }
 }
 
 /// Pure demand planner computing the minimal SMC/SmartBattery probe set for the active UI, menu bar, and automations.

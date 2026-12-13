@@ -476,6 +476,21 @@ final class BatteryAndCurveTests: XCTestCase {
         XCTAssertFalse(openProcesses.useLightweightClosedVitals)
     }
 
+    func testHardwareProbePlanCoverageIncludesRequiredDomainsAndFullVitals() {
+        let fullFansPlan = HardwareProbePlan(smcOptions: [.socTemp, .fans, .fanTargets], readSmartBattery: true)
+        let overviewPlan = HardwareProbePlan(smcOptions: [.socTemp, .fans], readSmartBattery: false)
+        let lightweightPlan = HardwareProbePlan(
+            smcOptions: [.socTemp, .fans, .fanTargets], readSmartBattery: true, useLightweightClosedVitals: true
+        )
+
+        XCTAssertTrue(fullFansPlan.covers(overviewPlan))
+        XCTAssertTrue(overviewPlan.covers(overviewPlan))
+        XCTAssertFalse(overviewPlan.covers(HardwareProbePlan(smcOptions: [.socTemp, .fans, .fanTargets], readSmartBattery: false)))
+        XCTAssertFalse(overviewPlan.covers(HardwareProbePlan(smcOptions: [.socTemp, .fans], readSmartBattery: true)))
+        XCTAssertFalse(overviewPlan.covers(fullFansPlan))
+        XCTAssertFalse(lightweightPlan.covers(overviewPlan))
+    }
+
     func testBatteryPresenceTrackerRecoversFromTransientFailures() {
         let sample = makeTelemetry(chargePercent: 82)
 

@@ -358,8 +358,8 @@ public final class AppState {
     @ObservationIgnored var batteryPresenceTracker = BatteryPresenceTracker()
     var batteryPresence: BatteryPresence { batteryPresenceTracker.presence }
     @ObservationIgnored var lastVitalsSampleAt: Date?
+    @ObservationIgnored var lastCompletedVitalsProbePlan: HardwareProbePlan?
     @ObservationIgnored var lastHardwareSMCSampleAt: Date?
-    @ObservationIgnored var lastBatteryHardwareSampleAt: Date?
     @ObservationIgnored var lastBatteryPowerSampleAt: Date?
     @ObservationIgnored var lastFansHardwareSampleAt: Date?
     @ObservationIgnored var lastFullProcessSampleAt: Date?

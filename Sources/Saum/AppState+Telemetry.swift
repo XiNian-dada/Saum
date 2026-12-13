@@ -81,31 +81,8 @@ extension AppState {
                 preloadedControlState: selective.batteryControl
             )
         }.value
-        let now = Date()
-        lastBatteryHardwareSampleAt = now
-        lastBatteryPowerSampleAt = now
+        lastBatteryPowerSampleAt = Date()
         _ = applySampledBattery(readBat, forcePublish: isPopoverOpen)
-    }
-    func triggerForegroundVitalsRefreshIfNeeded(delayMs: Int) {
-        guard isPopoverOpen, !showSettings else { return }
-        let now = Date()
-        let vitalsStale = lastVitalsSampleAt.map { now.timeIntervalSince($0) > 2.0 } ?? true
-        let needsBatteryPower = (selectedTab == .battery || (selectedTab == .overview && prefs.showOverviewBattery))
-            && batteryPresence != .absent
-            && (lastBatteryPowerSampleAt.map { now.timeIntervalSince($0) > 2.2 } ?? true)
-        let needsFans = (selectedTab == .fans || (selectedTab == .overview && prefs.showOverviewNetFans))
-            && (lastFansHardwareSampleAt.map { now.timeIntervalSince($0) > 2.2 } ?? true)
-        let needsSocTemp = (selectedTab == .fans || (selectedTab == .overview && prefs.showOverviewCPU))
-            && (lastHardwareSMCSampleAt.map { now.timeIntervalSince($0) > 2.5 } ?? true)
-        guard vitalsStale || needsBatteryPower || needsFans || needsSocTemp else { return }
-        pendingVitalsRefreshTask?.cancel()
-        pendingVitalsRefreshTask = Task { [weak self] in
-            if delayMs > 0 {
-                try? await Task.sleep(for: .milliseconds(delayMs))
-            }
-            guard !Task.isCancelled, let self, self.isPopoverOpen, !self.showSettings else { return }
-            await self.refreshVitalsOnce()
-        }
     }
     var hardwareConsumerTab: HardwareConsumerTab {
         switch selectedTab {
@@ -129,20 +106,7 @@ extension AppState {
         repeat {
             pendingVitalsRefresh = false
             onMusicSamplingTick?()
-            let plan = HardwareProbePlanner.plan(
-                isPopoverOpen: isPopoverOpen,
-                showSettings: showSettings,
-                selectedTab: hardwareConsumerTab,
-                prefs: prefs,
-                batteryPresence: batteryPresence,
-                isTopUpActive: isTopUpActive,
-                isDischargeActive: isDischargeActive,
-                hasManualFans: hasManualFans,
-                hasActiveBatteryOverride: hasActiveBatteryOverride,
-                isKeepAwakeActive: keepAwakeState != nil,
-                needsBackgroundBatteryHints: (prefs.notchIslandEnabled && hasHardwareNotchScreen)
-                    || !prefs.snoozedAnomalyUntilAC.isEmpty
-            )
+            let plan = currentVitalsProbePlan
             let sampled: SystemVitals
             let now = Date()
             let closedLightweight = plan.useLightweightClosedVitals
@@ -191,7 +155,6 @@ extension AppState {
                     lastBatteryPowerSampleAt = now
                 }
                 if let batResult = hw.2 {
-                    lastBatteryHardwareSampleAt = now
                     batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
                     if case .transientError = batResult { await stopForcedDischargeForInvalidTelemetryIfNeeded() }
                 }
@@ -220,6 +183,7 @@ extension AppState {
             }
 
             lastVitalsSampleAt = now
+            lastCompletedVitalsProbePlan = plan
             latestSampledVitals = sampled
             if isPopoverOpen || shouldPublishClosedVitals(from: self.vitals, to: sampled) {
                 self.vitals = sampled
