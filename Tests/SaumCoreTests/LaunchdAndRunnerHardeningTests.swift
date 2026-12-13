@@ -42,6 +42,49 @@ final class LaunchdAndRunnerHardeningTests: XCTestCase {
         XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 0.5)
     }
 
+    func testReapsChildWithoutExitNotification() throws {
+        var attributes: posix_spawnattr_t?
+        XCTAssertEqual(posix_spawnattr_init(&attributes), 0)
+        defer { posix_spawnattr_destroy(&attributes) }
+        XCTAssertEqual(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED)), 0)
+        let path = try XCTUnwrap(strdup("/usr/bin/false"))
+        defer { free(path) }
+        var argv: [UnsafeMutablePointer<CChar>?] = [path, nil]
+        var pid: pid_t = 0
+        let result = posix_spawn(&pid, path, nil, &attributes, &argv, nil)
+        guard result == 0, pid > 0 else { return XCTFail("posix_spawn failed: \(result)") }
+
+        // The initial WNOHANG probe must find a live child. Omit the exit source entirely.
+        let queue = DispatchQueue(label: "test.child-reaper")
+        let reaped = expectation(description: "Recovered missing exit notification")
+        reaped.assertForOverFulfill = true
+        queue.sync {
+            ChildExitReaper.watch(pid, on: queue, exitSource: nil) { status in
+                XCTAssertEqual(status, 1 << 8)
+                reaped.fulfill()
+            }
+        }
+        XCTAssertEqual(kill(pid, SIGCONT), 0)
+        wait(for: [reaped], timeout: 2)
+        var status: Int32 = 0
+        let waited = waitpid(pid, &status, WNOHANG)
+        let waitError = errno
+        XCTAssertEqual(waited, -1)
+        XCTAssertEqual(waitError, ECHILD)
+    }
+
+    func testClosedPipesDoNotCompleteBeforeChildExit() async {
+        let result = await CommandRunner.run(
+            executable: "/bin/sh",
+            arguments: ["-c", "echo ready; exec 1>&- 2>&-; sleep 0.1; exit 37"],
+            timeout: 2.5,
+            captureStderr: false
+        )
+        XCTAssertEqual(result.stdout, "ready\n")
+        XCTAssertEqual(result.exitCode, 37)
+        XCTAssertFalse(result.timedOut)
+    }
+
     func testTimeoutKillsDescendantsInProcessGroup() async {
         await assertTreeKilled(timeout: 0.35, cancel: false)
     }

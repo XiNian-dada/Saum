@@ -311,8 +311,10 @@ private final class ProcessExecution: @unchecked Sendable {
             return false
         }
 
-        // Always reap the direct child via non-blocking kqueue exit monitoring.
-        installExitReaper(childPID: childPID)
+        let exitSource = DispatchSource.makeProcessSource(identifier: childPID, eventMask: .exit, queue: ioQueue)
+        ChildExitReaper.watch(childPID, on: ioQueue, exitSource: exitSource) { [weak self] status in
+            self?.handleProcessExit(waitStatus: status)
+        }
 
         if abortedDuringLaunch {
             outSource.cancel()
@@ -442,43 +444,6 @@ private final class ProcessExecution: @unchecked Sendable {
             if let ptr {
                 free(ptr)
             }
-        }
-    }
-
-    private func installExitReaper(childPID: pid_t) {
-        let reapedFlag = OSAllocatedUnfairLock(initialState: false)
-        let source = DispatchSource.makeProcessSource(identifier: childPID, eventMask: .exit, queue: ioQueue)
-        let tryReap: @Sendable () -> Int32? = {
-            let resultStatus = reapedFlag.withLock { reaped -> Int32? in
-                guard !reaped else { return nil }
-                var status: Int32 = 0
-                var res: pid_t = 0
-                repeat {
-                    res = waitpid(childPID, &status, WNOHANG)
-                } while res < 0 && errno == EINTR
-                if res == childPID {
-                    reaped = true
-                    return status
-                }
-                if res < 0 && errno == ECHILD {
-                    reaped = true
-                    return -1
-                }
-                return nil
-            }
-            guard let resultStatus else { return nil }
-            source.setEventHandler(handler: nil)
-            source.cancel()
-            return resultStatus
-        }
-
-        source.setEventHandler { [weak self] in
-            guard let waitStatus = tryReap() else { return }
-            self?.handleProcessExit(waitStatus: waitStatus)
-        }
-        source.resume()
-        if let waitStatus = tryReap() {
-            handleProcessExit(waitStatus: waitStatus)
         }
     }
 
@@ -696,19 +661,30 @@ private final class ProcessExecution: @unchecked Sendable {
                 _ = kill(-pid, SIGKILL)
             }
             self.ioQueue.async {
-                self.state.withLock { $0.terminationGraceElapsed = true }
-                self.finishIfReady(force: true)
+                let exited = self.state.withLock { st in
+                    st.terminationGraceElapsed = true
+                    return st.processExited
+                }
+                if exited {
+                    self.finishIfReady(force: true)
+                } else {
+                    // Bound the caller's wait even if the kernel delays exit after SIGKILL.
+                    // The independent reaper retains ownership of waitpid until the child exits.
+                    self.ioQueue.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self] in
+                        self?.finishIfReady(force: true, reapWaitExpired: true)
+                    }
+                }
             }
         }
     }
 
-    private func finishIfReady(force: Bool) {
+    private func finishIfReady(force: Bool, reapWaitExpired: Bool = false) {
         let completion: (CheckedContinuation<CommandResult, Never>, CommandResult)? = state.withLock { st in
             guard !st.finished else { return nil }
             if !force && !(st.processExited && st.stdoutDone && st.stderrDone) {
                 return nil
             }
-            if st.terminationPending && (!st.processExited || !st.terminationGraceElapsed) {
+            if st.terminationPending && !reapWaitExpired && (!st.processExited || !st.terminationGraceElapsed) {
                 return nil
             }
             st.finished = true
