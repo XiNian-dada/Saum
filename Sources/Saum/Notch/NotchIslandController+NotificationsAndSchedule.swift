@@ -94,6 +94,7 @@ extension NotchIslandController {
         let eventID = model.previewEvent?.id
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
+            await self?.allowPointerApproach()
             guard !Task.isCancelled,
                   let self,
                   self.model.phase == .schedulePeek,
@@ -183,6 +184,12 @@ extension NotchIslandController {
             guard let self else { return event }
             if event.keyCode == 53 { // Escape
                 self.collapse(userInitiated: true)
+                return nil
+            }
+            if self.model.phase == .dropShelf && self.model.canUndoDropShelfClear,
+               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "z", event.window === self.panel {
+                self.undoClearDropShelf()
                 return nil
             }
             if self.model.phase == .dropShelf && !self.dropShelfPasteHotkey.isRegistered {
@@ -357,6 +364,7 @@ extension NotchIslandController {
         let delay = max(0.04, nextExpiry.timeIntervalSinceNow)
         notificationExpiryTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            if self?.model.phase == .notificationStack { await self?.allowPointerApproach() }
             guard !Task.isCancelled, let self, self.isSurfaceActive else { return }
             let removed = self.notificationQueue.pruneExpired(now: Date())
             for id in removed {

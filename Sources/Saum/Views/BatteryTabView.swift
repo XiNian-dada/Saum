@@ -303,7 +303,14 @@ struct BatteryTabView: View {
                             Slider(
                                 value: Binding(
                                     get: { Double(state.prefs.chargeLimitPercent) },
-                                    set: { state.prefs.chargeLimitPercent = Int($0.rounded()) }
+                                    set: { value in
+                                        let limit = Int(value.rounded())
+                                        guard limit != state.prefs.chargeLimitPercent else { return }
+                                        state.prefs.chargeLimitPercent = limit
+                                        if [80, 85, 90].contains(limit) {
+                                            performNotchHaptic(.alignment, enabled: !state.suppressPreferencesPersistence)
+                                        }
+                                    }
                                 ),
                                 in: 50...95,
                                 step: 5

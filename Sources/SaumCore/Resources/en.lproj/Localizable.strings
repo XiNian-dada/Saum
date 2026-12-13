@@ -22,6 +22,7 @@
 "settings.runaway_threshold.3m" = "3 min";
 "settings.runaway_threshold.10m" = "10 min";
 "settings.launch_at_login" = "Launch at Login";
+"settings.haptic_feedback" = "Trackpad haptic feedback";
 
 "tab.overview" = "Overview";
 "tab.processes" = "Processes";
@@ -1242,6 +1243,7 @@
 
 /* Notch accessibility */
 "notch.music.progress" = "Playback progress";
+"notch.music.scrub_help" = "Drag down or hold ⌥ for fine control. When focused, use ← or → to seek 5 seconds, or hold ⌥ to seek 1 second.";
 "notch.music.progress_hint" = "Adjust playback position in five-second steps";
 "notch.event.action_hint" = "Activates this notification action";
 

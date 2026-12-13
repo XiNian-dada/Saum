@@ -212,7 +212,6 @@ struct NotchNowPlayingCardView: View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
         let liveFraction = dragScrubFraction ?? track.progressFraction(at: clockTick)
         let displayedElapsed = dragScrubFraction.map { $0 * track.duration } ?? track.estimatedElapsed(at: clockTick)
-        let displayedRemaining = max(0, floor(track.duration) - floor(max(0, displayedElapsed)))
         let canSeek = track.canSeek && track.duration > 1.0
         let slideDir: CGFloat = skipDirection >= 0 ? 1 : -1
 
@@ -390,12 +389,11 @@ struct NotchNowPlayingCardView: View {
                     canSeek: canSeek,
                     liveFraction: liveFraction,
                     displayedElapsed: displayedElapsed,
-                    displayedRemaining: displayedRemaining,
-                    accentColor: accentColor,
                     reduceMotion: reduceMotion,
                     dragScrubFraction: $dragScrubFraction,
                     onSeek: onSeek
                 )
+                .id(MusicRecordingKey(track))
             }
 
             // Apple Music Synchronized 3-Line Lyrics Stage
@@ -587,8 +585,6 @@ private struct NotchNowPlayingScrubberRow: View {
     let canSeek: Bool
     let liveFraction: Double
     let displayedElapsed: TimeInterval
-    let displayedRemaining: TimeInterval
-    let accentColor: Color
     let reduceMotion: Bool
     @Binding var dragScrubFraction: Double?
     let onSeek: (Double) -> Void
@@ -598,7 +594,8 @@ private struct NotchNowPlayingScrubberRow: View {
 
     var body: some View {
         let isEngaged = canSeek && (dragScrubFraction != nil || isHovered)
-        let previewElapsed = dragScrubFraction == nil ? hoverFraction.map { $0 * track.duration } ?? displayedElapsed : displayedElapsed
+        let previewElapsed = canSeek && dragScrubFraction == nil ? hoverFraction.map { $0 * track.duration } ?? displayedElapsed : displayedElapsed
+        let remaining = MusicScrubPosition.remaining(duration: track.duration, elapsed: previewElapsed)
         HStack(spacing: 8) {
             Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(previewElapsed))
                 .font(NotchType.caption)
@@ -618,7 +615,7 @@ private struct NotchNowPlayingScrubberRow: View {
                 )
                 .frame(height: 16)
                 .overlay(alignment: .leading) {
-                    if let hoverFraction, canSeek {
+                    if let hoverFraction, canSeek, dragScrubFraction == nil {
                         Rectangle().fill(.white.opacity(0.48))
                             .frame(width: 1, height: 12)
                             .offset(x: min(w - 1, max(0, w * hoverFraction)))
@@ -642,17 +639,8 @@ private struct NotchNowPlayingScrubberRow: View {
                     case .ended: hoverFraction = nil
                     }
                 }
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { val in
-                            dragScrubFraction = min(max(Double(val.location.x / w), 0), 1)
-                        }
-                        .onEnded { val in
-                            let target = min(max(Double(val.location.x / w), 0), 1)
-                            dragScrubFraction = nil
-                            onSeek(target)
-                        }
-                )
+                .modifier(MusicScrubGesture(width: w, fraction: $dragScrubFraction, hover: $hoverFraction, onSeek: onSeek))
+                .help(L10n.string("notch.music.scrub_help", language: language))
             }
             .frame(height: 16)
             .allowsHitTesting(canSeek)
@@ -670,24 +658,22 @@ private struct NotchNowPlayingScrubberRow: View {
                 }
             }
             .focusable(canSeek && track.duration > 0)
-            .onKeyPress(.leftArrow) {
-                guard canSeek, track.duration > 0 else { return .ignored }
-                onSeek(min(max((displayedElapsed - 5) / track.duration, 0), 1))
-                return .handled
-            }
-            .onKeyPress(.rightArrow) {
-                guard canSeek, track.duration > 0 else { return .ignored }
-                onSeek(min(max((displayedElapsed + 5) / track.duration, 0), 1))
+            .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+                guard canSeek, track.duration > 0, dragScrubFraction == nil else { return .ignored }
+                let step: Double = press.modifiers.contains(.option) ? 1 : 5
+                hoverFraction = nil
+                let target = displayedElapsed + (press.key == .leftArrow ? -step : step)
+                onSeek(min(max(target / track.duration, 0), 1))
                 return .handled
             }
             .disabled(!(canSeek && track.duration > 0))
 
-            Text(verbatim: "-\(NowPlayingTrack.formatClock(displayedRemaining))")
+            Text(verbatim: "-\(NowPlayingTrack.formatClock(remaining))")
                 .font(NotchType.caption)
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
-                .appleNumericRoll(value: floor(displayedRemaining))
-                .frame(minWidth: 38, alignment: .trailing)
+                .appleNumericRoll(value: isEngaged ? 0 : remaining)
+                .frame(width: max(38, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 10), alignment: .trailing)
         }
     }
 }

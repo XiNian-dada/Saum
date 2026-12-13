@@ -108,7 +108,7 @@ final class StatusBarForceTouchOverlayView: NSView {
             isTrackingPrimary = false
             tearDownActivePressMonitor()
             hostButton?.highlight(false)
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            performNotchHaptic(.levelChange, enabled: true)
             onForceOrSecondaryClick?()
         }
     }

@@ -100,6 +100,7 @@ extension NotchIslandController {
         let noticeID = model.weatherNotice?.id
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
+            await self?.allowPointerApproach()
             guard !Task.isCancelled, let self,
                   self.model.phase == .weatherGreeting,
                   self.model.weatherNotice?.id == noticeID else { return }
@@ -268,8 +269,8 @@ extension NotchIslandController {
             volumeBoundaryStep += 1
             nextImpulse = -volumeBoundaryStep
         }
-        if !isPreviewSurface && !appState.suppressPreferencesPersistence && ((hitMax && !wasAtMax) || (hitMin && !wasAtMin)) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        if (hitMax && !wasAtMax) || (hitMin && !wasAtMin) {
+            performNotchHaptic(.levelChange)
         }
 
         if sameKind {
@@ -383,6 +384,7 @@ extension NotchIslandController {
         let stableID = model.systemEvent?.stableID
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
+            await self?.allowPointerApproach()
             guard !Task.isCancelled, let self,
                   self.model.phase == .systemEvent,
                   self.model.systemEvent?.stableID == stableID else { return }
@@ -495,7 +497,7 @@ extension NotchIslandController {
         let now = Date()
         let updated = current.extended(by: delta, at: now)
         guard updated != current else { return }
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        performNotchHaptic(.alignment)
         withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.clockTick = now
             model.activeTimer = updated

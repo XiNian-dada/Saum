@@ -131,6 +131,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var menuBarUseHideBarrier: Bool = false
     public var menuBarOverflowRightZonePt: Double = 640
 
+    public var hapticFeedbackEnabled = true
+
     // Minimalist Notch Island (Dynamic Peninsula)
     public var notchIslandEnabled: Bool = false
     public var notchHoverToExpand: Bool = false
@@ -276,6 +278,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&menuBarUseHideBarrier, forKey: .menuBarUseHideBarrier, diagnostics: diagnostics)
         c.decodeLossy(&menuBarOverflowRightZonePt, forKey: .menuBarOverflowRightZonePt, diagnostics: diagnostics)
 
+        c.decodeLossy(&hapticFeedbackEnabled, forKey: .hapticFeedbackEnabled, diagnostics: diagnostics)
         c.decodeLossy(&notchIslandEnabled, forKey: .notchIslandEnabled, diagnostics: diagnostics)
         c.decodeLossy(&notchHoverToExpand, forKey: .notchHoverToExpand, diagnostics: diagnostics)
         c.decodeLossy(&notchShowFocusPrompts, forKey: .notchShowFocusPrompts, diagnostics: diagnostics)

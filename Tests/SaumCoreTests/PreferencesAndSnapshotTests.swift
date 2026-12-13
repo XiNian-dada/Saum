@@ -42,13 +42,22 @@ final class PreferencesAndSnapshotTests: XCTestCase {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(UserPreferences()))) as! [String: Any]
         object.removeValue(forKey: "notchShowSystemPulse")
         object.removeValue(forKey: "showOverviewSparklines")
+        object.removeValue(forKey: "hapticFeedbackEnabled")
         defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: "Saum.preferences")
 
         let result = UserPreferences.loadWithDiagnostics(from: defaults)
         XCTAssertFalse(result.rootWasCorrupted)
         XCTAssertEqual(result.preferences.notchShowSystemPulse, UserPreferences().notchShowSystemPulse)
         XCTAssertEqual(result.preferences.showOverviewSparklines, UserPreferences().showOverviewSparklines)
+        XCTAssertTrue(result.preferences.hapticFeedbackEnabled)
         XCTAssertTrue(result.corruptedKeys.isEmpty)
+    }
+
+    func testHapticsOptOutSurvivesReload() throws {
+        var preferences = UserPreferences()
+        preferences.hapticFeedbackEnabled = false
+        let data = try JSONEncoder().encode(preferences)
+        XCTAssertFalse(try JSONDecoder().decode(UserPreferences.self, from: data).hapticFeedbackEnabled)
     }
 
     func testRootCorruptionIsBackedUp() {

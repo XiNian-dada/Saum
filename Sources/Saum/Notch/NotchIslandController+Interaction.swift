@@ -15,6 +15,8 @@ extension NotchIslandController {
             }
         }
         localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+            if event.type == .leftMouseDragged, let self, self.model.phase == .nowPlaying,
+               let panel = self.panel, event.window === panel { return event }
             self?.evaluatePointerLocation(isDragging: event.type == .leftMouseDragged)
             return event
         }
@@ -58,6 +60,7 @@ extension NotchIslandController {
     }
 
     func removePointerMonitors() {
+        pointerApproach = IslandPointerApproach()
         if let g = globalMouseMoveMonitor {
             NSEvent.removeMonitor(g)
             globalMouseMoveMonitor = nil
@@ -154,6 +157,7 @@ extension NotchIslandController {
 
     func handleGlobalDragReleased() {
         dragPasteboardChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
+        if model.phase == .nowPlaying { evaluatePointerLocation() }
         guard isSurfaceActive, model.phase == .dropShelf else { return }
         // Give AppKit's `performDragOperation` a brief beat to deliver dropped files before cleaning up an empty shelf.
         dropReleaseCleanupTask?.cancel()
@@ -165,12 +169,18 @@ extension NotchIslandController {
             if self.model.isDropTargeted {
                 self.model.isDropTargeted = false
             }
-            if self.model.dropShelfItems.isEmpty && !self.isPointerInsideIsland {
+            if self.model.dropShelfItems.isEmpty && !self.isPointerInsideIsland && !self.model.canUndoDropShelfClear {
                 self.collapse()
             } else {
                 self.syncPanelMousePassThrough()
             }
         }
+    }
+
+    func allowPointerApproach() async {
+        guard !Task.isCancelled, !isPointerInsideIsland, !isPreviewSurface,
+              pointerApproach.shouldWait(at: ProcessInfo.processInfo.systemUptime) else { return }
+        try? await Task.sleep(for: .milliseconds(350))
     }
 
     func evaluatePointerLocation(isDragging: Bool = false) {
@@ -180,6 +190,18 @@ extension NotchIslandController {
             return
         }
         let mouse = NSEvent.mouseLocation
+
+        switch model.phase {
+        case .downloadProgress, .weatherGreeting, .schedulePeek, .systemEvent, .notificationStack, .usbConnection, .audioConnection:
+            if isDragging || mouse.y < cachedPanelTopY - Self.canvasHeight - 130 {
+                pointerApproach = IslandPointerApproach()
+            } else {
+                let bounds = CGRect(x: cachedPanelMidX + model.currentHorizontalOffset - model.currentWidth / 2,
+                                    y: cachedPanelTopY - model.currentHeight, width: model.currentWidth, height: model.currentHeight)
+                pointerApproach.record(mouse, toward: bounds, at: ProcessInfo.processInfo.systemUptime)
+            }
+        default: break
+        }
 
         // Intentional-only drop zone: wake `.dropShelf` only when a live file drag enters the physical
         // notch cutout itself (not a wide region below the menu bar), and once open keep targeting strictly
@@ -471,6 +493,7 @@ extension NotchIslandController {
     }
 
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
+        pointerApproach = IslandPointerApproach()
         downloadDismissTask?.cancel()
         if userInitiated { pendingCompletedDownload = nil }
         stopMirrorIfNeeded()

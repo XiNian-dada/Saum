@@ -62,6 +62,8 @@ struct SettingsView: View {
                     .foregroundStyle(SaumPalette.warning)
             }
 
+            Toggle(state.t("settings.haptic_feedback"), isOn: $state.prefs.hapticFeedbackEnabled)
+
             LabeledContent(state.t("settings.general.onboarding")) {
                 Button(state.t("settings.general.replay_onboarding")) {
                     state.onShowOnboarding?()

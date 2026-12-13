@@ -22,6 +22,7 @@
 "settings.runaway_threshold.3m" = "3 分钟";
 "settings.runaway_threshold.10m" = "10 分钟";
 "settings.launch_at_login" = "登录时自动启动";
+"settings.haptic_feedback" = "触控板触觉反馈";
 
 "tab.overview" = "概览";
 "tab.processes" = "进程";
@@ -1242,6 +1243,7 @@
 
 /* Notch accessibility */
 "notch.music.progress" = "播放进度";
+"notch.music.scrub_help" = "向下拖动或按住 ⌥ 精调。聚焦后按 ← 或 → 跳转 5 秒，按住 ⌥ 跳转 1 秒。";
 "notch.music.progress_hint" = "以五秒为步进调整播放位置";
 "notch.event.action_hint" = "执行该提醒操作";
 

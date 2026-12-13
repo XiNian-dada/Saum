@@ -10,6 +10,7 @@ extension NotchIslandController {
         hudDismissTask?.cancel()
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1600))
+            await self?.allowPointerApproach()
             guard !Task.isCancelled, let self, !isPointerInsideIsland, model.phase == phase,
                   model.usbNotice?.id == usbID, model.audioCardSessionID == audioID else { return }
             if phase == .audioConnection {
@@ -222,6 +223,7 @@ extension NotchIslandController {
             }
             if self?.isEmbeddedShowcase == true { return }
             try? await Task.sleep(until: start.advanced(by: .milliseconds(2800)), clock: .continuous)
+            await self?.allowPointerApproach()
             guard !Task.isCancelled, let self, model.phase == .audioConnection, model.audioCardSessionID == sessionID else { return }
             while let deadline = audioHoldUntil, deadline > .now {
                 try? await Task.sleep(until: deadline, clock: .continuous)
@@ -496,6 +498,7 @@ extension NotchIslandController {
         syncPanelMousePassThrough()
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: notice.kind == .unsafeRemoval ? .seconds(6) : .seconds(5))
+            await self?.allowPointerApproach()
             guard !Task.isCancelled, let self, model.phase == .usbConnection, model.usbNotice == notice else { return }
             if !isPointerInsideIsland { collapse() }
         }
