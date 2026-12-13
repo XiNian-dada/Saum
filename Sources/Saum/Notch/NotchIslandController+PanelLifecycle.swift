@@ -300,6 +300,7 @@ extension NotchIslandController {
             } else if self.model.phase == .schedulePeek {
                 self.dismissSchedulePeek(suppressPersistent: true)
             } else if self.showingPeripheralNotice
+                || self.model.phase == .downloadProgress
                 || self.model.phase == .weatherGreeting
                 || self.model.phase == .systemEvent
                 || self.model.phase == .volumeHUD {

@@ -372,6 +372,7 @@ extension NotchIslandController {
             hoverEnterTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(70))
                 guard !Task.isCancelled, let self, self.isSurfaceActive, self.isPointerInsideIsland, self.model.phase == .collapsed else { return }
+                if self.recallDownloadOnHover() { return }
                 self.enterHoverPeek()
 
                 // Stage 2 (opt-in only): If user explicitly enabled hover-to-expand, wait gracefully before opening fully.
@@ -496,7 +497,12 @@ extension NotchIslandController {
     func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
         pointerApproach = IslandPointerApproach()
         downloadDismissTask?.cancel()
-        if userInitiated { pendingCompletedDownload = nil }
+        if userInitiated {
+            pendingCompletedDownload = nil
+            if model.downloadSelection.recentCompletion != nil {
+                model.downloadSelection.dismissRecentCompletion()
+            }
+        }
         stopMirrorIfNeeded()
         (panel as? NotchGesturePanel)?.escapeHotkey.unregister()
         let previousPhase = model.phase

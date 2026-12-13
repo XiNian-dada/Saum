@@ -89,6 +89,48 @@ final class NotchDownloadSelectionTests: XCTestCase {
         XCTAssertNil(state.selectedID)
     }
 
+    func testHoverRecallsLatestCompletionOnceWithinThirtySeconds() {
+        var state = DownloadSelectionState()
+        let first = item("first.zip", phase: .completed)
+        let latest = item("latest.zip", phase: .completed, start: 5)
+        state.update(active: [], completed: [first], displayed: nil)
+        state.update(active: [], completed: [latest], displayed: first)
+        state.update(active: [], completed: [], displayed: nil)
+        let deadline = latest.updatedAt.addingTimeInterval(30)
+        XCTAssertEqual(state.takeRecentCompletion(at: deadline, fileExists: { $0 == latest.destinationURL }), latest)
+        XCTAssertNil(state.takeRecentCompletion(at: deadline, fileExists: { _ in true }))
+    }
+
+    func testHoverSkipsExpiredDismissedPreviewAndMissingDownloads() {
+        var state = DownloadSelectionState()
+        let finished = item("file.zip", phase: .completed)
+        let probe: (URL) -> Bool = { _ in
+            XCTFail("Ineligible downloads should not access the filesystem")
+            return true
+        }
+        state.update(active: [], completed: [finished], displayed: nil)
+        XCTAssertNil(state.takeRecentCompletion(at: finished.updatedAt.addingTimeInterval(31), fileExists: probe))
+        state.update(active: [], completed: [finished], displayed: nil)
+        state.dismissRecentCompletion()
+        XCTAssertNil(state.takeRecentCompletion(at: finished.updatedAt, fileExists: probe))
+        state.update(active: [], completed: [item("preview.zip", phase: .completed, preview: true)], displayed: nil)
+        XCTAssertNil(state.takeRecentCompletion(at: finished.updatedAt, fileExists: probe))
+        state.update(active: [], completed: [finished], displayed: nil)
+        XCTAssertNil(state.takeRecentCompletion(at: finished.updatedAt, fileExists: { _ in false }))
+        XCTAssertNil(state.takeRecentCompletion(at: finished.updatedAt, fileExists: probe))
+    }
+
+    func testActiveDownloadTakesPriorityAndSameNameRestartRemovesRecall() {
+        var state = DownloadSelectionState()
+        let finished = item("file.zip", phase: .completed)
+        state.update(active: [item("other.zip")], completed: [finished], displayed: nil)
+        XCTAssertNil(state.takeRecentCompletion(at: finished.updatedAt, fileExists: { _ in true }))
+        XCTAssertEqual(state.recentCompletion, finished)
+        state.update(active: [item("file.zip", start: 3)], completed: [], displayed: nil)
+        state.update(active: [], completed: [], displayed: nil)
+        XCTAssertNil(state.recentCompletion)
+    }
+
     func testOnlyRealCompletedLocalFileCanBeExported() {
         let completed = item("real.zip", phase: .completed)
         XCTAssertEqual(DownloadFileAccess.completedFileURL(for: completed, allowsFileAccess: true, fileExists: { _ in true }), completed.destinationURL)

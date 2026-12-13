@@ -64,6 +64,20 @@ extension NotchIslandController {
         showDownload(item)
     }
 
+    func recallDownloadOnHover() -> Bool {
+        guard model.downloadSelection.recentCompletion != nil, pendingCompletedDownload == nil,
+              appState.prefs.notchShowDownloads, !appState.prefs.notchHoverToExpand,
+              !isPreviewSurface, !appState.suppressPreferencesPersistence, settingsPreview == nil,
+              !isSuppressedForCleaningMode, NSEvent.pressedMouseButtons == 0,
+              !model.hasLeftEarContent, !model.hasRightEarContent, !model.hasCollapsedChinContent,
+              !model.isPersistentSchedulePeek, model.activeTimer == nil else { return false }
+        guard let item = model.downloadSelection.takeRecentCompletion(at: .now, fileExists: {
+            FileManager.default.fileExists(atPath: $0.path)
+        }) else { return false }
+        showDownload(item)
+        return true
+    }
+
     func showDownload(_ item: DownloadProgressItem) {
         downloadDismissTask?.cancel()
         withAnimation(notchAnimation(Self.morphSpring)) {
