@@ -211,7 +211,7 @@ extension NotchIslandSurfaceView {
                                             .fill(Color.white.opacity(0.08))
                                             .frame(height: 0.5)
                                     }
-                                    .padding(.top, agenda.primaryEvents.isEmpty ? 0 : 4)
+                                    .padding(.top, agenda.primaryEvents.isEmpty ? 0 : (agenda.primaryEvents.count == 3 ? 14 : 4))
 
                                     ForEach(agenda.completedEvents) { event in
                                         agendaEventRow(event, now: now, isHero: false, isDimmed: true)
