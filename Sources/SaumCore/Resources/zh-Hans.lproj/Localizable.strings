@@ -1072,7 +1072,8 @@
 "notch.drop.title" = "暂存托盘";
 "notch.drop.empty_hint" = "拖入文件暂存，或按 ⌘V 粘贴图片";
 "notch.drop.release_hint" = "松手即可放入刘海暂存";
-"notch.drop.drag_out_hint" = "拖出投递至任意应用 · ⌘V 粘贴图片";
+"notch.drop.drag_out_hint" = "按住 ⌘ 多选 · 拖出投递";
+"notch.drop.share_selected" = "共享 %d 项";
 "notch.drop.drag_all_fmt" = "拖出全部 (%d)";
 "notch.drop.clear" = "清空";
 "notch.drop.paste" = "粘贴";
@@ -1423,6 +1424,8 @@
 "settings.hotkeys.reset" = "恢复默认快捷键";
 "notch.drop.add_files" = "点击添加文件或文件夹";
 "notch.drop.cleared_count" = "已清空 %d 项";
+"notch.drop.removed_count" = "已移出 %d 项";
+"notch.drop.duplicate_hint" = "文件已在托盘中";
 "notch.drop.copied" = "已复制";
 "notch.drop.copy" = "拷贝";
 "notch.drop.quick_look" = "快速查看";

@@ -1,6 +1,58 @@
 import AppKit
+import SaumCore
 
 extension UIBenchmarkRunner {
+    func verifyDropShelfRemoval(_ preview: NotchIslandController, item: NotchDropItem) async {
+        let original = preview.model.dropShelfItems.map(\.id)
+        preview.removeDropShelfItem(id: item.id)
+        if let next = preview.model.dropShelfItems.first { preview.removeDropShelfItem(id: next.id) }
+        guard preview.model.canUndoDropShelfClear, !preview.model.dropShelfItems.contains(where: { $0.id == item.id }),
+              FileManager.default.fileExists(atPath: item.url.path) else {
+            recordAssertionFailure("dropShelf removed item was not held for undo")
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        if let view = preview.panelContentViewForBench {
+            captureViewSnapshot(view, filename: "02_drop_undo.png")
+        }
+        preview.undoClearDropShelf()
+        guard preview.model.dropShelfItems.map(\.id) == original, !preview.model.canUndoDropShelfClear,
+              preview.model.dropShelfThumbnailIDs.contains(item.id), FileManager.default.fileExists(atPath: item.url.path) else {
+            recordAssertionFailure("dropShelf undo did not restore order, file and thumbnail")
+            return
+        }
+        preview.removeDropShelfItem(id: item.id)
+        preview.commitDropShelfClearUndo()
+        if FileManager.default.fileExists(atPath: item.url.path) || preview.model.canUndoDropShelfClear {
+            recordAssertionFailure("dropShelf managed temp file survived committed removal")
+        }
+    }
+
+    func verifyDownloadSelection(_ preview: NotchIslandController) async {
+        guard preview.isPreviewSurface, let first = preview.model.downloadCardItem, first.isPreview else {
+            recordAssertionFailure("download sample was not isolated")
+            return
+        }
+        let name = "Preview.zip"
+        let second = DownloadProgressItem(id: name, displayName: name, destinationURL: first.folderURL.appendingPathComponent(name),
+                                          folderURL: first.folderURL, bytesReceived: 125, totalBytes: 500, bytesPerSecond: nil,
+                                          phase: .downloading, startedAt: .now, updatedAt: .now, sourceKind: .generic, isPreview: true)
+        let original = preview.model.downloadSelection
+        defer {
+            preview.model.downloadSelection = original
+            preview.model.downloadCardItem = first
+        }
+        preview.model.downloadSelection.update(active: [first, second], completed: [], displayed: first)
+        try? await Task.sleep(for: .milliseconds(230))
+        if let view = preview.panelContentViewForBench {
+            captureViewSnapshot(view, filename: "02_download_switch.png")
+        }
+        preview.model.downloadCardItem = preview.model.downloadSelection.select(id: second.id)
+        if preview.model.activeDownloadCount != 2 || preview.model.activeDownload != second || preview.model.downloadCardItem != second {
+            recordAssertionFailure("download selection lost active item")
+        }
+    }
+
     func verifyMusicPreview(_ preview: NotchIslandController) async {
         guard preview.isPreviewSurface, preview.model.showLyrics,
               let track = preview.model.nowPlayingTrack, track.isPlaying,

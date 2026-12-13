@@ -538,15 +538,15 @@ extension UIBenchmarkRunner {
                                 captureViewSnapshot(view, filename: "02_drop_\(effect.rawValue).png")
                             }
                             if let pastedItem {
-                                preview.removeDropShelfItem(id: pastedItem.id)
-                                if FileManager.default.fileExists(atPath: pastedItem.url.path) {
-                                    recordAssertionFailure("dropShelf managed temp clipboard file was not cleaned on remove")
-                                }
+                                await verifyDropShelfRemoval(preview, item: pastedItem)
                             }
                             pb.releaseGlobally()
                         }
                         if effect == .nowPlaying, let preview = hooks.settingsPreviewController() {
                             await verifyMusicPreview(preview)
+                        }
+                        if effect == .downloadProgress, let preview = hooks.settingsPreviewController() {
+                            await verifyDownloadSelection(preview)
                         }
                         if [.usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect].contains(effect), let preview = hooks.settingsPreviewController() {
                             if preview.model.usbLayout?.usesWings != true {

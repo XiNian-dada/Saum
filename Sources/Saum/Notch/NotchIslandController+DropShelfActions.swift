@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class DropShelfTileActions: NSView, @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate {
     private var previewURL: URL?
-    private var picker: NSSharingServicePicker?
+    private var previewLease: UUID?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -13,7 +13,9 @@ final class DropShelfTileActions: NSView, @MainActor QLPreviewPanelDataSource, @
 
     func showPreview(url: URL) {
         guard !NotchDropShelfOutgoingDragState.isBenchMode, let window, let panel = QLPreviewPanel.shared() else { return }
+        if let previewLease { DropShelfFileAccess.release(previewLease) }
         previewURL = url
+        previewLease = DropShelfFileAccess.retain([url])
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(self)
         panel.updateController()
@@ -36,13 +38,14 @@ final class DropShelfTileActions: NSView, @MainActor QLPreviewPanelDataSource, @
             panel.dataSource = nil
             panel.delegate = nil
             previewURL = nil
+            if let previewLease { DropShelfFileAccess.release(previewLease) }
+            previewLease = nil
         }
     }
 
-    func share(url: URL) {
+    func share(urls: [URL]) {
         guard !NotchDropShelfOutgoingDragState.isBenchMode, window != nil else { return }
-        picker = NSSharingServicePicker(items: [url])
-        picker?.show(relativeTo: bounds, of: self, preferredEdge: .minY)
+        DropShelfSharingSession.show(urls: urls, anchor: self)
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel) -> Int { 1 }

@@ -166,7 +166,7 @@ extension NotchIslandController {
             panel?.ignoresMouseEvents = false
             isPointerInsideIsland = true
             if enteredDropTarget && !isPreviewSurface && !appState.suppressPreferencesPersistence {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                performNotchHaptic(.alignment)
             }
             if model.phase != .dropShelf {
                 openDropShelf(targeted: true)
@@ -235,7 +235,13 @@ extension NotchIslandController {
                 DropShelfWorkRegistry.remove(taskID)
                 guard !Task.isCancelled, let self, self.isSurfaceActive,
                       self.appState.prefs.notchDropShelfEnabled, !incoming.isEmpty else { return }
-                let result = self.dropShelfQueue.addReturningEvicted(incoming)
+                let duplicate = incoming.contains { item in
+                    self.dropShelfQueue.items.contains { $0.canonicalPath == item.canonicalPath }
+                }
+                let retained = incoming.map { item in
+                    self.dropShelfQueue.items.first { $0.canonicalPath == item.canonicalPath } ?? item
+                }
+                let result = self.dropShelfQueue.addReturningEvicted(retained)
                 self.deleteManagedTempFiles(result.evicted)
                 guard result.addedCount > 0 else { return }
                 self.performDropShelfHaptic()
@@ -248,6 +254,7 @@ extension NotchIslandController {
                         self.model.dropShelfStatusMessage = nil
                     }
                 }
+                if duplicate { self.showDropShelfDuplicateHint() }
             }
         }
         DropShelfWorkRegistry.register(task, id: taskID, owner: owner, kind: .fileMetadata)
@@ -316,8 +323,8 @@ extension NotchIslandController {
             try? FileManager.default.removeItem(at: prepared.url)
             let promoted = dropShelfQueue.addReturningEvicted([existing])
             deleteManagedTempFiles(promoted.evicted)
-            model.dropShelfStatusMessage = nil
             syncDropShelfModel()
+            showDropShelfDuplicateHint()
             performDropShelfHaptic()
             return true
         }
@@ -355,6 +362,7 @@ extension NotchIslandController {
             model.dropShelfStatusMessage = nil
             syncDropShelfModel()
             revealDropShelfAfterScreenshotIngestIfEnabled()
+            showDropShelfDuplicateHint()
             return true
         }
 
@@ -526,7 +534,9 @@ extension NotchIslandController {
     func deleteManagedTempFiles(_ items: [NotchDropItem]) {
         guard !items.isEmpty else { return }
         let stagingDir = Self.clipboardStagingDirectory
-        let activePaths = Set(dropShelfQueue.items.map(\.canonicalPath))
+        let activePaths = NotchDropShelfRemovalPlan.protectedPaths(
+            active: dropShelfQueue.items, undoSnapshot: model.dropShelfClearUndo.items
+        )
         for item in items {
             guard !activePaths.contains(item.canonicalPath),
                   NotchDropClipboardPlanner.shouldDeleteManagedTempFile(
@@ -536,13 +546,15 @@ extension NotchIslandController {
                   ) else {
                 continue
             }
-            try? FileManager.default.removeItem(at: item.url)
+            DropShelfFileAccess.deleteWhenUnused(item.url)
         }
     }
 
     func pruneStaleClipboardStagingFiles() {
         let stagingDir = Self.clipboardStagingDirectory
-        let activePaths = Set(dropShelfQueue.items.map(\.canonicalPath))
+        let activePaths = NotchDropShelfRemovalPlan.protectedPaths(
+            active: dropShelfQueue.items, undoSnapshot: model.dropShelfClearUndo.items
+        ).union(DropShelfFileAccess.protectedPaths)
         let cutoff = Date().addingTimeInterval(-6 * 3600)
         Task.detached(priority: .utility) {
             let fm = FileManager.default
@@ -572,7 +584,7 @@ extension NotchIslandController {
 
     func syncDropShelfModel() {
         let items = dropShelfQueue.items
-        if !items.isEmpty { commitDropShelfClearUndo() }
+        DropShelfFileAccess.keep(items.map(\.url))
         var icons = model.dropShelfIcons
         let validIDs = Set(items.map(\.id))
         icons = icons.filter { validIDs.contains($0.key) }
@@ -639,14 +651,7 @@ extension NotchIslandController {
     }
 
     func removeDropShelfItem(id: UUID) {
-        dropShelfThumbnailTasks.removeValue(forKey: id)?.cancel()
-        if let removed = dropShelfQueue.remove(id: id) {
-            deleteManagedTempFiles([removed])
-        }
-        syncDropShelfModel()
-        if dropShelfQueue.isEmpty && model.phase == .dropShelf {
-            collapse(userInitiated: true)
-        }
+        beginDropShelfRemoval(ids: [id])
     }
 
     func clearDropShelf() {
@@ -655,6 +660,7 @@ extension NotchIslandController {
 
     /// Clears queue-owned presentation and only removes managed files inside the app staging directory.
     func clearDropShelfContents() {
+        commitDropShelfClearUndo()
         cancelDropShelfThumbnailTasks()
         let removed = dropShelfQueue.clear()
         deleteManagedTempFiles(removed)
@@ -670,71 +676,12 @@ extension NotchIslandController {
         NotchDropShelfOutgoingDragState.performPickupHaptic(isBenchMode: appState.suppressPreferencesPersistence)
     }
 
-    func beginDropShelfClearUndo() {
-        hoverLeaveTask?.cancel()
-        dropShelfStatusTask?.cancel()
-        commitDropShelfClearUndo()
-        let items = dropShelfQueue.clear()
-        guard !items.isEmpty else { return }
-        model.dropShelfClearUndo.items = items
-        model.dropShelfClearUndo.icons = model.dropShelfIcons
-        model.dropShelfClearUndo.thumbnailIDs = model.dropShelfThumbnailIDs
-        cancelDropShelfThumbnailTasks()
-        model.dropShelfItems = []
-        model.dropShelfIcons = [:]
-        model.dropShelfThumbnailIDs = []
-        model.canUndoDropShelfClear = true
-        model.dropShelfStatusMessage = L10n.format("notch.drop.cleared_count", language: appState.language, items.count)
-        if model.phase != .dropShelf { openDropShelf(targeted: false) }
-        model.dropShelfClearUndo.task = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled, let self else { return }
-            self.commitDropShelfClearUndo()
-            if self.model.phase == .dropShelf, self.dropShelfQueue.isEmpty, !self.model.isDropTargeted {
-                self.collapse(userInitiated: true)
-            }
-        }
-    }
-
-    func commitDropShelfClearUndo() {
-        model.dropShelfClearUndo.task?.cancel()
-        model.dropShelfClearUndo.task = nil
-        let items = model.dropShelfClearUndo.items
-        guard !items.isEmpty else { return }
-        model.dropShelfClearUndo.items = []
-        model.dropShelfClearUndo.icons = [:]
-        model.dropShelfClearUndo.thumbnailIDs = []
-        model.canUndoDropShelfClear = false
-        model.dropShelfStatusMessage = nil
-        deleteManagedTempFiles(items)
-    }
-
-    func undoClearDropShelf() {
-        let undo = model.dropShelfClearUndo
-        guard model.canUndoDropShelfClear, !undo.items.isEmpty else { return }
-        undo.task?.cancel()
-        let result = dropShelfQueue.addReturningEvicted(undo.items)
-        model.dropShelfIcons.merge(undo.icons) { _, restored in restored }
-        model.dropShelfThumbnailIDs.formUnion(undo.thumbnailIDs)
-        undo.items = []
-        undo.icons = [:]
-        undo.thumbnailIDs = []
-        model.canUndoDropShelfClear = false
-        model.dropShelfStatusMessage = nil
-        deleteManagedTempFiles(result.evicted)
-        syncDropShelfModel()
-        performDropShelfHaptic()
-    }
-
     func airDropShelfItems() {
         guard !isPreviewSurface else { return }
         let urls = dropShelfQueue.urls
         guard !urls.isEmpty, !appState.suppressPreferencesPersistence else { return }
-        if let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: urls) {
-            service.perform(withItems: urls)
-        } else if let anchor = panel?.contentView {
-            model.dropShelfClearUndo.sharingPicker = NSSharingServicePicker(items: urls)
-            model.dropShelfClearUndo.sharingPicker?.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        if let anchor = panel?.contentView {
+            DropShelfSharingSession.show(urls: urls, anchor: anchor, preferAirDrop: true)
         } else {
             showDropShelfTransientStatus(L10n.string("notch.drop.share_unavailable", language: appState.language))
         }

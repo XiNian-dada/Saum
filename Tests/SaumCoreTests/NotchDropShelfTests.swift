@@ -32,6 +32,48 @@ final class NotchDropShelfTests: XCTestCase {
         XCTAssertTrue(queue.isEmpty)
     }
 
+    func testDropShelfSelectionKeepsQueueOrderForCommandDrag() {
+        let items = (1...4).map { NotchDropItem(url: URL(fileURLWithPath: "/tmp/selection-\($0)")) }
+        var selection = NotchDropShelfSelection()
+        selection.click(id: items[2].id, extending: true)
+        selection.click(id: items[0].id, extending: true)
+        XCTAssertEqual(selection.itemsForDrag(id: items[3].id, extending: true, in: items), [items[0], items[2], items[3]])
+        XCTAssertEqual(selection.itemsForDrag(id: items[1].id, extending: false, in: items), [items[1]])
+    }
+
+    func testDropShelfUndoRestoresRemovedItemsInOrderAndPreservesNewItems() {
+        let first = NotchDropItem(url: URL(fileURLWithPath: "/tmp/undo-first"), isManagedTempFile: true)
+        let removed = NotchDropItem(url: URL(fileURLWithPath: "/tmp/undo-removed"), isManagedTempFile: true)
+        let last = NotchDropItem(url: URL(fileURLWithPath: "/tmp/undo-last"))
+        let added = NotchDropItem(url: URL(fileURLWithPath: "/tmp/undo-added"))
+        let snapshot = [first, removed, last]
+        let remaining = NotchDropShelfRemovalPlan.removing(ids: [removed.id], from: snapshot)
+        XCTAssertEqual(NotchDropShelfRemovalPlan.removedItems(snapshot: snapshot, remaining: remaining), [removed])
+        XCTAssertEqual(NotchDropShelfRemovalPlan.restoring(snapshot: snapshot, current: [added] + remaining), [added, first, removed, last])
+    }
+
+    func testRepeatedRemovalPreservesNewFilesAndRespectsCapacityAndDuplicates() {
+        let original = (0..<NotchDropShelfQueue.maxItems).map { NotchDropItem(url: URL(fileURLWithPath: "/tmp/original-\($0)")) }
+        let added = NotchDropItem(url: URL(fileURLWithPath: "/tmp/new"), contentHash: "same")
+        let rest = Array(original.dropFirst(2))
+        let snapshot = NotchDropShelfRemovalPlan.extending(snapshot: original, current: [added] + rest)
+        XCTAssertEqual(NotchDropShelfRemovalPlan.restoring(snapshot: snapshot, current: rest), [added, original[0]] + rest)
+        let duplicate = NotchDropItem(url: URL(fileURLWithPath: "/tmp/copy"), contentHash: "same")
+        let samePath = NotchDropItem(url: original[0].url)
+        XCTAssertEqual(NotchDropShelfRemovalPlan.restoring(snapshot: [added, original[0]], current: [duplicate, samePath]), [duplicate, samePath])
+    }
+
+    func testDropShelfFileLifetimeDefersDeletionUntilReaderReleases() {
+        var lifetime = NotchDropShelfFileLifetime()
+        lifetime.retain(paths: ["/tmp/staged.png"])
+        XCTAssertFalse(lifetime.requestDeletion(path: "/tmp/staged.png"))
+        XCTAssertEqual(lifetime.release(paths: ["/tmp/staged.png"]), ["/tmp/staged.png"])
+        lifetime.retain(paths: ["/tmp/restored.png"])
+        XCTAssertFalse(lifetime.requestDeletion(path: "/tmp/restored.png"))
+        lifetime.keep(paths: ["/tmp/restored.png"])
+        XCTAssertTrue(lifetime.release(paths: ["/tmp/restored.png"]).isEmpty)
+    }
+
     func testEffectiveIncomingURLsMatchesFrontInsertionCapAndPathDeduplication() {
         let urls = [
             URL(fileURLWithPath: "/tmp/first.txt"),

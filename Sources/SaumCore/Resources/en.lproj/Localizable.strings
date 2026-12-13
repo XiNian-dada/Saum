@@ -1072,7 +1072,8 @@
 "notch.drop.title" = "Drop Shelf";
 "notch.drop.empty_hint" = "Drop files here, or press ⌘V to paste an image";
 "notch.drop.release_hint" = "Release to stow in Notch";
-"notch.drop.drag_out_hint" = "Drag out to deliver · ⌘V to paste image";
+"notch.drop.drag_out_hint" = "⌘-click to select · Drag out";
+"notch.drop.share_selected" = "Share %d";
 "notch.drop.drag_all_fmt" = "Drag All (%d)";
 "notch.drop.clear" = "Clear";
 "notch.drop.paste" = "Paste";
@@ -1423,6 +1424,8 @@
 "settings.hotkeys.reset" = "Reset to Default Shortcut";
 "notch.drop.add_files" = "Click to add files or folders";
 "notch.drop.cleared_count" = "Cleared %d items";
+"notch.drop.removed_count" = "Removed %d";
+"notch.drop.duplicate_hint" = "Already in Drop Shelf";
 "notch.drop.copied" = "Copied";
 "notch.drop.copy" = "Copy";
 "notch.drop.quick_look" = "Quick Look";
