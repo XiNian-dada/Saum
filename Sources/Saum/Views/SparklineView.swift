@@ -1,23 +1,24 @@
 import SwiftUI
+import SaumCore
 
-/// Lightweight SwiftUI Canvas sparkline with smooth midpoint curves and live endpoint glow.
 struct SparklineView: View {
-    let values: [Double]
+    let samples: [TrendSample]
     var maxValue: Double = 100
     let color: Color
     var chartHeight: CGFloat = 24
+    @State private var hoveredIndex: Int?
 
     var body: some View {
         Canvas { context, size in
-            guard values.count >= 2, maxValue > 0 else { return }
+            guard samples.count >= 2, maxValue > 0 else { return }
 
             let width = max(0, size.width - 5)
             let height = size.height
-            let stepX = width / CGFloat(values.count - 1)
+            let stepX = width / CGFloat(samples.count - 1)
 
-            let points: [CGPoint] = values.enumerated().map { idx, raw in
+            let points: [CGPoint] = samples.enumerated().map { idx, sample in
                 let x = 2.5 + CGFloat(idx) * stepX
-                let clamped = min(max(raw / maxValue, 0), 1)
+                let clamped = min(max(sample.value / maxValue, 0), 1)
                 let y = height - CGFloat(clamped) * (height - 6) - 3
                 return CGPoint(x: x, y: y)
             }
@@ -37,13 +38,11 @@ struct SparklineView: View {
                     for idx in 1..<points.count {
                         let prev = points[idx - 1]
                         let curr = points[idx]
-                        let mid = CGPoint(x: (prev.x + curr.x) / 2, y: (prev.y + curr.y) / 2)
-                        linePath.addQuadCurve(to: mid, control: prev)
-                        fillPath.addQuadCurve(to: mid, control: prev)
-                    }
-                    if let last = points.last {
-                        linePath.addLine(to: last)
-                        fillPath.addLine(to: last)
+                        let middle = (prev.x + curr.x) / 2
+                        let start = CGPoint(x: middle, y: prev.y)
+                        let end = CGPoint(x: middle, y: curr.y)
+                        linePath.addCurve(to: curr, control1: start, control2: end)
+                        fillPath.addCurve(to: curr, control1: start, control2: end)
                     }
                 }
             }
@@ -71,5 +70,51 @@ struct SparklineView: View {
             }
         }
         .frame(height: chartHeight)
+        .overlay {
+            GeometryReader { geometry in
+                ZStack(alignment: .topLeading) {
+                    if let hoveredIndex, samples.indices.contains(hoveredIndex) {
+                        let sample = samples[hoveredIndex]
+                        let fraction = samples.count > 1 ? CGFloat(hoveredIndex) / CGFloat(samples.count - 1) : 0
+                        let horizontalPosition = 2.5 + fraction * max(0, geometry.size.width - 5)
+                        let verticalPosition = chartHeight - CGFloat(min(max(sample.value / maxValue, 0), 1)) * (chartHeight - 6) - 3
+                        Path { path in
+                            path.move(to: CGPoint(x: horizontalPosition, y: 0))
+                            path.addLine(to: CGPoint(x: horizontalPosition, y: chartHeight))
+                        }
+                        .stroke(color.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                        Circle()
+                            .fill(color)
+                            .frame(width: 5, height: 5)
+                            .position(x: horizontalPosition, y: verticalPosition)
+                        HStack(spacing: 6) {
+                            Text(sample.timestamp, format: .dateTime.hour().minute().second())
+                            Text(sample.value, format: .number.precision(.fractionLength(1))) + Text(verbatim: "%")
+                        }
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                        .fixedSize()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                        .frame(maxWidth: .infinity, alignment: fraction < 0.5 ? .leading : .trailing)
+                        .offset(y: -23)
+                    }
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    let next: Int?
+                    switch phase {
+                    case .active(let location):
+                        next = TrendHoverSelection.index(at: location.x, width: geometry.size.width, sampleCount: samples.count)
+                    case .ended:
+                        next = nil
+                    }
+                    if next != hoveredIndex { hoveredIndex = next }
+                }
+            }
+        }
+        .onDisappear { hoveredIndex = nil }
     }
 }

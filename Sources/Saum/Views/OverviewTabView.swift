@@ -126,7 +126,7 @@ private struct OverviewPrimaryVitalsSection: View {
                 Group {
                     if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
                         SparklineView(
-                            values: state.cpuHistory,
+                            samples: state.cpuHistory,
                             maxValue: 100,
                             color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor,
                             chartHeight: 34
@@ -170,7 +170,7 @@ private struct OverviewPrimaryVitalsSection: View {
                 Group {
                     if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
                         SparklineView(
-                            values: state.memoryHistory,
+                            samples: state.memoryHistory,
                             maxValue: 100,
                             color: pressureColor(state.vitals?.memoryPressure ?? .normal),
                             chartHeight: 34

@@ -312,7 +312,8 @@ public enum ProcessDisplayDeriver {
         language: AppLanguage,
         maxTreeRoots: Int = 50,
         maxTreeVisibleRows: Int = 180,
-        maxFlatRows: Int = 60
+        maxFlatRows: Int = 60,
+        hoverOrder: ProcessHoverOrder? = nil
     ) -> DerivedProcessDisplay {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rootSysLabel = L10n.string("processes.root_sys", language: language)
@@ -335,8 +336,7 @@ public enum ProcessDisplayDeriver {
             }
             let matchedCount = trimmedQuery.isEmpty ? flatEntries.count :
                 flatEntries.count(where: { matchesQuery($0, query: trimmedQuery) })
-
-            let visibleRoots = filteredRoots.prefix(maxTreeRoots)
+            let visibleRoots = (hoverOrder?.orderedNodes(filteredRoots) ?? filteredRoots).prefix(maxTreeRoots)
             let forceExpand = !trimmedQuery.isEmpty
             let rows = flattenTree(
                 roots: visibleRoots,
@@ -346,7 +346,7 @@ public enum ProcessDisplayDeriver {
                 rootSysLabel: rootSysLabel,
                 runawayThreshold: runawayThresholdSeconds,
                 language: language,
-                maxRows: maxTreeVisibleRows
+                maxRows: maxTreeVisibleRows, hoverOrder: hoverOrder
             )
             return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
         } else {
@@ -360,8 +360,8 @@ public enum ProcessDisplayDeriver {
             guard matchedCount > 0 else {
                 return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
             }
-
             let sorted = matching.sorted { lhs, rhs in
+                if let stableComparison = hoverOrder?.precedes(lhs.pid, rhs.pid) { return stableComparison }
                 if sortByCPU {
                     if lhs.cpuPercent != rhs.cpuPercent { return lhs.cpuPercent > rhs.cpuPercent }
                     if lhs.rssBytes != rhs.rssBytes { return lhs.rssBytes > rhs.rssBytes }
@@ -371,7 +371,6 @@ public enum ProcessDisplayDeriver {
                 }
                 return lhs.pid < rhs.pid
             }
-
             let topSlice = sorted.prefix(maxFlatRows)
             let sliceCount = topSlice.count
             var rows: [DerivedProcessRow] = []
@@ -450,7 +449,7 @@ public enum ProcessDisplayDeriver {
         rootSysLabel: String,
         runawayThreshold: TimeInterval,
         language: AppLanguage,
-        maxRows: Int
+        maxRows: Int, hoverOrder: ProcessHoverOrder?
     ) -> [DerivedProcessRow] {
         var result: [DerivedProcessRow] = []
         result.reserveCapacity(min(maxRows, roots.count + 24))
@@ -503,7 +502,8 @@ public enum ProcessDisplayDeriver {
             )
 
             if isExpanded && hasChildren {
-                for (childIdx, child) in node.children.enumerated() {
+                let children = hoverOrder?.orderedNodes(node.children) ?? node.children
+                for (childIdx, child) in children.enumerated() {
                     if forceExpand && result.count >= maxRows { break }
                     appendNode(child, depth: depth + 1, isLastRootGroup: true)
                     if depth == 0 && !isLastRootGroup && childIdx == node.children.count - 1 {

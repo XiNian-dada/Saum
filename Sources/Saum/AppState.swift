@@ -97,12 +97,12 @@ public final class AppState {
 
     public var vitals: SystemVitals?
     public var battery: BatteryTelemetry?
-    public var cpuHistory: [Double] = []
-    public var memoryHistory: [Double] = []
-
+    public var cpuHistory: [TrendSample] = []
+    public var memoryHistory: [TrendSample] = []
     public var topProcesses: [ProcessEntry] = []
     public var processTreeRoots: [ProcessNode] = []
-    public internal(set) var derivedProcessDisplay: DerivedProcessDisplay = .empty
+    public internal(set) var derivedProcessDisplay: DerivedProcessDisplay = .empty { didSet { recordProcessHoverRows() } }
+    @ObservationIgnored var processHoverOrder: ProcessHoverOrder?
     public var highEnergyApps: [HighEnergyAppItem] = []
     public var ancestorChainByPID: [Int32: [ProcessEntry]] = [:]
     public var startupItems: [StartupItem] = []
@@ -161,12 +161,14 @@ public final class AppState {
     public var processSortMode: ProcessSortMode = .cpu {
         didSet {
             guard processSortMode != oldValue else { return }
+            clearProcessHoverOrder()
             rebuildProcessTree()
         }
     }
     public var processViewMode: ProcessViewMode = .tree {
         didSet {
             guard processViewMode != oldValue else { return }
+            clearProcessHoverOrder()
             commitGuard.noteDisplayInputChanged()
             scheduleProcessDisplayDerivation(debounceMs: 0)
         }
@@ -174,6 +176,7 @@ public final class AppState {
     public var processSearchQuery = "" {
         didSet {
             guard processSearchQuery != oldValue else { return }
+            clearProcessHoverOrder()
             commitGuard.noteDisplayInputChanged()
             let isCleared = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             scheduleProcessDisplayDerivation(debounceMs: isCleared ? 0 : 60)
@@ -347,8 +350,8 @@ public final class AppState {
     @ObservationIgnored var backgroundProcessSnapshot: BackgroundProcessSnapshotState = .unsampled
     @ObservationIgnored var cachedAuditAnomalies: [Anomaly] = []
     @ObservationIgnored var cachedTelemetryAnomalies: [Anomaly] = []
-    @ObservationIgnored var internalCPUHistory: [Double] = []
-    @ObservationIgnored var internalMemoryHistory: [Double] = []
+    @ObservationIgnored var internalCPUHistory: [TrendSample] = []
+    @ObservationIgnored var internalMemoryHistory: [TrendSample] = []
     @ObservationIgnored var latestSampledVitals: SystemVitals?
     @ObservationIgnored var latestSampledBattery: BatteryTelemetry?
     @ObservationIgnored var latestSampledFans: [FanInfo] = []
@@ -481,7 +484,6 @@ public final class AppState {
         isPopoverOpen = open
         if !open { clearTransientActionFeedback() }
         if open {
-            // Flush latest buffered vitals, battery, fans & sparklines accumulated while popover was closed.
             if let latestSampledVitals, self.vitals != latestSampledVitals {
                 self.vitals = latestSampledVitals
             }
@@ -500,9 +502,7 @@ public final class AppState {
             if let lastVitalsSampleAt, self.lastUpdated != lastVitalsSampleAt {
                 self.lastUpdated = lastVitalsSampleAt
             }
-
             rescheduleProcessLoop()
-
             let now = Date()
             let helperStale = lastHelperCheckAt.map { now.timeIntervalSince($0) > 60 } ?? true
             if helperStale {

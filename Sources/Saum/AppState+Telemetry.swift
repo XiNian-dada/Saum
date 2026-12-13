@@ -225,13 +225,11 @@ extension AppState {
                 self.vitals = sampled
             }
 
-            internalCPUHistory.append(sampled.cpuTotalPercent)
+            internalCPUHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.cpuTotalPercent))
             if internalCPUHistory.count > 30 { internalCPUHistory.removeFirst(internalCPUHistory.count - 30) }
-            internalMemoryHistory.append(sampled.memoryUsedPercent)
+            internalMemoryHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.memoryUsedPercent))
             if internalMemoryHistory.count > 30 { internalMemoryHistory.removeFirst(internalMemoryHistory.count - 30) }
 
-            // Only push UI-only observed fields (`lastUpdated`, sparklines) while popover is visible
-            // so the 12s warm-mounted popover never runs hidden layout passes when closed.
             if isPopoverOpen {
                 self.lastUpdated = now
                 self.cpuHistory = internalCPUHistory
@@ -567,7 +565,6 @@ extension AppState {
                 var builtSortRevision: UInt64 = 0
                 var builtDisplayInputRevision: UInt64 = 0
 
-                // Build tree + display off-main-thread; if sort mode flips mid-build, retry against the newest sort revision.
                 for _ in 0..<3 {
                     let sortRev = self.commitGuard.sortRevision
                     let displayRev = self.commitGuard.displayInputRevision
@@ -596,7 +593,6 @@ extension AppState {
                     return
                 }
 
-                // Cancel any older sort-only rebuild targeting a superseded snapshot.
                 self.inFlightTreeRebuildTask?.cancel()
                 self.inFlightTreeRebuildTask = nil
 
@@ -648,6 +644,7 @@ extension AppState {
     }
 
     private struct ProcessDisplayInputs: Sendable {
+        let hoverOrder: ProcessHoverOrder?
         let sortByCPU: Bool
         let isTreeMode: Bool
         let query: String
@@ -659,6 +656,7 @@ extension AppState {
 
     private func captureProcessDisplayInputs() -> ProcessDisplayInputs {
         ProcessDisplayInputs(
+            hoverOrder: processHoverOrder,
             sortByCPU: processSortMode == .cpu,
             isTreeMode: processViewMode == .tree,
             query: processSearchQuery,
@@ -684,7 +682,8 @@ extension AppState {
             expandedPIDs: inputs.expandedPIDs,
             inspectedPID: inputs.inspectedPID,
             runawayThresholdSeconds: inputs.runawayThresholdSeconds,
-            language: inputs.language
+            language: inputs.language,
+            hoverOrder: inputs.hoverOrder
         )
         return (tree, derived)
     }
@@ -742,7 +741,7 @@ extension AppState {
         }
         let isTree = (processViewMode == .tree)
         let trimmed = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isTree && trimmed.isEmpty {
+        if isTree && trimmed.isEmpty && processHoverOrder == nil {
             // Fast path: flattening top 50 tree roots with no search takes <0.1ms and avoids flicker on chevron click.
             inFlightProcessDeriveTask?.cancel()
             inFlightProcessDeriveTask = nil
@@ -819,7 +818,7 @@ extension AppState {
                 isTreeMode: inputs.isTreeMode, sortByCPU: inputs.sortByCPU, query: inputs.query, roots: snapshot.roots,
                 flatEntries: snapshot.flat, ancestorChainByPID: snapshot.chains, expandedPIDs: inputs.expandedPIDs,
                 inspectedPID: inputs.inspectedPID, runawayThresholdSeconds: inputs.runawayThresholdSeconds,
-                language: inputs.language
+                language: inputs.language, hoverOrder: inputs.hoverOrder
             ) }
         )
         ProcessDisplayDerivationFlight.submit(request, for: self)

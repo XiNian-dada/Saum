@@ -26,6 +26,8 @@ struct ProcessesTabView: View {
         .onChange(of: state.focusedProcessPID) { _, _ in
             state.consumeFocusedProcessPID()
         }
+        .onChange(of: state.selectedTab) { _, _ in state.setProcessListHovered(false) }
+        .onDisappear { state.setProcessListHovered(false) }
         .processTerminationDialog($processPendingTermination, state: state)
         .background {
             Button(state.t("processes.search_placeholder")) { searchFocused = true }
@@ -243,6 +245,10 @@ struct ProcessesTabView: View {
                             SaumHairlineDivider(leadingInset: 40)
                         }
                     }
+                }
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    state.setProcessListHovered(hovering)
                 }
             }
         }
