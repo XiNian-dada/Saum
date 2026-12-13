@@ -475,6 +475,7 @@ extension UIBenchmarkRunner {
                 notchView.window?.layoutIfNeeded()
                 notchView.window?.displayIfNeeded()
                 captureViewSnapshot(notchView, filename: "va_08_notch_expanded_today_bottom.png")
+                if let preview { await auditBusyNotchFooter(preview, view: notchView) }
             }
 
             // Switch horizontally to Tomorrow (+1)

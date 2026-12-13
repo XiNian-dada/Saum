@@ -233,36 +233,6 @@ extension NotchIslandSurfaceView {
                     .accessibilityLabel(appState.t("notch.music.open_card"))
                 }
 
-                if !hidingSecondaryFooterControls && appState.prefs.notchDropShelfEnabled && !model.dropShelfItems.isEmpty {
-                    Button(action: onOpenDropShelf) {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: "tray.full.fill")
-                                .font(.system(size: 10, weight: .medium))
-                            Text(verbatim: "\(model.dropShelfItems.count)")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                        .background(
-                            ZStack {
-                                Capsule().fill(Color.accentColor.opacity(0.18))
-                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
-                            }
-                        )
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(appState.t("notch.drop.open_help"))
-                    .accessibilityLabel(appState.t("notch.drop.open_help"))
-                }
-
-                if !hidingSecondaryFooterControls {
-                    footerUtilityRail
-                    footerAudioControls
-                }
-
                 if !model.showTimerPresetBar {
                     footerKeepAwakeControl
                 }
@@ -271,30 +241,9 @@ extension NotchIslandSurfaceView {
                     footerTimerControl
                 }
 
-                if !hidingSecondaryFooterControls && appState.prefs.menuBarShelfMode != .off {
-                    Button(action: onTriggerMenuBarShelf) {
-                        HStack(spacing: 4) {
-                            Image(systemName: appState.prefs.menuBarShelfMode == .bartenderBar ? "menubar.dock.rectangle" : "arrow.left.to.line")
-                                .font(.system(size: 10, weight: .medium))
-                            Text(shelfActionTitle)
-                                .font(NotchType.caption)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .foregroundStyle(NotchInk.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            ZStack {
-                                Capsule().fill(NotchSurface.controlFill)
-                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                            }
-                        )
-                        .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                        .clipShape(Capsule())
-                        .fixedSize()
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
+                if !hidingSecondaryFooterControls {
+                    footerAudioControls
+                    footerUtilityRail
                 }
             }
             .modifier(NotchTierReveal(delay: SaumChoreography.footerDelay, offsetY: 4))
@@ -303,47 +252,83 @@ extension NotchIslandSurfaceView {
         .padding(.bottom, 12)
     }
 
-    @ViewBuilder
     var footerUtilityRail: some View {
-        let showMirror = mirrorController != nil
-        let showScreenshot = appState.prefs.notchDropShelfEnabled
-        let showIdleDropShelf = appState.prefs.notchDropShelfEnabled && model.dropShelfItems.isEmpty
-        let showIdleKeepAwake = model.keepAwakeState == nil
-        let showIdleTimer = model.activeTimer == nil
-        let showCleaningMode = !isBenchMode && !appState.suppressPreferencesPersistence
-
-        if showMirror || showScreenshot || showIdleDropShelf || showIdleKeepAwake || showIdleTimer || showCleaningMode {
-            HStack(spacing: 1) {
-                if showMirror {
-                    footerRailIconButton("person.crop.rectangle", help: appState.t("notch.mirror.open_help"), action: onOpenMirror)
-                }
-                if showScreenshot {
-                    footerRailIconButton("camera.viewfinder", help: appState.t("menu.capture_screenshot"), action: onCaptureScreenshot)
-                }
-                if showIdleDropShelf {
-                    footerRailIconButton("tray.and.arrow.down", help: appState.t("notch.drop.open_help"), action: onOpenDropShelf)
-                }
-                if showIdleKeepAwake {
-                    footerRailIconButton("cup.and.saucer", help: appState.t("keep_awake.start_help"), action: onToggleKeepAwakePresets)
-                }
-                if showIdleTimer {
-                    footerRailIconButton("timer", help: appState.t("notch.timer.start_help"), action: onToggleTimerPresets)
-                }
-                if showCleaningMode {
-                    footerRailIconButton("sparkles", help: appState.t("cleaning.title"), action: onStartCleaningMode)
-                }
+        let pinned = appState.prefs.notchPinnedTools.filter(toolIsAvailable)
+        let others = NotchRailTool.allCases.filter { toolIsAvailable($0) && !pinned.contains($0) }
+        return HStack(spacing: 1) {
+            ForEach(pinned, id: \.self) { tool in
+                pinnedButton(tool)
             }
-            .padding(.horizontal, 3)
-            .frame(height: 22)
-            .background(NotchSurface.controlFill, in: Capsule())
-            .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-            .clipShape(Capsule())
-            .fixedSize()
+            if !others.isEmpty || appState.prefs.menuBarShelfMode != .off {
+                Menu {
+                    ForEach(others, id: \.self) { tool in
+                        Button(action: toolAction(tool)) {
+                            Label(toolTitle(tool), systemImage: tool.symbol)
+                        }
+                    }
+                    if appState.prefs.menuBarShelfMode != .off {
+                        Button(action: onTriggerMenuBarShelf) {
+                            Label(shelfActionTitle, systemImage: appState.prefs.menuBarShelfMode == .bartenderBar ? "menubar.dock.rectangle" : "arrow.left.to.line")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(NotchInk.secondary)
+                        .frame(width: 24, height: 22)
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
+                        .contentShape(Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 24)
+                .help(appState.t("footer.more"))
+                .accessibilityLabel(appState.t("footer.more"))
+            }
+        }
+        .padding(.horizontal, 3)
+        .frame(height: 22)
+        .background(NotchSurface.controlFill, in: Capsule())
+        .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
+        .clipShape(Capsule())
+        .fixedSize()
+    }
+
+    private func toolIsAvailable(_ tool: NotchRailTool) -> Bool {
+        switch tool {
+        case .mirror: mirrorController != nil
+        case .screenshot, .shelf: appState.prefs.notchDropShelfEnabled
+        case .keepAwake: model.keepAwakeState == nil
+        case .timer: model.activeTimer == nil
+        case .cleaning: !isBenchMode && !appState.suppressPreferencesPersistence
         }
     }
 
-    func footerRailIconButton(_ symbolName: String, help: String, action: @escaping () -> Void) -> some View {
-        NotchRailIconButton(symbolName: symbolName, help: help, action: action)
+    private func toolAction(_ tool: NotchRailTool) -> () -> Void {
+        switch tool {
+        case .mirror: onOpenMirror
+        case .screenshot: onCaptureScreenshot
+        case .shelf: onOpenDropShelf
+        case .keepAwake: onToggleKeepAwakePresets
+        case .timer: onToggleTimerPresets
+        case .cleaning: onStartCleaningMode
+        }
+    }
+
+    private func toolTitle(_ tool: NotchRailTool) -> String {
+        let title = appState.t(tool.titleKey)
+        switch tool {
+        case .timer: return appState.t("notch.timer.start_help")
+        case .keepAwake: return appState.t("keep_awake.start_help")
+        case .shelf:
+            return model.dropShelfItems.isEmpty ? title : "\(title) (\(model.dropShelfItems.count))"
+        default: return title
+        }
+    }
+
+    private func pinnedButton(_ tool: NotchRailTool) -> some View {
+        let symbol = tool == .shelf && !model.dropShelfItems.isEmpty ? "tray.full.fill" : tool.symbol
+        return NotchRailIconButton(symbolName: symbol, help: toolTitle(tool), action: toolAction(tool))
     }
 
     var footerAudioControls: some View {
@@ -376,84 +361,28 @@ extension NotchIslandSurfaceView {
         let amber = SaumPalette.warning
         if let timer = model.activeTimer {
             let tint = timer.isBreak ? SaumPalette.normal : amber
-            HStack(spacing: 5) {
-                Image(systemName: timer.isBreak ? "cup.and.saucer.fill" : "timer")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(verbatim: timer.formattedClock(at: model.clockTick))
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(timer.isPaused ? 0.56 : 0.92))
-                    .appleNumericRoll(value: Double(Int(ceil(timer.remainingSeconds(at: model.clockTick)))))
-                    .lineLimit(1)
-                    .fixedSize()
-                Button {
-                    onExtendTimer(5 * 60)
+            ViewThatFits(in: .horizontal) {
+                fullTimerControls(timer, tint: tint)
+                Menu {
+                    Button(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"), action: onToggleTimerPause)
+                    timerAdjustments(timer)
+                    Divider()
+                    Button(appState.t("notch.timer.cancel"), action: onCancelTimer)
                 } label: {
-                    Text(verbatim: "+5")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    Text(verbatim: timer.formattedClock(at: model.clockTick))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.84))
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
-                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .foregroundStyle(tint)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
-                .buttonStyle(NotchTactileButtonStyle())
-                .help(appState.t("notch.timer.add_5m"))
-                .accessibilityLabel(appState.t("notch.timer.add_5m"))
-
-                Button {
-                    onToggleTimerPause()
-                } label: {
-                    Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .scaleEffect(0.84)
-                        .foregroundStyle(NotchInk.secondary)
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
-                        .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
-                        .background(Color.white.opacity(0.12), in: Circle())
-                }
-                .buttonStyle(NotchTactileButtonStyle())
-                .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
-
-                Button {
-                    onCancelTimer()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .scaleEffect(0.82)
-                        .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
-                        .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }
-                .buttonStyle(NotchTactileButtonStyle())
-                .help(appState.t("notch.timer.cancel"))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.5))
-            .fixedSize()
-            .contextMenu {
-                Button(appState.f("notch.timer.adjust_plus_fmt", 1)) {
-                    onExtendTimer(60)
-                }
-                Button(appState.f("notch.timer.adjust_plus_fmt", 5)) {
-                    onExtendTimer(5 * 60)
-                }
-                Button(appState.f("notch.timer.adjust_plus_fmt", 10)) {
-                    onExtendTimer(10 * 60)
-                }
-                Divider()
-                Button(appState.f("notch.timer.adjust_minus_fmt", 1)) {
-                    onExtendTimer(-60)
-                }
-                .disabled(timer.remainingSeconds(at: model.clockTick) <= 60)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .frame(height: 24)
+                .background(tint.opacity(0.16), in: Capsule())
+                .accessibilityLabel(appState.t(NotchRailTool.timer.titleKey))
+                .accessibilityValue(timer.formattedClock(at: model.clockTick))
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
         } else if model.showTimerPresetBar {
@@ -493,6 +422,91 @@ extension NotchIslandSurfaceView {
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
         }
+    }
+
+    private func fullTimerControls(_ timer: NotchTimerState, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: timer.isBreak ? "cup.and.saucer.fill" : "timer")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(verbatim: timer.formattedClock(at: model.clockTick))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(timer.isPaused ? 0.56 : 0.92))
+                .appleNumericRoll(value: Double(Int(ceil(timer.remainingSeconds(at: model.clockTick)))))
+                .lineLimit(1)
+                .fixedSize()
+            Button {
+                onExtendTimer(5 * 60)
+            } label: {
+                Text(verbatim: "+5")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.84))
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
+                    .background(Color.white.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(NotchTactileButtonStyle())
+            .help(appState.t("notch.timer.add_5m"))
+            .accessibilityLabel(appState.t("notch.timer.add_5m"))
+
+            Button {
+                onToggleTimerPause()
+            } label: {
+                Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .scaleEffect(0.84)
+                    .foregroundStyle(NotchInk.secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
+                    .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(NotchTactileButtonStyle())
+            .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
+
+            Button {
+                onCancelTimer()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .scaleEffect(0.82)
+                    .foregroundStyle(NotchInk.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
+                    .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(NotchTactileButtonStyle())
+            .help(appState.t("notch.timer.cancel"))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(tint.opacity(0.16), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.5))
+        .fixedSize()
+        .contextMenu { timerAdjustments(timer) }
+    }
+
+    @ViewBuilder
+    private func timerAdjustments(_ timer: NotchTimerState) -> some View {
+        Button(appState.f("notch.timer.adjust_plus_fmt", 1)) {
+            onExtendTimer(60)
+        }
+        Button(appState.f("notch.timer.adjust_plus_fmt", 5)) {
+            onExtendTimer(5 * 60)
+        }
+        Button(appState.f("notch.timer.adjust_plus_fmt", 10)) {
+            onExtendTimer(10 * 60)
+        }
+        Divider()
+        Button(appState.f("notch.timer.adjust_minus_fmt", 1)) {
+            onExtendTimer(-60)
+        }
+        .disabled(timer.remainingSeconds(at: model.clockTick) <= 60)
     }
 
     @ViewBuilder

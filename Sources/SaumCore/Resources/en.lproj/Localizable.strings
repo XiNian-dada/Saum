@@ -1526,4 +1526,7 @@
 "memory.reclaim.confirm.batch_message_fmt" = "Selected: %@\nCombined footprint: %@, including compressed and swapped pages.\nApps are asked to quit normally; background processes receive SIGTERM. Apps that decline a normal quit may also receive SIGTERM. Review unsaved work before continuing.";
 "error.memory.purge_unavailable" = "The macOS purge command is unavailable on this system.";
 
+"settings.notch.pinned_tools" = "Pinned tools";
+"settings.notch.unpin_tool" = "Unpin";
+"settings.notch.add_tool" = "Pin a fourth tool";
 "notch.drop.space_preview" = "Space to Quick Look";

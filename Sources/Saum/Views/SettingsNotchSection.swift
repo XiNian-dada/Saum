@@ -81,6 +81,7 @@ extension SettingsView {
                 Toggle(state.t("settings.notch.hover_expand"), isOn: $state.prefs.notchHoverToExpand)
                 Toggle(state.t("settings.notch.drop_shelf"), isOn: $state.prefs.notchDropShelfEnabled)
                 Toggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
+                SettingsNotchToolsView(state: state)
                 Toggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
                 alignedSwitchRow(
                     state.t("settings.notch.countdown_hints"),

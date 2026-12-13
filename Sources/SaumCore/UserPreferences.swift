@@ -154,6 +154,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowBrightnessHUD: Bool = true
     public var notchShowPrivacyIndicators: Bool = true
     public var notchDropShelfEnabled: Bool = true
+    public var notchPinnedTools = NotchRailTool.defaults
     public var notchOnlineArtwork: Bool = false
     public var notchShowLyrics: Bool = false
     public var notchShowCollapsedLyrics: Bool = false
@@ -301,6 +302,8 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&notchShowBrightnessHUD, forKey: .notchShowBrightnessHUD, diagnostics: diagnostics)
         c.decodeLossy(&notchShowPrivacyIndicators, forKey: .notchShowPrivacyIndicators, diagnostics: diagnostics)
         c.decodeLossy(&notchDropShelfEnabled, forKey: .notchDropShelfEnabled, diagnostics: diagnostics)
+        c.decodeLossy(&notchPinnedTools, forKey: .notchPinnedTools, diagnostics: diagnostics)
+        notchPinnedTools = NotchRailTool.normalized(notchPinnedTools)
         c.decodeLossy(&notchOnlineArtwork, forKey: .notchOnlineArtwork, diagnostics: diagnostics)
         c.decodeLossy(&notchShowLyrics, forKey: .notchShowLyrics, diagnostics: diagnostics)
         c.decodeLossy(&notchShowCollapsedLyrics, forKey: .notchShowCollapsedLyrics, diagnostics: diagnostics)
