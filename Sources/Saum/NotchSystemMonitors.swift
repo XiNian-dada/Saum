@@ -232,19 +232,28 @@ final class NotchNetworkMonitor {
     var onTransition: ((NetworkTransitionNotice) -> Void)?
 
     private var monitor: NWPathMonitor?
-    private var tracker = NetworkTransitionTracker()
-    private var hasReceivedBaseline = false
+    private var settler = NetworkPathSettler()
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var debounceTask: Task<Void, Never>?
-    private var isRunning = false
 
     func start() {
-        guard !isRunning else { return }
-        isRunning = true
-        hasReceivedBaseline = false
-        tracker = NetworkTransitionTracker()
+        guard monitor == nil else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.settler.willSleep()
+                self?.scheduleSettlement()
+            }
+        })
+        workspaceObservers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.settler.didWake()
+                self?.scheduleSettlement()
+            }
+        })
 
         let pathMonitor = NWPathMonitor()
-        pathMonitor.pathUpdateHandler = { [weak self] path in
+        pathMonitor.pathUpdateHandler = { [weak self, weak pathMonitor] path in
             let iface: NetworkInterfaceKind = if path.usesInterfaceType(.wiredEthernet) {
                 .wiredEthernet
             } else if path.usesInterfaceType(.cellular) {
@@ -259,8 +268,10 @@ final class NotchNetworkMonitor {
                 isExpensive: path.isExpensive,
                 interface: iface
             )
-            Task { @MainActor [weak self] in
-                self?.handleSnapshot(snapshot)
+            Task { @MainActor [weak self, weak pathMonitor] in
+                guard let self, let pathMonitor, monitor === pathMonitor else { return }
+                settler.receive(snapshot)
+                scheduleSettlement()
             }
         }
         let queue = DispatchQueue(label: "com.leeinx.saum.networkMonitor", qos: .utility)
@@ -269,30 +280,26 @@ final class NotchNetworkMonitor {
     }
 
     func stop() {
-        guard isRunning else { return }
-        isRunning = false
+        guard monitor != nil else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { center.removeObserver(observer) }
+        workspaceObservers.removeAll()
         debounceTask?.cancel()
         debounceTask = nil
         monitor?.cancel()
         monitor = nil
-        hasReceivedBaseline = false
-        tracker = NetworkTransitionTracker()
+        settler = NetworkPathSettler()
     }
 
-    private func handleSnapshot(_ snapshot: NetworkPathSnapshot) {
-        guard isRunning else { return }
-        if !hasReceivedBaseline {
-            hasReceivedBaseline = true
-            _ = tracker.update(snapshot)
-            return
-        }
+    private func scheduleSettlement() {
         debounceTask?.cancel()
+        debounceTask = nil
+        guard let deadline = settler.deadline else { return }
         debounceTask = Task { [weak self] in
-            // Debounce brief wake/roaming transitions so transient dropouts never spam the Notch Island.
-            try? await Task.sleep(for: .milliseconds(1400))
-            guard !Task.isCancelled, let self, self.isRunning else { return }
-            if let notice = self.tracker.update(snapshot) {
-                self.onTransition?(notice)
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled, let self else { return }
+            if let notice = settler.settle() {
+                onTransition?(notice)
             }
         }
     }

@@ -348,6 +348,47 @@ public struct NetworkTransitionTracker: Sendable {
     }
 }
 
+/// Compare the last stable path before sleep with the settled path after wake.
+public struct NetworkPathSettler: Sendable {
+    private var tracker = NetworkTransitionTracker()
+    private var hasBaseline = false
+    private var isAsleep = false
+    private var pending: NetworkPathSnapshot?
+    private var wakeDeadline: ContinuousClock.Instant?
+    public private(set) var deadline: ContinuousClock.Instant?
+
+    public init() {}
+
+    public mutating func willSleep() {
+        isAsleep = true
+        deadline = nil
+    }
+
+    public mutating func didWake(at now: ContinuousClock.Instant = .now) {
+        isAsleep = false
+        wakeDeadline = now + .seconds(5)
+        if pending != nil { deadline = wakeDeadline }
+    }
+
+    public mutating func receive(_ snapshot: NetworkPathSnapshot, at now: ContinuousClock.Instant = .now) {
+        if !hasBaseline {
+            hasBaseline = true
+            _ = tracker.update(snapshot)
+            return
+        }
+        pending = snapshot
+        guard !isAsleep else { return }
+        deadline = max(now + .milliseconds(1400), wakeDeadline ?? now)
+    }
+
+    public mutating func settle(at now: ContinuousClock.Instant = .now) -> NetworkTransitionNotice? {
+        guard let deadline, now >= deadline, let pending else { return nil }
+        self.deadline = nil
+        self.pending = nil
+        return tracker.update(pending)
+    }
+}
+
 // MARK: - Bluetooth HID Peripherals (Keyboard / Mouse / Trackpad / Gamepad)
 
 public enum BluetoothPeripheralKind: String, Equatable, Sendable {

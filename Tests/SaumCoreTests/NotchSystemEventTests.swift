@@ -111,6 +111,48 @@ final class NotchSystemEventTests: XCTestCase {
         XCTAssertEqual(restored?.kind, .restoredOnline(interface: .wiredEthernet))
     }
 
+    func testNetworkSleepCancelsPendingLossAndWakeCoalescesRoaming() {
+        let start = ContinuousClock.now
+        let wake = start + .seconds(60)
+        let wifi = NetworkPathSnapshot(isSatisfied: true, isExpensive: false, interface: .wifi)
+        let offline = NetworkPathSnapshot(isSatisfied: false, isExpensive: false, interface: .other)
+        var paths = NetworkPathSettler()
+        paths.receive(wifi, at: start)
+        XCTAssertNil(paths.deadline)
+        paths.receive(offline, at: start + .seconds(1))
+        XCTAssertEqual(paths.deadline, start + .milliseconds(2400))
+        paths.willSleep()
+        XCTAssertNil(paths.deadline)
+        XCTAssertNil(paths.settle(at: wake))
+        paths.didWake(at: wake)
+        XCTAssertNil(paths.settle(at: wake + .seconds(3)))
+        paths.receive(wifi, at: wake + .seconds(4))
+        XCTAssertEqual(paths.deadline, wake + .milliseconds(5400))
+        XCTAssertNil(paths.settle(at: wake + .seconds(6)))
+        XCTAssertNil(paths.deadline)
+    }
+
+    func testNetworkWakeDeliversStableLossRestorationAndHotspotOnce() {
+        let start = ContinuousClock.now
+        let wake = start + .seconds(60)
+        let wifi = NetworkPathSnapshot(isSatisfied: true, isExpensive: false, interface: .wifi)
+        var paths = NetworkPathSettler()
+        paths.receive(wifi, at: start)
+        paths.willSleep()
+        paths.receive(NetworkPathSnapshot(isSatisfied: false, isExpensive: false, interface: .other), at: start + .seconds(1))
+        XCTAssertNil(paths.deadline)
+        paths.didWake(at: wake)
+        XCTAssertEqual(paths.settle(at: wake + .seconds(5))?.kind, .wentOffline)
+        XCTAssertNil(paths.settle(at: wake + .seconds(6)))
+        paths.receive(wifi, at: wake + .seconds(7))
+        XCTAssertEqual(paths.settle(at: wake + .seconds(9))?.kind, .restoredOnline(interface: .wifi))
+        paths.willSleep()
+        paths.didWake(at: wake + .seconds(20))
+        XCTAssertNil(paths.deadline)
+        paths.receive(NetworkPathSnapshot(isSatisfied: true, isExpensive: true, interface: .wifi), at: wake + .seconds(21))
+        XCTAssertEqual(paths.settle(at: wake + .seconds(25))?.kind, .connectedHotspot)
+    }
+
     func testBluetoothPeripheralTrackerLifecycleAndLowBatteryHysteresis() {
         XCTAssertEqual(BluetoothPeripheralKind.classify(usagePage: 0x01, usage: 0x06, productName: "Magic Keyboard"), .keyboard)
         XCTAssertEqual(BluetoothPeripheralKind.classify(usagePage: 0x01, usage: 0x02, productName: "MX Master 3S"), .mouse)
