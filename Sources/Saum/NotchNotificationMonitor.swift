@@ -75,7 +75,6 @@ final class NotchNotificationMonitor {
     var iconLoadGeneration: UInt64 = 0
     var iconCache: [String: NSImage] = [:]
     var iconCacheOrder: [String] = []
-    var iconLookup = LocalAppIconLookup()
     var notificationIconLoader: NotificationIconLoader?
     var pendingNotificationIcons: [String: NotificationIconRequest] = [:]
     static let maxCachedIcons = 24
@@ -127,7 +126,6 @@ final class NotchNotificationMonitor {
         updateAccessStatus(ax: nil, db: false)
         iconCache.removeAll(keepingCapacity: false)
         iconCacheOrder.removeAll(keepingCapacity: false)
-        iconLookup = LocalAppIconLookup()
     }
 
     func updateAccessStatus(ax: Bool?, db: Bool) {

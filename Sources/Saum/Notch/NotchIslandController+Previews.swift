@@ -625,7 +625,7 @@ extension NotchIslandController {
             body: appState.t("notch.notif.preview_single_body"),
             isMirroredFromPhone: false
         )
-        let icon = notificationMonitor.resolveLocalAppIcon(bundleIdentifier: nil, appName: "Antigravity")
+        let icon = notificationMonitor.previewIcon(for: sample)
         handleIncomingNotification(sample, icon: icon, axBanner: nil, bypassMuteAndMode: true)
     }
 
@@ -673,18 +673,16 @@ extension NotchIslandController {
             )
         ]
         for item in samples {
-            let icon = notificationMonitor.resolveLocalAppIcon(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+            let icon = notificationMonitor.previewIcon(for: item)
             handleIncomingNotification(item, icon: icon, axBanner: nil, bypassMuteAndMode: true)
         }
     }
 
     func previewPairedNotifications() {
-        for bundle in ["com.apple.finder", "com.apple.Safari"] {
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { continue }
-            let name = url.deletingPathExtension().lastPathComponent
+        for (bundle, name) in [("com.apple.finder", "Finder"), ("com.apple.Safari", "Safari")] {
             let item = NotchNotificationItem(source: .notificationDatabase, bundleIdentifier: bundle,
                 appName: name, title: name, body: appState.t("notch.notif.preview_chat_body"))
-            handleIncomingNotification(item, icon: NSWorkspace.shared.icon(forFile: url.path),
+            handleIncomingNotification(item, icon: notificationMonitor.previewIcon(for: item),
                                        axBanner: nil, bypassMuteAndMode: true)
         }
     }

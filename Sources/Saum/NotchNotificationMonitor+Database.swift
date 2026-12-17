@@ -238,9 +238,10 @@ extension NotchNotificationMonitor {
         for item: NotchNotificationItem,
         key: String,
         knownURL: URL?,
-        fallbackAppName: String? = nil
+        fallbackAppName: String? = nil,
+        isPreview: Bool = false
     ) {
-        guard mode != .off, onIconUpdated != nil, !key.isEmpty else { return }
+        guard isPreview || mode != .off, onIconUpdated != nil, !key.isEmpty else { return }
         if var request = pendingNotificationIcons[key] {
             // Prioritize the newest rows without retaining an unbounded list during a burst.
             if request.notificationIDs.count == Self.maxPendingNotificationIconIDs {
@@ -438,21 +439,17 @@ extension NotchNotificationMonitor {
 
     // MARK: - Bounded Local App Icon Resolution
 
-    func resolveLocalAppIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
-        resolveIcon(bundleIdentifier: bundleIdentifier, appName: appName)
+    // Preview surfaces have no live notification backend. Keep icon discovery off the animation path.
+    func previewIcon(for item: NotchNotificationItem) -> NSImage? {
+        let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
+        if let cached = iconCache[key] { return cached }
+        loadNotificationIcon(for: item, key: key, knownURL: nil, isPreview: true)
+        return nil
     }
 
     static func iconCacheKey(bundleIdentifier: String?, appName: String) -> String {
         let identifier = LocalAppIconLookup.normalizedBundleIdentifier(bundleIdentifier) ?? ""
         return (identifier.isEmpty ? appName : identifier).lowercased()
-    }
-
-    func resolveIcon(bundleIdentifier: String?, appName: String) -> NSImage? {
-        let key = Self.iconCacheKey(bundleIdentifier: bundleIdentifier, appName: appName)
-        if let cached = iconCache[key] { return cached }
-        guard let icon = iconLookup.load(bundleIdentifier: bundleIdentifier, appName: appName) else { return nil }
-        cacheIcon(icon, forKey: key)
-        return icon
     }
 
     func cacheIcon(_ image: NSImage, forKey key: String) {

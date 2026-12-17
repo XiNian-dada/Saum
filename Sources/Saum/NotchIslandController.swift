@@ -203,6 +203,13 @@ final class NotchIslandController {
             model.isDownloadInteractionActive = active
             scheduleDownloadDismiss()
         }
+        notificationMonitor.onIconUpdated = { [weak self] id, icon in
+            guard let self, self.notificationQueue.items.contains(where: { $0.id == id }) else { return }
+            self.notificationIcons[id] = icon
+            if let index = self.model.visibleNotifications.firstIndex(where: { $0.id == id }) {
+                self.model.visibleNotifications[index].icon = icon
+            }
+        }
         guard !self.isPreviewSurface else { return }
         appState.hasHardwareNotchScreen = (Self.selectPhysicalNotchScreen() != nil)
 
@@ -333,13 +340,6 @@ final class NotchIslandController {
         }
         notificationMonitor.onNotificationReceived = { [weak self] item, icon, axBanner in
             self?.handleIncomingNotification(item, icon: icon, axBanner: axBanner)
-        }
-        notificationMonitor.onIconUpdated = { [weak self] id, icon in
-            guard let self, self.notificationQueue.items.contains(where: { $0.id == id }) else { return }
-            self.notificationIcons[id] = icon
-            if let index = self.model.visibleNotifications.firstIndex(where: { $0.id == id }) {
-                self.model.visibleNotifications[index].icon = icon
-            }
         }
     }
 
