@@ -21,24 +21,20 @@ struct NotchDownloadCardView: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    ZStack {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .foregroundStyle(NotchInk.primary)
-                            .opacity(isCompleted ? 0 : 1)
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(SaumPalette.normal)
-                            .opacity(isCompleted ? 1 : 0)
-                    }
+                    Image(systemName: isCompleted ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                        .foregroundStyle(isCompleted ? SaumPalette.normal : NotchInk.primary)
+                        .contentTransition(.identity)
                         .font(.system(size: 24, weight: .medium))
                         .frame(width: 30, height: 30)
-                        .animation(statusAnimation, value: isCompleted)
+                        .animation(nil, value: isCompleted)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.middle)
                             .help(item.displayName)
                         Text(status).font(NotchType.callout).monospacedDigit().foregroundStyle(NotchInk.tertiary)
-                            .lineLimit(1).contentTransition(.opacity)
-                            .animation(statusAnimation, value: isCompleted)
+                            .lineLimit(1)
+                            .contentTransition(.identity)
+                            .animation(nil, value: status)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -92,7 +88,7 @@ struct NotchDownloadCardView: View {
                     .font(NotchType.caption.monospacedDigit())
                     .foregroundStyle(NotchInk.tertiary)
                 }
-                .transition(.opacity.animation(statusAnimation))
+                .transition(.identity)
             }
         }
         .padding(.horizontal, earRadius + 16)
@@ -117,10 +113,6 @@ struct NotchDownloadCardView: View {
 
     private var otherCount: Int {
         activeItems.filter { $0.id != item.id || $0.startedAt != item.startedAt }.count
-    }
-
-    private var statusAnimation: Animation {
-        .easeOut(duration: reduceMotion ? 0.12 : 0.2)
     }
 
     private var status: String {

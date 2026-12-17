@@ -151,7 +151,6 @@ final class AppKitTabDeckNSView: NSView {
     var hosts: [AppState.Tab: NSHostingView<AnyView>] = [:]
     var lruOrder: [AppState.Tab] = []
     var mountedTab: AppState.Tab?
-    var transitionGeneration: UInt64 = 0
 
     init(state: AppState) {
         self.state = state
@@ -173,7 +172,6 @@ final class AppKitTabDeckNSView: NSView {
     }
 
     func tearDownAll() {
-        transitionGeneration &+= 1
         for host in hosts.values {
             host.layer?.removeAllAnimations()
             host.removeFromSuperview()
@@ -192,8 +190,6 @@ final class AppKitTabDeckNSView: NSView {
             return
         }
 
-        transitionGeneration &+= 1
-        let gen = transitionGeneration
         let previousTab = mountedTab
         let hadPreviousMounted = (previousTab != nil) && isPopoverOpen
         let shouldAnimate = hadPreviousMounted && !reduceMotion
@@ -203,27 +199,13 @@ final class AppKitTabDeckNSView: NSView {
         let newIdx = tabs.firstIndex(of: selectedTab) ?? 0
         let direction: CGFloat = newIdx >= oldIdx ? 1.0 : -1.0
 
-        // Detach any stale third host immediately; keep only the directly outgoing tab alive for a brief GPU cross-slide.
-        for (tab, host) in hosts where tab != selectedTab && tab != previousTab {
-            host.layer?.removeAllAnimations()
-            host.layer?.opacity = 1
-            host.isHidden = false
-            host.removeFromSuperview()
+        // Put only one text layer on screen even when rapid switches interrupt the glide.
+        // The previous host stays in the LRU and stops receiving updates while detached.
+        if let previousTab, let previous = hosts[previousTab] {
+            previous.layer?.removeAnimation(forKey: "saumTabGlide")
+            previous.removeFromSuperview()
         }
 
-        let outgoingHost: NSHostingView<AnyView>? = (previousTab != nil && previousTab != selectedTab) ? hosts[previousTab!] : nil
-        if let prevHost = outgoingHost, !shouldAnimate {
-            prevHost.layer?.removeAllAnimations()
-            prevHost.layer?.opacity = 1
-            prevHost.isHidden = false
-            prevHost.removeFromSuperview()
-        }
-
-        let returningLayer = hosts[selectedTab].flatMap { host in
-            host.superview === self ? host.layer?.presentation() : nil
-        }
-        let startOffset = returningLayer?.transform.m41 ?? direction * 16
-        let startOpacity = returningLayer?.opacity ?? 0
         let activeHost: NSHostingView<AnyView>
         if let cached = hosts[selectedTab] {
             if cached.superview !== self {
@@ -260,61 +242,19 @@ final class AppKitTabDeckNSView: NSView {
         mountedTab = selectedTab
 
         if shouldAnimate {
-            // Coordinated directional exit on outgoing tab (zero SwiftUI frames, auto-hides on completion).
-            if let prevHost = outgoingHost, prevHost.superview === self, prevHost !== activeHost {
-                prevHost.wantsLayer = true
-                if let prevLayer = prevHost.layer {
-                    let currentOffset = prevLayer.presentation()?.transform.m41 ?? 0
-                    let currentOpacity = prevLayer.presentation()?.opacity ?? prevLayer.opacity
-                    prevLayer.removeAllAnimations()
-                    let exitSlide = CABasicAnimation(keyPath: "transform.translation.x")
-                    exitSlide.fromValue = currentOffset
-                    exitSlide.toValue = -direction * 10
-                    exitSlide.duration = 0.16
-                    exitSlide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-                    let exitFade = CABasicAnimation(keyPath: "opacity")
-                    exitFade.fromValue = currentOpacity
-                    exitFade.toValue = Float(0.0)
-                    exitFade.duration = 0.16
-                    exitFade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-                    let exitGroup = CAAnimationGroup()
-                    exitGroup.animations = [exitSlide, exitFade]
-                    exitGroup.duration = 0.16
-
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    CATransaction.setCompletionBlock { [weak self, weak prevHost] in
-                        Task { @MainActor in
-                            guard let self, let prevHost, self.transitionGeneration == gen else { return }
-                            // Detach inactive host so it stops processing SwiftUI invalidations while cached.
-                            if self.hosts[self.mountedTab ?? selectedTab] !== prevHost {
-                                prevHost.layer?.opacity = 1
-                                prevHost.isHidden = false
-                                prevHost.removeFromSuperview()
-                            }
-                        }
-                    }
-                    prevLayer.opacity = 0
-                    prevLayer.add(exitGroup, forKey: "saumTabExit")
-                    CATransaction.commit()
-                }
-            }
-
             activeHost.wantsLayer = true
             if let hostLayer = activeHost.layer {
                 hostLayer.removeAllAnimations()
                 hostLayer.opacity = 1
 
                 let glide = CABasicAnimation(keyPath: "transform.translation.x")
-                glide.fromValue = startOffset
+                glide.fromValue = direction * 12
                 glide.toValue = 0.0
                 glide.duration = 0.22
                 glide.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.82, 0.24, 1)
 
                 let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = startOpacity
+                fade.fromValue = Float(0.78)
                 fade.toValue = Float(1.0)
                 fade.duration = 0.15
                 fade.timingFunction = CAMediaTimingFunction(name: .easeOut)

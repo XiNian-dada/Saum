@@ -327,7 +327,7 @@ struct FansTabView: View {
                     } else if state.fans.count > 1 {
                         Toggle(
                             state.t("fans.control.sync_all"),
-                            isOn: reduceMotion ? $syncAllFans : $syncAllFans.animation(SaumMotion.smooth)
+                            isOn: $syncAllFans
                         )
                         .toggleStyle(.switch)
                         .controlSize(.small)
@@ -409,7 +409,6 @@ struct FansTabView: View {
                                 .monospacedDigit()
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .transition(reduceMotion ? .opacity : .appleCardSwap)
                     } else {
                         VStack(spacing: 8) {
                             ForEach(state.fans) { fan in
@@ -451,7 +450,6 @@ struct FansTabView: View {
                                 }
                             }
                         }
-                        .transition(reduceMotion ? .opacity : .appleCardSwap)
                     }
 
                     HStack(spacing: 8) {
@@ -519,7 +517,7 @@ struct FansTabView: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: syncAllFans)
+        .modifier(SectionEntrance(selection: syncAllFans, reduceMotion: reduceMotion))
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: showingManualEditor)
     }
 

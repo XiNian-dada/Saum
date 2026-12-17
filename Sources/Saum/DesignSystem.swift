@@ -78,6 +78,25 @@ struct ErrorShakeEffect: ViewModifier, Animatable {
     }
 }
 
+// Switch text and controls atomically. Animate only the incoming content's position.
+struct SectionEntrance<Value: Equatable & Sendable>: ViewModifier {
+    let selection: Value
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content.transaction(value: selection) { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
+        .keyframeAnimator(initialValue: CGFloat.zero, trigger: reduceMotion ? nil : selection) { content, offset in
+            content.offset(y: offset.isFinite ? offset : 0)
+        } keyframes: { _ in
+            CubicKeyframe(4, duration: 0.05)
+            CubicKeyframe(0, duration: 0.14)
+        }
+    }
+}
+
 extension View {
     func appleNumericRoll(value: Double) -> some View {
         modifier(AppleNumericRollModifier(value: value))

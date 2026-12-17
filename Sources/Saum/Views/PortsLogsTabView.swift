@@ -143,15 +143,7 @@ struct PortsLogsTabView: View {
             )
             Picker(state.t("tab.ports"), selection: Binding(
                 get: { activeSection },
-                set: { next in
-                    if reduceMotion {
-                        state.selectedPortsSection = next
-                    } else {
-                        withAnimation(SaumMotion.panel) {
-                            state.selectedPortsSection = next
-                        }
-                    }
-                }
+                set: { state.selectedPortsSection = $0 }
             )) {
                 Text(verbatim: "\(state.t("ports.segment.ports")) (\(searchSnapshot.portCount))")
                     .monospacedDigit()
@@ -167,7 +159,7 @@ struct PortsLogsTabView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            Group {
+            VStack(spacing: 0) {
                 switch activeSection {
                 case .ports:
                     portsSection
@@ -181,10 +173,8 @@ struct PortsLogsTabView: View {
                     }
                 }
             }
-            .id(activeSection)
-            .transition(reduceMotion ? .opacity : .appleCardSwap)
+            .modifier(SectionEntrance(selection: activeSection, reduceMotion: reduceMotion))
         }
-        .animation(reduceMotion ? nil : SaumMotion.panel, value: activeSection)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.hideExpectedSystemPorts)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.devCaches.count)
         .processTerminationDialog($portPendingTermination, state: state)

@@ -58,13 +58,10 @@ struct OnboardingView: View {
                 let transition: AnyTransition = reduceMotion
                     ? .opacity
                     : .asymmetric(
-                        insertion: .opacity
-                            .combined(with: .offset(x: model.slideDirection * 22))
-                            .combined(with: .scale(scale: 0.975, anchor: model.slideDirection >= 0 ? .trailing : .leading)),
-                        removal: .opacity
-                            .combined(with: .offset(x: -model.slideDirection * 18))
-                            .combined(with: .scale(scale: 0.985, anchor: model.slideDirection >= 0 ? .leading : .trailing))
-                            .animation(.easeOut(duration: 0.14))
+                        insertion: .offset(x: model.slideDirection * 16)
+                            .combined(with: .scale(scale: 0.975, anchor: model.slideDirection >= 0 ? .trailing : .leading))
+                            .animation(.easeOut(duration: 0.16)),
+                        removal: .identity
                     )
 
                 Group {
@@ -142,7 +139,9 @@ struct OnboardingView: View {
 
     func triggerStepReveal(for step: OnboardingStep) {
         stepRevealTask?.cancel()
-        if reduceMotion {
+        // The page transition already animates returning content. Resetting its shared
+        // reveal state would also hide the departing page during a reversal.
+        if reduceMotion || stepRevealStage == 3 {
             stepRevealStage = 3
             readyBadgePopped = (step == .ready)
             return
