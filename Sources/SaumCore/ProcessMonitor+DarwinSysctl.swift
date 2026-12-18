@@ -30,6 +30,33 @@ extension ProcessMonitor {
         return []
     }
 
+    static func collectUserPIDs(uid: UInt32) -> [pid_t] {
+        let entryStride = MemoryLayout<pid_t>.stride
+        let estimatedBytes = Int(proc_listpids(UInt32(PROC_UID_ONLY), uid, nil, 0))
+        guard estimatedBytes > 0 else { return collectAllPIDs() }
+
+        var capacity = max(64, estimatedBytes / entryStride + 64)
+        for attempt in 0..<4 {
+            var pids = [pid_t](repeating: 0, count: capacity)
+            let byteSize = Int32(clamping: capacity * entryStride)
+            let bytesReturned = Int(pids.withUnsafeMutableBufferPointer { buffer in
+                proc_listpids(
+                    UInt32(PROC_UID_ONLY),
+                    uid,
+                    buffer.baseAddress,
+                    byteSize
+                )
+            })
+            guard bytesReturned > 0 else { return collectAllPIDs() }
+            let countReturned = bytesReturned / entryStride
+            if bytesReturned < Int(byteSize) || attempt == 3 {
+                return Array(pids.prefix(min(capacity, countReturned)))
+            }
+            capacity = max(capacity * 2, countReturned + 128)
+        }
+        return []
+    }
+
     static func listAllKInfoProcs() -> [NativeKInfoProc]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
         var byteSize: Int = 0
@@ -181,7 +208,7 @@ extension ProcessMonitor {
 
     /// Pure parser for Darwin `KERN_PROCARGS2` layout:
     /// `[Int32 argc][exec_path\0][\0 padding...][argv[0]\0]...[argv[argc-1]\0][envp...]`
-    /// Stops strictly after `argc` arguments so environment variables are never read; returns `nil` if truncated.
+    /// Stops strictly after `argc` arguments so environment variables are never read and returns `nil` if truncated.
     static func parseProcArgs2Buffer(_ bytes: UnsafeBufferPointer<UInt8>) -> String? {
         if case .complete(let cmd) = parseProcArgs2BufferDetailed(bytes) {
             return cmd
@@ -205,7 +232,7 @@ extension ProcessMonitor {
         while cursor < count && bytes[cursor] != 0 {
             cursor += 1
         }
-        // `exec_path` must be NUL-terminated within the buffer; hitting `count` means the buffer truncated mid-path.
+        // `exec_path` must be NUL-terminated within the buffer. Hitting `count` means the buffer truncated mid-path.
         guard cursor < count else { return .truncated }
         let execPath = cursor > execStart
             ? String(decoding: bytes[execStart..<cursor], as: UTF8.self)
@@ -230,7 +257,7 @@ extension ProcessMonitor {
             while cursor < count && bytes[cursor] != 0 {
                 cursor += 1
             }
-            // Every argument `argv[0..<argc]` must have its NUL terminator inside the buffer; otherwise it was cut off.
+            // Every argument `argv[0..<argc]` must have its NUL terminator inside the buffer or it was cut off.
             guard cursor < count else { return .truncated }
             if cursor > argStart {
                 let rawArg = String(decoding: bytes[argStart..<cursor], as: UTF8.self)

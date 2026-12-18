@@ -370,23 +370,22 @@ extension AppDelegate {
                 overflowController?.attach(statusItem: statusItem, barrierStatusItem: barrier)
                 if let win = barrier.button?.window {
                     barrierMoveObserver = NotificationCenter.default.addObserver(
-                        forName: NSWindow.didMoveNotification,
-                        object: win,
-                        queue: .main
+                        forName: NSWindow.didMoveNotification, object: win, queue: .main
                     ) { [weak self] _ in
-                        Task { @MainActor [weak self] in
-                            self?.updateHideBarrierLayout()
-                        }
+                        MainActor.assumeIsolated { self?.updateHideBarrierLayout() }
                     }
                 }
-                DispatchQueue.main.async { [weak self] in
-                    self?.updateHideBarrierLayout()
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
-                    self?.updateHideBarrierLayout()
-                }
+                DispatchQueue.main.async { [weak self] in self?.updateHideBarrierLayout() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in self?.updateHideBarrierLayout() }
             } else {
                 updateHideBarrierLayout()
+            }
+            if barrierScreenObserver == nil {
+                barrierScreenObserver = NotificationCenter.default.addObserver(
+                    forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updateHideBarrierLayout() }
+                }
             }
         } else {
             removeHideBarrier()
@@ -395,10 +394,11 @@ extension AppDelegate {
 
     func removeHideBarrier() {
         isBarrierTemporarilyUnfolded = false
-        if let obs = barrierMoveObserver {
+        for obs in [barrierMoveObserver, barrierScreenObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(obs)
-            barrierMoveObserver = nil
         }
+        barrierMoveObserver = nil
+        barrierScreenObserver = nil
         if let barrier = barrierStatusItem {
             let defaults = UserDefaults.standard
             let barrierPosKey = "NSStatusItem Preferred Position \(Self.barrierAutosaveName)"
@@ -423,6 +423,11 @@ extension AppDelegate {
     func handleMainStatusWindowMoved() {
         updateHideBarrierLayout()
         notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 140)
+    }
+
+    static func collapsedHideBarrierLength(for mainWindow: NSWindow) -> CGFloat {
+        let width = (mainWindow.screen ?? NSScreen.main ?? NSScreen.screens.first)?.frame.width ?? 2560
+        return min(5120, max(1280, ceil(width + 64)))
     }
 
     func updateHideBarrierLayout(allowSettleRetry: Bool = true) {
@@ -455,8 +460,9 @@ extension AppDelegate {
             }
         }
 
+        let collapsedLength = Self.collapsedHideBarrierLength(for: mainWin)
         let unfolded = state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded
-        let expectedLength: CGFloat = safeLeft ? (unfolded ? 0 : 10000) : 22
+        let expectedLength: CGFloat = safeLeft ? (unfolded ? 0 : collapsedLength) : 22
         let nextVisual = (safeLeft: safeLeft, unfolded: unfolded)
         if let prev = lastBarrierVisualState,
            prev.safeLeft == nextVisual.safeLeft,
@@ -467,15 +473,9 @@ extension AppDelegate {
         lastBarrierVisualState = nextVisual
 
         if safeLeft {
-            if unfolded {
-                barrier.length = 0
-                btn.image = nil
-                btn.toolTip = nil
-            } else {
-                barrier.length = 10000
-                btn.image = nil
-                btn.toolTip = nil
-            }
+            barrier.length = unfolded ? 0 : collapsedLength
+            btn.image = nil
+            btn.toolTip = nil
         } else {
             barrier.length = 22
             let config = NSImage.SymbolConfiguration(pointSize: 12.0, weight: .semibold).applying(.preferringMonochrome())

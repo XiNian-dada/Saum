@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var cleanMinimalAutoRealignAttempts = 0
     var reopenAfterMenuBarLayout = false
     var barrierMoveObserver: NSObjectProtocol?
+    var barrierScreenObserver: NSObjectProtocol?
     var mainStatusMoveObserver: NSObjectProtocol?
     var overflowController: MenuBarOverflowController?
     var notchIslandController: NotchIslandController?
@@ -643,9 +644,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
     }
-
 }
-
 
 /// Thin AppKit container around `NSHostingController` so the pop-open entrance animation runs
 /// 100% on a CoreAnimation GPU layer without touching `NSWindow.frame` or SwiftUI `AttributeGraph`.

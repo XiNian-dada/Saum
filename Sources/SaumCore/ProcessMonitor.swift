@@ -123,17 +123,14 @@ public actor ProcessMonitor {
 
     /// Lightweight zero-fork native sampler for background runaway-CPU & Energy Impact tracking (user-owned processes).
     public func sampleLightweightUserProcesses(now: Date = Date()) -> [ProcessEntry] {
-        let pids = Self.listAllPIDs()
+        let pids = Self.collectUserPIDs(uid: currentUID)
+        let hotThreshold = min(20.0, tracker.cpuThresholdPercent)
         var nextRusage: [Int32: RusageSample] = [:]
         nextRusage.reserveCapacity(pids.count)
-        var nextPaths: [Int32: String] = [:]
-        nextPaths.reserveCapacity(pids.count)
-        var nextIdentityCache: [Int32: CachedIdentity] = [:]
-        nextIdentityCache.reserveCapacity(pids.count)
         var candidates: [LightweightCandidate] = []
-        candidates.reserveCapacity(pids.count)
+        candidates.reserveCapacity(min(pids.count, 8))
         var trackerInputs: [RunawayCPUTracker.SampleInput] = []
-        trackerInputs.reserveCapacity(pids.count)
+        trackerInputs.reserveCapacity(min(pids.count, 8))
 
         for pid in pids where pid > 0 {
             var ri = rusage_info_v6()
@@ -172,56 +169,22 @@ public actor ProcessMonitor {
                 lastCPUPercent: cpuPercent,
                 lastEnergyImpact: energyImpact
             )
+            guard cpuPercent >= hotThreshold else { continue }
+
             let path: String
             let cpuRegressed = prevSample.map { totalTicks < $0.cpuTicks } ?? false
-            let probe = ProcessPathProbeState(path: cachedPathsByPID[pid] ?? "", probedAt: pathProbeDatesByPID[pid]).shouldProbe(now: now, reused: isReusedPID, cpuRegressed: cpuRegressed)
+            let probe = ProcessPathProbeState(
+                path: cachedPathsByPID[pid] ?? "",
+                probedAt: pathProbeDatesByPID[pid]
+            ).shouldProbe(now: now, reused: isReusedPID, cpuRegressed: cpuRegressed)
             let livePath = probe ? Self.readProcessPath(pid: pid) : ""
             path = probe ? livePath : (cachedPathsByPID[pid] ?? "")
             if probe { pathProbeDatesByPID[pid] = now }
-            if !path.isEmpty { nextPaths[pid] = path }
-            let identity: CachedIdentity
-            if !isReusedPID,
-               let cachedId = cachedIdentityByPID[pid],
-               Self.isSameProcessInstance(
-                   cachedId,
-                   uid: currentUID,
-                   startAbstime: startAbstime,
-                   startTimeSec: 0,
-                   startTimeUsec: 0,
-                   knownPath: path
-               ) {
-                if cachedId.startAbstime == 0 && startAbstime != 0 {
-                    identity = CachedIdentity(
-                        uid: cachedId.uid,
-                        startAbstime: startAbstime,
-                        startTimeSec: cachedId.startTimeSec,
-                        startTimeUsec: cachedId.startTimeUsec,
-                        hasFullArgs: cachedId.hasFullArgs,
-                        commandLine: cachedId.commandLine,
-                        name: cachedId.name,
-                        executablePath: cachedId.executablePath,
-                        appGroupName: cachedId.appGroupName,
-                        contextDetail: cachedId.contextDetail
-                    )
-                } else {
-                    identity = cachedId
-                }
-            } else {
-                let parsed = Self.extractIdentity(fromCommandLine: path, knownExecutablePath: path)
-                identity = CachedIdentity(
-                    uid: currentUID,
-                    startAbstime: startAbstime,
-                    startTimeSec: 0,
-                    startTimeUsec: 0,
-                    hasFullArgs: false,
-                    commandLine: path,
-                    name: parsed.name,
-                    executablePath: parsed.executablePath,
-                    appGroupName: parsed.appGroupName,
-                    contextDetail: parsed.contextDetail
-                )
-            }
-            nextIdentityCache[pid] = identity
+            if !path.isEmpty { cachedPathsByPID[pid] = path }
+            let identity = resolveLightweightIdentity(
+                pid: pid, startAbstime: startAbstime, path: path, reused: isReusedPID
+            )
+            cachedIdentityByPID[pid] = identity
 
             trackerInputs.append(RunawayCPUTracker.SampleInput(pid: pid, name: identity.name, cpuPercent: cpuPercent))
             let footprintBytes = ri.ri_phys_footprint > 0 ? ri.ri_phys_footprint : ri.ri_resident_size
@@ -235,9 +198,15 @@ public actor ProcessMonitor {
             )
         }
         previousRusage = nextRusage
-        pathProbeDatesByPID = pathProbeDatesByPID.filter { nextRusage[$0.key] != nil }
-        cachedPathsByPID = nextPaths
-        cachedIdentityByPID = nextIdentityCache
+        if !pathProbeDatesByPID.isEmpty {
+            pathProbeDatesByPID = pathProbeDatesByPID.filter { nextRusage[$0.key] != nil }
+        }
+        if !cachedPathsByPID.isEmpty {
+            cachedPathsByPID = cachedPathsByPID.filter { nextRusage[$0.key] != nil }
+        }
+        if !cachedIdentityByPID.isEmpty {
+            cachedIdentityByPID = cachedIdentityByPID.filter { nextRusage[$0.key] != nil }
+        }
         let sustainedMap = tracker.update(samples: trackerInputs, at: now)
 
         // Closed background anomaly check only constructs ProcessEntry structs for active or sustained-CPU processes.
@@ -245,7 +214,7 @@ public actor ProcessMonitor {
         for cand in candidates {
             let sustained = sustainedMap[cand.pid] ?? 0
             guard cand.cpuPercent >= 20.0 || sustained > 0,
-                  let identity = nextIdentityCache[cand.pid] else { continue }
+                  let identity = cachedIdentityByPID[cand.pid] else { continue }
             activeEntries.append(
                 ProcessEntry(
                     pid: cand.pid,
@@ -472,7 +441,7 @@ public actor ProcessMonitor {
                    (cachedId.startTimeSec != kp.startTimeSec || cachedId.startTimeUsec != kp.startTimeUsec) {
                     isReusedPID = true
                 }
-                // Only invoke `proc_pid_rusage` for current-user processes; non-owned UIDs always return EPERM unprivileged.
+                // Only invoke `proc_pid_rusage` for current-user processes. Other UIDs return EPERM unprivileged.
                 if kp.uid == currentUID {
                     recordRusageSample(pid: pid, isReusedPID: &isReusedPID, now: now, rusageProvider: rusageProvider, into: &buffer)
                 }
