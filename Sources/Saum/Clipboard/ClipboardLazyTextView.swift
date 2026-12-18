@@ -2,12 +2,24 @@ import AppKit
 import SaumCore
 import SwiftUI
 
+enum ClipboardPreviewAction {
+    case activate(option: Bool, shift: Bool)
+    case escape
+    case quickLook
+    case copyItem
+    case deleteItem
+    case togglePin
+    case switchCategory(Int)
+    case selectIndex(Int)
+}
+
 struct ClipboardLazyTextView: View {
     let itemID: UUID
     let text: String
     let isMonospaced: Bool
     let language: AppLanguage
     var onNavigate: ((Int) -> Void)? = nil
+    var onAction: ((ClipboardPreviewAction) -> Void)? = nil
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var loadedBytes = 0
@@ -22,6 +34,7 @@ struct ClipboardLazyTextView: View {
                 text: text,
                 isMonospaced: isMonospaced,
                 onNavigate: onNavigate,
+                onAction: onAction,
                 controller: controller,
                 progress: { loaded, total, complete in
                     loadedBytes = loaded
@@ -30,37 +43,21 @@ struct ClipboardLazyTextView: View {
                 }
             )
             if !isComplete {
+                let loadedText = ByteCountFormatter.string(fromByteCount: Int64(loadedBytes), countStyle: .file)
+                let totalText = ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)
                 HStack(spacing: 8) {
-                    Text(
-                        L10n.format(
-                            "clipboard.preview.loaded_progress",
-                            language: language,
-                            ByteCountFormatter.string(fromByteCount: Int64(loadedBytes), countStyle: .file),
-                            ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)
-                        )
-                    )
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    Button(L10n.string("clipboard.preview.load_all", language: language)) {
-                        controller.loadAllAction?()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.footnote.weight(.medium))
+                    Text(L10n.format("clipboard.preview.loaded_progress", language: language, loadedText, totalText))
+                        .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                    Button(L10n.string("clipboard.preview.load_all", language: language)) { controller.loadAllAction?() }
+                        .buttonStyle(.borderless).font(.footnote.weight(.medium))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background {
-                    if reduceTransparency {
-                        Capsule().fill(Color(nsColor: .controlBackgroundColor))
-                    } else {
-                        Capsule().fill(.regularMaterial)
-                    }
+                    if reduceTransparency { Capsule().fill(Color(nsColor: .controlBackgroundColor)) }
+                    else { Capsule().fill(.regularMaterial) }
                 }
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6)
-                )
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
                 .padding(8)
             }
         }
@@ -77,6 +74,7 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
     let text: String
     let isMonospaced: Bool
     let onNavigate: ((Int) -> Void)?
+    let onAction: ((ClipboardPreviewAction) -> Void)?
     let controller: ClipboardLazyTextController
     let progress: (Int, Int, Bool) -> Void
 
@@ -92,6 +90,7 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
         let textView = ClipboardPreviewTextView(usingTextLayoutManager: true)
         precondition(textView.textLayoutManager != nil)
         textView.onNavigate = onNavigate
+        textView.onAction = onAction
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = false
@@ -128,7 +127,10 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
         coordinator.controller = controller
         controller.loadAllAction = { [weak coordinator] in coordinator?.loadAll() }
         coordinator.progress = progress
-        (coordinator.textView as? ClipboardPreviewTextView)?.onNavigate = onNavigate
+        if let previewTextView = coordinator.textView as? ClipboardPreviewTextView {
+            previewTextView.onNavigate = onNavigate
+            previewTextView.onAction = onAction
+        }
         coordinator.textView?.font = font
         coordinator.textView?.textColor = .labelColor
         if coordinator.itemID != itemID {
@@ -258,23 +260,70 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
 @MainActor
 private final class ClipboardPreviewTextView: NSTextView {
     var onNavigate: ((Int) -> Void)?
+    var onAction: ((ClipboardPreviewAction) -> Void)?
 
     override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if modifiers.isEmpty || modifiers == .numericPad || modifiers == .function || modifiers == [.numericPad, .function] {
-            if event.keyCode == 126 {
-                onNavigate?(-1)
+        let cleanModifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
+        let selection = selectedRange()
+
+        if (event.keyCode == 36 || event.keyCode == 76), cleanModifiers.subtracting([.option, .shift]).isEmpty {
+            onAction?(.activate(option: cleanModifiers.contains(.option), shift: cleanModifiers.contains(.shift)))
+            return
+        }
+        if cleanModifiers.isEmpty {
+            switch event.keyCode {
+            case 126:
+                if selection.length > 0 { setSelectedRange(NSRange(location: selection.location, length: 0)) }
+                else { onNavigate?(-1) }
                 return
-            }
-            if event.keyCode == 125 {
-                onNavigate?(1)
+            case 125:
+                if selection.length > 0 { setSelectedRange(NSRange(location: NSMaxRange(selection), length: 0)) }
+                else { onNavigate?(1) }
                 return
-            }
-            if event.keyCode == 53, selectedRange().length > 0 {
-                setSelectedRange(NSRange(location: 0, length: 0))
+            case 123, 124:
+                let edge = event.keyCode == 123 ? selection.location : NSMaxRange(selection)
+                if selection.length > 0 { setSelectedRange(NSRange(location: edge, length: 0)) }
                 return
+            case 53:
+                if selection.length > 0 { setSelectedRange(NSRange(location: 0, length: 0)) }
+                else { onAction?(.escape) }
+                return
+            case 49:
+                onAction?(.quickLook)
+                return
+            default:
+                break
             }
+        } else if cleanModifiers == .command, handleCommandKey(event, hasSelection: selection.length > 0) {
+            return
         }
         super.keyDown(with: event)
+    }
+
+    private func handleCommandKey(_ event: NSEvent, hasSelection: Bool) -> Bool {
+        guard let onAction else { return false }
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if key == "c" {
+            if hasSelection { copy(nil) } else { onAction(.copyItem) }
+            return true
+        }
+        if key == "a" {
+            selectAll(nil)
+            return true
+        }
+        if let digit = key?.first?.wholeNumberValue, (1...9).contains(digit) {
+            onAction(.selectIndex(digit - 1))
+            return true
+        }
+        let mapped: ClipboardPreviewAction? = switch (key, event.keyCode) {
+        case ("p"?, _): .togglePin
+        case (_, 51): .deleteItem
+        case (_, 123): .switchCategory(-1)
+        case (_, 124): .switchCategory(1)
+        default: nil
+        }
+        guard let mapped else { return false }
+        onAction(mapped)
+        return true
     }
 }

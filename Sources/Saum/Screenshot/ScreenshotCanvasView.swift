@@ -492,6 +492,31 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        if activeTextField != nil {
+            commitActiveTextField()
+        } else if activeDraft != nil {
+            activeDraft = nil
+            activeMosaicBacking = nil
+            annotationDragInitial = nil
+            annotationDragItems = []
+            needsDisplay = true
+        } else if selectedAnnotationID != nil {
+            selectedAnnotationID = nil
+            annotationDragInitial = nil
+            annotationDragItems = []
+            updateToolbarState()
+            needsDisplay = true
+        } else if currentTool != .select {
+            currentTool = .select
+            updateToolbarState()
+            refreshCursor()
+            needsDisplay = true
+        } else {
+            handleEscape()
+        }
+    }
+
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if currentTool == .eyedropper {

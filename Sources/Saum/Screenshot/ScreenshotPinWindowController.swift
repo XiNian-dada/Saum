@@ -9,10 +9,16 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     private var originalSize = NSSize.zero
     private var zoom: CGFloat = 1
     private var language: AppLanguage = .system
+    private var copyButton: NSButton?
+    private var copyButtonImage: NSImage?
+    private var feedbackView: ScreenshotPinFeedbackView?
+    private var feedbackTask: Task<Void, Never>?
+    private var copyFeedbackTask: Task<Void, Never>?
 
     func present(image: NSImage, at rect: NSRect, language: AppLanguage) {
         self.image = image
         self.language = language
+        zoom = 1
         let minimumSide: CGFloat = 64
         let sourceSize = NSSize(width: max(1, rect.width), height: max(1, rect.height))
         let scale = max(1, minimumSide / min(sourceSize.width, sourceSize.height))
@@ -34,6 +40,9 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         panel.onDismiss = { [weak self] in self?.close() }
         panel.onScroll = { [weak self] event in self?.scroll(event) }
         panel.onZoom = { [weak self] delta in self?.changeZoom(by: delta) }
+        panel.onMagnify = { [weak self] delta in
+            self?.changeZoom(by: delta, anchorScreenPoint: NSEvent.mouseLocation, discrete: false)
+        }
         panel.onResetZoom = { [weak self] in self?.setZoom(1) }
         panel.onSave = { [weak self] in self?.saveImage() }
         let view = ScreenshotPinnedImageView(frame: CGRect(origin: .zero, size: originalSize))
@@ -80,6 +89,10 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
                 button.heightAnchor.constraint(equalToConstant: 24)
             ])
             controls.addArrangedSubview(button)
+            if action == #selector(copyImage) {
+                copyButton = button
+                copyButtonImage = image
+            }
         }
         controls.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(controls)
@@ -90,6 +103,30 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         controls.alphaValue = 0
         controls.isHidden = true
         view.controls = controls
+        let feedback = ScreenshotPinFeedbackView()
+        feedback.wantsLayer = true
+        feedback.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
+        feedback.layer?.cornerRadius = 14
+        feedback.layer?.cornerCurve = .continuous
+        feedback.label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        feedback.label.textColor = .white
+        feedback.label.alignment = .center
+        feedback.label.lineBreakMode = .byTruncatingTail
+        feedback.translatesAutoresizingMaskIntoConstraints = false
+        feedback.label.translatesAutoresizingMaskIntoConstraints = false
+        feedback.addSubview(feedback.label)
+        view.addSubview(feedback)
+        NSLayoutConstraint.activate([
+            feedback.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            feedback.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
+            feedback.heightAnchor.constraint(equalToConstant: 28),
+            feedback.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -12),
+            feedback.label.leadingAnchor.constraint(equalTo: feedback.leadingAnchor, constant: 12),
+            feedback.label.trailingAnchor.constraint(equalTo: feedback.trailingAnchor, constant: -12),
+            feedback.label.centerYAnchor.constraint(equalTo: feedback.centerYAnchor)
+        ])
+        feedback.alphaValue = 0
+        feedbackView = feedback
         panel.contentView = view
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
@@ -99,21 +136,60 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         guard let image else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([image])
+        copyFeedbackTask?.cancel()
+        copyButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        showFeedback("✓ " + L10n.string("footer.copied", language: language))
+        copyFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(850))
+            guard !Task.isCancelled, let self else { return }
+            self.copyButton?.image = self.copyButtonImage
+            self.copyFeedbackTask = nil
+        }
     }
 
-    @objc private func resetOpacity() { panel?.alphaValue = 1 }
-
-    private func changeZoom(by delta: CGFloat) {
-        setZoom(zoom + delta)
+    @objc private func resetOpacity() {
+        panel?.alphaValue = 1
+        showFeedback("100%")
     }
 
-    private func setZoom(_ value: CGFloat) {
+    private func changeZoom(by delta: CGFloat, anchorScreenPoint: CGPoint? = nil, discrete: Bool = true) {
+        var value = zoom + delta
+        if discrete, (0.985...1.015).contains(value) || (zoom < 1 && value > 1) || (zoom > 1 && value < 1) {
+            value = 1
+        }
+        setZoom(value, anchorScreenPoint: anchorScreenPoint)
+    }
+
+    private func setZoom(_ value: CGFloat, anchorScreenPoint: CGPoint? = nil) {
         let minimumZoom = 64 / max(1, min(originalSize.width, originalSize.height))
         zoom = min(3, max(minimumZoom, value))
         guard let panel else { return }
+        let frame = panel.frame
+        let anchor = anchorScreenPoint.flatMap { frame.contains($0) ? $0 : nil } ?? CGPoint(x: frame.midX, y: frame.midY)
+        let u = (anchor.x - frame.minX) / max(1, frame.width)
+        let v = (anchor.y - frame.minY) / max(1, frame.height)
         let size = NSSize(width: originalSize.width * zoom, height: originalSize.height * zoom)
-        panel.setFrame(NSRect(x: panel.frame.midX - size.width / 2, y: panel.frame.midY - size.height / 2,
+        panel.setFrame(NSRect(x: anchor.x - size.width * u, y: anchor.y - size.height * v,
                               width: size.width, height: size.height), display: true)
+        showFeedback("\(Int((zoom * 100).rounded()))%")
+    }
+
+    private func showFeedback(_ text: String) {
+        feedbackTask?.cancel()
+        guard let feedbackView else { return }
+        feedbackView.layer?.removeAllAnimations()
+        feedbackView.label.stringValue = text
+        feedbackView.alphaValue = 1
+        feedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(750))
+            guard !Task.isCancelled, let self else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.15
+                self.feedbackView?.animator().alphaValue = 0
+            }, completionHandler: nil)
+            self.feedbackTask = nil
+        }
     }
 
     @objc private func saveImage() {
@@ -138,16 +214,28 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     private func scroll(_ event: NSEvent) {
         guard let panel else { return }
         let delta = event.scrollingDeltaY
+        guard delta != 0, event.hasPreciseScrollingDeltas || abs(delta) >= 0.01 else { return }
+        let step: CGFloat = delta > 0 ? 1 : -1
         if event.modifierFlags.contains(.option) {
-            panel.alphaValue = min(1, max(0.3, panel.alphaValue + delta * 0.005))
+            let adjustment = event.hasPreciseScrollingDeltas ? delta * 0.005 : step * 0.08
+            panel.alphaValue = min(1, max(0.3, panel.alphaValue + adjustment))
+            showFeedback("\(Int((panel.alphaValue * 100).rounded()))%")
         } else {
-            changeZoom(by: delta * 0.005)
+            let adjustment = event.hasPreciseScrollingDeltas ? delta * 0.005 : step * 0.10
+            changeZoom(by: adjustment, anchorScreenPoint: NSEvent.mouseLocation, discrete: !event.hasPreciseScrollingDeltas)
         }
     }
 
     @objc func close() { panel?.close() }
 
     func windowWillClose(_ notification: Notification) {
+        feedbackTask?.cancel()
+        copyFeedbackTask?.cancel()
+        feedbackTask = nil
+        copyFeedbackTask = nil
+        feedbackView = nil
+        copyButton = nil
+        copyButtonImage = nil
         panel?.contentView = nil
         panel?.delegate = nil
         panel = nil
@@ -164,6 +252,7 @@ final class ScreenshotReferencePanel: NSPanel {
     var onDismiss: (() -> Void)?
     var onScroll: ((NSEvent) -> Void)?
     var onZoom: ((CGFloat) -> Void)?
+    var onMagnify: ((CGFloat) -> Void)?
     var onResetZoom: (() -> Void)?
     var onSave: (() -> Void)?
     override var canBecomeKey: Bool { true }
@@ -225,9 +314,15 @@ final class ScreenshotReferencePanel: NSPanel {
         super.sendEvent(event)
     }
 
-    override func magnify(with event: NSEvent) { onZoom?(event.magnification) }
+    override func magnify(with event: NSEvent) { (onMagnify ?? onZoom)?(event.magnification) }
 
     override func cancelOperation(_ sender: Any?) { onDismiss?() }
+}
+
+@MainActor
+private final class ScreenshotPinFeedbackView: NSView {
+    let label = NSTextField(labelWithString: "")
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 @MainActor

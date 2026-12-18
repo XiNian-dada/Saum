@@ -45,6 +45,11 @@ extension ScreenshotCanvasView {
         }
         selectedAnnotationID = nil
         if handle == nil {
+            if !history.items.isEmpty {
+                updateToolbarState()
+                needsDisplay = true
+                return true
+            }
             history = ScreenshotAnnotationHistory()
             selectionRect = nil
             dragOrigin = point

@@ -6,6 +6,10 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     var onClose: (() -> Void)?
     private var panel: ScreenshotOCRPanel?
     private weak var textView: NSTextView?
+    private var copySelectedButton: NSButton?
+    private var copySelectedImage: NSImage?
+    private var copySelectedTitle = ""
+    private var copyFeedbackTask: Task<Void, Never>?
     private var openButton: NSButton?
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -16,7 +20,13 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         self.language = language
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? anchor.insetBy(dx: -200, dy: -200)
-        let size = NSSize(width: min(400, visible.width - 24), height: min(280, visible.height - 24))
+        var size = NSSize(width: min(400, visible.width - 24), height: 0)
+        let measuredTextHeight = (result.combinedText as NSString).boundingRect(
+            with: NSSize(width: size.width - 36, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: NSFont.systemFont(ofSize: 13)]
+        ).height
+        size.height = min(min(300, visible.height - 24), max(136, ceil(measuredTextHeight) + 86))
         let origin = CGPoint(
             x: min(max(visible.minX + 12, anchor.midX - size.width / 2), visible.maxX - size.width - 12),
             y: min(max(visible.minY + 12, anchor.minY - size.height - 12), visible.maxY - size.height - 12)
@@ -47,11 +57,22 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         }
         glass.layer?.borderWidth = 1
         glass.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.16).cgColor
+        let closeTitle = L10n.string("clipboard.preview.close", language: language)
+        let closeButton = NSButton(
+            image: NSImage(systemSymbolName: "xmark", accessibilityDescription: closeTitle) ?? NSImage(),
+            target: self, action: #selector(close)
+        )
+        closeButton.isBordered = false
+        closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.7)
+        closeButton.toolTip = closeTitle
+        closeButton.setAccessibilityLabel(closeTitle)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        glass.addSubview(closeButton)
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        let text = NSTextView(frame: CGRect(x: 0, y: 0, width: size.width - 32, height: size.height - 70))
+        let text = NSTextView(frame: CGRect(x: 0, y: 0, width: size.width - 32, height: size.height - 86))
         text.isEditable = true
         text.isSelectable = true
         text.isRichText = false
@@ -59,7 +80,8 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         text.textColor = .white
         text.insertionPointColor = .white
         text.font = .systemFont(ofSize: 13)
-        text.textContainerInset = NSSize(width: 0, height: 8)
+        text.textContainerInset = NSSize(width: 0, height: 4)
+        text.textContainer?.lineFragmentPadding = 2
         text.autoresizingMask = [.width]
         text.isVerticallyResizable = true
         text.textContainer?.widthTracksTextView = true
@@ -85,6 +107,11 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             )
             button.target = self
             button.action = action
+            if key == "screenshot.ocr.copy_selected" {
+                copySelectedButton = button
+                copySelectedImage = button.image
+                copySelectedTitle = button.title
+            }
             if key == "screenshot.ocr.open_url" {
                 openButton = button
                 button.isHidden = result.firstURL == nil
@@ -100,16 +127,20 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let separatorHeight = 1 / (NSScreen.main?.backingScaleFactor ?? 2)
         glass.addSubview(actions)
         NSLayoutConstraint.activate([
+            closeButton.topAnchor.constraint(equalTo: glass.topAnchor, constant: 4),
+            closeButton.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -6),
+            closeButton.widthAnchor.constraint(equalToConstant: 24),
+            closeButton.heightAnchor.constraint(equalToConstant: 24),
             scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: contentInset),
             scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -contentInset),
-            scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: 8),
-            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: 28),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -4),
             separator.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
             separator.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12),
-            separator.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
+            separator.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -6),
             separator.heightAnchor.constraint(equalToConstant: separatorHeight),
             actions.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: contentInset),
-            actions.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -14),
+            actions.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -10),
             actions.trailingAnchor.constraint(lessThanOrEqualTo: glass.trailingAnchor, constant: -12)
         ])
         panel.contentView = glass
@@ -155,11 +186,24 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     @objc private func copySelected() { performCopySelected(dismissAfter: true) }
 
     private func performCopySelected(dismissAfter: Bool) {
-        guard let textView else { return }
+        guard let textView, !textView.string.isEmpty else { return }
         let selection = textView.selectedRange()
         let content = selection.length > 0 ? (textView.string as NSString).substring(with: selection) : textView.string
         copy(content)
-        if dismissAfter { close() }
+        if dismissAfter {
+            close()
+            return
+        }
+        copyFeedbackTask?.cancel()
+        copySelectedButton?.title = L10n.string("footer.copied", language: language)
+        copySelectedButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+        copyFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, let self else { return }
+            self.copyFeedbackTask = nil
+            self.copySelectedButton?.title = self.copySelectedTitle
+            self.copySelectedButton?.image = self.copySelectedImage
+        }
     }
 
     @objc private func copyAll() {
@@ -175,11 +219,14 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     @objc private func openURL() {
         guard let url = ScreenshotRecognitionResult(text: textView?.string ?? "", barcodes: []).firstURL else { return }
         NSWorkspace.shared.open(url)
+        close()
     }
 
-    func close() { panel?.close() }
+    @objc func close() { panel?.close() }
 
     func windowWillClose(_ notification: Notification) {
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = nil
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         localMonitor = nil
@@ -189,6 +236,8 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         panel?.delegate = nil
         panel = nil
         textView = nil
+        copySelectedButton = nil
+        copySelectedImage = nil
         openButton = nil
         let callback = onClose
         onClose = nil
