@@ -69,6 +69,7 @@ extension UIBenchmarkRunner {
         weak var releasedAnimator: ScreenshotFlyInAnimator?
         var completions = 0
         var completedScene: String?
+        var handoffPrepared = false
         defer {
             animator?.cancelForBenchmark()
             root.sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -81,7 +82,7 @@ extension UIBenchmarkRunner {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             source.isHidden = true
-            destination.isHidden = followsPointer || reduceMotion
+            destination.isHidden = true
             pointer.isHidden = !followsPointer
             var cursorProvider: (@MainActor () -> CGPoint)?
             if followsPointer { cursorProvider = { pointer.position } }
@@ -97,6 +98,8 @@ extension UIBenchmarkRunner {
                     pointer.fillColor = NSColor.systemGreen.cgColor
                 } else if !reduceMotion {
                     destination.contents = source.contents
+                    destination.isHidden = destination.contents == nil
+                    handoffPrepared = destination.contents != nil && !destination.isHidden
                 }
                 CATransaction.commit()
             }
@@ -108,11 +111,13 @@ extension UIBenchmarkRunner {
             animator = nil
             let released = releasedAnimator == nil
             let layersClean = root.sublayers?.count == baselineLayers
-            let passed = finished && released && layersClean && completions == expected && completedScene == scene
+            let handoffReady = scene == "arc" ? handoffPrepared : true
+            let passed = finished && released && layersClean && completions == expected
+                && completedScene == scene && handoffReady
             if !passed {
                 self.recordAssertionFailure(
                     "fly-in \(scene) finished=\(finished) released=\(released) layersClean=\(layersClean)"
-                    + " completedScene=\(completedScene ?? "none") completions=\(completions)"
+                    + " completedScene=\(completedScene ?? "none") completions=\(completions) handoffReady=\(handoffReady)"
                 )
                 releasedAnimator?.cancelForBenchmark()
             }

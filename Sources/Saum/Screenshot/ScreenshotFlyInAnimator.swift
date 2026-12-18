@@ -13,6 +13,7 @@ final class ScreenshotFlyInAnimator {
     private var containerLayer: CALayer?
     private var chaseTimer: DispatchSourceTimer?
     private var didFinish = false
+    private var didNotifyCompletion = false
 
     private init(
         window: FlyInOverlayWindow? = nil,
@@ -328,6 +329,11 @@ final class ScreenshotFlyInAnimator {
             containerLayer.opacity = currentOpacity
             imageLayer.bounds = CGRect(origin: .zero, size: currentSize)
             imageLayer.cornerRadius = currentCorner
+            // Hand over at contact, while the thumbnail still covers the cursor.
+            // Keep tracking through the fade if the pointer starts moving again.
+            if currentOpacity <= 0.75, hypot(mouse.x - position.x, mouse.y - position.y) <= 1 {
+                self.notifyCompletion()
+            }
             CATransaction.commit()
         }
         chaseTimer = timer
@@ -392,7 +398,7 @@ final class ScreenshotFlyInAnimator {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         containerLayer.position = endCenter
-        containerLayer.opacity = 0
+        containerLayer.opacity = 1
         imageLayer.bounds = CGRect(origin: .zero, size: endSize)
         imageLayer.cornerRadius = 10
         CATransaction.commit()
@@ -400,7 +406,7 @@ final class ScreenshotFlyInAnimator {
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             Task { @MainActor in
-                self?.finish()
+                self?.beginHandoff()
             }
         }
 
@@ -409,15 +415,6 @@ final class ScreenshotFlyInAnimator {
         positionAnim.calculationMode = .paced
         positionAnim.duration = duration
         positionAnim.timingFunction = timing
-
-        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
-        opacityAnim.values = [Float(1.0), Float(1.0), Float(0.0)]
-        opacityAnim.keyTimes = [0.0, 0.72, 1.0]
-        opacityAnim.timingFunctions = [
-            CAMediaTimingFunction(name: .linear),
-            CAMediaTimingFunction(name: .easeIn)
-        ]
-        opacityAnim.duration = duration
 
         let boundsAnim = CABasicAnimation(keyPath: "bounds.size")
         boundsAnim.fromValue = NSValue(size: startSize)
@@ -432,9 +429,30 @@ final class ScreenshotFlyInAnimator {
         cornerAnim.timingFunction = timing
 
         containerLayer.add(positionAnim, forKey: "flyInPosition")
-        containerLayer.add(opacityAnim, forKey: "flyInOpacity")
         imageLayer.add(boundsAnim, forKey: "flyInBoundsSize")
         imageLayer.add(cornerAnim, forKey: "flyInCornerRadius")
+        CATransaction.commit()
+    }
+
+    private func beginHandoff() {
+        guard !didFinish, !didNotifyCompletion, let containerLayer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Install the destination while the arrived thumbnail still covers it.
+        notifyCompletion()
+        CATransaction.setCompletionBlock { [weak self] in
+            Task { @MainActor in
+                self?.finish()
+            }
+        }
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = Float(1)
+        fade.toValue = Float(0)
+        fade.duration = 0.055
+        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        containerLayer.opacity = 0
+        containerLayer.add(fade, forKey: "flyInHandoffOpacity")
         CATransaction.commit()
     }
 
@@ -451,6 +469,12 @@ final class ScreenshotFlyInAnimator {
         window?.contentView = nil
         window?.close()
         Self.activeAnimators.removeValue(forKey: ObjectIdentifier(self))
+        notifyCompletion()
+    }
+
+    private func notifyCompletion() {
+        guard !didNotifyCompletion else { return }
+        didNotifyCompletion = true
         onCompletion()
     }
 }
