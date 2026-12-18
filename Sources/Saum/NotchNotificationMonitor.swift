@@ -128,6 +128,26 @@ final class NotchNotificationMonitor {
         iconCacheOrder.removeAll(keepingCapacity: false)
     }
 
+    func trimIdleCaches() {
+        iconCache.removeAll(keepingCapacity: false)
+        iconCacheOrder.removeAll(keepingCapacity: false)
+        localizedAppCache.removeAll(keepingCapacity: false)
+        localizedAppCacheOrder.removeAll(keepingCapacity: false)
+        if !seenBannerUUIDs.isEmpty {
+            let now = Date()
+            seenBannerUUIDs = seenBannerUUIDs.filter { now.timeIntervalSince($0.value) < 120 }
+            if seenBannerUUIDs.isEmpty {
+                seenBannerUUIDs.removeAll(keepingCapacity: false)
+            }
+        }
+        if let loader = notificationIconLoader {
+            if pendingNotificationIcons.isEmpty {
+                notificationIconLoader = nil
+            }
+            Task { await loader.trimIdleCaches() }
+        }
+    }
+
     func updateAccessStatus(ax: Bool?, db: Bool) {
         guard hasAccessibilityAccess != ax || hasNotificationDBAccess != db else { return }
         hasAccessibilityAccess = ax

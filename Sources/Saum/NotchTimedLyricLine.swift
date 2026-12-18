@@ -16,7 +16,7 @@ enum NotchLyricHighlightColor {
 }
 
 @MainActor
-private enum NotchLyricLayoutCache {
+enum NotchLyricLayoutCache {
     private struct LyricEntry {
         let words: [SongLyrics.Word]
         let width: Int
@@ -34,7 +34,14 @@ private enum NotchLyricLayoutCache {
     private static var compactEntries: [CompactEntry] = []
     private static var fonts: [String: NSFont] = [:]
 
-    static func font(size: CGFloat, weight: NSFont.Weight) -> NSFont {
+    @MainActor
+    static func clear() {
+        lyricEntries.removeAll(keepingCapacity: false)
+        compactEntries.removeAll(keepingCapacity: false)
+        fonts.removeAll(keepingCapacity: false)
+    }
+
+    fileprivate static func font(size: CGFloat, weight: NSFont.Weight) -> NSFont {
         let key = "\(size)-\(weight.rawValue)"
         if let cached = fonts[key] { return cached }
         let font = NSFont.systemFont(ofSize: size, weight: weight)
@@ -42,7 +49,7 @@ private enum NotchLyricLayoutCache {
         return font
     }
 
-    static func lyric(words: [SongLyrics.Word], width: CGFloat) -> LyricLineLayout {
+    fileprivate static func lyric(words: [SongLyrics.Word], width: CGFloat) -> LyricLineLayout {
         let keyWidth = Int(width.rounded())
         if let entry = lyricEntries.first(where: { $0.words == words && $0.width == keyWidth }) {
             return entry.layout
@@ -53,7 +60,7 @@ private enum NotchLyricLayoutCache {
         return layout
     }
 
-    static func compact(words: [SongLyrics.Word], width: CGFloat, height: CGFloat) -> CompactSingleLineLayout {
+    fileprivate static func compact(words: [SongLyrics.Word], width: CGFloat, height: CGFloat) -> CompactSingleLineLayout {
         let keyWidth = Int(width.rounded())
         let keyHeight = Int(height.rounded())
         if let entry = compactEntries.first(where: {

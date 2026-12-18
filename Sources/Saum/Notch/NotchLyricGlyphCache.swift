@@ -27,6 +27,13 @@ enum NotchLyricGlyphCache {
     private static let pixelLimit = 2_000_000
     private static let entryLimit = 512
 
+    @MainActor
+    static func clear() {
+        entries.removeAll(keepingCapacity: false)
+        insertionOrder.removeAll(keepingCapacity: false)
+        cachedPixels = 0
+    }
+
     static func images(text: String, font: NSFont, color: NSColor, scale: CGFloat) -> Entry? {
         guard let color = color.usingColorSpace(.sRGB) else { return nil }
         let scaleKey = max(1, Int((scale * 100).rounded()))

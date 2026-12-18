@@ -533,13 +533,49 @@ final class NotchIslandController {
         guard let preview = settingsPreview else { return false }
         preview.cancelPendingTimers()
         preview.clearDeferredEjections()
+        preview.notificationMonitor.stop()
+        preview.notificationIcons.removeAll(keepingCapacity: false)
+        preview.axBannerByNotificationID.removeAll(keepingCapacity: false)
+        preview.clearDropShelfContents()
         preview.onPeripheralPreviewCollapsed = nil
         preview.isSurfaceActive = false
         preview.panel?.orderOut(nil)
         preview.panel?.contentView = nil
         preview.panel = nil
         settingsPreview = nil
+        if model.phase != .airPodsShowcase {
+            AirPodsSceneKitBuilder.releaseIdleCaches()
+            AirPodsAlphaVideoView.posterCache.removeAllObjects()
+        }
         return true
+    }
+
+    @MainActor
+    func releaseIdleCaches() {
+        let isSettingsWindowVisible = appState.showSettings
+            && NSApp.windows.contains { $0.isVisible && !($0 is NSPanel) && $0.level == .normal }
+        if settingsPreview != nil && !isSettingsWindowVisible {
+            if removeSettingsPreview() {
+                syncPanelVisibility()
+            }
+        }
+        if model.phase != .airPodsShowcase && settingsPreview?.model.phase != .airPodsShowcase {
+            AirPodsSceneKitBuilder.releaseIdleCaches()
+            AirPodsAlphaVideoView.posterCache.removeAllObjects()
+        }
+        if model.phase != .nowPlaying && !model.hasCollapsedLyricContent
+            && settingsPreview?.model.phase != .nowPlaying
+            && settingsPreview?.model.hasCollapsedLyricContent != true {
+            NotchLyricGlyphCache.clear()
+            NotchLyricLayoutCache.clear()
+        }
+        if model.phase != .notificationStack {
+            notificationMonitor.trimIdleCaches()
+            if notificationQueue.isEmpty {
+                notificationIcons.removeAll(keepingCapacity: false)
+                axBannerByNotificationID.removeAll(keepingCapacity: false)
+            }
+        }
     }
 
     func setSuppressedForCleaningMode(_ suppressed: Bool) {

@@ -285,6 +285,10 @@ extension NotchNotificationMonitor {
             guard !Task.isCancelled, let fallbackAppName, fallbackAppName != appName else { return nil }
             return lookup.load(bundleIdentifier: nil, appName: fallbackAppName)
         }
+
+        func trimIdleCaches() {
+            lookup.trimIdleCaches()
+        }
     }
 
     nonisolated static let dbPageSize = 8
@@ -468,6 +472,10 @@ extension NotchNotificationMonitor {
 /// Owns app discovery and icon loading on a dedicated utility executor, never the UI or database executor.
 struct LocalAppIconLookup {
     var localizedAppURLIndex: [String: URL]?
+
+    mutating func trimIdleCaches() {
+        localizedAppURLIndex = nil
+    }
 
     nonisolated static func normalizedBundleIdentifier(_ raw: String?) -> String? {
         guard var id = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return nil }

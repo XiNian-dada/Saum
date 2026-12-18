@@ -20,26 +20,15 @@ public enum AppUpdateCheckState: Equatable, Sendable {
 @Observable
 public final class AppState {
     public enum Tab: String, CaseIterable, Identifiable {
-        case overview
-        case processes
-        case battery
-        case fans
-        case startup
-        case ports
-
+        case overview, processes, battery, fans, startup, ports
         public var id: String { rawValue }
     }
     public enum ProcessSortMode: String, CaseIterable, Identifiable {
-        case cpu
-        case ram
-
+        case cpu, ram
         public var id: String { rawValue }
     }
-
     public enum ProcessViewMode: String, CaseIterable, Identifiable {
-        case tree
-        case flat
-
+        case tree, flat
         public var id: String { rawValue }
     }
 
@@ -501,6 +490,9 @@ public final class AppState {
             if let lastVitalsSampleAt, self.lastUpdated != lastVitalsSampleAt {
                 self.lastUpdated = lastVitalsSampleAt
             }
+            if selectedTab == .battery, !processTreeRoots.isEmpty {
+                recomputeHighEnergyApps()
+            }
             rescheduleProcessLoop()
             let now = Date()
             let helperStale = lastHelperCheckAt.map { now.timeIntervalSince($0) > 60 } ?? true
@@ -561,6 +553,10 @@ public final class AppState {
         inFlightProcessDeriveTask = nil
         commitGuard.invalidateOnReclaim()
         topProcesses.removeAll(keepingCapacity: false)
+        let retained = backgroundUserProcesses.filter { $0.cpuPercent >= 20.0 || $0.sustainedHighCPUSeconds > 0 }
+        backgroundUserProcesses = retained
+        if case .sampled(_, let ts) = backgroundProcessSnapshot { backgroundProcessSnapshot = .sampled(retained, ts) }
+        Task { [processMonitor] in await processMonitor.trimIdleCaches() }
         processTreeRoots.removeAll(keepingCapacity: false)
         highEnergyApps.removeAll(keepingCapacity: false)
         ancestorChainByPID.removeAll(keepingCapacity: false)

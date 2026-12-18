@@ -130,6 +130,22 @@ enum MenuBarRenderer {
     private static var lastKey: RenderKey?
     private static var lastImage: NSImage?
 
+    @MainActor
+    static func releaseIdleCaches() {
+        specimenCache.removeAll(keepingCapacity: false)
+        guard let activeKey = lastKey else {
+            symbolCache.removeAll(keepingCapacity: false)
+            return
+        }
+        var activeMarks = Set(activeKey.items.map(\.mark))
+        for overlay in activeKey.items.compactMap(\.overlaySymbol) { activeMarks.insert(.symbol(overlay)) }
+        if let status = activeKey.statusSymbol { activeMarks.insert(.symbol(status)) }
+        if activeKey.alertSummary != nil {
+            activeMarks.formUnion([.symbol("exclamationmark.octagon.fill"), .symbol("exclamationmark.triangle.fill")])
+        }
+        symbolCache = symbolCache.filter { activeMarks.contains($0.key.mark) }
+    }
+
     private static func snap(_ value: CGFloat, scale: CGFloat) -> CGFloat {
         let s = max(1, scale)
         return (value * s).rounded() / s

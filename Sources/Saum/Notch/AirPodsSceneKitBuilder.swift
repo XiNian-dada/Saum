@@ -290,8 +290,23 @@ enum AirPodsSceneKitBuilder {
         return Bundle.main.url(forResource: assetName, withExtension: "scn", subdirectory: "AirPodsModels")
     }
 
-    /// Cached procedural studio softbox HDRI reflection map (~128 KB).
-    private static let studioEnvironmentImage: CGImage = makeStudioEnvironmentImage()
+    /// Lazily cached procedural studio softbox HDRI reflection map (~128 KB), released when idle.
+    @MainActor private static var studioEnvironmentImage: CGImage?
+
+    @MainActor
+    private static func sharedStudioEnvironmentImage() -> CGImage {
+        if let cached = studioEnvironmentImage { return cached }
+        let generated = makeStudioEnvironmentImage()
+        studioEnvironmentImage = generated
+        return generated
+    }
+
+    @MainActor
+    static func releaseIdleCaches() {
+        templateByModel.removeAll(keepingCapacity: false)
+        templateOrder.removeAll(keepingCapacity: false)
+        studioEnvironmentImage = nil
+    }
 
     @MainActor
     static func hasCachedTemplate(for model: AirPodsModel) -> Bool {
@@ -478,7 +493,7 @@ enum AirPodsSceneKitBuilder {
         let isSingleUnit = !model.hasChargingCase
         let spec = AirPodsCaseSpec.spec(for: isSingleUnit ? .airPodsPro2 : model)
         let scene = SCNScene()
-        scene.lightingEnvironment.contents = studioEnvironmentImage
+        scene.lightingEnvironment.contents = sharedStudioEnvironmentImage()
         scene.lightingEnvironment.intensity = 1.08
 
         let rootOffsetNode = SCNNode()

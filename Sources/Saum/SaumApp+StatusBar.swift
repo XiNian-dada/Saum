@@ -148,11 +148,8 @@ extension AppDelegate {
 
     func readSystemMenuBarSuites() -> [(domain: String, values: [String: Any])] {
         let suiteNames = [
-            "com.apple.controlcenter",
-            "com.apple.TextInputMenuAgent",
-            "com.apple.systemuiserver",
-            "com.apple.Spotlight",
-            "com.apple.Siri"
+            "com.apple.controlcenter", "com.apple.TextInputMenuAgent",
+            "com.apple.systemuiserver", "com.apple.Spotlight", "com.apple.Siri"
         ]
         return suiteNames.compactMap { name in
             guard let dict = UserDefaults(suiteName: name)?.dictionaryRepresentation() else { return nil }
@@ -435,10 +432,7 @@ extension AppDelegate {
         // Note: Do NOT compare `barrierWin.screen != mainWin.screen` — an offscreen barrier window
         // (pushed past x < 0 when expanded or displaced) reports `screen == nil` in AppKit while
         // still sharing the exact same `minY` menu bar strip as `mainWin`.
-        if !MenuBarOverflowPlanner.areOnSameMenuBarStrip(
-            barrierFrame: barrierWin.frame,
-            mainFrame: mainWin.frame
-        ) {
+        if !MenuBarOverflowPlanner.areOnSameMenuBarStrip(barrierFrame: barrierWin.frame, mainFrame: mainWin.frame) {
             barrierLayoutSettleTask?.cancel()
             barrierLayoutSettleTask = nil
             if allowSettleRetry {
@@ -454,10 +448,7 @@ extension AppDelegate {
         barrierLayoutSettleTask?.cancel()
         barrierLayoutSettleTask = nil
 
-        let safeLeft = MenuBarOverflowPlanner.canSafelyCollapseBarrier(
-            barrierMinX: barrierWin.frame.minX,
-            mainItemMinX: mainWin.frame.minX
-        )
+        let safeLeft = MenuBarOverflowPlanner.canSafelyCollapseBarrier(barrierMinX: barrierWin.frame.minX, mainItemMinX: mainWin.frame.minX)
         if state.hideBarrierPlacedSafely != safeLeft {
             Task { @MainActor in
                 state.hideBarrierPlacedSafely = safeLeft
@@ -624,6 +615,8 @@ extension AppDelegate {
             }
             appState?.releaseClosedUICaches()
             overflowController?.releaseIdleResources()
+            notchIslandController?.releaseIdleCaches()
+            MenuBarRenderer.releaseIdleCaches()
             CATransaction.flush()
         }
         // Let RunLoop & CoreAnimation release deferred window/IOSurface/AttributeGraph backing stores,
@@ -772,10 +765,7 @@ extension AppDelegate {
             }
         }
 
-        let alertSummary = MenuBarRenderer.AlertSummary(
-            criticalCount: state.criticalAnomalyCount,
-            warningCount: state.warningAnomalyCount
-        )
+        let alertSummary = MenuBarRenderer.AlertSummary(criticalCount: state.criticalAnomalyCount, warningCount: state.warningAnomalyCount)
 
         let symbolName: String = if state.hasManualFans {
             "fan.fill"
