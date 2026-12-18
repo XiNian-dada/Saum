@@ -1,55 +1,40 @@
 import SwiftUI
 import SaumCore
 
-// MARK: - Battery Milestone Glyph (42x22 Optical Stage)
+// MARK: - Canonical Hardware Battery Glyph & Milestones (42x22 Optical Stage)
 
-struct NotchBatteryMilestoneGlyph: View {
-    let notice: BatteryMilestoneNotice
+struct NotchBatteryGlyph: View {
+    let percent: Int
+    var startPercentOffset: CGFloat = 0
+    let fillColor: Color
+    var showsSheen: Bool = false
+    var badgeSymbol: String? = nil
+    var badgeColor: Color = .white
     let reduceMotion: Bool
     @State private var settled = false
     @State private var sheenProgress: CGFloat = 0
 
-    static let appleGreen = SaumPalette.normal
-    static let appleAmber = SaumPalette.warning
-    static let appleRed = SaumPalette.critical
-
-    var fillColor: Color {
-        switch notice.kind {
-        case .critical10: return Self.appleRed
-        case .low20: return Self.appleAmber
-        case .chargeLimitReached, .fullyCharged: return Self.appleGreen
-        }
-    }
-
-    var isPositiveMilestone: Bool {
-        switch notice.kind {
-        case .chargeLimitReached, .fullyCharged: return true
-        case .low20, .critical10: return false
-        }
-    }
-
     var body: some View {
         let active = settled || reduceMotion
-        let targetFraction = max(0.14, min(1.0, CGFloat(notice.chargePercent) / 100.0))
-        let startFraction: CGFloat = switch notice.kind {
-        case .low20, .critical10: min(1.0, targetFraction + 0.18)
-        case .chargeLimitReached, .fullyCharged: max(0.25, targetFraction - 0.24)
-        }
+        let clamped = min(max(percent, 0), 100)
+        let targetFraction = max(0.14, min(1.0, CGFloat(clamped) / 100.0))
+        let startFraction = min(1.0, max(0.14, targetFraction + startPercentOffset))
         let currentFill = active ? targetFraction : startFraction
 
         ZStack {
             HStack(spacing: 1.5) {
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 3.4, style: .continuous)
-                        .stroke(Color.white.opacity(0.76), lineWidth: 1.3)
+                        .stroke(Color.white.opacity(0.80), lineWidth: 1.3)
 
                     RoundedRectangle(cornerRadius: 1.9, style: .continuous)
                         .fill(Color.white.opacity(0.16))
                         .padding(2.3)
+
                     RoundedRectangle(cornerRadius: 1.9, style: .continuous)
                         .fill(fillColor)
                         .overlay {
-                            if isPositiveMilestone && !reduceMotion {
+                            if showsSheen && !reduceMotion {
                                 SaumSpecularSheen(
                                     progress: sheenProgress,
                                     peakOpacity: SaumEdgeLight.glyphSheenOpacity,
@@ -62,34 +47,35 @@ struct NotchBatteryMilestoneGlyph: View {
                         .clipShape(RoundedRectangle(cornerRadius: 1.9, style: .continuous))
                         .scaleEffect(x: currentFill, y: 1.0, anchor: .leading)
                         .padding(2.3)
-
-                    if case .chargeLimitReached = notice.kind {
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.black.opacity(0.90))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .scaleEffect(active ? 0.85 : 0.72)
-                            .opacity(active ? 1.0 : 0.0)
-                    } else if case .fullyCharged = notice.kind {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .black))
-                            .foregroundStyle(.black.opacity(0.88))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .scaleEffect(active ? 0.80 : 0.68)
+                        .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: clamped)
+                }
+                .frame(width: 24.0, height: 13.0)
+                .overlay(alignment: .bottomTrailing) {
+                    if let badgeSymbol {
+                        Circle()
+                            .fill(Color.black.opacity(0.94))
+                            .frame(width: 12.5, height: 12.5)
+                            .overlay {
+                                Image(systemName: badgeSymbol)
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 9.2, weight: .bold))
+                                    .foregroundStyle(badgeColor)
+                            }
+                            .offset(x: -1.0, y: 3.8)
+                            .scaleEffect(active ? 1.0 : 0.72)
                             .opacity(active ? 1.0 : 0.0)
                     }
                 }
-                .frame(width: 24.0, height: 13.0)
+                .zIndex(badgeSymbol == nil ? 0 : 1)
 
                 RoundedRectangle(cornerRadius: 0.9, style: .continuous)
-                    .fill(Color.white.opacity(0.62))
+                    .fill(Color.white.opacity(0.64))
                     .frame(width: 1.8, height: 5.0)
             }
         }
         .frame(width: 42, height: 22)
         .scaleEffect(active ? 1.0 : 0.94)
         .opacity(active ? 1.0 : 0.72)
-        .symbolEffect(.bounce, value: reduceMotion ? false : settled && notice.kind == .critical10)
         .onAppear {
             guard !reduceMotion else {
                 settled = true
@@ -98,12 +84,40 @@ struct NotchBatteryMilestoneGlyph: View {
             withAnimation(.spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
                 settled = true
             }
-            if isPositiveMilestone {
+            if showsSheen {
                 withAnimation(.easeInOut(duration: 0.54).delay(0.24)) {
                     sheenProgress = 1.0
                 }
             }
         }
+    }
+}
+
+struct NotchBatteryMilestoneGlyph: View {
+    let notice: BatteryMilestoneNotice
+    let reduceMotion: Bool
+
+    var body: some View {
+        let spec: (offset: CGFloat, fill: Color, sheen: Bool, badge: String?, badgeTint: Color) = switch notice.kind {
+        case .chargeLimitReached:
+            (-0.24, SaumPalette.normal, true, "pause.circle.fill", SaumPalette.normal)
+        case .fullyCharged:
+            (-0.24, SaumPalette.normal, true, "checkmark.circle.fill", SaumPalette.normal)
+        case .low20:
+            (0.18, SaumPalette.warning, false, nil, .white)
+        case .critical10:
+            (0.18, SaumPalette.critical, false, "exclamationmark.circle.fill", SaumPalette.critical)
+        }
+
+        NotchBatteryGlyph(
+            percent: notice.chargePercent,
+            startPercentOffset: spec.offset,
+            fillColor: spec.fill,
+            showsSheen: spec.sheen,
+            badgeSymbol: spec.badge,
+            badgeColor: spec.badgeTint,
+            reduceMotion: reduceMotion
+        )
     }
 }
 
@@ -219,7 +233,7 @@ struct NotchMiniBatteryRing: View {
             progressOverride: progress
         ) {
             Text(verbatim: "\(percent)")
-                .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
+                .font(.system(size: percent >= 100 ? 9 : 10, weight: .semibold, design: .rounded).monospacedDigit())
                 .minimumScaleFactor(1)
                 .lineLimit(1)
                 .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
@@ -264,8 +278,8 @@ struct NotchNetworkGlyph: View {
                     .frame(width: compact ? 18 : 22, height: 18)
             case .restoredOnline(.wiredEthernet):
                 Image(systemName: "cable.connector.horizontal")
-                    .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: compact ? 13 : 15, weight: .semibold))
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
                     .foregroundStyle(SaumPalette.normal)
                     .offset(x: (1.0 - activePhase) * -4.0)
                     .opacity(0.45 + 0.55 * Double(activePhase))
@@ -312,7 +326,7 @@ struct HotspotInterlockCanvas: View, Animatable {
     var body: some View {
         let p = progress
         let clamped = min(max(p, 0), 1)
-        let green = Color(red: 0.24, green: 0.86, blue: 0.44)
+        let green = SaumPalette.normal
         let sep = (1.0 - p) * 3.6
 
         Canvas { ctx, size in
@@ -366,8 +380,8 @@ struct WiFiSignalCanvas: View, Animatable {
 
     var body: some View {
         let p = min(max(progress, 0), 1)
-        let green = Color(red: 0.24, green: 0.86, blue: 0.44)
-        let orange = Color(red: 1.0, green: 0.62, blue: 0.16)
+        let green = SaumPalette.normal
+        let orange = SaumPalette.warning
 
         Canvas { ctx, size in
             let origin = CGPoint(x: size.width * 0.5, y: size.height * 0.78)

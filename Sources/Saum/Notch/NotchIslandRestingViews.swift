@@ -167,7 +167,8 @@ extension NotchIslandSurfaceView {
                 Color.clear.frame(width: model.notchWidth)
 
                 let privacyDotCount = (model.privacySensorSnapshot.screenRecordingActive ? 1 : 0)
-                    + ((model.privacySensorSnapshot.cameraActive || model.privacySensorSnapshot.microphoneActive) ? 1 : 0)
+                    + (model.privacySensorSnapshot.cameraActive ? 1 : 0)
+                    + (model.privacySensorSnapshot.microphoneActive ? 1 : 0)
                 let privacyDotDiameter: CGFloat = privacyDotCount > 1 ? 5.5 : 6.5
                 let privacyDotGroupWidth = CGFloat(privacyDotCount) * privacyDotDiameter + CGFloat(max(0, privacyDotCount - 1)) * 3
                 let notchWidth = model.notchWidth
@@ -197,21 +198,15 @@ extension NotchIslandSurfaceView {
                         let dotColors: [Color] = {
                             var result: [Color] = []
                             if snap.screenRecordingActive { result.append(screenDotColor) }
-                            if snap.cameraActive {
-                                result.append(camDotColor)
-                            } else if snap.microphoneActive {
-                                result.append(micDotColor)
-                            }
+                            if snap.cameraActive { result.append(camDotColor) }
+                            if snap.microphoneActive { result.append(micDotColor) }
                             return result
                         }()
                         let dotLabels: [String] = {
                             var result: [String] = []
                             if snap.screenRecordingActive { result.append(appState.t("notch.privacy.dot.screen_recording")) }
-                            if snap.cameraActive {
-                                result.append(appState.t("notch.privacy.dot.camera"))
-                            } else if snap.microphoneActive {
-                                result.append(appState.t("notch.privacy.dot.mic"))
-                            }
+                            if snap.cameraActive { result.append(appState.t("notch.privacy.dot.camera")) }
+                            if snap.microphoneActive { result.append(appState.t("notch.privacy.dot.mic")) }
                             return result
                         }()
                         let dotDiameter = privacyDotDiameter
@@ -482,26 +477,13 @@ extension NotchIslandSurfaceView {
 
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        Button {
-                            onDismissSchedulePeek()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .scaleEffect(0.88)
-                                .foregroundStyle(NotchInk.secondary)
-                                .frame(width: 20, height: 20)
-                                .background(
-                                    ZStack {
-                                        Circle().fill(NotchSurface.controlFill)
-                                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                    }
-                                )
-                                .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .help(appState.t("notch.action.collapse"))
-                        .accessibilityLabel(appState.t("notch.action.collapse"))
+                        NotchCircleIconButton(
+                            systemName: "xmark",
+                            fontSize: 10,
+                            fontWeight: .semibold,
+                            helpText: appState.t("notch.action.collapse"),
+                            action: onDismissSchedulePeek
+                        )
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, earRadius + 15)
@@ -513,14 +495,13 @@ extension NotchIslandSurfaceView {
                 NotchScheduleAccentBar(color: color)
 
                 if !model.hasHardwareNotch {
-                    Button(action: onDismissSchedulePeek) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .frame(width: 20, height: 20)
-                            .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.12))
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .accessibilityLabel(L10n.string("notch.action.collapse", language: appState.language))
+                    NotchCircleIconButton(
+                        systemName: "xmark",
+                        fontSize: 10,
+                        fontWeight: .semibold,
+                        helpText: appState.t("notch.action.collapse"),
+                        action: onDismissSchedulePeek
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 2) {

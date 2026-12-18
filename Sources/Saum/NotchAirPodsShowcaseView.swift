@@ -214,17 +214,14 @@ struct NotchAirPodsShowcaseCard: View {
 
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.56))
-                            .frame(width: 24, height: 24)
-                            .contentShape(Circle())
-                            .background(Circle().fill(.white.opacity(0.07)))
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Circle())
-                    .help(L10n.string("notch.dismiss", language: language))
+                    NotchCircleIconButton(
+                        systemName: "xmark",
+                        fontSize: 10,
+                        fontWeight: .semibold,
+                        hitSize: 24,
+                        helpText: L10n.string("notch.dismiss", language: language),
+                        action: onDismiss
+                    )
                 }
                 .padding(.trailing, max(16, earRadius + 10))
                 .frame(maxWidth: .infinity, alignment: .trailing)

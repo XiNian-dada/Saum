@@ -45,26 +45,15 @@ extension NotchIslandSurfaceView {
 
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    Button(action: onDismissAllNotifications) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .scaleEffect(0.86)
-                            .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 18, height: 18)
-                            .background(
-                                ZStack {
-                                    Circle().fill(NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Circle())
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
-                    .help(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
-                    .accessibilityLabel(appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"))
+                    NotchCircleIconButton(
+                        systemName: "xmark",
+                        fontSize: 10,
+                        fontWeight: .semibold,
+                        hitSize: 24,
+                        pressScale: 0.90,
+                        helpText: appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"),
+                        action: onDismissAllNotifications
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.trailing, earRadius + 11)

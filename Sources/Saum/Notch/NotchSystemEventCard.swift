@@ -98,36 +98,51 @@ struct NotchSystemEventCard: View {
                 symbolName: isBreak ? "cup.and.saucer.fill" : "timer",
                 color: isBreak ? SaumPalette.normal : SaumPalette.warning,
                 triggerID: id.uuidString,
-                shouldSwing: true
+                shouldSwing: true,
+                pointSize: compact ? 13 : 14
             )
-            .scaleEffect((compact ? 13.0 : 14.0) / 11.0)
             .frame(width: compact ? 22 : 26, height: 22)
         case .processExited(let notice):
             NotchBellGlyph(
                 symbolName: "checkmark.circle.fill",
                 color: SaumPalette.normal,
                 triggerID: notice.id.uuidString,
-                shouldSwing: false
+                shouldSwing: false,
+                pointSize: compact ? 13 : 14
             )
-            .scaleEffect((compact ? 13.0 : 14.0) / 11.0)
             .frame(width: compact ? 22 : 26, height: 22)
         case .keepAwakeReleased(let notice):
-            let spec: (symbol: String, color: Color, swing: Bool) = switch notice.reason {
-            case .lowBattery:
-                ("battery.25percent", SaumPalette.warning, false)
+            switch notice.reason {
+            case .lowBattery(let percent):
+                NotchBatteryGlyph(
+                    percent: percent,
+                    startPercentOffset: 0.16,
+                    fillColor: SaumPalette.warning,
+                    badgeSymbol: "cup.and.saucer.fill",
+                    badgeColor: SaumPalette.warning,
+                    reduceMotion: reduceMotion
+                )
+                .scaleEffect(compact ? 0.80 : 1.0)
+                .frame(width: compact ? 34 : 42, height: 22)
             case .processExited:
-                ("checkmark.circle.fill", SaumPalette.normal, false)
+                NotchBellGlyph(
+                    symbolName: "checkmark.circle.fill",
+                    color: SaumPalette.normal,
+                    triggerID: notice.id.uuidString,
+                    shouldSwing: false,
+                    pointSize: compact ? 13 : 14
+                )
+                .frame(width: compact ? 22 : 26, height: 22)
             case .timedCompleted, .manual:
-                ("cup.and.saucer.fill", Color(red: 0.96, green: 0.72, blue: 0.26), false)
+                NotchBellGlyph(
+                    symbolName: "cup.and.saucer.fill",
+                    color: SaumPalette.warning,
+                    triggerID: notice.id.uuidString,
+                    shouldSwing: false,
+                    pointSize: compact ? 13 : 14
+                )
+                .frame(width: compact ? 22 : 26, height: 22)
             }
-            NotchBellGlyph(
-                symbolName: spec.symbol,
-                color: spec.color,
-                triggerID: notice.id.uuidString,
-                shouldSwing: spec.swing
-            )
-            .scaleEffect((compact ? 13.0 : 14.0) / 11.0)
-            .frame(width: compact ? 22 : 26, height: 22)
         case .listeningMode(let notice):
             NotchAirPodsListeningModeGlyph(mode: notice.mode, compact: compact, reduceMotion: reduceMotion)
         }
@@ -240,7 +255,7 @@ struct NotchSystemEventCard: View {
             case .timedCompleted:
                 Text(verbatim: L10n.string("notch.keep_awake.ended_badge", language: language))
                     .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.96, green: 0.72, blue: 0.26))
+                    .foregroundStyle(SaumPalette.warning)
                     .lineLimit(1)
             case .manual:
                 Text(verbatim: L10n.string("keep_awake.stop", language: language))

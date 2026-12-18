@@ -71,15 +71,40 @@ struct NotchPowerHUD: View {
         }
     }
 
+    private var parsedPercent: Int {
+        let digits = hud.subtitle.prefix { $0.isNumber }
+        return min(100, max(0, Int(digits) ?? 0))
+    }
+
+    private var batteryFillColor: Color {
+        if parsedPercent <= 10 { return SaumPalette.critical }
+        if parsedPercent <= 20 { return SaumPalette.warning }
+        return Color.white.opacity(0.90)
+    }
+
     private var source: some View {
-        Image(systemName: hud.symbolName)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(hud.tint)
-            .frame(width: 26, height: 20)
-            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-            .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: hud.symbolName)
-            .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: hud.tint)
+        ZStack {
+            Group {
+                if hud.motionKind == .powerDisconnected {
+                    NotchBatteryGlyph(
+                        percent: parsedPercent,
+                        fillColor: batteryFillColor,
+                        reduceMotion: reduceMotion
+                    )
+                    .scaleEffect(0.88)
+                    .frame(width: 28, height: 20)
+                } else {
+                    Image(systemName: "powerplug.fill")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(SaumPalette.normal)
+                        .frame(width: 28, height: 20)
+                }
+            }
+            .id(hud.motionKind)
+            .transition(.opacity)
+        }
+        .frame(width: 28, height: 20)
     }
 
     private var title: some View {
@@ -95,7 +120,7 @@ struct NotchPowerHUD: View {
     private func level(alignment: Alignment = .center) -> some View {
         Text(verbatim: hud.subtitle)
             .font(NotchType.callout.weight(.medium).monospacedDigit())
-            .foregroundStyle(NotchInk.secondary)
+            .foregroundStyle(hud.motionKind == .powerDisconnected ? hud.tint : NotchInk.secondary)
             .lineLimit(1)
             .fixedSize()
             .frame(width: 36, alignment: alignment)

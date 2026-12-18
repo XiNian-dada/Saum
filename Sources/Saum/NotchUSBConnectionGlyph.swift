@@ -76,7 +76,6 @@ private struct USBFlashDriveScene: View {
 
     @State private var insertion: CGFloat
     @State private var ledGreen: Bool
-    @State private var warningBadgeVisible: Bool
 
     init(kind: USBConnectionNotice.Kind, reduceMotion: Bool) {
         self.kind = kind
@@ -95,7 +94,6 @@ private struct USBFlashDriveScene: View {
         }
         _insertion = State(initialValue: initialInsertion)
         _ledGreen = State(initialValue: kind == .volumeReady)
-        _warningBadgeVisible = State(initialValue: kind == .unsafeRemoval && reduceMotion)
     }
 
     private var targetInsertion: CGFloat {
@@ -112,15 +110,12 @@ private struct USBFlashDriveScene: View {
         USBFlashDriveCanvas(
             insertion: reduceMotion ? targetInsertion : insertion,
             kind: kind,
-            ledGreen: ledGreen || (reduceMotion && kind == .volumeReady),
-            reduceMotion: reduceMotion,
-            warningBadgeVisible: warningBadgeVisible || (reduceMotion && kind == .unsafeRemoval)
+            ledGreen: ledGreen || (reduceMotion && kind == .volumeReady)
         )
         .onChange(of: kind, initial: true) { oldKind, newKind in
             if reduceMotion {
                 insertion = targetInsertion
                 ledGreen = (newKind == .volumeReady)
-                warningBadgeVisible = (newKind == .unsafeRemoval)
                 return
             }
 
@@ -128,13 +123,11 @@ private struct USBFlashDriveScene: View {
             switch newKind {
             case .storageConnected:
                 ledGreen = false
-                warningBadgeVisible = false
                 withAnimation(.spring(duration: 0.30, bounce: 0.14).delay(isFirstAppear ? 0.04 : 0.0)) {
                     insertion = 1.0
                 }
 
             case .volumeReady:
-                warningBadgeVisible = false
                 withAnimation(.spring(duration: 0.28, bounce: 0.14)) {
                     insertion = 1.0
                     ledGreen = true
@@ -142,14 +135,12 @@ private struct USBFlashDriveScene: View {
 
             case .ejected:
                 ledGreen = false
-                warningBadgeVisible = false
                 withAnimation(.spring(duration: 0.30, bounce: 0.15).delay(isFirstAppear ? 0.04 : 0.0)) {
                     insertion = 0.28
                 }
 
             case .disconnected:
                 ledGreen = false
-                warningBadgeVisible = false
                 withAnimation(.spring(duration: 0.28, bounce: 0.08).delay(isFirstAppear ? 0.03 : 0.0)) {
                     insertion = 0.0
                 }
@@ -158,9 +149,6 @@ private struct USBFlashDriveScene: View {
                 ledGreen = false
                 withAnimation(.spring(duration: 0.26, bounce: 0.10).delay(isFirstAppear ? 0.03 : 0.0)) {
                     insertion = 0.08
-                }
-                withAnimation(.spring(duration: 0.28, bounce: 0.18).delay(isFirstAppear ? 0.05 : 0.03)) {
-                    warningBadgeVisible = true
                 }
             default:
                 break
@@ -173,8 +161,6 @@ private struct USBFlashDriveCanvas: View, Animatable {
     var insertion: CGFloat
     let kind: USBConnectionNotice.Kind
     let ledGreen: Bool
-    let reduceMotion: Bool
-    let warningBadgeVisible: Bool
 
     nonisolated var animatableData: CGFloat {
         get { insertion }
@@ -183,8 +169,8 @@ private struct USBFlashDriveCanvas: View, Animatable {
 
     private static let bodyGradient = LinearGradient(colors: [Color(white: 0.99), Color(white: 0.85)], startPoint: .top, endPoint: .bottom)
     private static let metalGradient = LinearGradient(colors: [Color(white: 0.78), Color(white: 0.56)], startPoint: .top, endPoint: .bottom)
-    private static let appleGreen = Color(red: 0.19, green: 0.84, blue: 0.37)
-    private static let appleOrange = Color(red: 1.0, green: 0.62, blue: 0.08)
+    private static let appleGreen = SaumPalette.normal
+    private static let appleOrange = SaumPalette.warning
 
     var body: some View {
         let unit = min(max(insertion, 0), 1)
@@ -283,23 +269,10 @@ private struct USBFlashDriveCanvas: View, Animatable {
 
             // Right-edge minimal vertical port slot
             NotchHardwarePortSlot(
-                activeGlow: ledGreen ? 0.55 : seatPulse * 0.85,
-                tint: ledGreen ? Self.appleGreen : .white
+                activeGlow: ledGreen ? 0.55 : (kind == .unsafeRemoval ? 0.35 : seatPulse * 0.85),
+                tint: ledGreen ? Self.appleGreen : (kind == .unsafeRemoval ? Self.appleOrange : .white)
             )
             .position(x: portX, y: 11.0)
-
-            // Crisp warning badge anchored to the drive shoulder strictly for unsafe removal
-            if kind == .unsafeRemoval {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(NotchType.micro.weight(.bold))
-                    .foregroundStyle(Self.appleOrange)
-                    .symbolEffect(.bounce, value: warningBadgeVisible && !reduceMotion)
-                    .padding(1.2)
-                    .background(Circle().fill(Color.black))
-                    .scaleEffect(warningBadgeVisible ? 1.0 : 0.94)
-                    .opacity(warningBadgeVisible ? 1.0 : 0.0)
-                    .position(x: driveCenterX + 4.5, y: 6.5)
-            }
         }
         .frame(width: 42, height: 22)
     }
@@ -546,10 +519,13 @@ private struct ExternalDisplayCanvas: View, Animatable {
 ///    with a whisper-subtle interior tint, and draws a matching emerald checkmark path inside.
 struct NotchUSBConfirmationGlyph: View {
     let ready: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var reduceMotionOverride: Bool? = nil
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
     @State private var appeared = false
 
-    private static let appleGreen = Color(red: 0.19, green: 0.82, blue: 0.35)
+    private var reduceMotion: Bool { reduceMotionOverride ?? envReduceMotion }
+
+    private static let appleGreen = SaumPalette.normal
     private static let checkGreen = Color(red: 0.28, green: 0.92, blue: 0.45)
 
     var body: some View {

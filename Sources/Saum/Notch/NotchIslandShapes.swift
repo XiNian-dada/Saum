@@ -450,19 +450,30 @@ extension View {
 struct NotchCircleIconButton: View {
     let systemName: String
     var fontSize: CGFloat = 10.5
+    var fontWeight: Font.Weight = .medium
+    var hitSize: CGFloat? = nil
+    var pressScale: CGFloat = 0.93
     var helpText: String
     var accessibilityText: String?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: fontSize, weight: .medium))
+            let circle = Image(systemName: systemName)
+                .font(.system(size: fontSize, weight: fontWeight))
                 .foregroundStyle(NotchInk.secondary)
                 .frame(width: 22, height: 22)
                 .notchControlChrome(in: Circle())
+            if let hitSize {
+                circle
+                    .frame(width: hitSize, height: hitSize)
+                    .contentShape(Rectangle())
+            } else {
+                circle
+                    .contentShape(Circle())
+            }
         }
-        .buttonStyle(NotchTactileButtonStyle())
+        .buttonStyle(NotchTactileButtonStyle(pressScale: pressScale))
         .help(helpText)
         .accessibilityLabel(accessibilityText ?? helpText)
     }

@@ -110,7 +110,7 @@ extension NotchIslandController {
         let hud = NotchFocusHUD(
             id: UUID(),
             symbolName: enabled ? "capslock.fill" : "capslock",
-            tint: enabled ? Color(red: 0.30, green: 0.88, blue: 0.50) : .secondary,
+            tint: enabled ? SaumPalette.normal : .secondary,
             title: appState.t("notch.capslock.title"),
             subtitle: appState.t(enabled ? "notch.hud.enabled" : "notch.hud.disabled"),
             motionKind: enabled ? .capsOn : .capsOff

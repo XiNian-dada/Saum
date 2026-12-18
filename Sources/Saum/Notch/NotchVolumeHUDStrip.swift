@@ -104,13 +104,10 @@ struct NotchVolumeHUDStrip: View {
                         reduceMotion: reduceMotion
                     )
                 case .keyboardBacklight:
-                    Image(systemName: state.symbolName)
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.white.opacity(0.96), Color.white.opacity(0.72))
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 21, height: 21)
-                        .scaleEffect(reduceMotion ? 1.0 : (0.94 + 0.08 * CGFloat(state.effectiveLevel)))
-                        .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: state.effectiveLevel)
+                    NotchKeyboardBacklightGlyph(
+                        level: state.effectiveLevel,
+                        reduceMotion: reduceMotion
+                    )
                 }
             }
             .frame(width: 21, height: 21, alignment: .center)
@@ -503,6 +500,63 @@ struct VolumeSpeakerCanvas: View, Animatable {
                 ctx.stroke(slash, with: .color(.black), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
                 ctx.stroke(slash, with: .color(Color.white.opacity(0.84)), style: StrokeStyle(lineWidth: 1.45, lineCap: .round))
             }
+        }
+    }
+}
+
+/// Precision vector keyboard backlight emblem matching `NotchBrightnessSunGlyph` and
+/// `NotchVolumeSpeakerGlyph` (`1.45pt` round stroke & white luminance, zero timers).
+struct NotchKeyboardBacklightGlyph: View {
+    let level: Double
+    let reduceMotion: Bool
+
+    var body: some View {
+        let clamped = min(max(level, 0.0), 1.0)
+        KeyboardBacklightCanvas(progress: CGFloat(clamped))
+            .frame(width: 21, height: 21)
+            .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: clamped)
+    }
+}
+
+struct KeyboardBacklightCanvas: View, Animatable {
+    var progress: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let t = min(max(progress, 0.0), 1.0)
+
+        Canvas { ctx, size in
+            let cx = size.width * 0.5
+            let barW: CGFloat = 11.6
+            let barH: CGFloat = 2.2
+            let barY: CGFloat = 14.8
+            let barRect = CGRect(x: cx - barW * 0.5, y: barY - barH * 0.5, width: barW, height: barH)
+            let barPath = Path(roundedRect: barRect, cornerRadius: barH * 0.5, style: .continuous)
+            ctx.fill(barPath, with: .color(Color.white.opacity(0.70 + 0.26 * Double(t))))
+
+            let rayLen: CGFloat = 2.2 + 2.6 * t
+            let rayAlpha = 0.30 + 0.66 * Double(t)
+            let raySpecs: [(xOffset: CGFloat, deg: Double)] = [(-3.2, -28), (0.0, 0), (3.2, 28)]
+
+            var rays = Path()
+            for spec in raySpecs {
+                let rad = spec.deg * .pi / 180.0
+                let dx = CGFloat(sin(rad))
+                let dy = CGFloat(-cos(rad))
+                let start = CGPoint(x: cx + spec.xOffset + dx * 1.4, y: barY - 2.3 + dy * 1.4)
+                let end = CGPoint(x: start.x + dx * rayLen, y: start.y + dy * rayLen)
+                rays.move(to: start)
+                rays.addLine(to: end)
+            }
+            ctx.stroke(
+                rays,
+                with: .color(Color.white.opacity(rayAlpha)),
+                style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
+            )
         }
     }
 }

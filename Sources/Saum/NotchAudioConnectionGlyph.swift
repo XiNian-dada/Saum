@@ -265,6 +265,7 @@ struct NotchAudioConnectionCard: View {
             }
         } else if let main {
             let trimProgress = (reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? CGFloat(main) / 100 : 0
+            let ringColor = NotchBatteryRingView<EmptyView>.ringColor(percent: main)
             NotchBatteryRingView(
                 percent: main,
                 isCharging: false,
@@ -276,7 +277,7 @@ struct NotchAudioConnectionCard: View {
                 Text(verbatim: String(main))
                     .font(.system(size: main >= 100 ? 9 : 10, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
             }
             .animation(reduceMotion ? nil : NotchMotionTokens.glyphSettle, value: trimProgress)
         } else if hasCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
@@ -290,10 +291,7 @@ struct NotchAudioConnectionCard: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .scaleEffect((reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1.0 : 0.94)
         } else {
-            Image(systemName: "checkmark.circle")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(.green)
-                .scaleEffect((reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1.0 : 0.94)
+            NotchUSBConfirmationGlyph(ready: true, reduceMotionOverride: reduceMotion)
         }
     }
 

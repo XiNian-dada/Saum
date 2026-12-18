@@ -291,13 +291,14 @@ struct NotchBellGlyph: View {
     let color: Color
     let triggerID: String
     let shouldSwing: Bool
+    var pointSize: CGFloat = 11
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var swingCount: CGFloat = 0
 
     var body: some View {
         Image(systemName: symbolName)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: pointSize, weight: .semibold))
             .foregroundStyle(color)
             .modifier(BellSwingEffect(count: reduceMotion ? 0 : swingCount))
             .onAppear {

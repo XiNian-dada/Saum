@@ -5,10 +5,13 @@ import SaumCore
 extension NotchIslandController {
     func presentPowerChangeHUD(connected: Bool, percent: Int) {
         let level = min(100, max(0, percent))
+        let disconnectedTint: Color = level <= 10
+            ? SaumPalette.critical
+            : (level <= 20 ? SaumPalette.warning : NotchInk.secondary)
         let hud = NotchFocusHUD(
             id: UUID(),
             symbolName: connected ? "powerplug.fill" : MenuBarReading.batterySymbol(percent: level),
-            tint: connected ? SaumPalette.normal : NotchInk.secondary,
+            tint: connected ? SaumPalette.normal : disconnectedTint,
             title: appState.t(connected ? "notch.power.connected" : "notch.power.battery"),
             subtitle: "\(level)%",
             motionKind: connected ? .powerConnected : .powerDisconnected
