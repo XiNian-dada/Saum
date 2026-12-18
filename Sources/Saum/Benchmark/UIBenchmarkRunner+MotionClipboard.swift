@@ -78,11 +78,7 @@ extension UIBenchmarkRunner {
                 (540, "detail-next", { pressKey(125, characters: "\u{F701}") }),
                 (540, "detail-return", { pressKey(126, characters: "\u{F700}") }),
                 (620, "pin-selected", { pressKey(35, characters: "p", modifiers: .command) }),
-                (400, "check-pin-visible", {
-                    if !monitor.items.contains(where: \.isPinned) {
-                        self.recordAssertionFailure("motion clipboard pin did not persist")
-                    }
-                }),
+                motionCheck(400, "check-pin-visible", monitor.items.contains(where: \.isPinned), "motion clipboard pin did not persist"),
                 (620, "show-pinned", { pressKey(124, characters: "\u{F703}", modifiers: .command) }),
                 (620, "return-to-history", { pressKey(123, characters: "\u{F702}", modifiers: .command) })
             ]

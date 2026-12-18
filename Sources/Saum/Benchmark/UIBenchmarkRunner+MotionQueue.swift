@@ -27,12 +27,7 @@ extension UIBenchmarkRunner {
             (460, "single", {
                 notification("Single swipe gesture")
             }),
-            (260, "check-single", {
-                guard c.model.phase == .notificationStack, c.model.visibleNotifications.count == 1 else {
-                    self.recordAssertionFailure("queue single notification did not appear")
-                    return
-                }
-            }),
+            motionCheck(260, "check-single", c.model.phase == .notificationStack && c.model.visibleNotifications.count == 1, "queue single notification did not appear"),
             (350, "check-swipe-up", {
                 c.isPointerInsideIsland = true
                 c.handleScrollGesture(deltaY: 22)
@@ -50,11 +45,7 @@ extension UIBenchmarkRunner {
                 singleSwipeDismissed = c.model.phase != .notificationStack
                     && c.model.visibleNotifications.isEmpty
             }),
-            (280, "check-swipe-dismissed", {
-                if !singleSwipeStayedVisible || !singleSwipeDismissed {
-                    self.recordAssertionFailure("queue single notification swipe state mismatch")
-                }
-            }),
+            motionCheck(280, "check-swipe-dismissed", singleSwipeStayedVisible && singleSwipeDismissed, "queue single notification swipe state mismatch"),
             (420, "usb-connect", {
                 c.receiveUSBEvent(USBConnectionNotice(
                     id: 88_001, name: "Bench WorkSSD", kind: .storageConnected, port: 0x221_004
@@ -82,11 +73,7 @@ extension UIBenchmarkRunner {
                     && c.model.usbNotice?.id == 88_002
                     && c.model.usbNotice?.kind == .storageConnected
             }),
-            (280, "check-reconnect-visible", {
-                if !usbWasQueued || !reconnectReplacedQueuedDisconnect || !reconnectWasPresented {
-                    self.recordAssertionFailure("queue reconnect handoff state mismatch")
-                }
-            }),
+            motionCheck(280, "check-reconnect-visible", usbWasQueued && reconnectReplacedQueuedDisconnect && reconnectWasPresented, "queue reconnect handoff state mismatch"),
             (620, "active-disconnect", {
                 c.receiveUSBEvent(USBConnectionNotice(
                     id: 88_002, name: "Bench WorkSSD", kind: .disconnected, port: 0x221_004, isStorageDevice: true
@@ -111,15 +98,14 @@ extension UIBenchmarkRunner {
         let checks = [singleSwipeStayedVisible, singleSwipeDismissed, usbWasQueued,
                       reconnectReplacedQueuedDisconnect, reconnectWasPresented,
                       activeDisconnectWasPresented, activeReconnectWasPresented]
-        if checks.contains(false) {
-            recordAssertionFailure(
-                "queue handoff checks failed singleStayed=\(singleSwipeStayedVisible) "
-                    + "singleDismissed=\(singleSwipeDismissed) queued=\(usbWasQueued) "
-                    + "queuedReconnect=\(reconnectReplacedQueuedDisconnect) "
-                    + "reconnectShown=\(reconnectWasPresented) disconnectShown=\(activeDisconnectWasPresented) "
-                    + "activeReconnectShown=\(activeReconnectWasPresented)"
-            )
-        }
+        checkBenchmark(
+            !checks.contains(false),
+            "queue handoff checks failed singleStayed=\(singleSwipeStayedVisible) "
+            + "singleDismissed=\(singleSwipeDismissed) queued=\(usbWasQueued) "
+            + "queuedReconnect=\(reconnectReplacedQueuedDisconnect) "
+            + "reconnectShown=\(reconnectWasPresented) disconnectShown=\(activeDisconnectWasPresented) "
+            + "activeReconnectShown=\(activeReconnectWasPresented)"
+        )
         c.isPointerInsideIsland = false
     }
 }

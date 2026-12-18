@@ -4,14 +4,13 @@ import SaumCore
 extension UIBenchmarkRunner {
     func auditBusyNotchFooter(_ preview: NotchIslandController, view: NSView) async {
         let model = preview.model
-        let savedTimer = model.activeTimer
-        let savedAwake = model.keepAwakeState
-        let savedTrack = model.nowPlayingTrack
+        let restoreState = [
+            benchmarkRestoration(model, \.activeTimer),
+            benchmarkRestoration(model, \.keepAwakeState),
+            benchmarkRestoration(model, \.nowPlayingTrack)
+        ]
         let savedTools = appState.prefs.notchPinnedTools
-        defer {
-            model.activeTimer = savedTimer
-            model.keepAwakeState = savedAwake
-            model.nowPlayingTrack = savedTrack
+        defer { restoreState.forEach { $0() }
             appState.prefs.notchPinnedTools = savedTools
         }
         appState.prefs.notchPinnedTools = [.screenshot, .shelf, .mirror, .timer]

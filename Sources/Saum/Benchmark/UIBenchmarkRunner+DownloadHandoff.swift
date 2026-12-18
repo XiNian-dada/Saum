@@ -34,19 +34,16 @@ extension UIBenchmarkRunner {
         preview.collapse()
         try? await Task.sleep(for: .milliseconds(340))
         captureViewSnapshot(view, filename: "va_download_handoff.png")
-        if preview.model.phase != .downloadProgress || preview.model.downloadCardItem != item || preview.pendingCompletedDownload != nil {
-            recordAssertionFailure("Pending download did not replace the outgoing card")
-        }
+        checkBenchmark(
+            preview.model.phase == .downloadProgress && preview.model.downloadCardItem == item && preview.pendingCompletedDownload == nil,
+            "Pending download did not replace the outgoing card"
+        )
         preview.pendingCompletedDownload = item
         preview.collapse(userInitiated: true)
-        if preview.model.phase != .collapsed || preview.pendingCompletedDownload != nil {
-            recordAssertionFailure("Manual dismissal replayed a queued download")
-        }
+        checkBenchmark(preview.model.phase == .collapsed && preview.pendingCompletedDownload == nil, "Manual dismissal replayed a queued download")
         item.completedAt = Date.now.addingTimeInterval(-31)
         preview.pendingCompletedDownload = item
         preview.collapse()
-        if preview.model.phase != .collapsed || preview.pendingCompletedDownload != nil {
-            recordAssertionFailure("Expired download survived collapse")
-        }
+        checkBenchmark(preview.model.phase == .collapsed && preview.pendingCompletedDownload == nil, "Expired download survived collapse")
     }
 }

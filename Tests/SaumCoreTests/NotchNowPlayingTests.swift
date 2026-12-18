@@ -144,7 +144,8 @@ final class NotchNowPlayingTests: XCTestCase {
 
     func testQQMediaRemoteSnapshotAlignsClockAndValidatesPlayerIdentity() throws {
         let sampleDate = Date(timeIntervalSince1970: 1_800_000_000)
-        let payload = #"{"status":"available","snapshot":{"bundleIdentifier":"com.tencent.QQMusicMac","processIdentifier":1234,"title":"Song","artist":"Artist","album":"Album","duration":250,"elapsedTime":27.5,"playbackRate":1.5,"timestamp":1799999997}}"#
+        let payload = #"{"status":"available","snapshot":{"bundleIdentifier":"com.tencent.QQMusicMac","processIdentifier":1234,"title":"Song","artist":"Artist","album":"Album","# +
+            #""duration":250,"elapsedTime":27.5,"playbackRate":1.5,"timestamp":1799999997}}"#
         let response = try JSONDecoder().decode(DesktopNowPlayingResponse.self, from: Data(payload.utf8))
         XCTAssertEqual(response.status, .available)
         let snapshot = try XCTUnwrap(response.snapshot)
@@ -367,7 +368,10 @@ final class NotchNowPlayingTests: XCTestCase {
     }
 
     func testLyricsRequireExactRecordingAndPreferTheMatchingAlbum() throws {
-        let json = #"[{"trackName":"Track (Live)","artistName":"Artist","plainLyrics":"wrong"},{"trackName":"Track","artistName":"Other","plainLyrics":"wrong"},{"trackName":"Track","artistName":"Artist","albumName":"Old","duration":110,"plainLyrics":"old"},{"trackName":"Track","artistName":"Artist","albumName":"Album","duration":100,"plainLyrics":"wanted"}]"#
+        let json = #"[{"trackName":"Track (Live)","artistName":"Artist","plainLyrics":"wrong"},"# +
+            #"{"trackName":"Track","artistName":"Other","plainLyrics":"wrong"},"# +
+            #"{"trackName":"Track","artistName":"Artist","albumName":"Old","duration":110,"plainLyrics":"old"},"# +
+            #"{"trackName":"Track","artistName":"Artist","albumName":"Album","duration":100,"plainLyrics":"wanted"}]"#
         let records = try JSONDecoder().decode([LyricsRecording].self, from: Data(json.utf8))
         func track(_ duration: Double) -> NowPlayingTrack {
             NowPlayingTrack(source: .qqMusic, trackID: "fixture", title: "Track", artist: "Artist", album: "Album", duration: duration, elapsedAtSnapshot: 0, isPlaying: true)

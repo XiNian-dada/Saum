@@ -318,9 +318,7 @@ extension UIBenchmarkRunner {
         }
         func check(_ connected: Bool, width: CGFloat, height: CGFloat) {
             let expected: NotchHUDMotionKind = connected ? .powerConnected : .powerDisconnected
-            if c.model.focusHUD?.motionKind != expected || c.model.currentWidth != width || c.model.currentHeight != height {
-                self.recordAssertionFailure("Power layout mismatch for \(expected)")
-            }
+            checkBenchmark(c.model.focusHUD?.motionKind == expected && c.model.currentWidth == width && c.model.currentHeight == height, "Power layout mismatch for \(expected)")
         }
         await motionPause(350)
         await recordMotion("power", panel, [
@@ -382,11 +380,7 @@ extension UIBenchmarkRunner {
                         c.playEmbeddedShowcase(effect)
                     }
                 }))
-                steps.append((480, "check", {
-                    if c.model.phase != expected {
-                        self.recordAssertionFailure("\(effect) expected \(expected) got \(c.model.phase)")
-                    }
-                }))
+                steps.append(motionCheck(480, "check", c.model.phase == expected, "\(effect) expected \(expected) got \(c.model.phase)"))
                 let remaining: Int = switch effect {
                 case .airPodsConnect, .airPodsListeningMode: 2700
                 case .volumeUp, .volumeMute, .brightnessDisplay, .notificationBurst, .notificationPair, .nowPlaying: 1600

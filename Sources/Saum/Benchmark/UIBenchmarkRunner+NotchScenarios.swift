@@ -212,7 +212,10 @@ extension UIBenchmarkRunner {
                 let checks = [reconnected, centered, held, mounted, readable, notificationShown, queued, introduced, handedOff,
                               ejectionShown, removed, serialShown, warningShown, cancelled, directMount, replayed, previewMounted]
                 if checks.contains(false) { recordAssertionFailure("usb_handoff state checks failed") }
-                return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) ejected=\(ejectionShown) removed=\(removed) warning=\(warningShown) serial=\(serialShown) cancelled=\(cancelled) directMount=\(directMount) replayed=\(replayed) previewMounted=\(previewMounted)"
+                return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) " +
+                    "mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) " +
+                    "ejected=\(ejectionShown) removed=\(removed) warning=\(warningShown) serial=\(serialShown) cancelled=\(cancelled) directMount=\(directMount) " +
+                    "replayed=\(replayed) previewMounted=\(previewMounted)"
             }
             appState.prefs = savedPrefs
             hooks.syncNotchState()
@@ -344,7 +347,10 @@ extension UIBenchmarkRunner {
                     holdsFirst, handedOff, readable, notificationShown, removed, cleared, stayedClear, stoppedExclusive].contains(false) {
                     recordAssertionFailure("audio_connection handoff or preview state checks failed")
                 }
-                return "disabled=\(disabled) previews=\(previewVerified) exclusive=\(exclusiveVisibility) manualRestore=\(manualRestore) replayExclusive=\(replayExclusive) naturalRestore=\(naturalRestore) stoppedExclusive=\(stoppedExclusive) held=\(holdsFirst) handoff=\(handedOff) readable=\(readable) notification=\(notificationShown) removed=\(removed) cleared=\(cleared) stayedClear=\(stayedClear)"
+                return "disabled=\(disabled) previews=\(previewVerified) exclusive=\(exclusiveVisibility) " +
+                    "manualRestore=\(manualRestore) replayExclusive=\(replayExclusive) naturalRestore=\(naturalRestore) " +
+                    "stoppedExclusive=\(stoppedExclusive) held=\(holdsFirst) handoff=\(handedOff) readable=\(readable) " +
+                    "notification=\(notificationShown) removed=\(removed) cleared=\(cleared) stayedClear=\(stayedClear)"
             }
             appState.prefs = savedPrefs
             hooks.syncNotchState()

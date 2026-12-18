@@ -89,6 +89,9 @@ final class UIBenchmarkRunner {
 
     let appState: AppState
     let popoverProvider: () -> NSPopover?
+
+    var currentPopoverRootView: NSView? { popoverProvider()?.contentViewController?.view }
+    var currentPopoverWindow: NSWindow? { currentPopoverRootView?.window }
     let openAction: () -> Void
     let closeAction: () -> Void
     let reclaimAction: () async -> Void

@@ -247,7 +247,8 @@ final class ParsersAndAuditorsTests: XCTestCase {
         XCTAssertEqual(emptyParsed, .emptyPlaceholder(label: "com.google.keystone.agent"))
 
         // 3. Truncated corrupt XML (like jetbrains.vmoptions.plist)
-        let brokenXML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key><string>jetbrains.vmoptions</string><key>ProgramArguments</key><array><string>sh</string><string>-c</string><string>\n"
+        let brokenXML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key>" +
+            "<string>jetbrains.vmoptions</string><key>ProgramArguments</key><array><string>sh</string><string>-c</string><string>\n"
         let brokenParsed = LaunchdAuditor.parsePlistData(
             Data(brokenXML.utf8),
             path: "/Users/test/Library/LaunchAgents/jetbrains.vmoptions.plist",

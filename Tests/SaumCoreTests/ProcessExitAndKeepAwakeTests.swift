@@ -1,4 +1,5 @@
 import Darwin
+import os
 import XCTest
 @testable import SaumCore
 
@@ -98,30 +99,44 @@ final class ProcessExitAndKeepAwakeTests: XCTestCase {
 }
 
 
-private final class MockPowerAssertionBacking: PowerAssertionBacking, @unchecked Sendable {
-    private let lock = NSLock()
-    var nextID: UInt32 = 100
-    var failOnCallIndex: Int?
-    var callCount = 0
-    var acquired: [(id: UInt32, type: PowerAssertionType, reason: String)] = []
-    var released: [UInt32] = []
+private final class MockPowerAssertionBacking: PowerAssertionBacking, Sendable {
+    private struct State: Sendable {
+        var nextID: UInt32 = 100
+        var failOnCallIndex: Int?
+        var callCount = 0
+        var acquired: [(id: UInt32, type: PowerAssertionType, reason: String)] = []
+        var released: [UInt32] = []
+    }
+
+    private let state: OSAllocatedUnfairLock<State> = OSAllocatedUnfairLock(initialState: State())
+
+    var failOnCallIndex: Int? {
+        get { state.withLock { $0.failOnCallIndex } }
+        set { state.withLock { $0.failOnCallIndex = newValue } }
+    }
+
+    var acquired: [(id: UInt32, type: PowerAssertionType, reason: String)] {
+        state.withLock { $0.acquired }
+    }
+
+    var released: [UInt32] {
+        state.withLock { $0.released }
+    }
 
     func acquire(type: PowerAssertionType, reason: String) -> UInt32? {
-        lock.lock()
-        defer { lock.unlock() }
-        let idx = callCount
-        callCount += 1
-        if failOnCallIndex == idx { return nil }
-        let id = nextID
-        nextID += 1
-        acquired.append((id: id, type: type, reason: reason))
-        return id
+        state.withLock { state in
+            let callIndex = state.callCount
+            state.callCount += 1
+            if state.failOnCallIndex == callIndex { return nil }
+            let id = state.nextID
+            state.nextID += 1
+            state.acquired.append((id: id, type: type, reason: reason))
+            return id
+        }
     }
 
     func release(id: UInt32) {
-        lock.lock()
-        defer { lock.unlock() }
-        released.append(id)
+        state.withLock { $0.released.append(id) }
     }
 }
 

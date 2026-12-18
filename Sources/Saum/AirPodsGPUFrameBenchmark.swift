@@ -241,7 +241,11 @@ enum AirPodsGPUFrameBenchmark {
                     }
                 }
                 let recent = samples.filter { $0.model == model.rawValue && $0.round == round }
-                print("round=\(round + 1) model=\(model.rawValue) frames=\(recent.count) GPU-p95=\(String(format: "%.3f", Statistics(recent.map(\.gpuMS)).p95MS))ms thermal=\(ProcessInfo.processInfo.thermalState)")
+                print(
+                    "round=\(round + 1) model=\(model.rawValue) frames=\(recent.count) " +
+                        "GPU-p95=\(String(format: "%.3f", Statistics(recent.map(\.gpuMS)).p95MS))ms " +
+                        "thermal=\(ProcessInfo.processInfo.thermalState)"
+                )
                 fflush(stdout)
             }
         }
@@ -273,8 +277,17 @@ enum AirPodsGPUFrameBenchmark {
             thermalStateAtStart: String(describing: thermalStart),
             thermalStateAtEnd: String(describing: ProcessInfo.processInfo.thermalState),
             lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled, sampleCount: samples.count,
-            method: "Production SceneKit rig and bundled asset; closed/open/lifted poses; 360-degree yaw sweep; 2x and 4x MSAA; reused color/depth/resolve textures; alternating model and MSAA order; GPU time is MTLCommandBuffer.gpuEndTime - gpuStartTime after completion. Percentiles use nearest-rank.",
-            limitations: "Offscreen and unpaced at 352x224 BGRA8 sRGB. Excludes SCNView/CAMetalLayer, SwiftUI, WindowServer, presentation and display scheduling. Samples exclude asset load, texture allocation and warmup. GPU timestamps are command-buffer execution elapsed time, not active-cycle counters; may include queue scheduling/contention. Does not establish watts, whole-system GPU utilization or displayed FPS. FPS cap changes work per second, not per-frame execution time. Single-unit models do not have physically distinct case-open poses.",
+            method: "Production SceneKit rig and bundled asset; closed/open/lifted poses; " +
+                "360-degree yaw sweep; 2x and 4x MSAA; reused color/depth/resolve textures; " +
+                "alternating model and MSAA order; GPU time is MTLCommandBuffer.gpuEndTime - " +
+                "gpuStartTime after completion. Percentiles use nearest-rank.",
+            limitations: "Offscreen and unpaced at 352x224 BGRA8 sRGB. Excludes SCNView/CAMetalLayer, " +
+                "SwiftUI, WindowServer, presentation and display scheduling. Samples exclude asset load, " +
+                "texture allocation and warmup. GPU timestamps are command-buffer execution elapsed " +
+                "time, not active-cycle counters; may include queue scheduling/contention. Does not " +
+                "establish watts, whole-system GPU utilization or displayed FPS. FPS cap changes work " +
+                "per second, not per-frame execution time. Single-unit models do not have physically " +
+                "distinct case-open poses.",
             summaries: summaries
         )
         let encoder = JSONEncoder()

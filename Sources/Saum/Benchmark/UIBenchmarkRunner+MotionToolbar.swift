@@ -151,11 +151,8 @@ private final class MotionToolbarFixture: NSView {
     func selectWidth(_ width: ScreenshotStrokeWidth) {
         let key = tool == .text ? "screenshot.text.size" : "screenshot.stroke.title"
         let tooltip = L10n.string(key, language: .zhHans)
-        func findMenu(in view: NSView) -> NSPopUpButton? {
-            if let menu = view as? NSPopUpButton, menu.toolTip == tooltip { return menu }
-            return view.subviews.lazy.compactMap { findMenu(in: $0) }.first
-        }
-        guard let menu = findMenu(in: toolbar), let index = ScreenshotStrokeWidth.allCases.firstIndex(of: width) else { return }
+        guard let menu = benchmarkView(NSPopUpButton.self, in: toolbar, matching: { $0.toolTip == tooltip }),
+              let index = ScreenshotStrokeWidth.allCases.firstIndex(of: width) else { return }
         menu.selectItem(at: index)
         if let action = menu.action { menu.sendAction(action, to: menu.target) }
     }

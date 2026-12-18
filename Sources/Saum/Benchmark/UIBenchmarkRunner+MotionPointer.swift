@@ -4,14 +4,15 @@ import SaumCore
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionPointer(_ c: NotchIslandController, _ island: NSWindow) async {
-        let originalHover = appState.prefs.notchHoverToExpand
+        let restoreState = [
+            benchmarkRestoration(c.model, \.showCalendarSection),
+            benchmarkRestoration(appState, \.prefs.notchHoverToExpand)
+        ]
         appState.prefs.notchHoverToExpand = true
-        let originalCalendarVisibility = c.model.showCalendarSection
         defer {
             c.isPointerInsideIsland = false
             c.previewCollapse()
-            c.model.showCalendarSection = originalCalendarVisibility
-            appState.prefs.notchHoverToExpand = originalHover
+            restoreState.forEach { $0() }
         }
 
         c.previewCollapse()
@@ -24,36 +25,24 @@ extension UIBenchmarkRunner {
         }
 
         await recordMotion("pointer", island, [
-            (120, "check-collapsed-baseline", {
-                if c.model.phase != .collapsed { self.recordAssertionFailure("pointer baseline changed") }
-            }),
+            motionCheck(120, "check-collapsed-baseline", c.model.phase == .collapsed, "pointer baseline changed"),
             (450, "hover-enter", {
                 c.isPointerInsideIsland = true
                 c.handlePointerEnteredIsland()
             }),
-            (180, "check-hover-peek", {
-                if c.model.phase != .hoverPeek { self.recordAssertionFailure("pointer hover peek did not appear") }
-            }),
-            (360, "check-auto-expand", {
-                if c.model.phase != .expanded { self.recordAssertionFailure("pointer auto-expand did not appear") }
-            }),
+            motionCheck(180, "check-hover-peek", c.model.phase == .hoverPeek, "pointer hover peek did not appear"),
+            motionCheck(360, "check-auto-expand", c.model.phase == .expanded, "pointer auto-expand did not appear"),
             (350, "pointer-leave", {
                 c.isPointerInsideIsland = false
                 c.handlePointerExitedIsland(isControlledBenchmarkEvent: true)
             }),
-            (440, "check-leave-collapse", {
-                if c.model.phase != .collapsed { self.recordAssertionFailure("pointer leave did not collapse") }
-            }),
+            motionCheck(440, "check-leave-collapse", c.model.phase == .collapsed, "pointer leave did not collapse"),
             (350, "hover-reenter", {
                 c.isPointerInsideIsland = true
                 c.handlePointerEnteredIsland()
             }),
-            (180, "check-reentered-peek", {
-                if c.model.phase != .hoverPeek { self.recordAssertionFailure("pointer re-entry did not show hover peek") }
-            }),
-            (360, "check-reentered-expand", {
-                if c.model.phase != .expanded { self.recordAssertionFailure("pointer re-entry did not auto-expand") }
-            }),
+            motionCheck(180, "check-reentered-peek", c.model.phase == .hoverPeek, "pointer re-entry did not show hover peek"),
+            motionCheck(360, "check-reentered-expand", c.model.phase == .expanded, "pointer re-entry did not auto-expand"),
             (100, "wheel-stretch", {
                 guard let panel = c.panel as? NotchGesturePanel,
                       let event = CGEvent(
@@ -69,18 +58,14 @@ extension UIBenchmarkRunner {
                     return
                 }
                 panel.scrollWheel(with: scrollEvent)
-                if c.model.rubberBandStretch <= 0 { self.recordAssertionFailure("wheel did not stretch the island") }
+                self.checkBenchmark(c.model.rubberBandStretch > 0, "wheel did not stretch the island")
             }),
-            (550, "check-wheel-rebound", {
-                if c.model.rubberBandStretch != 0 { self.recordAssertionFailure("wheel stretch did not rebound") }
-            }),
+            motionCheck(550, "check-wheel-rebound", c.model.rubberBandStretch == 0, "wheel stretch did not rebound"),
             (120, "pointer-leave-again", {
                 c.isPointerInsideIsland = false
                 c.handlePointerExitedIsland(isControlledBenchmarkEvent: true)
             }),
-            (440, "check-final-collapse", {
-                if c.model.phase != .collapsed { self.recordAssertionFailure("final pointer leave did not collapse") }
-            })
+            motionCheck(440, "check-final-collapse", c.model.phase == .collapsed, "final pointer leave did not collapse")
         ])
     }
 }

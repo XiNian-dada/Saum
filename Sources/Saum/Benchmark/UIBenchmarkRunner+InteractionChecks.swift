@@ -23,9 +23,7 @@ extension UIBenchmarkRunner {
         }
         preview.removeDropShelfItem(id: item.id)
         preview.commitDropShelfClearUndo()
-        if FileManager.default.fileExists(atPath: item.url.path) || preview.model.canUndoDropShelfClear {
-            recordAssertionFailure("dropShelf managed temp file survived committed removal")
-        }
+        checkBenchmark(!FileManager.default.fileExists(atPath: item.url.path) && !preview.model.canUndoDropShelfClear, "dropShelf managed temp file survived committed removal")
     }
 
     func verifyDownloadSelection(_ preview: NotchIslandController) async {
@@ -48,9 +46,7 @@ extension UIBenchmarkRunner {
             captureViewSnapshot(view, filename: "02_download_switch.png")
         }
         preview.model.downloadCardItem = preview.model.downloadSelection.select(id: second.id)
-        if preview.model.activeDownloadCount != 2 || preview.model.activeDownload != second || preview.model.downloadCardItem != second {
-            recordAssertionFailure("download selection lost active item")
-        }
+        checkBenchmark(preview.model.activeDownloadCount == 2 && preview.model.activeDownload == second && preview.model.downloadCardItem == second, "download selection lost active item")
     }
 
     func verifyMusicPreview(_ preview: NotchIslandController) async {
@@ -75,7 +71,7 @@ extension UIBenchmarkRunner {
     }
 
     func verifyTabBounce() -> String {
-        guard let root = popoverProvider()?.contentViewController?.view,
+        guard let root = currentPopoverRootView,
               let deck = tabDeck(in: root),
               deck.mountedTab == .processes,
               deck.hosts.count == 2,
@@ -96,18 +92,17 @@ extension UIBenchmarkRunner {
               let button = hooks.statusBarButton() else {
             return (false, "missing_app_delegate_or_button")
         }
-        let previousVitals = appState.vitals
-        let previousBattery = appState.battery
-        let previousPrefs = appState.prefs
-        let previousAligning = delegate.isAligningCleanMinimal
+        let restoreState = [
+            benchmarkRestoration(delegate, \.isAligningCleanMinimal),
+            benchmarkRestoration(appState, \.vitals),
+            benchmarkRestoration(appState, \.battery),
+            benchmarkRestoration(appState, \.prefs)
+        ]
         defer {
-            delegate.isAligningCleanMinimal = previousAligning
-            appState.vitals = previousVitals
-            appState.battery = previousBattery
-            appState.prefs = previousPrefs
+            restoreState.forEach { $0() }
             delegate.refreshStatusBarImageNow()
         }
-        var prefs = previousPrefs
+        var prefs = appState.prefs
         prefs.menuBarDotOnly = false
         prefs.showMenuBarCPU = true
         prefs.showMenuBarMemory = true
@@ -115,19 +110,6 @@ extension UIBenchmarkRunner {
         prefs.chargeLimitEnabled = true
         appState.prefs = prefs
 
-        func makeBattery(percent: Int, onAC: Bool, inhibited: Bool) -> BatteryTelemetry {
-            BatteryTelemetry(
-                isPresent: true, chargePercent: percent, isExternalConnected: onAC, isCharging: false,
-                isFullyCharged: percent == 100, timeRemainingMinutes: 240, designCapacityMah: 5000,
-                rawMaxCapacityMah: 4900, nominalMaxCapacityMah: 4900, rawCurrentCapacityMah: percent * 49,
-                cycleCount: 42, batteryTempC: 30, batteryAmperageMa: onAC ? 0 : -600, batteryVoltageMv: 12000,
-                batteryPowerW: onAC ? 0 : -7.2, systemPowerW: 7.2, adapterPowerW: onAC ? 7.2 : nil,
-                adapterWatts: onAC ? 67 : nil, adapterVoltageMv: nil, adapterAmperageMa: nil,
-                adapterName: nil, adapterManufacturer: nil, adapterSerial: nil, batterySerial: nil,
-                isLowPowerModeEnabled: false, isChargingInhibitedSMC: inhibited, isAdapterInhibitedSMC: false,
-                supportsChargeControl: true, supportsDischargeControl: true
-            )
-        }
         func makeVitals(cpu: Double, mem: UInt64) -> SystemVitals {
             SystemVitals(
                 timestamp: .now, cpuTotalPercent: cpu, cpuUserPercent: cpu, cpuSystemPercent: 0,
@@ -143,7 +125,10 @@ extension UIBenchmarkRunner {
         delegate.isAligningCleanMinimal = true
         delegate.restartStatusBarObservation()
         appState.vitals = makeVitals(cpu: 49, mem: 74)
-        appState.battery = makeBattery(percent: 100, onAC: true, inhibited: true)
+        appState.battery = benchmarkBattery(
+            percent: 100, plugged: true, charging: false, power: 7.2, timeRemainingMinutes: 240,
+            isChargingInhibitedSMC: true, supportsControl: true
+        )
         delegate.isAligningCleanMinimal = false
         delegate.refreshStatusBarImageNow()
 
@@ -153,7 +138,10 @@ extension UIBenchmarkRunner {
         let targetBat = "\(appState.t("settings.menubar.battery")) 95%"
         for _ in 0..<24 {
             appState.vitals = makeVitals(cpu: 23, mem: 61)
-            appState.battery = makeBattery(percent: 95, onAC: false, inhibited: false)
+            appState.battery = benchmarkBattery(
+                percent: 95, plugged: false, charging: false, power: 7.2, timeRemainingMinutes: 240,
+                supportsControl: true
+            )
             try? await Task.sleep(for: .milliseconds(15))
             if let help = button.accessibilityHelp(),
                help.contains(targetCPU), help.contains(targetMem), help.contains(targetBat) {

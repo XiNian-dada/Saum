@@ -41,9 +41,7 @@ extension UIBenchmarkRunner {
         await motionPause(400)
         let height = document.bounds.height
         func verify(_ expanded: Bool) {
-            if preview.wrappedValue != expanded || (document.bounds.height > height + 10) != expanded {
-                self.recordAssertionFailure("Settings disclosure layout mismatch expanded=\(expanded)")
-            }
+            checkBenchmark(preview.wrappedValue == expanded && (document.bounds.height > height + 10) == expanded, "Settings disclosure layout mismatch expanded=\(expanded)")
         }
         await recordMotion("settings-preview", window, [
             (480, "preview-open", { setExpanded(true) }),

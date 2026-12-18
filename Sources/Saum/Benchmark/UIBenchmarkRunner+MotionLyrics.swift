@@ -4,8 +4,10 @@ import SaumCore
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionLyrics(_ c: NotchIslandController, _ island: NSWindow) async {
-        let showLyrics = c.model.showLyrics
-        let showCollapsedLyrics = c.model.showCollapsedLyrics
+        let restoreState = [
+            benchmarkRestoration(c.model, \.showLyrics),
+            benchmarkRestoration(c.model, \.showCollapsedLyrics)
+        ]
         let cover = NotchNowPlayingArtworkFactory.previewCover(variant: 0)
         let sample = NotchIslandController.makePreviewNowPlayingTrack(variant: 0)
         guard let lyrics = NotchNowPlayingCardView.previewSyncedLyrics(for: sample, language: appState.language),
@@ -32,8 +34,7 @@ extension UIBenchmarkRunner {
         defer {
             c.injectBenchNowPlaying(track: nil, artwork: nil, accent: nil)
             c.previewCollapse()
-            c.model.showLyrics = showLyrics
-            c.model.showCollapsedLyrics = showCollapsedLyrics
+            restoreState.forEach { $0() }
         }
         await motionPause(400)
 

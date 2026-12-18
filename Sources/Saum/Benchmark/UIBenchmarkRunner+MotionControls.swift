@@ -36,15 +36,17 @@ extension UIBenchmarkRunner {
         }
         guard !Task.isCancelled else { return }
 
-        let fans = state.fans
-        let fanCurveEnabled = state.prefs.fanAutoCurveEnabled
-        let fanMessage = state.fanActionMessage
-        let startup = state.startupItems
-        let startupDate = state.lastStartupAuditAt
-        let startupIncomplete = state.startupAuditIncomplete
-        let startupFocus = state.focusedStartupItemID
-        let issuesOnly = state.showOnlyStartupIssues
-        let pendingVitals = state.pendingVitalsRefresh
+        let restoreState = [
+            benchmarkRestoration(state, \.fans),
+            benchmarkRestoration(state, \.prefs.fanAutoCurveEnabled),
+            benchmarkRestoration(state, \.fanActionMessage),
+            benchmarkRestoration(state, \.startupItems),
+            benchmarkRestoration(state, \.lastStartupAuditAt),
+            benchmarkRestoration(state, \.startupAuditIncomplete),
+            benchmarkRestoration(state, \.focusedStartupItemID),
+            benchmarkRestoration(state, \.showOnlyStartupIssues),
+            benchmarkRestoration(state, \.pendingVitalsRefresh)
+        ]
 
         // Reserve only the publishers that can replace these visual fixtures.
         // The existing benchmark instance retains its other read-only sampling.
@@ -66,15 +68,7 @@ extension UIBenchmarkRunner {
             // Detach first so fixture restoration cannot update the temporary controls.
             panel.contentView = nil
             panel.close()
-            state.fans = fans
-            state.prefs.fanAutoCurveEnabled = fanCurveEnabled
-            state.fanActionMessage = fanMessage
-            state.startupItems = startup
-            state.lastStartupAuditAt = startupDate
-            state.startupAuditIncomplete = startupIncomplete
-            state.focusedStartupItemID = startupFocus
-            state.showOnlyStartupIssues = issuesOnly
-            state.pendingVitalsRefresh = pendingVitals
+            restoreState.forEach { $0() }
             state.motionBindings?.pausesAudits = false
             state.isSamplingVitals = false
         }
@@ -94,9 +88,7 @@ extension UIBenchmarkRunner {
             }
             let sliderCount = draft.synced.wrappedValue ? 1 : state.fans.count
             let actual = draft.editing.wrappedValue ? sliderCount : 0
-            if actual != count {
-                recordAssertionFailure("controls expected \(count) draft sliders, got \(actual)")
-            }
+            checkBenchmark(actual == count, "controls expected \(count) draft sliders, got \(actual)")
         }
 
         func showStartup() {
@@ -127,9 +119,7 @@ extension UIBenchmarkRunner {
 
         func checkStartup(expanded: Bool) {
             let actual = state.motionBindings?.startup?.expanded.wrappedValue.contains("motion-controls-startup")
-            if actual != expanded {
-                recordAssertionFailure("controls startup disclosure state mismatch expanded=\(expanded)")
-            }
+            checkBenchmark(actual == expanded, "controls startup disclosure state mismatch expanded=\(expanded)")
         }
 
         showFans()

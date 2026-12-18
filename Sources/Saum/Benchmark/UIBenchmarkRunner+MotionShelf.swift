@@ -15,16 +15,19 @@ extension UIBenchmarkRunner {
         }
 
         let savedQueue = c.dropShelfQueue
-        let savedIcons = c.model.dropShelfIcons
-        let savedThumbnailIDs = c.model.dropShelfThumbnailIDs
-        let savedStatus = c.model.dropShelfStatusMessage
-        let savedSelection = c.model.downloadSelection
-        let savedPendingDownload = c.pendingCompletedDownload
-        let savedPointerInside = c.isPointerInsideIsland
-        let savedSuppressHoverUntil = c.suppressHoverUntil
-        let savedShelfEnabled = c.appState.prefs.notchDropShelfEnabled
-        let savedHoverToExpand = c.appState.prefs.notchHoverToExpand
-        let savedDownloadsEnabled = c.appState.prefs.notchShowDownloads
+        let restoreState = [
+            benchmarkRestoration(c.model, \.dropShelfItems),
+            benchmarkRestoration(c.model, \.dropShelfIcons),
+            benchmarkRestoration(c.model, \.dropShelfThumbnailIDs),
+            benchmarkRestoration(c.model, \.dropShelfStatusMessage),
+            benchmarkRestoration(c.model, \.downloadSelection),
+            benchmarkRestoration(c, \.pendingCompletedDownload),
+            benchmarkRestoration(c, \.isPointerInsideIsland),
+            benchmarkRestoration(c, \.suppressHoverUntil),
+            benchmarkRestoration(c.appState, \.prefs.notchDropShelfEnabled),
+            benchmarkRestoration(c.appState, \.prefs.notchHoverToExpand),
+            benchmarkRestoration(c.appState, \.prefs.notchShowDownloads)
+        ]
         defer {
             c.dropUntargetTask?.cancel()
             c.dropUntargetTask = nil
@@ -40,18 +43,8 @@ extension UIBenchmarkRunner {
             c.pendingCompletedDownload = nil
             c.previewCollapse()
             c.dropShelfQueue = savedQueue
-            c.model.dropShelfItems = savedQueue.items
-            c.model.dropShelfIcons = savedIcons
-            c.model.dropShelfThumbnailIDs = savedThumbnailIDs
-            c.model.dropShelfStatusMessage = savedStatus
             DropShelfFileAccess.keep(savedQueue.urls)
-            c.model.downloadSelection = savedSelection
-            c.pendingCompletedDownload = savedPendingDownload
-            c.isPointerInsideIsland = savedPointerInside
-            c.suppressHoverUntil = savedSuppressHoverUntil
-            c.appState.prefs.notchDropShelfEnabled = savedShelfEnabled
-            c.appState.prefs.notchHoverToExpand = savedHoverToExpand
-            c.appState.prefs.notchShowDownloads = savedDownloadsEnabled
+            restoreState.forEach { $0() }
             c.syncPanelMousePassThrough()
         }
 
@@ -143,18 +136,18 @@ extension UIBenchmarkRunner {
             }),
             (420, "check-drag-panel-enter", {
                 c.handleDropShelfHoverChanged(true, fromSensor: false)
-                if !c.model.isDropTargeted { self.recordAssertionFailure("shelf panel handoff lost targeting") }
+                self.checkBenchmark(c.model.isDropTargeted, "shelf panel handoff lost targeting")
             }),
             (120, "check-drag-sensor-leave", {
                 c.handleDropShelfHoverChanged(false, fromSensor: true)
-                if !c.model.isDropTargeted { self.recordAssertionFailure("shelf sensor handoff lost targeting") }
+                self.checkBenchmark(c.model.isDropTargeted, "shelf sensor handoff lost targeting")
             }),
             (180, "drag-target-leave", {
-                if !c.model.isDropTargeted { self.recordAssertionFailure("shelf drag handoff lost targeting") }
+                self.checkBenchmark(c.model.isDropTargeted, "shelf drag handoff lost targeting")
                 c.handleDropShelfHoverChanged(false, fromSensor: false)
             }),
             (450, "drag-leave-settled", {
-                if c.model.isDropTargeted { self.recordAssertionFailure("shelf drag target did not clear") }
+                self.checkBenchmark(!c.model.isDropTargeted, "shelf drag target did not clear")
                 expectItems(items, undo: false)
                 c.previewCollapse()
             }),
@@ -164,13 +157,14 @@ extension UIBenchmarkRunner {
             }),
             (620, "download-active-hover", { pointer(true) }),
             (750, "check-download-active-leave", {
-                if c.model.phase != .downloadProgress || c.model.downloadCardItem != activeSample {
-                    self.recordAssertionFailure("shelf active download hover did not open its card")
-                }
+                self.checkBenchmark(
+                    c.model.phase == .downloadProgress && c.model.downloadCardItem == activeSample,
+                    "shelf active download hover did not open its card"
+                )
                 pointer(false)
             }),
             (6200, "check-download-leave-settled", {
-                if c.model.phase != .collapsed { self.recordAssertionFailure("shelf download leave did not auto-collapse") }
+                self.checkBenchmark(c.model.phase == .collapsed, "shelf download leave did not auto-collapse")
                 c.model.downloadSelection = DownloadSelectionState()
                 var completed = activeSample
                 completed.isPreview = false
@@ -200,9 +194,7 @@ extension UIBenchmarkRunner {
                 }
                 pointer(false)
             }),
-            (6200, "check-download-completion-settled", {
-                if c.model.phase != .collapsed { self.recordAssertionFailure("shelf recalled download did not auto-collapse") }
-            })
+            motionCheck(6200, "check-download-completion-settled", c.model.phase == .collapsed, "shelf recalled download did not auto-collapse")
         ])
     }
 }

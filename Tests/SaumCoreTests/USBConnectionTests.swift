@@ -158,7 +158,13 @@ final class USBConnectionTests: XCTestCase {
         XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", serialNumber: "00008140-001234567890ABCD").variant, .iPhoneDynamicIsland)
         XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", serialNumber: "00008110-001234567890ABCD").variant, .iPhoneNotch)
         XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone SE").variant, .iPhoneSE)
-        XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", serialNumber: "0123456789abcdef0123456789abcdef01234567").variant, .iPhoneClassic)
+        XCTAssertEqual(
+            USBConnections.classifyAppleMobileDevice(
+                vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone",
+                serialNumber: "0123456789abcdef0123456789abcdef01234567"
+            ).variant,
+            .iPhoneClassic
+        )
         XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x1297, productName: "iPhone").variant, .iPhoneClassic)
         XCTAssertEqual(USBConnections.classifyAppleMobileDevice(vendorID: 0x05AC, productID: 0x12A8, productName: "iPhone", deviceSpeed: 3).variant, .iPhoneDynamicIsland)
 

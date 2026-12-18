@@ -9,7 +9,7 @@ extension UIBenchmarkRunner {
         let state = appState
         guard state.suppressPreferencesPersistence, !state.hardwareControlEnabled,
               state.selectedTab == .overview, !state.memoryReclaim.isPresented, !state.showSettings,
-              let root = popoverProvider()?.contentViewController?.view,
+              let root = currentPopoverRootView,
               let window = root.window, window.isVisible,
               let host = tabDeck(in: root)?.hosts[.overview],
               let scroll = findScrollView(in: host) else {
@@ -34,16 +34,18 @@ extension UIBenchmarkRunner {
         guard !Task.isCancelled else { return }
 
         let prefs = state.prefs
-        let vitals = state.vitals
-        let battery = state.battery
-        let cpuHistory = state.cpuHistory
-        let memoryHistory = state.memoryHistory
-        let anomalies = state.anomalies
-        let suppressed = state.suppressedAnomalies
-        let health = state.healthLevel
-        let warningCount = state.warningAnomalyCount
-        let criticalCount = state.criticalAnomalyCount
-        let pendingVitals = state.pendingVitalsRefresh
+        let restoreState = [
+            benchmarkRestoration(state, \.vitals),
+            benchmarkRestoration(state, \.battery),
+            benchmarkRestoration(state, \.cpuHistory),
+            benchmarkRestoration(state, \.memoryHistory),
+            benchmarkRestoration(state, \.anomalies),
+            benchmarkRestoration(state, \.suppressedAnomalies),
+            benchmarkRestoration(state, \.healthLevel),
+            benchmarkRestoration(state, \.warningAnomalyCount),
+            benchmarkRestoration(state, \.criticalAnomalyCount),
+            benchmarkRestoration(state, \.pendingVitalsRefresh)
+        ]
         let origin = scroll.contentView.bounds.origin
         let behavior = window.collectionBehavior
         let level = window.level
@@ -65,16 +67,7 @@ extension UIBenchmarkRunner {
                 currentHover?.mouseExited(with: event)
             }
             state.prefs = prefs
-            state.vitals = vitals
-            state.battery = battery
-            state.cpuHistory = cpuHistory
-            state.memoryHistory = memoryHistory
-            state.anomalies = anomalies
-            state.suppressedAnomalies = suppressed
-            state.healthLevel = health
-            state.warningAnomalyCount = warningCount
-            state.criticalAnomalyCount = criticalCount
-            state.pendingVitalsRefresh = pendingVitals
+            restoreState.forEach { $0() }
             state.motionBindings?.pausesAudits = false
             state.isSamplingProcesses = false
             state.isSamplingVitals = false
@@ -100,7 +93,7 @@ extension UIBenchmarkRunner {
         state.warningAnomalyCount = 0
         state.criticalAnomalyCount = 0
         state.vitals = dashboardVitals(cpu: 18, usedGB: 10, pressure: .normal)
-        state.battery = dashboardBattery(percent: 68, plugged: false, charging: false, power: 12)
+        state.battery = benchmarkBattery(percent: 68, plugged: false, charging: false, power: 12)
         let epoch = Date(timeIntervalSince1970: 1_800_000_000)
         state.cpuHistory = [12.0, 19, 28, 18].enumerated().map {
             TrendSample(timestamp: epoch.addingTimeInterval(Double($0.offset) * 2.5), value: $0.element)
@@ -157,7 +150,7 @@ extension UIBenchmarkRunner {
                 recordAssertionFailure("Missing alert binding")
                 return
             }
-            if !expanded && selection.wrappedValue != alert.id { recordAssertionFailure("Alert did not expand") }
+            checkBenchmark(expanded || selection.wrappedValue == alert.id, "Alert did not expand")
             withAnimation(SaumMotion.snappy) { selection.wrappedValue = expanded ? alert.id : nil }
         }
         await recordMotion("dashboard", window, [
@@ -175,25 +168,26 @@ extension UIBenchmarkRunner {
             (500, "alert-expand", { toggleAlert(expanded: true) }),
             (750, "alert-collapse", { toggleAlert(expanded: false) }),
             (500, "alert-clear", {
-                if state.motionBindings?.expandedAnomaly?.wrappedValue != nil {
-                    self.recordAssertionFailure("dashboard alert did not collapse")
-                }
+                self.checkBenchmark(
+                    state.motionBindings?.expandedAnomaly?.wrappedValue == nil,
+                    "dashboard alert did not collapse"
+                )
                 state.anomalies = []
                 state.healthLevel = .healthy
                 state.warningAnomalyCount = 0
                 state.vitals = self.dashboardVitals(cpu: 24, usedGB: 12, pressure: .normal)
             }),
             (600, "battery-low", {
-                state.battery = self.dashboardBattery(percent: 9, plugged: false, charging: false, power: 24)
+                state.battery = benchmarkBattery(percent: 9, plugged: false, charging: false, power: 24)
             }),
             (650, "battery-charging", {
-                state.battery = self.dashboardBattery(percent: 42, plugged: true, charging: true, power: 18)
+                state.battery = benchmarkBattery(percent: 42, plugged: true, charging: true, power: 18)
             }),
             (650, "battery-full", {
-                state.battery = self.dashboardBattery(percent: 100, plugged: true, charging: false, power: 8)
+                state.battery = benchmarkBattery(percent: 100, plugged: true, charging: false, power: 8)
             }),
             (650, "battery-unplugged", {
-                state.battery = self.dashboardBattery(percent: 76, plugged: false, charging: false, power: 15)
+                state.battery = benchmarkBattery(percent: 76, plugged: false, charging: false, power: 15)
             }),
             (550, "sparklines-show", { state.prefs.showOverviewSparklines = true }),
             (600, "sparklines-update", {
@@ -220,19 +214,4 @@ extension UIBenchmarkRunner {
         )
     }
 
-    private func dashboardBattery(percent: Int, plugged: Bool, charging: Bool, power: Double) -> BatteryTelemetry {
-        BatteryTelemetry(
-            isPresent: true, chargePercent: percent, isExternalConnected: plugged, isCharging: charging,
-            isFullyCharged: percent == 100, timeRemainingMinutes: charging ? 45 : nil,
-            designCapacityMah: 5000, rawMaxCapacityMah: 4900, nominalMaxCapacityMah: 4900,
-            rawCurrentCapacityMah: 49 * percent, cycleCount: 42, batteryTempC: 30,
-            batteryAmperageMa: charging ? 1500 : (plugged ? 0 : -Int(power * 1000 / 12)), batteryVoltageMv: 12000,
-            batteryPowerW: charging ? 18 : (plugged ? 0 : -power), systemPowerW: power,
-            adapterPowerW: plugged ? power + (charging ? 18 : 0) : nil,
-            adapterWatts: plugged ? 67 : nil, adapterVoltageMv: nil, adapterAmperageMa: nil,
-            adapterName: nil, adapterManufacturer: nil, adapterSerial: nil, batterySerial: nil,
-            isLowPowerModeEnabled: false, isChargingInhibitedSMC: false, isAdapterInhibitedSMC: false,
-            supportsChargeControl: false, supportsDischargeControl: false
-        )
-    }
 }

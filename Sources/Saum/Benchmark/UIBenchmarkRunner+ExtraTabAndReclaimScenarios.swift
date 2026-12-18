@@ -1,0 +1,202 @@
+import AppKit
+import Darwin
+import Foundation
+import QuartzCore
+import ScreenCaptureKit
+import SwiftUI
+import SaumCore
+
+extension UIBenchmarkRunner {
+    func runExtraTabsAndReclaimScenarios(filter: String?) async {
+        if shouldRun(filter: filter, "all_tabs_interactive") {
+            let savedPrefs = appState.prefs
+            openAction()
+            await measure("12_startup_ports_fans_battery_stress") {
+                // Startup tab: filter toggle + focus expand + hover sweep
+                await selectBenchmarkTab(.startup, settlingFor: 300)
+                appState.showOnlyStartupIssues = true
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.showOnlyStartupIssues = false
+                try? await Task.sleep(for: .milliseconds(120))
+                if let firstStartup = appState.startupItems.first {
+                    appState.inspectStartupItem(id: firstStartup.id)
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                await sweepCurrentTabHover(ticks: 60)
+
+                // Ports & Logs tab: hide-system toggle + port trust/restore + hover sweep
+                await selectBenchmarkTab(.ports, settlingFor: 300)
+                appState.hideExpectedSystemPorts = false
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.hideExpectedSystemPorts = true
+                try? await Task.sleep(for: .milliseconds(120))
+                if let exposed = appState.listeningPorts.first(where: \.needsNetworkWarning) {
+                    let key = AnomalyEngine.portMuteKey(command: exposed.muteIdentifier, port: exposed.port)
+                    appState.muteAnomalyKey(key, displayName: exposed.command)
+                    try? await Task.sleep(for: .milliseconds(80))
+                    appState.unmuteAnomalyKey(key)
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                await sweepCurrentTabHover(ticks: 60)
+
+                // Fans tab: render + hover sweep
+                await selectBenchmarkTab(.fans, settlingFor: 250)
+                await sweepCurrentTabHover(ticks: 60)
+
+                // Battery tab: toggle detailed electrical stats & energy threshold filter
+                await selectBenchmarkTab(.battery, settlingFor: 250)
+                appState.prefs.batteryShowDetailedStats.toggle()
+                try? await Task.sleep(for: .milliseconds(140))
+                appState.prefs.highEnergyThreshold = .low
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.prefs.highEnergyThreshold = .high
+                try? await Task.sleep(for: .milliseconds(120))
+                appState.prefs = savedPrefs
+
+                // Processes tab: CPU <-> RAM sort + inspector toggle
+                await selectBenchmarkTab(.processes, settlingFor: 250)
+                appState.processSortMode = .ram
+                try? await Task.sleep(for: .milliseconds(180))
+                if let topPID = appState.processTreeRoots.first?.entry.pid {
+                    appState.toggleProcessInspected(pid: topPID)
+                    try? await Task.sleep(for: .milliseconds(120))
+                    appState.toggleProcessInspected(pid: topPID)
+                }
+                appState.processSortMode = .cpu
+                await selectBenchmarkTab(.overview, settlingFor: 150)
+
+                return "startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count) fans=\(appState.fans.count)"
+            }
+        }
+
+        if shouldRun(filter: filter, "cache_scan_restart") {
+            await measure("13_cache_scan_cancel_restart") {
+                appState.selectedTab = .ports
+                let verified = await appState.verifyDevCacheScanRestart()
+                checkBenchmark(verified, "dev cache scan restart verification failed")
+                return "verified=\(verified) entries=\(appState.devCaches.count) finished=\(appState.lastCacheAuditAt != nil)"
+            }
+        }
+
+        if shouldRun(filter: filter, "onboarding"), let hooks = featureHooks {
+            await measure("14_onboarding_walkthrough") {
+                let savedPrefs = appState.prefs
+                let savedLang = appState.language
+                closeAction()
+                try? await Task.sleep(for: .milliseconds(180))
+
+                appState.prefs = UserPreferences()
+                appState.language = .zhHans
+                hooks.openOnboarding(.welcome)
+                try? await Task.sleep(for: .milliseconds(550))
+                let aliveOnOpen = hooks.isOnboardingAlive()
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_01_welcome_zh.png")
+                }
+
+                appState.language = .en
+                try? await Task.sleep(for: .milliseconds(250))
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_01_welcome_en.png")
+                }
+
+                appState.language = .zhHans
+                checkBenchmark(!hooks.selectOnboardingStep(.permissions) && hooks.selectOnboardingStep(.ready), "default onboarding should proceed directly to Ready")
+                try? await Task.sleep(for: .milliseconds(320))
+                if let win = hooks.onboardingWindowProvider() {
+                    await captureWindowSnapshot(win, filename: "onboarding_03_ready.png")
+                }
+                appState.prefs.menuBarShelfMode = .bartenderBar
+                hooks.openOnboarding(.welcome)
+                let needsPermissions = !appState.hasScreenRecordingPermission || !appState.hasAccessibilityPermission
+                checkBenchmark(hooks.selectOnboardingStep(.permissions) == needsPermissions, "replaying onboarding should reflect pending permissions")
+                if needsPermissions, let win = hooks.onboardingWindowProvider() {
+                    try? await Task.sleep(for: .milliseconds(320))
+                    await captureWindowSnapshot(win, filename: "onboarding_02_permissions.png")
+                }
+                hooks.closeOnboarding()
+                try? await Task.sleep(for: .milliseconds(160))
+                let aliveAfterClose = hooks.isOnboardingAlive()
+                appState.prefs = savedPrefs
+                appState.language = savedLang
+
+                checkBenchmark(aliveOnOpen && !aliveAfterClose, "onboarding window lifecycle failed")
+                return "aliveOnOpen=\(aliveOnOpen) aliveAfterClose=\(aliveAfterClose)"
+            }
+        }
+
+        if filter == "visual_audit" {
+            await recordScenario("visual_audit") { await runVisualAudit() }
+        } else if filter == "gif_showcase" {
+            await recordScenario("gif_showcase") { await runGifShowcase() }
+        } else if filter == "gif_music_airpods" {
+            await recordScenario("gif_music_airpods") { await runGifMusicAndAirPods() }
+        } else if filter == "natural_reclaim" {
+            for tab in appState.visibleTabs {
+                await selectBenchmarkTab(tab, settlingFor: 250)
+            }
+            await measure("8_natural_reclaim") {
+                let preCloseMB = currentFootprintMB()
+                let preCloseRoots = appState.processTreeRoots.count
+                closeAction()
+                var structuredSamples: [NaturalReclaimSample] = []
+                var textSamples: [String] = []
+                for sec in [1, 11, 13, 16] {
+                    let wait = (sec == 1) ? 1 : (sec == 11 ? 10 : (sec == 13 ? 2 : 3))
+                    try? await Task.sleep(for: .seconds(wait))
+                    let fp = currentFootprintMB()
+                    let roots = appState.processTreeRoots.count
+                    let popAlive = popoverProvider() != nil
+                    structuredSamples.append(
+                        NaturalReclaimSample(
+                            elapsedSeconds: sec,
+                            footprintMB: fp,
+                            processTreeRoots: roots,
+                            popoverAlive: popAlive
+                        )
+                    )
+                    textSamples.append(String(format: "t%ds=%.1fMB(roots=%d,pop=%@)", sec, fp, roots, popAlive ? "Y" : "N"))
+                }
+                let sample13 = structuredSamples.first(where: { $0.elapsedSeconds == 13 })
+                let sample16 = structuredSamples.first(where: { $0.elapsedSeconds == 16 })
+                let rootsCleared = (sample13?.processTreeRoots == 0) && (sample16?.processTreeRoots == 0)
+                let popoverReleased = (sample13?.popoverAlive == false) && (sample16?.popoverAlive == false)
+                let reclaim = BenchmarkGate.evaluateReclaim(
+                    preCloseMB: preCloseMB,
+                    samples: structuredSamples.map { (seconds: $0.elapsedSeconds, footprintMB: $0.footprintMB) },
+                    preCloseRoots: preCloseRoots,
+                    rootsCleared: rootsCleared,
+                    popoverReleased: popoverReleased
+                )
+                let verified = reclaim.verified
+                let report = NaturalReclaimReport(
+                    preCloseMB: preCloseMB,
+                    preCloseRoots: preCloseRoots,
+                    samples: structuredSamples,
+                    rootsClearedAt13s: rootsCleared,
+                    popoverReleasedAt13s: popoverReleased,
+                    reclaimVerified: verified,
+                    footprintVerified: reclaim.footprintPassed,
+                    lifecycleVerified: reclaim.lifecyclePassed,
+                    minReclaimMB: reclaim.minReclaimMB
+                )
+                checkBenchmark(verified, "natural_reclaim lifecycle or footprint verification failed")
+                log(String(format: "NATURAL_RECLAIM preClose=%.1fMB(roots=%d) %@ verified=%@", preCloseMB, preCloseRoots, textSamples.joined(separator: " "), verified ? "PASS" : "FAIL"))
+                if let jsonData = try? JSONEncoder().encode(report),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    log("NATURAL_RECLAIM_JSON \(jsonStr)")
+                }
+                return String(format: "preClose=%.1fMB(roots=%d) verified=%@", preCloseMB, preCloseRoots, verified ? "true" : "false")
+            }
+        } else {
+            closeAction()
+            try? await Task.sleep(for: .milliseconds(350))
+            let preReclaimMB = currentFootprintMB()
+            await reclaimAction()
+            try? await Task.sleep(for: .milliseconds(250))
+            let finalMB = currentFootprintMB()
+            log(String(format: "UI_BENCH_DONE forced_reclaim pre_reclaim_mb=%.1f post_reclaim_mb=%.1f", preReclaimMB, finalMB))
+        }
+
+    }
+}

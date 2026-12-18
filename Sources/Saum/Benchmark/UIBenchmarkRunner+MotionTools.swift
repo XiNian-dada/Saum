@@ -57,21 +57,14 @@ extension UIBenchmarkRunner {
             return CapturedOverflowItem(snapshot: snapshot, image: nil, fallbackAppIcon: nil,
                 fallbackSymbolName: symbol, resolvedAppName: symbol, resolvedPID: getpid(), axMenuBarItem: nil)
         }
-        let view = OverflowShelfPanelView(state: appState, items: items, isLoading: false,
-            hasScreenRecording: true, hasAccessibility: true, forwardingFeedback: nil, isSettingsPreview: false,
-            onClickItem: { _, _, _, _ in }, onClose: {}, onCloseButtonFrameChange: { _ in }, onYieldNativeBar: {},
-            onRefresh: {}, onOpenSettings: {}, onRequestScreenRecording: {}, onRequestAccessibility: {})
+        let view = benchmarkOverflowShelf(items: items)
         let panel = motionPanel(view, width: 530, height: 90)
         defer { panel.close() }
         await motionPause(350)
-        func tiles(_ view: NSView) -> [OverflowClickCatcherNSView] {
-            if let tile = view as? OverflowClickCatcherNSView { return [tile] }
-            return view.subviews.flatMap { tiles($0) }
-        }
         guard let root = panel.contentView else { return }
         var steps: [MotionStep] = []
-        let buttons = tiles(root)
-        if buttons.count != items.count { recordAssertionFailure("motion overflow missing tiles") }
+        let buttons = benchmarkViews(OverflowClickCatcherNSView.self, in: root, descendIntoMatches: false)
+        checkBenchmark(buttons.count == items.count, "motion overflow missing tiles")
         for tile in buttons {
             steps.append((260, "press", { tile.onPressChanged?(true) }))
             steps.append((180, "release", { tile.onPressChanged?(false) }))
@@ -132,7 +125,7 @@ extension UIBenchmarkRunner {
                 (610, "timed", { monitor.updateRecording(.pause(.until(Date().addingTimeInterval(600)))) }),
                 (640, "resume", { monitor.updateRecording(.resume) })
             ])
-            if !monitor.recording.canRecord { recordAssertionFailure("motion clipboard failed to resume") }
+            checkBenchmark(monitor.recording.canRecord, "motion clipboard failed to resume")
             panel.close()
         } catch {
             recordAssertionFailure("motion clipboard \(error)")

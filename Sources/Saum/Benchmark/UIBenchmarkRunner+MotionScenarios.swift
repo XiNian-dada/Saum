@@ -8,7 +8,7 @@ extension UIBenchmarkRunner {
         appState.prefs.showOverviewTopGroups = false
         appState.anomalies = []
         appState.selectedTab = .overview
-        let window = popoverProvider()?.contentViewController?.view.window
+        let window = currentPopoverWindow
         window?.appearance = NSApp.appearance
         await motionPause(400)
         let tabs: [(Int, AppState.Tab)] = [
@@ -156,14 +156,8 @@ extension UIBenchmarkRunner {
         appState.selectedSettingsSection = .general
         appState.showSettings = true
         await motionPause(560)
-        func searchField(_ parent: NSView) -> NSSearchField? {
-            if let field = parent as? NSSearchField { return field }
-            for child in parent.subviews {
-                if let field = searchField(child) { return field }
-            }
-            return nil
-        }
-        guard let settings = hooks.settingsWindowProvider(), let root = settings.contentView, let field = searchField(root) else {
+        guard let settings = hooks.settingsWindowProvider(), let root = settings.contentView,
+              let field = benchmarkView(NSSearchField.self, in: root) else {
             recordAssertionFailure("Missing settings")
             return
         }
@@ -173,9 +167,7 @@ extension UIBenchmarkRunner {
         }
         func key(_ command: Selector) {
             let editor = field.currentEditor() as? NSTextView ?? NSTextView()
-            if field.delegate?.control?(field, textView: editor, doCommandBy: command) != true {
-                self.recordAssertionFailure("Settings search did not handle \(command)")
-            }
+            checkBenchmark(field.delegate?.control?(field, textView: editor, doCommandBy: command) == true, "Settings search did not handle \(command)")
         }
         let enter = #selector(NSResponder.insertNewline(_:))
         let down = #selector(NSResponder.moveDown(_:))
@@ -214,7 +206,7 @@ extension UIBenchmarkRunner {
         hooks.openOnboarding(.welcome)
         await motionPause(400)
         func select(_ step: OnboardingStep) {
-            if !hooks.selectOnboardingStep(step) { self.recordAssertionFailure("Missing onboarding step \(step)") }
+            checkBenchmark(hooks.selectOnboardingStep(step), "Missing onboarding step \(step)")
         }
         await recordMotion("welcome", hooks.onboardingWindowProvider(), [
             (500, "ready", { select(.ready) }),

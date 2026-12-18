@@ -114,13 +114,13 @@ extension UIBenchmarkRunner {
             let handoffReady = scene == "arc" ? handoffPrepared : true
             let passed = finished && released && layersClean && completions == expected
                 && completedScene == scene && handoffReady
-            if !passed {
-                self.recordAssertionFailure(
-                    "fly-in \(scene) finished=\(finished) released=\(released) layersClean=\(layersClean)"
-                    + " completedScene=\(completedScene ?? "none") completions=\(completions) handoffReady=\(handoffReady)"
+            checkBenchmark(
+                passed,
+                "fly-in \(scene) finished=\(finished) released=\(released) layersClean=\(layersClean)"
+                + " completedScene=\(completedScene ?? "none") completions=\(completions) handoffReady=\(handoffReady)"
                 )
-                releasedAnimator?.cancelForBenchmark()
-            }
+                releasedAnimator?.cancelForBenchmark(
+            )
             self.log("MOTION_TERMINAL fly-in \(scene) passed=\(passed) completions=\(completions)")
         }
         func movePointer(_ point: CGPoint) {
@@ -152,6 +152,6 @@ extension UIBenchmarkRunner {
             (400, "fade", { start(false, reduceMotion: true) }),
             (500, "fade-terminal", { checkTerminal("fade", expected: 3) })
         ])
-        if completions != 3 { recordAssertionFailure("fly-in expected three scenes to complete, got \(completions)") }
+        checkBenchmark(completions == 3, "fly-in expected three scenes to complete, got \(completions)")
     }
 }

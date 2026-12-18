@@ -147,8 +147,22 @@ final class NotchAudioConnectionsTests: XCTestCase {
     func testConnectedAirPodsUseOnlyReportedBatteryReadings() throws {
         let report = """
         {"SPBluetoothDataType":[{"device_connected":[
-          {"Custom  AirPods":{"device_address":"AA:00:00:00:00:01","device_batteryLevelLeft":"87%","device_batteryLevelRight":"٧٢٪","device_batteryLevelCase":"63 %","device_batteryLevelMain":"100％"}},
-          {"Case only":{"device_address":"AA:00:00:00:00:02","device_vendorID":"0x004C","device_productID":"0x2024","device_batteryLevelCase":"32%","device_batteryLevelLeft":"101%","device_batteryLevelRight":"-1%","device_batteryLevelMain":52}},
+          {"Custom  AirPods":{
+            "device_address":"AA:00:00:00:00:01",
+            "device_batteryLevelLeft":"87%",
+            "device_batteryLevelRight":"٧٢٪",
+            "device_batteryLevelCase":"63 %",
+            "device_batteryLevelMain":"100％"
+          }},
+          {"Case only":{
+            "device_address":"AA:00:00:00:00:02",
+            "device_vendorID":"0x004C",
+            "device_productID":"0x2024",
+            "device_batteryLevelCase":"32%",
+            "device_batteryLevelLeft":"101%",
+            "device_batteryLevelRight":"-1%",
+            "device_batteryLevelMain":52
+          }},
           {"Empty ear":{"device_address":"AA:00:00:00:00:03","device_batteryLevelLeft":"0%","device_batteryLevelMain":"not reported"}},
           {"Single level":{"device_address":"AA:00:00:00:00:04","device_batteryLevelMain":"%54"}}
         ],"device_not_connected":[

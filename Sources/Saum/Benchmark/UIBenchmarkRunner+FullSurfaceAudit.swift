@@ -8,32 +8,25 @@ extension UIBenchmarkRunner {
         let savedPrefs = appState.prefs
         let savedLanguage = appState.language
         let savedAppearance = NSApp.appearance
-        let savedSection = appState.selectedSettingsSection
-        let savedTab = appState.selectedTab
-        let savedPortsSection = appState.selectedPortsSection
-        let savedAnomalies = appState.anomalies
-        let savedFans = appState.fans
-        let savedStartup = appState.startupItems
-        let savedLogs = appState.largeLogs
-        let savedCaches = appState.devCaches
-        let savedShowGuard = appState.showQuitFanGuard
-        let savedFeedback = appState.actionFeedback
+        let restoreState = [
+            benchmarkRestoration(appState, \.selectedSettingsSection),
+            benchmarkRestoration(appState, \.selectedTab),
+            benchmarkRestoration(appState, \.selectedPortsSection),
+            benchmarkRestoration(appState, \.anomalies),
+            benchmarkRestoration(appState, \.fans),
+            benchmarkRestoration(appState, \.startupItems),
+            benchmarkRestoration(appState, \.largeLogs),
+            benchmarkRestoration(appState, \.devCaches),
+            benchmarkRestoration(appState, \.showQuitFanGuard),
+            benchmarkRestoration(appState, \.actionFeedback)
+        ]
         let dark = NSAppearance(named: .darkAqua)
         let light = NSAppearance(named: .aqua)
         defer {
             featureHooks?.endSettingsPreview()
             featureHooks?.closeOnboarding()
             appState.showSettings = false
-            appState.selectedSettingsSection = savedSection
-            appState.selectedTab = savedTab
-            appState.selectedPortsSection = savedPortsSection
-            appState.anomalies = savedAnomalies
-            appState.fans = savedFans
-            appState.startupItems = savedStartup
-            appState.largeLogs = savedLogs
-            appState.devCaches = savedCaches
-            appState.showQuitFanGuard = savedShowGuard
-            appState.actionFeedback = savedFeedback
+            restoreState.forEach { $0() }
             appState.closeMemoryReclaim()
             appState.memoryReclaim.lastOutcome = nil
             appState.memoryReclaim.lastErrorMessage = nil
@@ -194,11 +187,7 @@ extension UIBenchmarkRunner {
             (dark, "dark", NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.20, alpha: 1)),
             (light, "light", NSColor(calibratedRed: 0.91, green: 0.93, blue: 0.96, alpha: 1))
         ] {
-            let view = OverflowShelfPanelView(state: appState, items: items, isLoading: false,
-                hasScreenRecording: true, hasAccessibility: true, forwardingFeedback: nil, isSettingsPreview: false,
-                onClickItem: { _, _, _, _ in }, onClose: {}, onCloseButtonFrameChange: { _ in },
-                onYieldNativeBar: {}, onRefresh: {}, onOpenSettings: {},
-                onRequestScreenRecording: {}, onRequestAccessibility: {})
+            let view = benchmarkOverflowShelf(items: items)
             captureHostedView(view, size: NSSize(width: 620, height: 72), appearance: appearance,
                               background: background, filename: "fs_02_overflow_populated_\(suffix).png")
         }
@@ -219,11 +208,7 @@ extension UIBenchmarkRunner {
 
     func captureOverflowState(items: [CapturedOverflowItem], recording: Bool, accessibility: Bool,
                               feedback: String?, name: String, appearance: NSAppearance?) {
-        let view = OverflowShelfPanelView(state: appState, items: items, isLoading: false,
-            hasScreenRecording: recording, hasAccessibility: accessibility, forwardingFeedback: feedback,
-            isSettingsPreview: false, onClickItem: { _, _, _, _ in }, onClose: {},
-            onCloseButtonFrameChange: { _ in }, onYieldNativeBar: {}, onRefresh: {}, onOpenSettings: {},
-            onRequestScreenRecording: {}, onRequestAccessibility: {})
+        let view = benchmarkOverflowShelf(items: items, recording: recording, accessibility: accessibility, feedback: feedback)
         captureHostedView(view, size: NSSize(width: 680, height: feedback == nil ? 90 : 150), appearance: appearance,
                           background: NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.20, alpha: 1), filename: name)
     }
@@ -232,9 +217,7 @@ extension UIBenchmarkRunner {
         openAction()
         try? await Task.sleep(for: .milliseconds(300))
         appState.language = .en
-        NSApp.appearance = dark
-        popoverProvider()?.appearance = dark
-        popoverProvider()?.contentViewController?.view.window?.appearance = dark
+        setBenchmarkAppearance(dark)
         appState.anomalies = [
             Anomaly(
                 id: "fs-crit-cpu",
@@ -257,31 +240,21 @@ extension UIBenchmarkRunner {
                 target: .listeningPort(id: "fs-port-1", command: "node", pid: 6182, port: 3000, address: "*", user: NSUserName())
             )
         ]
-        appState.selectedTab = .overview
-        try? await Task.sleep(for: .milliseconds(220))
+        await selectBenchmarkTab(.overview, settlingFor: 220)
         await capturePopoverSnapshot(filename: "fs_03_overview_dark_en.png", fallbackBackground: .black)
-        NSApp.appearance = light
-        popoverProvider()?.appearance = light
-        popoverProvider()?.contentViewController?.view.window?.appearance = light
-        try? await Task.sleep(for: .milliseconds(200))
-        await capturePopoverSnapshot(filename: "fs_03_overview_light_en.png", fallbackBackground: .white)
-        NSApp.appearance = dark
-        popoverProvider()?.appearance = dark
-        popoverProvider()?.contentViewController?.view.window?.appearance = dark
+        setBenchmarkAppearance(light)
+        await capturePopoverSnapshot(filename: "fs_03_overview_light_en.png", settlingFor: 200, fallbackBackground: .white)
+        setBenchmarkAppearance(dark)
         appState.showQuitFanGuard = true
         appState.actionFeedback = "Sample feedback"
-        try? await Task.sleep(for: .milliseconds(180))
-        await capturePopoverSnapshot(filename: "fs_03_quit_guard_banner.png", fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_quit_guard_banner.png", settlingFor: 180, fallbackBackground: .black)
         appState.showQuitFanGuard = false
         appState.actionFeedback = nil
         appState.language = .zhHans
         appState.openMemoryReclaim()
-        try? await Task.sleep(for: .milliseconds(320))
-        await capturePopoverSnapshot(filename: "fs_03_memory_reclaim_dark_zh.png", fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_memory_reclaim_dark_zh.png", settlingFor: 320, fallbackBackground: .black)
         appState.language = .en
-        NSApp.appearance = light
-        popoverProvider()?.appearance = light
-        popoverProvider()?.contentViewController?.view.window?.appearance = light
+        setBenchmarkAppearance(light)
         if let vitals = appState.vitals {
             let after = MemoryReclaimSnapshot(vitals: vitals)
             let before = MemoryReclaimSnapshot(
@@ -296,30 +269,22 @@ extension UIBenchmarkRunner {
                 after: after
             )
         }
-        try? await Task.sleep(for: .milliseconds(260))
-        await capturePopoverSnapshot(filename: "fs_03_memory_reclaim_light_en.png", fallbackBackground: .white)
+        await capturePopoverSnapshot(filename: "fs_03_memory_reclaim_light_en.png", settlingFor: 260, fallbackBackground: .white)
         appState.memoryReclaim.lastOutcome = nil
         appState.closeMemoryReclaim()
-        NSApp.appearance = dark
-        popoverProvider()?.appearance = dark
-        popoverProvider()?.contentViewController?.view.window?.appearance = dark
-        appState.selectedTab = .processes
-        try? await Task.sleep(for: .milliseconds(220))
+        setBenchmarkAppearance(dark)
+        await selectBenchmarkTab(.processes, settlingFor: 220)
         await capturePopoverSnapshot(filename: "fs_03_processes_en.png", fallbackBackground: .black)
         if let pid = appState.processTreeRoots.first?.entry.pid {
             appState.inspectedProcessPID = pid
-            try? await Task.sleep(for: .milliseconds(280))
-            await capturePopoverSnapshot(filename: "fs_03_processes_inspector_en.png", fallbackBackground: .black)
+            await capturePopoverSnapshot(filename: "fs_03_processes_inspector_en.png", settlingFor: 280, fallbackBackground: .black)
             appState.inspectedProcessPID = nil
         }
         appState.selectedTab = .battery
         appState.prefs.batteryShowDetailedStats = true
         for (appearance, suffix) in [(light, "light"), (dark, "dark")] {
-            NSApp.appearance = appearance
-            popoverProvider()?.appearance = appearance
-            if let window = popoverProvider()?.contentViewController?.view.window { window.appearance = appearance }
-            try? await Task.sleep(for: .milliseconds(200))
-            await capturePopoverSnapshot(filename: "fs_03_battery_single_circuit_\(suffix).png", fallbackBackground: .black)
+            setBenchmarkAppearance(appearance)
+            await capturePopoverSnapshot(filename: "fs_03_battery_single_circuit_\(suffix).png", settlingFor: 200, fallbackBackground: .black)
         }
         appState.selectedTab = .fans
         appState.prefs.fanAutoCurveEnabled = true
@@ -331,32 +296,27 @@ extension UIBenchmarkRunner {
                     maxRPM: fan.maxRPM, targetRPM: max(fan.minRPM, fan.actualRPM), mode: .manual,
                     rpmDataType: fan.rpmDataType)
         })
-        try? await Task.sleep(for: .milliseconds(240))
-        await capturePopoverSnapshot(filename: "fs_03_fans_curve_and_manual_en.png", fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_fans_curve_and_manual_en.png", settlingFor: 240, fallbackBackground: .black)
         appState.selectedTab = .startup
         appState.focusedStartupItemID = appState.startupItems.first?.id
-        try? await Task.sleep(for: .milliseconds(220))
-        await capturePopoverSnapshot(filename: "fs_03_startup_expanded_en.png", fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_startup_expanded_en.png", settlingFor: 220, fallbackBackground: .black)
         appState.focusedStartupItemID = nil
         appState.selectedTab = .ports
         appState.selectedPortsSection = .ports
-        try? await Task.sleep(for: .milliseconds(220))
-        await capturePopoverSnapshot(filename: "fs_03_ports_list_en.png", fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_ports_list_en.png", settlingFor: 220, fallbackBackground: .black)
         appState.largeLogs = [
             LargeLogEntry(path: "/Library/Logs/Saum/sample.log", name: "sample.log", sizeBytes: 1_240_000, modifiedAt: Date()),
             LargeLogEntry(path: "/Library/Logs/Saum/diagnostic.log", name: "diagnostic.log", sizeBytes: 840_000, modifiedAt: Date())
         ]
         appState.selectedPortsSection = .logs
-        try? await Task.sleep(for: .milliseconds(220))
-        await capturePopoverSnapshot(filename: "fs_03_ports_logs_en.png", fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_ports_logs_en.png", settlingFor: 220, fallbackBackground: .black)
         appState.devCaches = [
             CacheEntry(name: "DerivedData", path: "~/Library/Developer/Xcode/DerivedData", sizeBytes: 1_840_000_000),
             CacheEntry(name: "ModuleCache", path: "~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex", sizeBytes: 380_000_000),
             CacheEntry(name: "SwiftPM", path: "~/Library/Caches/org.swift.swiftpm", sizeBytes: 240_000_000)
         ]
         appState.selectedPortsSection = .caches
-        try? await Task.sleep(for: .milliseconds(220))
-        await capturePopoverSnapshot(filename: "fs_03_ports_caches_en.png", fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_ports_caches_en.png", settlingFor: 220, fallbackBackground: .black)
         closeAction()
     }
 
@@ -411,8 +371,7 @@ extension UIBenchmarkRunner {
     }
 
     func findScrollView(in view: NSView) -> NSScrollView? {
-        if let scroll = view as? NSScrollView, scroll.documentView != nil { return scroll }
-        return view.subviews.lazy.compactMap { self.findScrollView(in: $0) }.first
+        benchmarkView(NSScrollView.self, in: view) { $0.documentView != nil }
     }
 
     func makeBitmap(width: CGFloat, height: CGFloat) -> NSBitmapImageRep? {
