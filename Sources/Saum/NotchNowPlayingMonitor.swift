@@ -2,6 +2,14 @@ import AppKit
 import Foundation
 import SaumCore
 
+/// Event-driven Now Playing coordinator unifying Apple Music, Spotify, and desktop Chinese music players
+/// (QQ Music / NetEase / Kugou / Kuwo via `DesktopPlayerReader` AX inspection + distributed notifications).
+///
+/// Architecture & Troubleshooting:
+/// - `NotchNowPlayingMonitor.swift`: Track state acceptance, lyric-clock fallback, and cover-art/tint enrichment.
+/// - `+TransportAndObservers.swift`: DistributedNotification observers, transport commands (play/pause/next/seek),
+///   and windowless background-player probing.
+/// - Progress bar jumps after seek or pause: inspect elapsed snapshot gating and `desktopClockCalibrator`.
 @MainActor
 final class NotchNowPlayingMonitor {
     static let pauseTuckDelay: Duration = .seconds(12)
@@ -29,25 +37,25 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    private var isRunning = false
-    private var musicObserver: NSObjectProtocol?
-    private var spotifyObserver: NSObjectProtocol?
-    private var terminateObserver: NSObjectProtocol?
-    private var currentTrack: NowPlayingTrack?
-    private var currentArtwork: NSImage?
-    private var currentTint: NSColor?
+    var isRunning = false
+    var musicObserver: NSObjectProtocol?
+    var spotifyObserver: NSObjectProtocol?
+    var terminateObserver: NSObjectProtocol?
+    var currentTrack: NowPlayingTrack?
+    var currentArtwork: NSImage?
+    var currentTint: NSColor?
     private var enrichTask: Task<Void, Never>?
     private var pauseTuckTask: Task<Void, Never>?
     private let urlSession: URLSession
-    private var desktopSessions: [NowPlayingSource: pid_t] = [:]
-    private var desktopSnapshots: [NowPlayingSource: NowPlayingTrack] = [:]
-    private var windowlessDesktopSources: Set<NowPlayingSource> = []
-    private var desktopClockCalibrator = DesktopClockCalibrator()
-    private var missingDesktopSince: [NowPlayingSource: Date] = [:]
-    private var desktopRead: Task<Void, Never>?
-    private var desktopFallbackRetry: Task<Void, Never>?
-    private var launchObserver: NSObjectProtocol?
-    private let desktopReader = DesktopPlayerReader()
+    var desktopSessions: [NowPlayingSource: pid_t] = [:]
+    var desktopSnapshots: [NowPlayingSource: NowPlayingTrack] = [:]
+    var windowlessDesktopSources: Set<NowPlayingSource> = []
+    var desktopClockCalibrator = DesktopClockCalibrator()
+    var missingDesktopSince: [NowPlayingSource: Date] = [:]
+    var desktopRead: Task<Void, Never>?
+    var desktopFallbackRetry: Task<Void, Never>?
+    var launchObserver: NSObjectProtocol?
+    let desktopReader = DesktopPlayerReader()
     private let coverCache = LRUCache<URL, NSImage>(capacity: 16)
     var desktopArtworkEnabled = false {
         didSet {
@@ -62,13 +70,13 @@ final class NotchNowPlayingMonitor {
             }
         }
     }
-    private var commandConfirmation: Task<Void, Never>?
-    private var mediaKeyConfirmation: Task<Void, Never>?
-    private var mediaKeyMonitor: Any?
-    private var eventRefresh: Task<Void, Never>?
-    private var desktopObservers: [pid_t: AXObserver] = [:]
-    private var baselineTasks: [NowPlayingSource: Task<Void, Never>] = [:]
-    private var baselineGate = NowPlayingBaselineGate()
+    var commandConfirmation: Task<Void, Never>?
+    var mediaKeyConfirmation: Task<Void, Never>?
+    var mediaKeyMonitor: Any?
+    var eventRefresh: Task<Void, Never>?
+    var desktopObservers: [pid_t: AXObserver] = [:]
+    var baselineTasks: [NowPlayingSource: Task<Void, Never>] = [:]
+    var baselineGate = NowPlayingBaselineGate()
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -77,221 +85,6 @@ final class NotchNowPlayingMonitor {
         cfg.urlCache = nil
         cfg.httpCookieAcceptPolicy = .never
         self.urlSession = URLSession(configuration: cfg)
-    }
-
-    func start() {
-        guard !isRunning else { return }
-        isRunning = true
-
-        let dnc = DistributedNotificationCenter.default()
-        musicObserver = dnc.addObserver(
-            forName: NSNotification.Name("com.apple.Music.playerInfo"),
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let snapshot = Self.extractSendablePayload(note.userInfo)
-            MainActor.assumeIsolated {
-                self?.handleDistributedNotification(source: .appleMusic, payload: snapshot)
-            }
-        }
-
-        spotifyObserver = dnc.addObserver(
-            forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let snapshot = Self.extractSendablePayload(note.userInfo)
-            MainActor.assumeIsolated {
-                self?.handleDistributedNotification(source: .spotify, payload: snapshot)
-            }
-        }
-
-        for source in [NowPlayingSource.appleMusic, .spotify] {
-            guard NowPlayingBaselineGate.shouldQuery(isPlayerRunning: !NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).isEmpty) else { continue }
-            let generation = baselineGate.generation(for: source)
-            baselineTasks[source] = Task { [weak self] in
-                guard let self else { return }
-                let outcome = await Self.queryPlaybackBaseline(source: source)
-                guard !Task.isCancelled, self.isRunning, self.baselineGate.acceptsBaseline(for: source, capturedGeneration: generation) else { return }
-                self.baselineTasks[source] = nil
-                switch outcome {
-                case .track(let track): self.accept(track)
-                case .stopped where self.currentTrack?.source == source: self.clearTrack()
-                case .stopped, .ignored: break
-                }
-            }
-        }
-
-        for source in [NowPlayingSource.qqMusic, .netEase] {
-            desktopSessions[source] = NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).first?.processIdentifier
-        }
-        launchObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let source = [NowPlayingSource.qqMusic, .netEase].first(where: { $0.bundleIdentifier == app.bundleIdentifier }) else { return }
-            MainActor.assumeIsolated {
-                self?.desktopSessions[source] = app.processIdentifier
-                self?.sampleDesktopPlayers()
-            }
-        }
-        sampleDesktopPlayers()
-        installMediaKeyMonitor()
-        terminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
-            MainActor.assumeIsolated {
-                guard let self, let bid else { return }
-                if let source = self.desktopSessions.keys.first(where: { $0.bundleIdentifier == bid }) {
-                    if let pid = self.desktopSessions[source] { self.removeDesktopObserver(pid) }
-                    self.desktopSessions[source] = nil
-                    self.desktopSnapshots[source] = nil
-                    self.windowlessDesktopSources.remove(source)
-                    self.desktopClockCalibrator.reset(source: source)
-                    self.missingDesktopSince[source] = nil
-                    if source == .qqMusic {
-                        self.desktopFallbackRetry?.cancel()
-                        self.desktopFallbackRetry = nil
-                    }
-                }
-                guard self.currentTrack?.source.bundleIdentifier == bid else { return }
-                self.clearTrack()
-            }
-        }
-    }
-
-    func stop() {
-        guard isRunning else { return }
-        isRunning = false
-        for task in baselineTasks.values { task.cancel() }
-        baselineTasks.removeAll()
-        let dnc = DistributedNotificationCenter.default()
-        if let obs = musicObserver { dnc.removeObserver(obs); musicObserver = nil }
-        if let obs = spotifyObserver { dnc.removeObserver(obs); spotifyObserver = nil }
-        if let obs = terminateObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-            terminateObserver = nil
-        }
-        if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
-        launchObserver = nil
-        commandConfirmation?.cancel()
-        commandConfirmation = nil
-        mediaKeyConfirmation?.cancel()
-        mediaKeyConfirmation = nil
-        if let mediaKeyMonitor {
-            NSEvent.removeMonitor(mediaKeyMonitor)
-            self.mediaKeyMonitor = nil
-        }
-        missingDesktopSince.removeAll()
-        eventRefresh?.cancel()
-        eventRefresh = nil
-        for pid in Array(desktopObservers.keys) { removeDesktopObserver(pid) }
-        desktopRead?.cancel()
-        desktopRead = nil
-        desktopFallbackRetry?.cancel()
-        desktopFallbackRetry = nil
-        desktopSessions.removeAll()
-        desktopSnapshots.removeAll()
-        windowlessDesktopSources.removeAll()
-        desktopClockCalibrator.resetAll()
-        clearTrack(notify: false)
-    }
-
-    private func observeDesktopPlayer(_ pid: pid_t) {
-        guard desktopObservers[pid] == nil, AXIsProcessTrusted() else { return }
-        let callback: AXObserverCallback = { _, _, _, context in
-            guard let context else { return }
-            MainActor.assumeIsolated {
-                let monitor = Unmanaged<NotchNowPlayingMonitor>.fromOpaque(context).takeUnretainedValue()
-                guard monitor.eventRefresh == nil else { return }
-                monitor.eventRefresh = Task { [weak monitor] in
-                    try? await Task.sleep(for: .milliseconds(45))
-                    guard !Task.isCancelled, let monitor else { return }
-                    monitor.eventRefresh = nil
-                    monitor.sampleDesktopPlayers()
-                }
-            }
-        }
-        var observer: AXObserver?
-        guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
-        let root = AXUIElementCreateApplication(pid)
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        let registered = [kAXValueChangedNotification, kAXTitleChangedNotification, kAXWindowCreatedNotification].map {
-            AXObserverAddNotification(observer, root, $0 as CFString, context)
-        }
-        guard registered.contains(.success) else { return }
-        desktopObservers[pid] = observer
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-    }
-
-    private func removeDesktopObserver(_ pid: pid_t) {
-        if let observer = desktopObservers.removeValue(forKey: pid) {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        }
-    }
-
-    /// Observes hardware media keys (F7/F8/F9) via public AppKit `.systemDefined` global monitoring
-    /// so desktop players (QQ Music / NetEase) react immediately to keyboard play/pause or skip —
-    /// and windowless QQ Music never keeps rolling stale lyrics after a hardware skip.
-    private func installMediaKeyMonitor() {
-        guard mediaKeyMonitor == nil else { return }
-        mediaKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
-            // NX_SUBTYPE_AUX_CONTROL_BUTTONS == 8
-            guard event.subtype.rawValue == 8 else { return }
-            let data1 = event.data1
-            let keyCode = (data1 & 0xFFFF0000) >> 16
-            let keyState = ((data1 & 0x0000FF00) >> 8)
-            // 0x0A == key down (ignore key up 0x0B)
-            guard keyState == 0x0A else { return }
-            let action: DesktopPlayerCommand?
-            switch keyCode {
-            case 16: action = .toggle     // NX_KEYTYPE_PLAY (F8)
-            case 17, 19: action = .next   // NX_KEYTYPE_NEXT / NX_KEYTYPE_FAST (F9)
-            case 18, 20: action = .previous // NX_KEYTYPE_PREVIOUS / NX_KEYTYPE_REWIND (F7)
-            default: action = nil
-            }
-            guard let action else { return }
-            MainActor.assumeIsolated {
-                self?.handleHardwareMediaKey(action)
-            }
-        }
-    }
-
-    private func handleHardwareMediaKey(_ action: DesktopPlayerCommand) {
-        guard isRunning, !desktopSessions.isEmpty else { return }
-        // Only act when a desktop player is active or retained (avoid interfering with Apple Music / Spotify).
-        if let current = currentTrack, !current.source.usesAccessibility { return }
-
-        if (action == .next || action == .previous), windowlessDesktopSources.contains(.qqMusic) {
-            // Hardware skip while QQ Music's window is closed: immediately drop stale retained track/lyrics.
-            desktopSnapshots[.qqMusic] = nil
-            desktopClockCalibrator.reset(source: .qqMusic)
-            missingDesktopSince[.qqMusic] = nil
-            desktopFallbackRetry?.cancel()
-            desktopFallbackRetry = nil
-            if currentTrack?.source == .qqMusic {
-                clearTrack()
-            }
-        }
-
-        let previousTrackID = currentTrack?.trackID
-        let previousPlaying = currentTrack?.isPlaying
-        mediaKeyConfirmation?.cancel()
-        let refreshWindowlessQQ = windowlessDesktopSources.contains(.qqMusic)
-        mediaKeyConfirmation = Task { [weak self, desktopReader] in
-            if refreshWindowlessQQ, let pid = self?.desktopSessions[.qqMusic] {
-                await desktopReader.invalidateWindowlessQQSample(for: pid)
-            }
-            for delay in [75, 180, 360, 750] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard !Task.isCancelled, let self, self.isRunning, !self.desktopSessions.isEmpty else { return }
-                self.sampleDesktopPlayers()
-                if action == .toggle, self.currentTrack?.isPlaying != previousPlaying { return }
-                if (action == .next || action == .previous),
-                   let prev = previousTrackID, self.currentTrack?.trackID != prev { return }
-            }
-        }
     }
 
     func sampleDesktopPlayers() {
@@ -428,77 +221,33 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    /// Keeps a windowless QQ transport state fresh between MediaRemote reads. The reader still
-    /// throttles the Perl adapter to one query per five seconds; these one-second retries use the
-    /// cached snapshot and native Accessibility menu state, so pause/resume does not wait for it.
-    private func scheduleDesktopFallbackRetry() {
-        guard desktopFallbackRetry == nil else { return }
-        desktopFallbackRetry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, let self, isRunning else { return }
-            desktopFallbackRetry = nil
-            sampleDesktopPlayers()
+    func acceptTransportTrack(_ track: NowPlayingTrack) { accept(track) }
+
+    nonisolated func handleObserverNotification(source: NowPlayingSource, userInfo: [AnyHashable: Any]?) {
+        let payload = Self.extractSendablePayload(userInfo)
+        MainActor.assumeIsolated {
+            self.handleDistributedNotification(source: source, payload: payload)
         }
     }
 
-    private func desktopControl(_ command: DesktopPlayerCommand, track: NowPlayingTrack) {
-        guard let pid = desktopSessions[track.source] else { return }
-        if (command == .next || command == .previous), windowlessDesktopSources.contains(track.source) {
-            // When QQ Music's main window is closed, macOS Accessibility exposes no new song title/clock;
-            // invalidate the retained previous track immediately so we never keep singing the old song's lyrics.
-            desktopSnapshots[track.source] = nil
-            desktopClockCalibrator.reset(source: track.source)
-            missingDesktopSince[track.source] = nil
-            desktopFallbackRetry?.cancel()
-            desktopFallbackRetry = nil
-            if currentTrack?.source == track.source {
-                clearTrack()
-            }
-        }
-        Task { [weak self, desktopReader] in
-            if track.source == .qqMusic {
-                await desktopReader.invalidateWindowlessQQSample(for: pid)
-            }
-            await desktopReader.press(command, source: track.source, pid: pid)
-            guard let self, isRunning, desktopSessions[track.source] == pid else { return }
-            commandConfirmation?.cancel()
-            commandConfirmation = Task { [weak self] in
-                // The player dispatches AXPress before its labels settle. Stop as soon as it confirms.
-                for delay in [0, 60, 100, 160, 260, 400, 700, 1_000, 1_500, 1_500] {
-                    try? await Task.sleep(for: .milliseconds(delay))
-                    guard !Task.isCancelled, let self, isRunning, desktopSessions[track.source] == pid else { return }
-                    if currentTrack?.trackID != track.trackID || (command == .toggle && currentTrack?.isPlaying != track.isPlaying) { return }
-                    sampleDesktopPlayers()
-                }
-            }
-        }
+    func queryBaselineForObserver(source: NowPlayingSource) async -> NowPlayingNotificationParser.ParseOutcome {
+        await Self.queryPlaybackBaseline(source: source)
     }
 
-    // MARK: - Playback Controls (Official AppleEvents, Only If Source App Is Running)
-
-    func togglePlayPause() {
-        guard let track = currentTrack, isAppRunning(track.source.bundleIdentifier) else { return }
-        if track.source.usesAccessibility { desktopControl(.toggle, track: track); return }
-        let nextPlaying = !track.isPlaying
-        let updated = track.updating(isPlaying: nextPlaying, snapshotDate: Date())
-        currentTrack = updated
-        schedulePauseTuckIfNeeded(for: updated)
-        onTrackChanged?(updated, currentArtwork, currentTint)
-
-        runAppleScriptFireAndForget(#"tell application id "\#(track.source.bundleIdentifier)" to playpause"#)
+    func schedulePauseTuckForTransport(_ track: NowPlayingTrack) {
+        schedulePauseTuckIfNeeded(for: track)
     }
 
-    func nextTrack() { skip(.next) }
-    func previousTrack() { skip(.previous) }
+    func clearTrackForTransport(notify: Bool = true) {
+        clearTrack(notify: notify)
+    }
 
-    private func skip(_ direction: DesktopPlayerCommand) {
-        guard let track = currentTrack, isAppRunning(track.source.bundleIdentifier) else { return }
-        if track.source.usesAccessibility {
-            desktopControl(direction, track: track)
-        } else {
-            let action = direction == .next ? "next track" : "previous track"
-            runAppleScriptFireAndForget(#"tell application id "\#(track.source.bundleIdentifier)" to \#(action)"#)
-        }
+    func isAppRunningForTransport(_ bundleID: String) -> Bool {
+        isAppRunning(bundleID)
+    }
+
+    func runAppleScriptForTransport(_ script: String) {
+        runAppleScriptFireAndForget(script)
     }
 
     func seek(to fraction: Double) {
@@ -928,7 +677,9 @@ final class NotchNowPlayingMonitor {
             let lum = 0.299 * r + 0.587 * g + 0.114 * b
 
             if lum > 0.08 && lum < 0.96 {
-                monoR += r; monoB += b; monoCount += 1
+                monoR += r
+                monoB += b
+                monoCount += 1
             }
             guard lum > 0.06 && lum < 0.96, sat >= 0.09, delta > 0.01 else { continue }
 

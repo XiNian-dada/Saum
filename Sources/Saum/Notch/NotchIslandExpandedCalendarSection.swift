@@ -21,7 +21,7 @@ extension NotchIslandSurfaceView {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Button(appState.t(model.calendarAccess == .denied ? "notch.calendar.open_settings" : "notch.calendar.connect")) {
-                        onRequestCalendarAccess()
+                        actions.send(.requestCalendarAccess)
                     }
                     .font(NotchType.caption.weight(.semibold))
                     .foregroundStyle(.black)
@@ -36,7 +36,7 @@ extension NotchIslandSurfaceView {
                 HStack(spacing: 6) {
                     HStack(spacing: 1) {
                         Button {
-                            onSelectDayOffset(model.selectedDayOffset - 1)
+                            actions.send(.selectDayOffset(model.selectedDayOffset - 1))
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 10, weight: .medium))
@@ -83,7 +83,7 @@ extension NotchIslandSurfaceView {
                         .frame(minWidth: 92, alignment: .center)
 
                         Button {
-                            onSelectDayOffset(model.selectedDayOffset + 1)
+                            actions.send(.selectDayOffset(model.selectedDayOffset + 1))
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 10, weight: .medium))
@@ -115,7 +115,7 @@ extension NotchIslandSurfaceView {
                             let isToday = (item.dayOffset == 0)
                             let dayNum = Calendar.current.component(.day, from: item.date)
                             Button {
-                                onSelectDayOffset(item.dayOffset)
+                                actions.send(.selectDayOffset(item.dayOffset))
                             } label: {
                                 VStack(spacing: 2) {
                                     Text(verbatim: "\(dayNum)")
@@ -188,7 +188,7 @@ extension NotchIslandSurfaceView {
                     if agenda.isEmpty {
                         Button {
                             SystemActions.openCalendarApp()
-                            onCollapse()
+                            actions.send(.collapse)
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "calendar")
@@ -276,7 +276,7 @@ extension NotchIslandSurfaceView {
         HStack(spacing: 9) {
             Button {
                 SystemActions.openCalendarApp()
-                onCollapse()
+                actions.send(.collapse)
             } label: {
                 HStack(spacing: 9) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -311,7 +311,7 @@ extension NotchIslandSurfaceView {
             if showJoin, let url = event.meetingURL {
                 Button(appState.t("notch.calendar.join")) {
                     SystemActions.openURLString(url)
-                    onCollapse()
+                    actions.send(.collapse)
                 }
                 .font(NotchType.caption.weight(.semibold))
                 .foregroundStyle(.white)
@@ -376,33 +376,17 @@ extension NotchIslandSurfaceView {
         return f
     }()
 
-    static let cachedZhShortDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh-Hans")
-        f.setLocalizedDateFormatFromTemplate("MMMd EEE")
-        return f
-    }()
+    private static func makeLocalizedFormatter(locale: String, template: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: locale)
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter
+    }
 
-    static let cachedEnShortDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en")
-        f.setLocalizedDateFormatFromTemplate("MMMd EEE")
-        return f
-    }()
-
-    static let cachedZhWeekdayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh-Hans")
-        f.setLocalizedDateFormatFromTemplate("EEE")
-        return f
-    }()
-
-    static let cachedEnWeekdayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en")
-        f.setLocalizedDateFormatFromTemplate("EEE")
-        return f
-    }()
+    static let cachedZhShortDateFormatter = makeLocalizedFormatter(locale: "zh-Hans", template: "MMMd EEE")
+    static let cachedEnShortDateFormatter = makeLocalizedFormatter(locale: "en", template: "MMMd EEE")
+    static let cachedZhWeekdayFormatter = makeLocalizedFormatter(locale: "zh-Hans", template: "EEE")
+    static let cachedEnWeekdayFormatter = makeLocalizedFormatter(locale: "en", template: "EEE")
 
     func dayHeaderTitle(for agenda: NotchDayAgenda) -> String {
         let isZh = AppLanguage.resolveCode(for: appState.language) == "zh-Hans"

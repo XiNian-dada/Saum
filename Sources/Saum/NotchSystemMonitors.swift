@@ -475,28 +475,21 @@ final class NotchBrightnessMonitor {
         typealias RegisterFn = @convention(c) (CGDirectDisplayID, UnsafeMutableRawPointer?, CallbackFn) -> Int32
         typealias UnregisterFn = @convention(c) (CGDirectDisplayID, UnsafeMutableRawPointer?) -> Int32
 
-        private nonisolated(unsafe) static let handle: UnsafeMutableRawPointer? = dlopen(
-            "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
-            RTLD_LAZY
-        )
-
-        nonisolated static let getBrightness: GetBrightnessFn? = {
-            guard let h = handle, let sym = dlsym(h, "DisplayServicesGetBrightness") else { return nil }
-            return unsafeBitCast(sym, to: GetBrightnessFn.self)
-        }()
-
-        nonisolated static let registerNotifications: RegisterFn? = {
-            guard let h = handle, let sym = dlsym(h, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return nil }
-            return unsafeBitCast(sym, to: RegisterFn.self)
-        }()
-
-        nonisolated static let unregisterNotifications: UnregisterFn? = {
-            guard let h = handle, let sym = dlsym(h, "DisplayServicesUnregisterForBrightnessChangeNotifications") else { return nil }
-            return unsafeBitCast(sym, to: UnregisterFn.self)
+        nonisolated static let symbols: (
+            getBrightness: GetBrightnessFn?, registerNotifications: RegisterFn?, unregisterNotifications: UnregisterFn?
+        ) = {
+            guard let handle = dlopen(
+                "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
+                RTLD_LAZY
+            ) else { return (nil, nil, nil) }
+            let getBrightness = dlsym(handle, "DisplayServicesGetBrightness").map { unsafeBitCast($0, to: GetBrightnessFn.self) }
+            let registerNotifications = dlsym(handle, "DisplayServicesRegisterForBrightnessChangeNotifications").map { unsafeBitCast($0, to: RegisterFn.self) }
+            let unregisterNotifications = dlsym(handle, "DisplayServicesUnregisterForBrightnessChangeNotifications").map { unsafeBitCast($0, to: UnregisterFn.self) }
+            return (getBrightness, registerNotifications, unregisterNotifications)
         }()
 
         nonisolated static func read(displayID: CGDirectDisplayID) -> Double? {
-            guard let fn = getBrightness else { return nil }
+            guard let fn = symbols.getBrightness else { return nil }
             var value: Float = -1
             guard fn(displayID, &value) == 0, value.isFinite, value >= 0 else { return nil }
             return Double(min(max(value, 0), 1))
@@ -510,7 +503,7 @@ final class NotchBrightnessMonitor {
 
     func start() {
         guard !isRunning else { return }
-        guard DisplayServicesAPI.registerNotifications != nil, DisplayServicesAPI.getBrightness != nil else { return }
+        guard DisplayServicesAPI.symbols.registerNotifications != nil, DisplayServicesAPI.symbols.getBrightness != nil else { return }
         isRunning = true
         rebindToBuiltInOrMainDisplay()
         screenObserver = NotificationCenter.default.addObserver(
@@ -555,7 +548,7 @@ final class NotchBrightnessMonitor {
             at: ProcessInfo.processInfo.systemUptime
         )
         let observer = Unmanaged.passUnretained(self).toOpaque()
-        if DisplayServicesAPI.registerNotifications?(nextID, observer, Self.brightnessCallback) == 0 {
+        if DisplayServicesAPI.symbols.registerNotifications?(nextID, observer, Self.brightnessCallback) == 0 {
             watchedDisplayID = nextID
         }
     }
@@ -564,7 +557,7 @@ final class NotchBrightnessMonitor {
         guard let id = watchedDisplayID else { return }
         watchedDisplayID = nil
         let observer = Unmanaged.passUnretained(self).toOpaque()
-        _ = DisplayServicesAPI.unregisterNotifications?(id, observer)
+        _ = DisplayServicesAPI.symbols.unregisterNotifications?(id, observer)
     }
 
     // DisplayServices invokes `(notificationInfo, observer)` with the registered `observer` pointer in parameter 2.

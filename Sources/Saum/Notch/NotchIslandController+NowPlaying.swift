@@ -337,7 +337,10 @@ extension NotchIslandController {
                     group.addTask { .words(try? await NotchLyrics.shared.wordTiming(track)) }
                 }
                 for await result in group {
-                    guard !Task.isCancelled else { group.cancelAll(); return }
+                    guard !Task.isCancelled else {
+                        group.cancelAll()
+                        return
+                    }
                     switch result {
                     case .words(let lyrics?):
                         loaded = lyrics

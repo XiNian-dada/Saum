@@ -70,6 +70,12 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
         weak var progressStore: AirPodsMorphProgressStore?
         var onAlignedToFront: (() -> Void)?
 
+        func markAlignedToFront() {
+            progressStore?.frontProgress = 1.0
+            isAligningToFront = false
+            hasAlignedToFront = true
+        }
+
         func resetAlignment() {
             alignTimer?.invalidate()
             alignTimer = nil
@@ -82,8 +88,7 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
         func beginFrontAlignment() {
             guard !isAligningToFront, !hasAlignedToFront else { return }
             guard let player = queuePlayer else {
-                progressStore?.frontProgress = 1.0
-                hasAlignedToFront = true
+                markAlignedToFront()
                 onAlignedToFront?()
                 return
             }
@@ -94,9 +99,7 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
             let startTime = player.currentTime().seconds
             guard startTime.isFinite else {
                 player.pause()
-                progressStore?.frontProgress = 1.0
-                isAligningToFront = false
-                hasAlignedToFront = true
+                markAlignedToFront()
                 onAlignedToFront?()
                 return
             }
@@ -105,9 +108,7 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
             let delta = AirPodsTurntableAlignment.signedTimeDelta(from: startTime, duration: dur)
             if abs(delta) <= 0.016 {
                 player.pause()
-                progressStore?.frontProgress = 1.0
-                isAligningToFront = false
-                hasAlignedToFront = true
+                markAlignedToFront()
                 onAlignedToFront?()
                 return
             }
@@ -163,9 +164,7 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
                         self.alignTimer?.invalidate()
                         self.alignTimer = nil
                         player.pause()
-                        self.progressStore?.frontProgress = 1.0
-                        self.isAligningToFront = false
-                        self.hasAlignedToFront = true
+                        self.markAlignedToFront()
                         let residual = AirPodsTurntableAlignment.signedTimeDelta(from: nowTime, duration: dur)
                         if abs(residual) > 0.025 {
                             let targetCMTime = CMTime(seconds: frontTime, preferredTimescale: 600)
@@ -328,6 +327,13 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
         var hasAlignedToFront = false
         weak var progressStore: AirPodsMorphProgressStore?
         var onAlignedToFront: (() -> Void)?
+
+        func finishFrontAlignment() {
+            progressStore?.frontProgress = 1.0
+            isAligningToFront = false
+            hasAlignedToFront = true
+            onAlignedToFront?()
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -362,10 +368,7 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
             guard !coord.isAligningToFront && !coord.hasAlignedToFront else { return }
             coord.isAligningToFront = true
             guard let pivot = coord.pivotNode else {
-                coord.progressStore?.frontProgress = 1.0
-                coord.isAligningToFront = false
-                coord.hasAlignedToFront = true
-                onAlignedToFront()
+                coord.finishFrontAlignment()
                 return
             }
             let liveYaw = Double(pivot.presentation.eulerAngles.y)
@@ -375,10 +378,7 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
             let delta = AirPodsTurntableAlignment.signedYawDelta(from: liveYaw)
             if abs(delta) <= 0.015 {
                 pivot.eulerAngles.y = 0
-                coord.progressStore?.frontProgress = 1.0
-                coord.isAligningToFront = false
-                coord.hasAlignedToFront = true
-                onAlignedToFront()
+                coord.finishFrontAlignment()
             } else {
                 let turnDuration = AirPodsTurntableAlignment.turnDuration(forNormalizedDistance: abs(delta) / (2.0 * .pi))
                 let rotate = SCNAction.rotateBy(x: 0, y: CGFloat(delta), z: 0, duration: turnDuration)
@@ -394,10 +394,7 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
                     Task { @MainActor [weak coord] in
                         guard let coord, coord.isAligningToFront else { return }
                         coord.pivotNode?.eulerAngles.y = 0
-                        coord.progressStore?.frontProgress = 1.0
-                        coord.isAligningToFront = false
-                        coord.hasAlignedToFront = true
-                        coord.onAlignedToFront?()
+                        coord.finishFrontAlignment()
                     }
                 }
             }
@@ -456,26 +453,12 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
         coordinator.pivotNode = pivot
 
         // Soft three-point studio lighting tailored for pure-black Notch Island contrast.
-        let keyLight = SCNNode()
-        keyLight.light = SCNLight()
-        keyLight.light?.type = .omni
-        keyLight.light?.intensity = 1100
-        keyLight.position = SCNVector3(2.8, 3.2, 4.2)
-        scene.rootNode.addChildNode(keyLight)
-
-        let rimLight = SCNNode()
-        rimLight.light = SCNLight()
-        rimLight.light?.type = .omni
-        rimLight.light?.intensity = 650
-        rimLight.light?.color = NSColor(srgbRed: 0.86, green: 0.92, blue: 1.0, alpha: 1)
-        rimLight.position = SCNVector3(-3.0, 2.0, -2.5)
-        scene.rootNode.addChildNode(rimLight)
-
-        let ambient = SCNNode()
-        ambient.light = SCNLight()
-        ambient.light?.type = .ambient
-        ambient.light?.intensity = 340
-        scene.rootNode.addChildNode(ambient)
+        addStudioLight(to: scene, type: .omni, intensity: 1100, position: SCNVector3(2.8, 3.2, 4.2))
+        addStudioLight(
+            to: scene, type: .omni, intensity: 650, position: SCNVector3(-3.0, 2.0, -2.5),
+            color: NSColor(srgbRed: 0.86, green: 0.92, blue: 1.0, alpha: 1)
+        )
+        addStudioLight(to: scene, type: .ambient, intensity: 340)
 
         let cameraNode = SCNNode()
         cameraNode.camera = SCNCamera()
@@ -492,4 +475,18 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
         view.scene = scene
         view.isPlaying = !reduceMotion
     }
+}
+
+@MainActor
+private func addStudioLight(
+    to scene: SCNScene, type: SCNLight.LightType, intensity: CGFloat,
+    position: SCNVector3 = SCNVector3Zero, color: NSColor? = nil
+) {
+    let node = SCNNode()
+    node.light = SCNLight()
+    node.light?.type = type
+    node.light?.intensity = intensity
+    if let color { node.light?.color = color }
+    node.position = position
+    scene.rootNode.addChildNode(node)
 }

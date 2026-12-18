@@ -54,8 +54,7 @@ struct NotchMiniSpectrumView: View {
         }
     }
 
-    /// Computes a smooth `0...1` vocal presence envelope from timed lyrics when available
-    /// It gently amplifies during active sung phrases and settles during interludes with no extra permissions.
+    /// Computes a vocal presence envelope from timed lyrics, boosting sung phrases and settling during interludes.
     private func vocalEnergyBoost(at now: Date) -> Double {
         guard let track, track.duration > 1, let lyrics, !lyrics.lines.isEmpty else { return 0.45 }
         let elapsed = track.estimatedElapsed(at: now)
@@ -142,23 +141,7 @@ struct NotchRestingArtworkBadge: View {
     }
 }
 
-struct NotchOptionalMatchedGeometry: ViewModifier {
-    let id: String
-    let namespace: Namespace.ID?
-    var properties: MatchedGeometryProperties = .frame
-
-    func body(content: Content) -> some View {
-        if let namespace {
-            content.matchedGeometryEffect(id: id, in: namespace, properties: properties)
-        } else {
-            content
-        }
-    }
-}
-
-/// Pure black Apple Dynamic Island Now Playing player card with pause artwork compression,
-/// interactive liquid progress scrubber, 3-line pure-white Apple Music lyrics,
-/// and tactile transport controls.
+/// Black Dynamic Island player card with artwork, lyrics, scrubber and transport controls.
 struct NotchNowPlayingCardView: View {
     let track: NowPlayingTrack
     let accentNSColor: NSColor
@@ -215,9 +198,10 @@ struct NotchNowPlayingCardView: View {
         let displayedElapsed = dragScrubFraction.map { $0 * track.duration } ?? track.estimatedElapsed(at: clockTick)
         let canSeek = track.canSeek && track.duration > 1.0
         let slideDir: CGFloat = skipDirection >= 0 ? 1 : -1
+        let recording = MusicRecordingKey(track)
+        let activeLyrics = sharedLyrics?.id == recording ? sharedLyrics?.lyrics : nil
 
         VStack(alignment: .leading, spacing: 7) {
-            // Top flanking header bar (aligned with physical hardware notch)
             HStack(spacing: 0) {
                 Button(action: onOpenPlayer) {
                     HStack(spacing: 5.5) {
@@ -245,27 +229,17 @@ struct NotchNowPlayingCardView: View {
                 HStack(spacing: 5) {
                     Spacer(minLength: 0)
 
-                    // Quick Apple Music Lyrics Toggle
                     Button(action: onToggleLyrics) {
                         Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(showLyrics ? accentColor : NotchInk.secondary)
                             .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                             .frame(width: 22, height: 22)
-                            .background(
-                                ZStack {
-                                    Circle().fill(showLyrics ? Color(nsColor: accentNSColor).opacity(0.18) : NotchSurface.controlFill)
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
+                            .notchControlChrome(
+                                in: Circle(),
+                                fill: showLyrics ? Color(nsColor: accentNSColor).opacity(0.18) : NotchSurface.controlFill,
+                                topRimOpacity: showLyrics ? 0.20 : NotchSurface.controlTopRimOpacity
                             )
-                            .overlay(
-                                NotchTopLitBorder(
-                                    shape: Circle(),
-                                    topOpacity: showLyrics ? 0.20 : NotchSurface.controlTopRimOpacity,
-                                    bottomOpacity: NotchSurface.controlBottomRimOpacity
-                                )
-                            )
-                            .clipShape(Circle())
                     }
                     .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.music.toggle_lyrics", language: language))
@@ -289,7 +263,6 @@ struct NotchNowPlayingCardView: View {
             .frame(height: topBarHeight)
             .animation(nil, value: track.trackID)
 
-            // Hero Track Row: Cover with Apple pause-compression + Directional Track Metadata + Live GPU Spectrum
             HStack(alignment: .center, spacing: 13) {
                 Button(action: onOpenPlayer) {
                     Color.clear.frame(width: 48, height: 48).contentShape(Rectangle())
@@ -332,50 +305,32 @@ struct NotchNowPlayingCardView: View {
                 ))
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                let activeLyrics: SongLyrics? = {
-                    let rec = MusicRecordingKey(track)
-                    return sharedLyrics?.id == rec ? sharedLyrics?.lyrics : nil
-                }()
                 NotchMiniSpectrumView(
-                    tint: accentNSColor,
-                    isPlaying: track.isPlaying,
-                    reduceMotion: reduceMotion,
-                    barWidth: 2.5,
-                    spacing: 2.4,
-                    maxHeight: 16,
-                    track: track,
-                    lyrics: activeLyrics
+                    tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
+                    barWidth: 2.5, spacing: 2.4, maxHeight: 16,
+                    track: track, lyrics: activeLyrics
                 )
                 .frame(width: 22, height: 18)
                 .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.spectrum", namespace: matchedNamespace))
             }
 
-            // Interactive Progress Scrubber
             if track.duration > 1.0 {
                 NotchNowPlayingScrubberRow(
-                    track: track,
-                    language: language,
-                    canSeek: canSeek,
-                    liveFraction: liveFraction,
-                    displayedElapsed: displayedElapsed,
-                    reduceMotion: reduceMotion,
-                    dragScrubFraction: $dragScrubFraction,
-                    onSeek: onSeek
+                    track: track, language: language, canSeek: canSeek,
+                    liveFraction: liveFraction, displayedElapsed: displayedElapsed, reduceMotion: reduceMotion,
+                    dragScrubFraction: $dragScrubFraction, onSeek: onSeek
                 )
                 .id(MusicRecordingKey(track))
                 .transition(.identity)
                 .zIndex(1)
             }
 
-            // Apple Music Synchronized 3-Line Lyrics Stage
             ZStack {
                 if showLyrics {
                     Group {
-                        let recording = MusicRecordingKey(track)
-                        let lyrics = sharedLyrics?.id == recording ? sharedLyrics?.lyrics : nil
-                        if lyrics != nil || track.liveLyric != nil {
+                        if activeLyrics != nil || track.liveLyric != nil {
                             NotchAppleMusicLyricsStage(
-                                track: track, lyrics: lyrics,
+                                track: track, lyrics: activeLyrics,
                                 externalScrubElapsed: dragScrubFraction.map { $0 * track.duration },
                                 accentNSColor: accentNSColor, language: language, canSeek: canSeek, reduceMotion: reduceMotion,
                                 onSeekToTime: { seconds in
@@ -415,23 +370,16 @@ struct NotchNowPlayingCardView: View {
             .padding(.bottom, showLyrics ? 0 : -7)
             .allowsHitTesting(showLyrics)
 
-            // Centered Plush Apple Dynamic Island Transport Controls (soft-rounded sculpted glyphs, zero sharp tips)
             ZStack {
                 HStack(spacing: 20) {
                     Spacer(minLength: 0)
-                    NotchTransportButton(
-                        kind: .previous, reduceMotion: reduceMotion,
-                        label: L10n.string("notch.music.previous", language: language), action: onPreviousTrack
-                    )
+                    NotchTransportButton(kind: .previous, reduceMotion: reduceMotion, label: L10n.string("notch.music.previous", language: language), action: onPreviousTrack)
                     NotchTransportButton(
                         kind: .playPause(isPlaying: track.isPlaying), reduceMotion: reduceMotion,
                         label: L10n.string(track.isPlaying ? "notch.music.pause" : "notch.music.play", language: language),
                         action: onTogglePlayPause
                     )
-                    NotchTransportButton(
-                        kind: .next, reduceMotion: reduceMotion,
-                        label: L10n.string("notch.music.next", language: language), action: onNextTrack
-                    )
+                    NotchTransportButton(kind: .next, reduceMotion: reduceMotion, label: L10n.string("notch.music.next", language: language), action: onNextTrack)
                     Spacer(minLength: 0)
                 }
                 if let devicesProvider = audioOutputDevicesProvider,
@@ -469,7 +417,6 @@ struct NotchNowPlayingCardView: View {
         .onChange(of: track.trackID) { dragScrubFraction = nil }
         .accessibilityIdentifier("notch.now_playing.card")
     }
-
     static func previewSyncedLyrics(for track: NowPlayingTrack, language: AppLanguage) -> SongLyrics? {
         let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
         let baseMs = max(0, Int((track.elapsedAtSnapshot - 0.9) * 1000))
@@ -484,17 +431,20 @@ struct NotchNowPlayingCardView: View {
             }
             return body
         }
-        let yrc: String = isZh
+        let lines: [[(String, Int)]] = isZh
             ? [
-                yrcLine(offsetMs: 0, tokens: [("末", 260), ("班", 240), ("车", 320), ("沿", 300), ("着", 260), ("海", 480), ("岸", 560), ("驶", 340), ("过", 620)]),
-                yrcLine(offsetMs: 3400, tokens: [("夜", 280), ("色", 260), ("沿", 240), ("着", 240), ("霓", 360), ("虹", 420), ("温", 320), ("柔", 380), ("倾", 320), ("洒", 560)]),
-                yrcLine(offsetMs: 6800, tokens: [("风", 360), ("穿", 280), ("过", 260), ("空", 340), ("旷", 380), ("的", 220), ("午", 320), ("夜", 360), ("街", 340), ("道", 580)])
-            ].joined(separator: "\n")
+                [("末", 260), ("班", 240), ("车", 320), ("沿", 300), ("着", 260), ("海", 480), ("岸", 560), ("驶", 340), ("过", 620)],
+                [("夜", 280), ("色", 260), ("沿", 240), ("着", 240), ("霓", 360), ("虹", 420), ("温", 320), ("柔", 380), ("倾", 320), ("洒", 560)],
+                [("风", 360), ("穿", 280), ("过", 260), ("空", 340), ("旷", 380), ("的", 220), ("午", 320), ("夜", 360), ("街", 340), ("道", 580)]
+            ]
             : [
-                yrcLine(offsetMs: 0, tokens: [("Waiting ", 460), ("in ", 220), ("a ", 180), ("car ", 560), ("by ", 280), ("the ", 240), ("neon ", 540), ("shore", 720)]),
-                yrcLine(offsetMs: 3400, tokens: [("Waiting ", 460), ("for ", 240), ("a ", 180), ("ride ", 560), ("in ", 240), ("the ", 220), ("dark", 780)]),
-                yrcLine(offsetMs: 6800, tokens: [("The ", 240), ("city ", 460), ("is ", 260), ("my ", 320), ("church ", 580), ("tonight", 820)])
-            ].joined(separator: "\n")
+                [("Waiting ", 460), ("in ", 220), ("a ", 180), ("car ", 560), ("by ", 280), ("the ", 240), ("neon ", 540), ("shore", 720)],
+                [("Waiting ", 460), ("for ", 240), ("a ", 180), ("ride ", 560), ("in ", 240), ("the ", 220), ("dark", 780)],
+                [("The ", 240), ("city ", 460), ("is ", 260), ("my ", 320), ("church ", 580), ("tonight", 820)]
+            ]
+        let yrc = lines.enumerated()
+            .map { yrcLine(offsetMs: $0.offset * 3400, tokens: $0.element) }
+            .joined(separator: "\n")
         return SongLyrics(wordTimed: yrc)
     }
 }
@@ -512,14 +462,6 @@ private struct NotchTransportButton: View {
     let action: () -> Void
     @State private var taps = 0
 
-    private var direction: CGFloat {
-        switch kind {
-        case .previous: -1
-        case .playPause: 0
-        case .next: 1
-        }
-    }
-
     private var symbolName: String {
         switch kind {
         case .previous: "backward.fill"
@@ -529,7 +471,11 @@ private struct NotchTransportButton: View {
     }
 
     var body: some View {
-        let direction = self.direction
+        let direction: CGFloat = switch kind {
+        case .previous: -1
+        case .playPause: 0
+        case .next: 1
+        }
         let primary = direction == 0
         let shape = RoundedRectangle(cornerRadius: primary ? 17 : 10, style: .continuous)
         Button {
@@ -569,7 +515,7 @@ private struct NotchTransportButton: View {
     }
 }
 
-/// Isolated scrubber row so local hover transitions do not invalidate the whole Now Playing card.
+/// Isolated scrubber row keeps hover state local to this control.
 private struct NotchNowPlayingScrubberRow: View {
     let track: NowPlayingTrack
     let language: AppLanguage
@@ -681,33 +627,19 @@ enum NotchNowPlayingArtworkFactory {
             ? NSColor(red: 0.98, green: 0.38, blue: 0.56, alpha: 1.0)
             : NSColor(red: 0.22, green: 0.86, blue: 0.66, alpha: 1.0)
         guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: side,
-            pixelsHigh: side,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
         ), let gfx = NSGraphicsContext(bitmapImageRep: rep) else {
             return (NSImage(size: size), accent)
         }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = gfx
         let rect = NSRect(origin: .zero, size: size)
-        let colors: [NSColor] = variant == 0
-            ? [
-                NSColor(red: 0.96, green: 0.28, blue: 0.48, alpha: 1.0),
-                NSColor(red: 0.56, green: 0.24, blue: 0.94, alpha: 1.0),
-                NSColor(red: 0.14, green: 0.12, blue: 0.34, alpha: 1.0)
-            ]
-            : [
-                NSColor(red: 0.16, green: 0.80, blue: 0.62, alpha: 1.0),
-                NSColor(red: 0.14, green: 0.44, blue: 0.92, alpha: 1.0),
-                NSColor(red: 0.08, green: 0.14, blue: 0.28, alpha: 1.0)
-            ]
+        let palette: [(CGFloat, CGFloat, CGFloat)] = variant == 0
+            ? [(0.96, 0.28, 0.48), (0.56, 0.24, 0.94), (0.14, 0.12, 0.34)]
+            : [(0.16, 0.80, 0.62), (0.14, 0.44, 0.92), (0.08, 0.14, 0.28)]
+        let colors = palette.map { NSColor(red: $0.0, green: $0.1, blue: $0.2, alpha: 1) }
         NSGradient(colors: colors)?.draw(in: rect, angle: -42)
         // Subtle luminous disc motif reminiscent of modern Apple Music Spatial covers
         NSColor.white.withAlphaComponent(0.18).setFill()

@@ -24,6 +24,28 @@ final class NotchAudioMonitor {
         var address: AudioObjectPropertyAddress {
             AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
         }
+
+        var exists: Bool {
+            var address = self.address
+            return AudioObjectHasProperty(object, &address)
+        }
+
+        /// All HAL blocks use the main dispatch queue, so their actor-isolated state is never read on a HAL thread.
+        /// Removal must use the same queue and block, even after the optional property disappears.
+        @discardableResult
+        func setListener(_ block: @escaping AudioObjectPropertyListenerBlock, enabled: Bool) -> Bool {
+            var address = self.address
+            if enabled {
+                return AudioObjectHasProperty(object, &address)
+                    && AudioObjectAddPropertyListenerBlock(object, &address, .main, block) == noErr
+            }
+            return AudioObjectRemovePropertyListenerBlock(object, &address, .main, block) == noErr
+        }
+
+        func read(into value: UnsafeMutableRawPointer, size: inout UInt32) -> OSStatus {
+            var address = self.address
+            return AudioObjectGetPropertyData(object, &address, 0, nil, &size, value)
+        }
     }
 
     private static let system = AudioObjectID(kAudioObjectSystemObject)
@@ -80,13 +102,7 @@ final class NotchAudioMonitor {
         casePower.onInsertion = { [weak self] address, reading in
             self?.handleCasePower(address: address, reading: reading)
         }
-        let generation = self.generation
-        listener = { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                guard let self, self.generation == generation else { return }
-                self.scheduleRefresh()
-            }
-        }
+        listener = makeListener { $0.scheduleRefresh() }
         updateRegistrations(to: [Self.devices, Property(Self.system, kAudioHardwarePropertyDefaultOutputDevice)])
         refresh()
     }
@@ -117,14 +133,26 @@ final class NotchAudioMonitor {
         recentUSBHeadphones.removeAll()
     }
 
+    /// Coalesce list, stream and route callbacks without extending the first event's 90 ms settling window.
+    /// Refresh only after that window so a partially published route is not mistaken for a disconnection.
     private func scheduleRefresh() {
-        // CoreAudio often publishes list, stream and route changes in one burst.
         guard refreshTask == nil else { return }
         refreshTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled, let self else { return }
             self.refreshTask = nil
             self.refresh()
+        }
+    }
+
+    /// Generation checks reject queued callbacks from a stopped or restarted monitoring session.
+    private func makeListener(_ action: @escaping @MainActor @Sendable (NotchAudioMonitor) -> Void) -> AudioObjectPropertyListenerBlock {
+        let generation = generation
+        return { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == generation else { return }
+                action(self)
+            }
         }
     }
 
@@ -285,8 +313,7 @@ final class NotchAudioMonitor {
     }
 
     private static func readPlacement(_ device: AudioObjectID) -> NotchAudioNotice.Placement? {
-        var address = Property(device, budStates).address
-        guard AudioObjectHasProperty(device, &address) else { return nil }
+        guard Property(device, budStates).exists else { return nil }
         guard readValue(Property(device, earDetectionEnabled)) == 1,
               let side = readValue(Property(device, primaryBudSide)),
               let states = readValues(Property(device, budStates)),
@@ -295,8 +322,7 @@ final class NotchAudioMonitor {
     }
 
     private static func supportsListeningMode(_ device: AudioObjectID) -> Bool {
-        var address = Property(device, listeningModeSelector).address
-        return AudioObjectHasProperty(device, &address)
+        Property(device, listeningModeSelector).exists
     }
 
     private static func readListeningMode(_ device: AudioObjectID) -> AirPodsListeningMode? {
@@ -306,13 +332,11 @@ final class NotchAudioMonitor {
 
     private func updateListeningModeListeners(_ devices: [AudioObjectID: (key: String, name: String)]) {
         for (device, entry) in listeningModeListeners where devices[device]?.key != entry.key {
-            var address = Property(device, Self.listeningModeSelector).address
-            AudioObjectRemovePropertyListenerBlock(device, &address, .main, entry.block)
+            Property(device, Self.listeningModeSelector).setListener(entry.block, enabled: false)
             listeningModeListeners.removeValue(forKey: device)
         }
         listeningModeTracker.prune(keeping: Set(devices.values.map(\.key)))
 
-        let generation = self.generation
         for (device, info) in devices {
             if let existing = listeningModeListeners[device] {
                 if existing.name != info.name {
@@ -320,25 +344,17 @@ final class NotchAudioMonitor {
                 }
                 continue
             }
-            // Record current listening mode silently on attach; emit HUD only on genuine user transitions.
+            // Record the initial mode silently. Emit HUD only for genuine user transitions.
             _ = listeningModeTracker.update(deviceKey: info.key, deviceName: info.name, mode: Self.readListeningMode(device))
 
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.generation == generation,
-                          let entry = self.listeningModeListeners[device] else { return }
-                    guard let mode = Self.readListeningMode(device),
-                          let notice = self.listeningModeTracker.update(deviceKey: entry.key, deviceName: entry.name, mode: mode) else {
-                        return
-                    }
-                    self.onListeningModeChanged?(notice)
-                }
+            let block = makeListener { monitor in
+                guard let entry = monitor.listeningModeListeners[device],
+                      let mode = Self.readListeningMode(device),
+                      let notice = monitor.listeningModeTracker.update(deviceKey: entry.key, deviceName: entry.name, mode: mode) else { return }
+                monitor.onListeningModeChanged?(notice)
             }
             listeningModeListeners[device] = (info.key, info.name, block)
-            var address = Property(device, Self.listeningModeSelector).address
-            if AudioObjectHasProperty(device, &address) {
-                AudioObjectAddPropertyListenerBlock(device, &address, .main, block)
-            }
+            Property(device, Self.listeningModeSelector).setListener(block, enabled: true)
         }
     }
 
@@ -346,44 +362,38 @@ final class NotchAudioMonitor {
         let selectors = [Self.budStates, Self.primaryBudSide, Self.earDetectionEnabled]
         for (device, entry) in budListeners where devices[device] != entry.key {
             for selector in selectors {
-                var address = Property(device, selector).address
-                AudioObjectRemovePropertyListenerBlock(device, &address, .main, entry.block)
+                Property(device, selector).setListener(entry.block, enabled: false)
             }
             budListeners.removeValue(forKey: device)
         }
         let generation = self.generation
         for (device, key) in devices where budListeners[device] == nil {
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.generation == generation, self.budListeners[device]?.key == key else { return }
-                    // Role and status may arrive in separate callbacks, and profiles can duplicate them.
-                    // Read immediately as well: the last placement can precede HAL teardown by milliseconds.
-                    if let current = Self.readPlacement(device), current != .init() {
-                        self.lastBudEvent[key] = current.supplementing(self.lastBudEvent[key] ?? .init())
-                    }
-                    guard self.pendingBudRefresh[key] == nil else { return }
-                    self.pendingBudRefresh[key] = Task { [weak self] in
-                        try? await Task.sleep(for: .milliseconds(20))
-                        guard !Task.isCancelled, let self, self.generation == generation else { return }
-                        self.pendingBudRefresh.removeValue(forKey: key)
-                        let last = self.lastBudEvent.removeValue(forKey: key) ?? .init()
-                        let settled = self.budListeners[device]?.key == key ? Self.readPlacement(device) : nil
-                        // A role switch can temporarily make one or both sides unreadable.
-                        // Keep confirmed readings per side; never interpret a missing value as a move.
-                        let reading = settled?.supplementing(last) ?? last
-                        if let update = self.connectionState.updatePlacement(reading, for: key) {
-                            self.onUpdate?(update)
-                        }
-                    }
-                }
+            let block = makeListener { monitor in
+                monitor.scheduleBudRefresh(device: device, key: key, generation: generation)
             }
             budListeners[device] = (key, block)
             for selector in selectors {
-                var address = Property(device, selector).address
-                if AudioObjectHasProperty(device, &address) {
-                    AudioObjectAddPropertyListenerBlock(device, &address, .main, block)
-                }
+                Property(device, selector).setListener(block, enabled: true)
             }
+        }
+    }
+
+    private func scheduleBudRefresh(device: AudioObjectID, key: String, generation: Int) {
+        guard budListeners[device]?.key == key else { return }
+        // HAL may report role and ear-state changes separately. Preserve readings before route teardown.
+        if let current = Self.readPlacement(device), current != .init() {
+            lastBudEvent[key] = current.supplementing(lastBudEvent[key] ?? .init())
+        }
+        guard pendingBudRefresh[key] == nil else { return }
+        pendingBudRefresh[key] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
+            self.pendingBudRefresh.removeValue(forKey: key)
+            let last = self.lastBudEvent.removeValue(forKey: key) ?? .init()
+            let settled = self.budListeners[device]?.key == key ? Self.readPlacement(device) : nil
+            // A role switch can hide either sensor temporarily. Absence never means removal.
+            let reading = settled?.supplementing(last) ?? last
+            if let update = self.connectionState.updatePlacement(reading, for: key) { self.onUpdate?(update) }
         }
     }
 
@@ -445,6 +455,8 @@ final class NotchAudioMonitor {
         }
     }
 
+    /// One bounded profiler snapshot serves every pending address. Request IDs prevent a late snapshot
+    /// from updating a reconnected device, and only new devices missing ear batteries receive one retry.
     nonisolated private static func resolveBluetoothIdentity(for addresses: Set<String>) async -> [String: NotchAudioOutput.AirPodsDetails] {
         let result = await CommandRunner.run(executable: "/usr/sbin/system_profiler", arguments: ["SPBluetoothDataType", "-json"],
                                              timeout: 1, captureStderr: false, maxOutputBytes: 128 * 1024)
@@ -455,15 +467,11 @@ final class NotchAudioMonitor {
     private func updateRegistrations(to watched: Set<Property>) {
         guard let listener else { return }
         for property in registrations.subtracting(watched) {
-            var address = property.address
-            AudioObjectRemovePropertyListenerBlock(property.object, &address, .main, listener)
+            property.setListener(listener, enabled: false)
             registrations.remove(property)
         }
         for property in watched.subtracting(registrations) {
-            var address = property.address
-            guard AudioObjectHasProperty(property.object, &address),
-                  AudioObjectAddPropertyListenerBlock(property.object, &address, .main, listener) == noErr else { continue }
-            registrations.insert(property)
+            if property.setListener(listener, enabled: true) { registrations.insert(property) }
         }
     }
 
@@ -497,26 +505,24 @@ final class NotchAudioMonitor {
         guard count > 0 else { return [] }
         var values = [UInt32](repeating: 0, count: count)
         let result = values.withUnsafeMutableBytes { buffer in
-            AudioObjectGetPropertyData(property.object, &address, 0, nil, &size, buffer.baseAddress!)
+            property.read(into: buffer.baseAddress!, size: &size)
         }
         guard result == noErr else { return nil }
         return Array(values.prefix(Int(size) / MemoryLayout<UInt32>.stride))
     }
 
     private static func readValue(_ property: Property) -> UInt32? {
-        var address = property.address
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.stride)
-        guard AudioObjectGetPropertyData(property.object, &address, 0, nil, &size, &value) == noErr,
+        guard property.read(into: &value, size: &size) == noErr,
               size == MemoryLayout<UInt32>.stride else { return nil }
         return value
     }
 
     private static func readString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
-        var address = Property(object, selector).address
         var value: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout.size(ofValue: value))
-        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
+        guard Property(object, selector).read(into: &value, size: &size) == noErr else { return nil }
         return value?.takeRetainedValue() as String?
     }
 }

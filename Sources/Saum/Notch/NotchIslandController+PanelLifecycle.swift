@@ -319,86 +319,20 @@ extension NotchIslandController {
     }
 
     private func makeLiveSurfaceView() -> NotchIslandSurfaceView {
-        NotchIslandSurfaceView(
-            previewMusic: isPreviewSurface || appState.suppressPreferencesPersistence,
+        let actions = makeLiveNotchSurfaceActions()
+        return NotchIslandSurfaceView(
+            configuration: NotchSurfaceConfiguration(
+                previewMusic: isPreviewSurface || appState.suppressPreferencesPersistence,
+                isBenchMode: appState.suppressPreferencesPersistence,
+                reduceMotionOverride: nil
+            ),
+            services: NotchSurfaceServices(
+                mirrorController: mirrorController,
+                audioOutputDevicesProvider: { [weak self] in self?.audioOutputDevicesForMenu() ?? [] }
+            ),
+            actions: actions,
             appState: appState,
-            model: model,
-            onTapNotch: { [weak self] in self?.handleDirectNotchTap() },
-            onOpenMainPopover: { [weak self] in
-                self?.collapse()
-                self?.onOpenMainPopover?()
-            },
-            onOpenSettings: { [weak self] in
-                self?.collapse()
-                self?.onOpenSettings?()
-            },
-            onTriggerMenuBarShelf: { [weak self] in
-                self?.collapse()
-                self?.onTriggerMenuBarShelf?()
-            },
-            onRequestCalendarAccess: { [weak self] in self?.requestCalendarAccess() },
-            onDismissSchedulePeek: { [weak self] in self?.dismissSchedulePeek(suppressPersistent: true) },
-            onSelectDayOffset: { [weak self] offset in self?.selectDayOffset(offset, haptic: false) },
-            onOpenNotification: { [weak self] item in self?.openNotificationItem(item) },
-            onDismissNotification: { [weak self] id in self?.dismissNotificationItem(id: id) },
-            onDismissAllNotifications: { [weak self] in self?.dismissAllNotifications(userInitiated: true) },
-            onCycleNotifications: { [weak self] in self?.cycleNotificationOverflow() },
-            onStartTimer: { [weak self] duration, isBreak in self?.startTimer(duration: duration, isBreak: isBreak) },
-            onExtendTimer: { [weak self] delta in self?.extendTimer(by: delta) },
-            onToggleTimerPause: { [weak self] in self?.toggleTimerPause() },
-            onCancelTimer: { [weak self] in self?.cancelTimer() },
-            onToggleTimerPresets: { [weak self] in self?.toggleTimerPresetBar() },
-            onStartKeepAwakeTimed: { [weak self] duration in self?.appState.startKeepAwake(duration: duration) },
-            onStartKeepAwakeIndefinite: { [weak self] in self?.appState.startKeepAwakeIndefinitely() },
-            onStopKeepAwake: { [weak self] in self?.appState.stopKeepAwake(reason: .manual) },
-            onToggleKeepAwakePresets: { [weak self] in self?.toggleKeepAwakePresetBar() },
-            onOpenDropShelf: { [weak self] in self?.openDropShelf(targeted: false) },
-            onCaptureScreenshot: { [weak self] in
-                guard let self else { return }
-                self.collapse()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
-                    self?.onCaptureScreenshot?()
-                }
-            },
-            onStartCleaningMode: { [weak self] in
-                guard let self else { return }
-                self.collapse(userInitiated: true, allowCountdownRestore: false)
-                self.onStartCleaningMode?()
-            },
-            onPasteDropShelf: { [weak self] in self?.pasteFromClipboardToDropShelf() },
-            onRevealDropItem: { [weak self] item in self?.revealDropShelfItem(item) },
-            onRemoveDropItem: { [weak self] id in self?.removeDropShelfItem(id: id) },
-            onClearDropShelf: { [weak self] in self?.clearDropShelf() },
-            onUndoClearDropShelf: { [weak self] in self?.undoClearDropShelf() },
-            onAddDropShelfFiles: { [weak self] in self?.addFilesToDropShelf() },
-            onAirDropShelf: { [weak self] in self?.airDropShelfItems() },
-            onExportDropShelfGIF: { [weak self] item in self?.exportDropShelfItemToGIF(item) },
-            isBenchMode: appState.suppressPreferencesPersistence,
-            mirrorController: mirrorController,
-            audioOutputDevicesProvider: { [weak self] in self?.audioOutputDevicesForMenu() ?? [] },
-            onSelectAudioOutputDevice: { [weak self] id in self?.selectAudioOutputDevice(id: id) },
-            onAudioOutputMenuPresentationChanged: { [weak self] presented in self?.setAudioOutputMenuPresented(presented) },
-            onToggleMicMute: { [weak self] in self?.toggleDefaultMicMute() },
-            onOpenMirror: { [weak self] in self?.openMirror() },
-            onOpenNowPlaying: { [weak self] in self?.openNowPlaying() },
-            onToggleNowPlayingPlayPause: { [weak self] in self?.toggleNowPlayingPlayPause() },
-            onPreviousNowPlayingTrack: { [weak self] in self?.previousNowPlayingTrack() },
-            onNextNowPlayingTrack: { [weak self] in self?.nextNowPlayingTrack() },
-            onSeekNowPlaying: { [weak self] fraction in self?.seekNowPlaying(to: fraction) },
-            onToggleNowPlayingLyrics: { [weak self] in self?.toggleNowPlayingLyrics() },
-            onOpenNowPlayingApp: { [weak self] in self?.openNowPlayingApp() },
-            onOpenAgendaFromMusic: { [weak self] in self?.expand() },
-            onConnectAirPodsShowcase: { [weak self] in self?.connectAirPodsFromShowcase() },
-            onDismissAirPodsShowcase: { [weak self] in
-                self?.airPodsProximityMonitor.dismissManually()
-                self?.collapse(userInitiated: true)
-            },
-            onAirPodsShowcaseFrontAligned: { [weak self] in self?.handleAirPodsShowcaseFrontAligned() },
-            onActivateProcessApp: { [weak self] pid in self?.activateProcessApp(pid: pid) },
-            onRevealDownload: { [weak self] item in self?.revealDownloadInFinder(item) },
-            onOpenDownloadFolder: { [weak self] item in self?.openDownloadFolder(item) },
-            onOpenDownload: { [weak self] in self?.openActiveDownload() },
-            onCollapse: { [weak self] in self?.collapse(userInitiated: true) }
+            model: model
         )
     }
 

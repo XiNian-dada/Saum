@@ -44,7 +44,10 @@ final class NotchUSBMonitor {
         }
 
         // Seed only volumes already mounted. A later mount in an existing reader is a new event.
-        guard let session = DASessionCreate(nil) else { Self.log.error("Disk Arbitration unavailable"); return }
+        guard let session = DASessionCreate(nil) else {
+            Self.log.error("Disk Arbitration unavailable")
+            return
+        }
         diskSession = session
         for url in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? [] {
             if let disk = DADiskCreateFromVolumePath(nil, session, url as CFURL) { readVolume(disk, existing: true) }
@@ -82,8 +85,14 @@ final class NotchUSBMonitor {
         diskSession = nil
         unmountRequests.removeAll()
         if let port { IONotificationPortSetDispatchQueue(port, nil) }
-        if arrivals != 0 { IOObjectRelease(arrivals); arrivals = 0 }
-        if removals != 0 { IOObjectRelease(removals); removals = 0 }
+        if arrivals != 0 {
+            IOObjectRelease(arrivals)
+            arrivals = 0
+        }
+        if removals != 0 {
+            IOObjectRelease(removals)
+            removals = 0
+        }
         if let port { IONotificationPortDestroy(port) }
         port = nil
         for task in pending.values { task.cancel() }
@@ -163,7 +172,9 @@ final class NotchUSBMonitor {
         return UInt16(value)
     }
 
-    private static func accessoryInfo(of device: io_service_t, productName: String, isStorage: Bool) -> (category: USBConnectionNotice.AccessoryCategory, variant: USBConnectionNotice.AppleMobileDeviceVariant?) {
+    private static func accessoryInfo(
+        of device: io_service_t, productName: String, isStorage: Bool
+    ) -> (category: USBConnectionNotice.AccessoryCategory, variant: USBConnectionNotice.AppleMobileDeviceVariant?) {
         if isStorage { return (.storage, nil) }
         let serial = (property(device, "USB Serial Number") as? String) ?? (property(device, "kUSBSerialNumberString") as? String)
         let speed = (property(device, "Device Speed") as? NSNumber)?.intValue
@@ -218,7 +229,10 @@ final class NotchUSBMonitor {
         var clean = confirmed
         if !clean, requested, let id = connections.deviceID(forDisk: disk) {
             let device = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
-            if device != 0 { clean = true; IOObjectRelease(device) }
+            if device != 0 {
+                clean = true
+                IOObjectRelease(device)
+            }
         }
         if let notice = connections.unmount(disk: disk, confirmed: clean) {
             Self.log.notice("Volume unmounted id=\(notice.id)")

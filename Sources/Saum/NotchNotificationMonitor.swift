@@ -87,6 +87,9 @@ final class NotchNotificationMonitor {
 
     // MARK: - Lifecycle & Mode Switching
 
+    /// The selected backend owns delivery. Database access failure stays visible in its access status.
+    /// Within AX mode, explicit banner nodes win over legacy small-window candidates, and an open
+    /// notification sidebar suppresses that window so desktop widgets and history never become banners.
     func setMode(_ newMode: NotchNotificationMode) {
         if mode != newMode {
             stop()
@@ -333,21 +336,15 @@ final class NotchNotificationMonitor {
         }
 
         if let appEl = axAppElement {
-            var value: CFTypeRef?
-            if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &value) == .success,
-               let wins = value as? [AXUIElement] {
-                for window in wins.prefix(8) {
+            for window in Self.axElements(appEl, kAXWindowsAttribute).prefix(8) {
                     let windowSubrole = Self.axStringAttribute(window, kAXSubroleAttribute)
                     if windowSubrole == (kAXSystemDialogSubrole as String)
                         || windowSubrole == "AXNotificationCenterBanner"
                         || windowSubrole == "AXNotificationCenterAlert" {
                         windowsToCheck.append(window)
-                    } else if let frame = Self.axWindowFrame(window),
-                              frame.width >= 200, frame.width <= 520,
-                              frame.height >= 42, frame.height <= 260 {
+                    } else if Self.isStandaloneBannerWindow(window) {
                         windowsToCheck.append(window)
                     }
-                }
             }
         }
 
@@ -355,17 +352,13 @@ final class NotchNotificationMonitor {
         for window in windowsToCheck {
             let scan = Self.scanAXWindow(window)
             if scan.isSidebarOpen { continue }
-            if let frame = Self.axWindowFrame(window),
-               frame.width >= 200, frame.width <= 520,
-               frame.height >= 42, frame.height <= 260,
+            if Self.isStandaloneBannerWindow(window),
                scan.containsDesktopWidget {
                 continue
             }
             if !scan.bannerNodes.isEmpty {
                 bannerNodes.append(contentsOf: scan.bannerNodes)
-            } else if let frame = Self.axWindowFrame(window),
-                      frame.width >= 200, frame.width <= 520,
-                      frame.height >= 42, frame.height <= 260,
+            } else if Self.isStandaloneBannerWindow(window),
                       !scan.containsDesktopWidget {
                 // Legacy macOS 14 standalone small banner window fallback.
                 bannerNodes.append(window)
@@ -483,10 +476,8 @@ final class NotchNotificationMonitor {
     /// Reads each node's identifier, subrole, frame and child list at most once per window scan.
     private static func scanAXWindow(_ window: AXUIElement) -> AXWindowScan {
         var result = AXWindowScan()
-        var visited = 0
-        func walk(_ node: AXUIElement, depth: Int) {
-            guard depth <= 7, visited < 80, !result.isSidebarOpen else { return }
-            visited += 1
+        walkAXTree(window, maxDepth: 7, maxNodes: 80) { node, _ in
+            guard !result.isSidebarOpen else { return false }
             let identifier = axStringAttribute(node, kAXIdentifierAttribute)
             if identifier?.hasPrefix("widget-local:") == true {
                 result.containsDesktopWidget = true
@@ -494,26 +485,16 @@ final class NotchNotificationMonitor {
             if identifier == "widgets-overlay-view",
                let frame = axWindowFrame(node), frame.width > 80, frame.height > 80 {
                 result.isSidebarOpen = true
-                return
+                return false
             }
             let subrole = axStringAttribute(node, kAXSubroleAttribute)
             if subrole == "AXNotificationCenterBanner" || subrole == "AXNotificationCenterAlert" {
                 result.bannerNodes.append(node)
-                return
+                return false
             }
-            if identifier == "widgets-overlay-view" || identifier?.hasPrefix("widget-local:") == true {
-                return
-            }
-            var childrenRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-               let children = childrenRef as? [AXUIElement] {
-                for child in children {
-                    if visited >= 80 || result.isSidebarOpen { break }
-                    walk(child, depth: depth + 1)
-                }
-            }
+            return identifier != "widgets-overlay-view" && identifier?.hasPrefix("widget-local:") != true
+                && !result.isSidebarOpen
         }
-        walk(window, depth: 0)
         return result
     }
 
@@ -528,22 +509,13 @@ final class NotchNotificationMonitor {
         var explicitSubtitle: String?
         var explicitBody: String?
 
-        var visited = 0
-        let maxNodes = 64
-        let maxDepth = 7
-
-        func walk(_ node: AXUIElement, depth: Int) {
-            guard depth <= maxDepth, visited < maxNodes else { return }
-            visited += 1
-
+        walkAXTree(root, maxDepth: 7, maxNodes: 64) { node, _ in
             let role = axStringAttribute(node, kAXRoleAttribute)
             let ident = axStringAttribute(node, kAXIdentifierAttribute)
             let desc = axStringAttribute(node, kAXDescriptionAttribute)
             if let desc, !desc.isEmpty {
                 descriptions.append(desc)
-                if role == (kAXImageRole as String), appHint == nil {
-                    appHint = desc
-                }
+                if role == (kAXImageRole as String), appHint == nil { appHint = desc }
             }
 
             if role == (kAXStaticTextRole as String) {
@@ -551,37 +523,19 @@ final class NotchNotificationMonitor {
                 if let text, !text.isEmpty {
                     texts.append(text)
                     switch ident {
-                    case "title":
-                        if explicitTitle == nil { explicitTitle = text }
-                    case "subtitle":
-                        if explicitSubtitle == nil { explicitSubtitle = text }
-                    case "body":
-                        if explicitBody == nil { explicitBody = text }
-                    default:
-                        break
+                    case "title": if explicitTitle == nil { explicitTitle = text }
+                    case "subtitle": if explicitSubtitle == nil { explicitSubtitle = text }
+                    case "body": if explicitBody == nil { explicitBody = text }
+                    default: break
                     }
                 }
-            } else if role == (kAXGroupRole as String) || role == (kAXWindowRole as String) {
-                if let title = axStringAttribute(node, kAXTitleAttribute),
-                   !title.isEmpty,
-                   title != "Notification Center",
-                   title != "通知中心",
-                   appHint == nil {
-                    appHint = title
-                }
+            } else if role == (kAXGroupRole as String) || role == (kAXWindowRole as String),
+                      let title = axStringAttribute(node, kAXTitleAttribute),
+                      !title.isEmpty, title != "Notification Center", title != "通知中心", appHint == nil {
+                appHint = title
             }
-
-            var childrenRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-               let children = childrenRef as? [AXUIElement] {
-                for child in children {
-                    if visited >= maxNodes { break }
-                    walk(child, depth: depth + 1)
-                }
-            }
+            return true
         }
-
-        walk(root, depth: 0)
         return NotificationCenterAXParser.ExtractedBanner(
             texts: texts,
             axDescriptions: descriptions,
@@ -593,6 +547,35 @@ final class NotchNotificationMonitor {
             explicitBody: explicitBody,
             bannerDescription: bannerDesc
         )
+    }
+
+    /// Bounds each accessibility traversal and lets a visitor prune irrelevant subtrees.
+    private static func walkAXTree(
+        _ root: AXUIElement, maxDepth: Int, maxNodes: Int,
+        visit: (AXUIElement, Int) -> Bool
+    ) {
+        var visited = 0
+        func walk(_ node: AXUIElement, depth: Int) {
+            guard depth <= maxDepth, visited < maxNodes else { return }
+            visited += 1
+            guard visit(node, depth) else { return }
+            for child in axElements(node, kAXChildrenAttribute) {
+                if visited >= maxNodes { break }
+                walk(child, depth: depth + 1)
+            }
+        }
+        walk(root, depth: 0)
+    }
+
+    private static func axElements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return [] }
+        return value as? [AXUIElement] ?? []
+    }
+
+    private static func isStandaloneBannerWindow(_ window: AXUIElement) -> Bool {
+        guard let frame = axWindowFrame(window) else { return false }
+        return (200...520).contains(frame.width) && (42...260).contains(frame.height)
     }
 
     static func axStringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {

@@ -30,80 +30,47 @@ extension NotchNotificationMonitor {
         }
     }
 
-    func installDBFileWatchers(dbPath: String) {
-        let dirPath = (dbPath as NSString).deletingLastPathComponent
-        let walPath = dbPath + "-wal"
+    /// Vnode sources are resumed only after both handlers exist. Each cancellation closes its own FD.
+    private func watchDBPath(
+        _ path: String,
+        events: DispatchSource.FileSystemEvent,
+        onEvent: @escaping @MainActor @Sendable (NotchNotificationMonitor, DispatchSource.FileSystemEvent) -> Void
+    ) -> DispatchSourceFileSystemObject? {
+        let fd = Darwin.open(path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
         let generation = dbGeneration
-
-        // Deliver tiny kernel vnode notifications on `.main` (matches `@MainActor` cleanly; all
-        // actual SQLite reads are dispatched off-main via `DBReader`).
-        let dirFD = Darwin.open(dirPath, O_EVTONLY)
-        if dirFD >= 0 {
-            let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: dirFD,
-                eventMask: [.write, .extend, .rename, .attrib],
-                queue: .main
-            )
-            src.setEventHandler { [weak self] in
-                guard let self, self.dbGeneration == generation else { return }
-                if self.dbWalSource == nil {
-                    self.attachWALWatcher(walPath: walPath)
-                }
-                self.scheduleDBIncrementalRead()
-            }
-            src.setCancelHandler {
-                Darwin.close(dirFD)
-            }
-            src.resume()
-            dbDirSource = src
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: events, queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            guard let self, self.dbGeneration == generation else { return }
+            onEvent(self, source?.data ?? [])
         }
+        source.setCancelHandler { Darwin.close(fd) }
+        source.resume()
+        return source
+    }
 
-        let dbFD = Darwin.open(dbPath, O_EVTONLY)
-        if dbFD >= 0 {
-            let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: dbFD,
-                eventMask: [.write, .extend, .attrib],
-                queue: .main
-            )
-            src.setEventHandler { [weak self] in
-                guard let self, self.dbGeneration == generation else { return }
-                self.scheduleDBIncrementalRead()
-            }
-            src.setCancelHandler {
-                Darwin.close(dbFD)
-            }
-            src.resume()
-            dbFileSource = src
+    func installDBFileWatchers(dbPath: String) {
+        let walPath = dbPath + "-wal"
+        dbDirSource = watchDBPath((dbPath as NSString).deletingLastPathComponent, events: [.write, .extend, .rename, .attrib]) { monitor, _ in
+            if monitor.dbWalSource == nil { monitor.attachWALWatcher(walPath: walPath) }
+            monitor.scheduleDBIncrementalRead()
         }
-
+        dbFileSource = watchDBPath(dbPath, events: [.write, .extend, .attrib]) { monitor, _ in
+            monitor.scheduleDBIncrementalRead()
+        }
         attachWALWatcher(walPath: walPath)
     }
 
     func attachWALWatcher(walPath: String) {
         dbWalSource?.cancel()
         dbWalSource = nil
-        let generation = dbGeneration
-        let walFD = Darwin.open(walPath, O_EVTONLY)
-        if walFD >= 0 {
-            let src = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: walFD,
-                eventMask: [.write, .extend, .attrib, .delete, .rename],
-                queue: .main
-            )
-            src.setEventHandler { [weak self, weak src] in
-                guard let self, self.dbGeneration == generation else { return }
-                if let flags = src?.data, flags.contains(.delete) || flags.contains(.rename) {
-                    self.dbWalSource?.cancel()
-                    self.dbWalSource = nil
-                    self.attachWALWatcher(walPath: walPath)
-                }
-                self.scheduleDBIncrementalRead()
+        dbWalSource = watchDBPath(walPath, events: [.write, .extend, .attrib, .delete, .rename]) { monitor, flags in
+            if flags.contains(.delete) || flags.contains(.rename) {
+                monitor.dbWalSource?.cancel()
+                monitor.dbWalSource = nil
+                monitor.attachWALWatcher(walPath: walPath)
             }
-            src.setCancelHandler {
-                Darwin.close(walFD)
-            }
-            src.resume()
-            dbWalSource = src
+            monitor.scheduleDBIncrementalRead()
         }
     }
 
@@ -323,75 +290,71 @@ extension NotchNotificationMonitor {
         }
     }
 
-    nonisolated static func readMaxRecordID(dbPath: String) -> Int64? {
+    /// Opens a short-lived read-only connection to the live usernoted WAL database.
+    /// SQLite must see WAL commits normally. Immutable mode, checkpoints and journal-mode changes
+    /// would either hide new notifications or interfere with the system writer. The serial DBReader
+    /// confines each NOMUTEX connection, and the bounded busy timeout keeps contention short.
+    private nonisolated static func withNotificationDatabase<T>(_ path: String, read: (OpaquePointer) -> T) -> T? {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
               let db else {
             if let db { sqlite3_close(db) }
             return nil
         }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 150)
+        return read(db)
+    }
 
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT COALESCE(MAX(rec_id), 0) FROM record", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else {
-            return nil
-        }
-        defer { sqlite3_finalize(stmt) }
-        if sqlite3_step(stmt) == SQLITE_ROW {
-            return sqlite3_column_int64(stmt, 0)
-        }
-        return nil
+    /// Finalizes both successful and failed preparations before the connection is closed.
+    private nonisolated static func withNotificationStatement<T>(
+        _ db: OpaquePointer, sql: String, read: (OpaquePointer) -> T
+    ) -> T? {
+        var statement: OpaquePointer?
+        defer { if let statement { sqlite3_finalize(statement) } }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        return read(statement)
+    }
+
+    nonisolated static func readMaxRecordID(dbPath: String) -> Int64? {
+        withNotificationDatabase(dbPath) { db in
+            withNotificationStatement(db, sql: "SELECT COALESCE(MAX(rec_id), 0) FROM record") { statement in
+                sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : nil
+            } ?? nil
+        } ?? nil
     }
 
     nonisolated static func readNewRecords(dbPath: String, afterRecID: Int64) -> [RawDBRecord] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-              let db else {
-            if let db { sqlite3_close(db) }
-            return []
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 150)
-
-        let primarySQL = """
-        SELECT r.rec_id, a.identifier, r.data, r.delivered_date
-        FROM record r
-        LEFT JOIN app a ON r.app_id = a.app_id
-        WHERE r.rec_id > ?
-        ORDER BY r.rec_id ASC
-        LIMIT \(dbPageSize)
-        """
-        let fallbackSQL = """
-        SELECT r.rec_id, a.identifier, r.data, NULL
-        FROM record r
-        LEFT JOIN app a ON r.app_id = a.app_id
-        WHERE r.rec_id > ?
-        ORDER BY r.rec_id ASC
-        LIMIT \(dbPageSize)
-        """
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, primarySQL, -1, &stmt, nil) != SQLITE_OK {
-            stmt = nil
-            guard sqlite3_prepare_v2(db, fallbackSQL, -1, &stmt, nil) == SQLITE_OK else {
-                return []
+        withNotificationDatabase(dbPath) { db in
+            // Older schemas omit delivered_date. Preparation failure selects the compatible query.
+            func records(deliveredColumn: String) -> [RawDBRecord]? {
+                let sql = """
+                SELECT r.rec_id, a.identifier, r.data, \(deliveredColumn)
+                FROM record r
+                LEFT JOIN app a ON r.app_id = a.app_id
+                WHERE r.rec_id > ?
+                ORDER BY r.rec_id ASC
+                LIMIT \(dbPageSize)
+                """
+                return withNotificationStatement(db, sql: sql) { statement in
+                    sqlite3_bind_int64(statement, 1, afterRecID)
+                    var results: [RawDBRecord] = []
+                    while sqlite3_step(statement) == SQLITE_ROW {
+                        let blobLength = Int(sqlite3_column_bytes(statement, 2))
+                        let data = (1...512 * 1024).contains(blobLength)
+                            ? sqlite3_column_blob(statement, 2).map { Data(bytes: $0, count: blobLength) } : nil
+                        results.append(RawDBRecord(
+                            recID: sqlite3_column_int64(statement, 0),
+                            appIdentifier: sqlite3_column_text(statement, 1).map { String(cString: $0) },
+                            data: data,
+                            deliveredDate: sqlite3_column_type(statement, 3) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 3)
+                        ))
+                    }
+                    return results
+                }
             }
-        }
-        guard let stmt else { return [] }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int64(stmt, 1, afterRecID)
-
-        var results: [RawDBRecord] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            let recID = sqlite3_column_int64(stmt, 0)
-            let identifier: String? = sqlite3_column_text(stmt, 1).map { String(cString: $0) }
-            let blobLen = Int(sqlite3_column_bytes(stmt, 2))
-            let data = (1...512 * 1024).contains(blobLen) ? sqlite3_column_blob(stmt, 2).map { Data(bytes: $0, count: blobLen) } : nil
-            let delivered: Double? = (sqlite3_column_type(stmt, 3) == SQLITE_NULL) ? nil : sqlite3_column_double(stmt, 3)
-            results.append(RawDBRecord(recID: recID, appIdentifier: identifier, data: data, deliveredDate: delivered))
-        }
-        return results
+            return records(deliveredColumn: "r.delivered_date") ?? records(deliveredColumn: "NULL") ?? []
+        } ?? []
     }
 
     nonisolated static func readAndParseNewRecords(
@@ -486,6 +449,15 @@ struct LocalAppIconLookup {
         return id.isEmpty ? nil : id
     }
 
+    private var applicationSearchDirectories: [String] {
+        let userApplications = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications").path
+        return [
+            "/Applications", "/System/Applications", "/System/Applications/Utilities",
+            "/System/Library/CoreServices", "/System/Library/CoreServices/Applications", userApplications
+        ]
+    }
+
     mutating func load(bundleIdentifier: String?, appName: String, knownURL: URL? = nil) -> NSImage? {
         var resolvedURL = knownURL
         var fallbackLiveIcon: NSImage?
@@ -511,12 +483,7 @@ struct LocalAppIconLookup {
                 fallbackLiveIcon = fallbackLiveIcon ?? running.icon
             }
             if resolvedURL == nil {
-                let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
-                let fastDirs = [
-                    "/Applications", "/System/Applications", "/System/Applications/Utilities",
-                    "/System/Library/CoreServices", "/System/Library/CoreServices/Applications", userApps
-                ]
-                for dir in fastDirs {
+                for dir in applicationSearchDirectories {
                     let candidate = URL(fileURLWithPath: "\(dir)/\(appName).app")
                     if FileManager.default.fileExists(atPath: candidate.path) {
                         resolvedURL = candidate
@@ -547,15 +514,8 @@ struct LocalAppIconLookup {
         if localizedAppURLIndex == nil {
             var index: [String: URL] = [:]
             let fm = FileManager.default
-            let userApps = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
-            let rootDirs = [
-                "/Applications",
-                "/System/Applications",
-                "/System/Applications/Utilities",
-                "/System/Library/CoreServices",
-                "/System/Library/CoreServices/Applications",
-                userApps
-            ]
+            let rootDirs = applicationSearchDirectories
+            let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
             let nestedRoots: Set<String> = ["/Applications", userApps]
             func registerApp(_ url: URL) {
                 let display = fm.displayName(atPath: url.path)

@@ -57,11 +57,28 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         var retargetStartInstant: ContinuousClock.Instant?
         var retargetDuration: Double = 0.36
 
+        private func interpolatePose(progress: Double) {
+            let lerp = { (a: CGFloat, b: CGFloat) -> CGFloat in a + (b - a) * CGFloat(progress) }
+            displayedLidOpen = lerp(startLidOpen, goalLidOpen)
+            displayedLeftLift = lerp(startLeftLift, goalLeftLift)
+            displayedRightLift = lerp(startRightLift, goalRightLift)
+        }
+
         func stopTimers() {
             poseTimer?.invalidate()
             poseTimer = nil
             alignTimer?.invalidate()
             alignTimer = nil
+        }
+
+        private func applyImmediatePose(
+            lidOpen: CGFloat, leftLift: CGFloat, rightLift: CGFloat, pivotAngles: SCNVector3? = nil
+        ) {
+            SCNTransaction.begin()
+            SCNTransaction.animationDuration = 0
+            if let pivotAngles { rig?.pivotNode.eulerAngles = pivotAngles }
+            rig?.applyPose(lidOpen: lidOpen, leftLift: leftLift, rightLift: rightLift)
+            SCNTransaction.commit()
         }
 
         func snapPose(lidOpen: CGFloat, leftLift: CGFloat, rightLift: CGFloat) {
@@ -74,10 +91,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             goalLidOpen = lidOpen
             goalLeftLift = leftLift
             goalRightLift = rightLift
-            SCNTransaction.begin()
-            SCNTransaction.animationDuration = 0
-            rig?.applyPose(lidOpen: lidOpen, leftLift: leftLift, rightLift: rightLift)
-            SCNTransaction.commit()
+            applyImmediatePose(lidOpen: lidOpen, leftLift: leftLift, rightLift: rightLift)
         }
 
         func animateOpenPose(to goal: AirPodsCasePose, duration: Double) {
@@ -115,19 +129,11 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                     let elapsed = Double(dur.components.seconds) + Double(dur.components.attoseconds) / 1e18
                     let u = min(1.0, max(0.0, elapsed / max(0.05, self.poseDuration)))
                     let ease = 1.0 - pow(1.0 - u, 3.0)
-                    let lerp = { (a: CGFloat, b: CGFloat) -> CGFloat in a + (b - a) * CGFloat(ease) }
-                    self.displayedLidOpen = lerp(self.startLidOpen, self.goalLidOpen)
-                    self.displayedLeftLift = lerp(self.startLeftLift, self.goalLeftLift)
-                    self.displayedRightLift = lerp(self.startRightLift, self.goalRightLift)
+                    self.interpolatePose(progress: ease)
 
-                    SCNTransaction.begin()
-                    SCNTransaction.animationDuration = 0
-                    self.rig?.applyPose(
-                        lidOpen: self.displayedLidOpen,
-                        leftLift: self.displayedLeftLift,
-                        rightLift: self.displayedRightLift
+                    self.applyImmediatePose(
+                        lidOpen: self.displayedLidOpen, leftLift: self.displayedLeftLift, rightLift: self.displayedRightLift
                     )
-                    SCNTransaction.commit()
 
                     if u >= 1.0 {
                         self.poseTimer?.invalidate()
@@ -216,11 +222,10 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             let settleBeat = AirPodsTurntableAlignment.postLiftSettleBeat
 
             if turnDuration == 0 && poseAlreadySettled {
-                SCNTransaction.begin()
-                SCNTransaction.animationDuration = 0
-                pivot.eulerAngles = SCNVector3Zero
-                rig?.applyPose(lidOpen: goalLidOpen, leftLift: goalLeftLift, rightLift: goalRightLift)
-                SCNTransaction.commit()
+                applyImmediatePose(
+                    lidOpen: goalLidOpen, leftLift: goalLeftLift, rightLift: goalRightLift,
+                    pivotAngles: SCNVector3Zero
+                )
                 progressStore?.frontProgress = 1.0
                 progressStore?.poseProgress = 1.0
                 isAligningToFront = false
@@ -271,10 +276,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                     let easePose = poseUnit * poseUnit * (3 - 2 * poseUnit)
 
                     if self.hasStartedLift || self.hasMidFlightPoseRetarget {
-                        let lerp = { (a: CGFloat, b: CGFloat) -> CGFloat in a + (b - a) * CGFloat(easePose) }
-                        self.displayedLidOpen = lerp(self.startLidOpen, self.goalLidOpen)
-                        self.displayedLeftLift = lerp(self.startLeftLift, self.goalLeftLift)
-                        self.displayedRightLift = lerp(self.startRightLift, self.goalRightLift)
+                        self.interpolatePose(progress: easePose)
                     } else {
                         // Finish opening the hinged lid cleanly if handoff began mid-open, while keeping buds docked.
                         let lidEase = min(1.0, self.displayedLidOpen + 0.08)
@@ -310,15 +312,10 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                         self.poseComplete = true
                         self.isAligningToFront = false
                         self.hasAlignedToFront = true
-                        SCNTransaction.begin()
-                        SCNTransaction.animationDuration = 0
-                        rig.pivotNode.eulerAngles = SCNVector3Zero
-                        rig.applyPose(
-                            lidOpen: self.goalLidOpen,
-                            leftLift: self.goalLeftLift,
-                            rightLift: self.goalRightLift
+                        self.applyImmediatePose(
+                            lidOpen: self.goalLidOpen, leftLift: self.goalLeftLift, rightLift: self.goalRightLift,
+                            pivotAngles: SCNVector3Zero
                         )
-                        SCNTransaction.commit()
                         self.progressStore?.frontProgress = 1.0
                         self.progressStore?.poseProgress = 1.0
                         self.sceneView?.isPlaying = false

@@ -11,65 +11,17 @@ struct NotchIslandSurfaceView: View {
     @Namespace var nowPlayingNamespace
     @State private var completionSheenProgress: CGFloat = 0
     @State private var liquidBottomRadius: CGFloat?
-    let previewMusic: Bool
+    let configuration: NotchSurfaceConfiguration
+    let services: NotchSurfaceServices
+    let actions: NotchSurfaceActions
     let appState: AppState
     let model: NotchIslandModel
-    var reduceMotionOverride: Bool? = nil
+    var previewMusic: Bool { configuration.previewMusic }
+    var isBenchMode: Bool { configuration.isBenchMode }
+    var reduceMotionOverride: Bool? { configuration.reduceMotionOverride }
     var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
-    var onTapNotch: () -> Void = {}
-    var onOpenMainPopover: () -> Void = {}
-    var onOpenSettings: () -> Void = {}
-    var onTriggerMenuBarShelf: () -> Void = {}
-    var onRequestCalendarAccess: () -> Void = {}
-    var onDismissSchedulePeek: () -> Void = {}
-    var onSelectDayOffset: (Int) -> Void = { _ in }
-    var onOpenNotification: (NotchNotificationItem) -> Void = { _ in }
-    var onDismissNotification: (String) -> Void = { _ in }
-    var onDismissAllNotifications: () -> Void = {}
-    var onCycleNotifications: () -> Void = {}
-    var onStartTimer: (TimeInterval, Bool) -> Void = { _, _ in }
-    var onExtendTimer: (TimeInterval) -> Void = { _ in }
-    var onToggleTimerPause: () -> Void = {}
-    var onCancelTimer: () -> Void = {}
-    var onToggleTimerPresets: () -> Void = {}
-    var onStartKeepAwakeTimed: (TimeInterval) -> Void = { _ in }
-    var onStartKeepAwakeIndefinite: () -> Void = {}
-    var onStopKeepAwake: () -> Void = {}
-    var onToggleKeepAwakePresets: () -> Void = {}
-    var onOpenDropShelf: () -> Void = {}
-    var onCaptureScreenshot: () -> Void = {}
-    var onStartCleaningMode: () -> Void = {}
-    var onPasteDropShelf: () -> Void = {}
-    var onRevealDropItem: (NotchDropItem) -> Void = { _ in }
-    var onRemoveDropItem: (UUID) -> Void = { _ in }
-    var onClearDropShelf: () -> Void = {}
-    var onUndoClearDropShelf: () -> Void = {}
-    var onAddDropShelfFiles: () -> Void = {}
-    var onAirDropShelf: () -> Void = {}
-    var onExportDropShelfGIF: (NotchDropItem) -> Void = { _ in }
-    var isBenchMode: Bool = false
-    var mirrorController: NotchMirrorSessionController? = nil
-    var audioOutputDevicesProvider: () -> [AudioOutputDeviceInfo] = { [] }
-    var onSelectAudioOutputDevice: (UInt32) -> Void = { _ in }
-    var onAudioOutputMenuPresentationChanged: (Bool) -> Void = { _ in }
-    var onToggleMicMute: () -> Void = {}
-    var onOpenMirror: () -> Void = {}
-    var onOpenNowPlaying: () -> Void = {}
-    var onToggleNowPlayingPlayPause: () -> Void = {}
-    var onPreviousNowPlayingTrack: () -> Void = {}
-    var onNextNowPlayingTrack: () -> Void = {}
-    var onSeekNowPlaying: (Double) -> Void = { _ in }
-    var onToggleNowPlayingLyrics: () -> Void = {}
-    var onOpenNowPlayingApp: () -> Void = {}
-    var onOpenAgendaFromMusic: () -> Void = {}
-    var onConnectAirPodsShowcase: () -> Void = {}
-    var onDismissAirPodsShowcase: () -> Void = {}
-    var onAirPodsShowcaseFrontAligned: () -> Void = {}
-    var onActivateProcessApp: (Int32) -> Void = { _ in }
-    var onRevealDownload: (DownloadProgressItem) -> Void = { _ in }
-    var onOpenDownloadFolder: (DownloadProgressItem) -> Void = { _ in }
-    var onOpenDownload: () -> Void = {}
-    var onCollapse: () -> Void = {}
+    var mirrorController: NotchMirrorSessionController? { services.mirrorController }
+    var audioOutputDevicesProvider: () -> [AudioOutputDeviceInfo] { services.audioOutputDevicesProvider }
 
     var earRadius: CGFloat { model.currentEarRadius }
 
@@ -304,7 +256,14 @@ struct NotchIslandSurfaceView: View {
                     }
                 case .usbConnection:
                     if let device = model.usbNotice {
-                        usbConnectionCard(device)
+                        NotchUSBConnectionCardView(
+                            device: device,
+                            appState: appState,
+                            model: model,
+                            reduceMotion: reduceMotion,
+                            previewMusic: previewMusic,
+                            earRadius: earRadius
+                        )
                             .frame(height: height, alignment: .top)
                             .id(device.id)
                             .transition(topAnchorTransition(offsetY: 4))
@@ -347,9 +306,9 @@ struct NotchIslandSurfaceView: View {
                             earRadius: earRadius,
                             targetWingWidth: model.airPodsShowcaseTargetWingWidth,
                             reduceMotion: reduceMotion,
-                            onConnect: onConnectAirPodsShowcase,
-                            onDismiss: onDismissAirPodsShowcase,
-                            onFrontAlignedForHandoff: onAirPodsShowcaseFrontAligned
+                            onConnect: actions.handler(.connectAirPodsShowcase),
+                            onDismiss: actions.handler(.dismissAirPodsShowcase),
+                            onFrontAlignedForHandoff: actions.handler(.airPodsShowcaseFrontAligned)
                         )
                         .frame(height: height, alignment: .top)
                         .transition((reduceMotion || model.airPodsShowcaseMorphing) ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
@@ -394,9 +353,9 @@ struct NotchIslandSurfaceView: View {
                             detailsRevealed: model.systemEventDetailsRevealed,
                             reduceMotion: reduceMotion,
                             defaultFocusMinutes: appState.prefs.primaryFocusTimerMinutes,
-                            onStartTimer: { duration, isBreak in onStartTimer(duration, isBreak) },
-                            onActivateProcessApp: onActivateProcessApp,
-                            onDismiss: onCollapse
+                            onStartTimer: { duration, isBreak in actions.send(.startTimer(duration, isBreak)) },
+                            onActivateProcessApp: { actions.send(.activateProcessApp($0)) },
+                            onDismiss: actions.handler(.collapse)
                         )
                         .frame(height: height, alignment: .top)
                         .id(event.presentationID)
@@ -423,16 +382,16 @@ struct NotchIslandSurfaceView: View {
                         hasHardwareNotch: model.hasHardwareNotch,
                         earRadius: earRadius,
                         reduceMotion: reduceMotion,
-                        onPasteFromClipboard: onPasteDropShelf,
-                        onRevealItem: onRevealDropItem,
-                        onRemoveItem: onRemoveDropItem,
-                        onClearAll: onClearDropShelf,
-                        onAirDropAll: onAirDropShelf,
-                        onCollapse: onCollapse,
+                        onPasteFromClipboard: actions.handler(.pasteDropShelf),
+                        onRevealItem: { actions.send(.revealDropItem($0)) },
+                        onRemoveItem: { actions.send(.removeDropItem($0)) },
+                        onClearAll: actions.handler(.clearDropShelf),
+                        onAirDropAll: actions.handler(.airDropShelf),
+                        onCollapse: actions.handler(.collapse),
                         canUndoClear: model.canUndoDropShelfClear,
-                        onUndoClear: onUndoClearDropShelf,
-                        onAddFiles: onAddDropShelfFiles,
-                        onExportGIF: onExportDropShelfGIF,
+                        onUndoClear: actions.handler(.undoClearDropShelf),
+                        onAddFiles: actions.handler(.addDropShelfFiles),
+                        onExportGIF: { actions.send(.exportDropShelfGIF($0)) },
                         isBenchMode: isBenchMode
                     )
                     .offset(y: rubberStretch * 0.35)
@@ -459,16 +418,16 @@ struct NotchIslandSurfaceView: View {
                             isBenchMode: previewMusic || isBenchMode,
                             activeAudioOutputSymbol: activeOutputSymbol,
                             audioOutputDevicesProvider: audioOutputDevicesProvider,
-                            onSelectAudioOutputDevice: onSelectAudioOutputDevice,
-                            onAudioOutputMenuPresentationChanged: onAudioOutputMenuPresentationChanged,
-                            onTogglePlayPause: onToggleNowPlayingPlayPause,
-                            onPreviousTrack: onPreviousNowPlayingTrack,
-                            onNextTrack: onNextNowPlayingTrack,
-                            onSeek: onSeekNowPlaying,
-                            onToggleLyrics: onToggleNowPlayingLyrics,
-                            onOpenPlayer: onOpenNowPlayingApp,
-                            onOpenAgenda: onOpenAgendaFromMusic,
-                            onCollapse: onCollapse
+                            onSelectAudioOutputDevice: { actions.send(.selectAudioOutputDevice($0)) },
+                            onAudioOutputMenuPresentationChanged: { actions.send(.audioOutputMenuPresentationChanged($0)) },
+                            onTogglePlayPause: actions.handler(.toggleNowPlayingPlayPause),
+                            onPreviousTrack: actions.handler(.previousNowPlayingTrack),
+                            onNextTrack: actions.handler(.nextNowPlayingTrack),
+                            onSeek: { actions.send(.seekNowPlaying($0)) },
+                            onToggleLyrics: actions.handler(.toggleNowPlayingLyrics),
+                            onOpenPlayer: actions.handler(.openNowPlayingApp),
+                            onOpenAgenda: actions.handler(.openAgendaFromMusic),
+                            onCollapse: actions.handler(.collapse)
                         )
                         .frame(width: width, height: height, alignment: .topLeading)
                         .offset(y: rubberStretch * 0.35)
@@ -482,8 +441,8 @@ struct NotchIslandSurfaceView: View {
                             language: appState.language, earRadius: earRadius, notchHeight: model.notchHeight,
                             onReveal: {
                                 guard model.phase == .downloadProgress, model.downloadCardItem == item else { return }
-                                onRevealDownload(item)
-                            }, onOpenFolder: { onOpenDownloadFolder(item) },
+                                actions.send(.revealDownload(item))
+                            }, onOpenFolder: { actions.send(.openDownloadFolder(item)) },
                             onSelect: { picked in
                                 guard model.phase == .downloadProgress,
                                       model.downloadSelection.activeItems.contains(where: { $0.id == picked.id && $0.startedAt == picked.startedAt }),
@@ -495,7 +454,7 @@ struct NotchIslandSurfaceView: View {
                                 return DownloadFileAccess.completedFileURL(for: item,
                                     allowsFileAccess: !previewMusic && !isBenchMode && !appState.suppressPreferencesPersistence,
                                     fileExists: { FileManager.default.fileExists(atPath: $0.path) })
-                            }, onInteractionChanged: { model.onDownloadInteractionChanged?($0) }, onCollapse: onCollapse)
+                            }, onInteractionChanged: { model.onDownloadInteractionChanged?($0) }, onCollapse: actions.handler(.collapse))
                             .transition(interactiveTransition)
                     }
                 case .mirror:
@@ -509,8 +468,8 @@ struct NotchIslandSurfaceView: View {
                             earRadius: earRadius,
                             reduceMotion: reduceMotion,
                             isBenchMode: previewMusic || isBenchMode,
-                            onOpenAgenda: onOpenAgendaFromMusic,
-                            onCollapse: onCollapse
+                            onOpenAgenda: actions.handler(.openAgendaFromMusic),
+                            onCollapse: actions.handler(.collapse)
                         )
                         .transition(interactiveTransition)
                     }
@@ -552,29 +511,29 @@ struct NotchIslandSurfaceView: View {
             .onTapGesture {
                 switch model.phase {
                 case .collapsed, .hoverPeek, .focusHUD, .volumeHUD:
-                    onTapNotch()
+                    actions.send(.tapNotch)
                 case .weatherGreeting:
-                    onCollapse()
+                    actions.send(.collapse)
                 case .systemEvent:
                     if case .timerComplete = model.systemEvent { break }
                     if case .processExited(let notice) = model.systemEvent {
                         if let pid = notice.appToActivatePID {
-                            onActivateProcessApp(pid)
+                            actions.send(.activateProcessApp(pid))
                         } else {
-                            onCollapse()
+                            actions.send(.collapse)
                         }
                         break
                     }
                     if case .keepAwakeReleased(let notice) = model.systemEvent,
                        case .processExited(_, _, let appPID, _) = notice.reason {
                         if let appPID {
-                            onActivateProcessApp(appPID)
+                            actions.send(.activateProcessApp(appPID))
                         } else {
-                            onCollapse()
+                            actions.send(.collapse)
                         }
                         break
                     }
-                    onCollapse()
+                    actions.send(.collapse)
                 case .downloadProgress, .schedulePeek, .notificationStack, .expanded, .dropShelf, .nowPlaying, .mirror, .usbConnection, .audioConnection, .airPodsShowcase:
                     break
                 }
@@ -586,163 +545,5 @@ struct NotchIslandSurfaceView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    func usbConnectionCard(_ device: USBConnectionNotice) -> some View {
-        let title = device.name.isEmpty ? appState.t(device.kind == .storageConnected ? "notch.usb.storage" : "notch.usb.unnamed") : device.name
-        let status: String = switch device.kind {
-        case .accessory, .storageConnected, .displayConnected: appState.t("notch.usb.state.connected")
-        case .volumeReady: appState.t("notch.usb.state.ready")
-        case .disconnected, .displayDisconnected: appState.t("notch.usb.state.disconnected")
-        case .ejected: appState.t("notch.usb.state.ejected")
-        case .unsafeRemoval: appState.t("notch.usb.state.unsafe")
-        }
-        // Unified hardware glyph across all states of the same device (USB drive, USB-C cable, or display).
-        let glyph = NotchUSBConnectionGlyph(notice: device)
-        let indicator = Group {
-            if device.kind == .storageConnected || device.isVolume {
-                NotchUSBConfirmationGlyph(ready: device.isVolume)
-            } else {
-                let isAppleMobileConnected = device.kind == .accessory && device.category.isAppleMobileDevice
-                let symbol = switch device.kind {
-                case .accessory, .displayConnected: "link"
-                case .ejected: "eject.circle.fill"
-                case .unsafeRemoval: "exclamationmark.triangle.fill"
-                default: "minus.circle"
-                }
-                let indicatorTint: Color = switch device.kind {
-                case .unsafeRemoval: SaumPalette.warning
-                case .displayConnected: SaumPalette.info
-                case .accessory where isAppleMobileConnected: SaumPalette.info
-                case .ejected: .white.opacity(0.84)
-                default: .secondary
-                }
-                Image(systemName: symbol)
-                    .foregroundStyle(indicatorTint)
-                    .symbolEffect(.bounce.up, options: .nonRepeating, value: !reduceMotion && device.kind == .ejected)
-                    .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && (device.kind == .displayConnected || isAppleMobileConnected))
-            }
-        }
-        .font(NotchType.headline)
-        let captionTint: Color = switch device.kind {
-        case .unsafeRemoval: SaumPalette.warning
-        case .volumeReady: .white.opacity(0.88)
-        case .displayConnected: .white.opacity(0.84)
-        case .accessory where device.category.isAppleMobileDevice: .white.opacity(0.84)
-        case .ejected: .white.opacity(0.76)
-        default: .secondary
-        }
-        let statusTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
-            removal: .opacity.animation(SaumMotion.Notch.exit)
-        )
-        let reservesStorageWidth = device.kind == .storageConnected || device.kind == .volumeReady
-        let caption = ZStack(alignment: .leading) {
-            if reservesStorageWidth {
-                // Reserve both localized widths so the confirmation stays anchored as the word changes.
-                Text(appState.t("notch.usb.state.connected")).hidden()
-                Text(appState.t("notch.usb.state.ready")).hidden()
-            }
-            Text(status)
-                .id(status)
-                .transition(statusTransition)
-        }
-        .font(NotchType.caption)
-        .foregroundStyle(captionTint)
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
-        let nameTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
-            removal: .opacity.animation(SaumMotion.Notch.exit)
-        )
-        let name = Text(title)
-            .font(NotchType.headline(for: appState.language))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .id(title)
-            .transition(nameTransition)
-        let usage = device.usage.map { usage in
-            let locale = Locale(identifier: L10n.resolvedLanguageCode(for: appState.language))
-            let format = ByteCountFormatStyle(style: .file, locale: locale)
-            return appState.f("notch.usb.usage", usage.used.formatted(format), usage.total.formatted(format))
-        }
-        let detail = VStack(spacing: 4) {
-            ZStack { name }.frame(maxWidth: .infinity, minHeight: 17, alignment: .center)
-            if let usage, let fraction = device.usage?.fraction {
-                NotchUSBUsageMeter(text: usage, fraction: fraction)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .offset(y: 4))
-                                .animation(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay))
-                    )
-            } else if device.kind == .unsafeRemoval {
-                Text(appState.t("notch.usb.eject_first"))
-                    .font(NotchType.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -2)))
-            }
-        }
-        let isClickable = (device.kind == .volumeReady && !previewMusic)
-        return VStack(spacing: 0) {
-            if let layout = model.usbLayout, layout.usesWings {
-                let usableWing = max(0, layout.wing - earRadius)
-                let badgeStrings = reservesStorageWidth ? [status, appState.t("notch.usb.state.connected"), appState.t("notch.usb.state.ready")] : [status]
-                let maxCaptionWidth = badgeStrings.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width }.max() ?? 0
-                let showsWingCaption = usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 8)
-                HStack(spacing: 0) {
-                    glyph
-                        .frame(width: 42, height: device.category.isAppleMobileDevice ? 24 : 22)
-                        .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
-                        .frame(width: usableWing)
-                    Color.clear.frame(width: model.notchWidth)
-                    if showsWingCaption {
-                        HStack(spacing: 4.5) {
-                            indicator
-                            caption
-                        }
-                        .padding(.horizontal, 4)
-                        .frame(width: usableWing)
-                    } else {
-                        indicator
-                            .frame(width: usableWing)
-                    }
-                }
-                .padding(.horizontal, earRadius)
-                .frame(height: model.notchHeight)
-                detail
-                    .padding(.horizontal, earRadius + 14)
-                    .padding(.top, 5)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else {
-                VStack(spacing: 4) {
-                    HStack(spacing: 5) {
-                        glyph
-                        indicator
-                        caption
-                    }
-                    detail
-                }
-                .padding(.horizontal, earRadius + 12)
-                .padding(.top, model.notchHeight + 4)
-                .padding(.bottom, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
-        }
-        .foregroundStyle(.white)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard isClickable, let url = device.volumeURL else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(title))
-        .accessibilityValue(Text([status, usage, device.kind == .unsafeRemoval ? appState.t("notch.usb.eject_first") : nil]
-            .compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityAddTraits(isClickable ? .isButton : [])
-        .accessibilityAction {
-            guard isClickable, let url = device.volumeURL else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
-    }
+
 }

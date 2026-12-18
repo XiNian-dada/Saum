@@ -43,6 +43,14 @@ struct NotchAudioConnectionCard: View {
         placementSteps.isEmpty ? [notice.placement] : placementSteps
     }
 
+    private var detailsReveal: NotchDetailsReveal {
+        NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true)
+    }
+
+    private var settledGlyphScale: CGFloat {
+        reduceMotion || seamlessFromShowcase || batteryRingAppeared ? 1.0 : 0.94
+    }
+
     static let wideDetailsHeight: CGFloat = 32
     static let crowdedEarDetailsHeight: CGFloat = 58
     static let crowdedCompactDetailsHeight: CGFloat = 46
@@ -81,7 +89,7 @@ struct NotchAudioConnectionCard: View {
                     }
                     .padding(.bottom, 6)
                     .frame(height: Self.wideDetailsHeight, alignment: .center)
-                    .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
+                    .modifier(detailsReveal)
                 }
             } else {
                 VStack(spacing: 2) {
@@ -93,7 +101,7 @@ struct NotchAudioConnectionCard: View {
                         nameLabel
                             .airPodsReadout(.name, in: handoffNamespace, isSource: handoffNamespace != nil)
                             .frame(maxWidth: .infinity)
-                            .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
+                            .modifier(detailsReveal)
                         indicator
                             .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
                             .scaleEffect(0.90)
@@ -110,7 +118,7 @@ struct NotchAudioConnectionCard: View {
                         }
                         .padding(.horizontal, 4)
                         .frame(height: 18, alignment: .center)
-                        .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
+                        .modifier(detailsReveal)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -284,12 +292,12 @@ struct NotchAudioConnectionCard: View {
             Image(systemName: caseSymbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
-                .scaleEffect((reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1.0 : 0.94)
+                .scaleEffect(settledGlyphScale)
         } else if model?.hasChargingCase == false {
             Image(systemName: deviceSymbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white.opacity(0.92))
-                .scaleEffect((reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1.0 : 0.94)
+                .scaleEffect(settledGlyphScale)
         } else {
             NotchUSBConfirmationGlyph(ready: true, reduceMotionOverride: reduceMotion)
         }

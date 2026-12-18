@@ -3,9 +3,21 @@ import OSLog
 import SwiftUI
 import SaumCore
 
-/// Manages the minimalist pure-black Notch Island (`NSPanel`), hardware notch geometry tracking,
-/// Focus/Calendar monitors, and zero-interference mouse pass-through (`ignoresMouseEvents = true` whenever
-/// the pointer is outside the active notch bounds so Force Touch on the menu bar is never intercepted).
+/// Manages the pure-black Notch Island (`NSPanel`), hardware notch geometry tracking, peripheral/context monitors,
+/// and zero-interference mouse pass-through (`ignoresMouseEvents = true` whenever the pointer is outside the active
+/// notch silhouette so menu-bar clicks and Force Touch are never intercepted).
+///
+/// Extension Map:
+/// - `+PanelLifecycle`: Screen-change geometry, `NSPanel` creation/teardown, and `NotchSurfaceActions` wiring.
+/// - `+Interaction`: Hover dwell, scroll-wheel rubber-band stretch, direct tap routing, and auto-collapse guards.
+/// - `+SystemEvents` & `+SystemEventQueue`: Ordered HUD queue for volume, brightness, privacy, USB, audio, and BLE.
+/// - `+NowPlaying`, `+Lyrics`, `+Downloads`, `+NotificationsAndSchedule`, `+DropShelf`, `+Timers`: Feature surfaces.
+///
+/// Troubleshooting:
+/// - Island refuses to collapse: check `isPointerInsideIsland`, `isAudioOutputMenuPresented`, `suppressHoverUntil`,
+///   and active transient HUD tasks in `NotchIslandController+Interaction.swift`.
+/// - Flash/blank frame on collapse: ensure outgoing card payload is cleared inside the same `withAnimation` block
+///   or after transition settle, never synchronously on frame 0 before phase change.
 @MainActor
 final class NotchIslandController {
     static let canvasWidth: CGFloat = 544

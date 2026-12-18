@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// Runs the same state mutation without opening an animation transaction when Reduce Motion is enabled.
+@MainActor
+func withNotchMotion(_ animation: Animation, reduceMotion: Bool, updates: () -> Void) {
+    if reduceMotion {
+        updates()
+    } else {
+        withAnimation(animation, updates)
+    }
+}
+
 /// Semantic motion category for transient Notch Island HUD strips (Focus, Power, Caps Lock).
 enum NotchHUDMotionKind: Equatable {
     case focusOn
@@ -49,17 +59,15 @@ extension AnyTransition {
 
     /// Horizontal directional blur-glide transition for switching days inside the expanded calendar card.
     static func notchDayGlide(direction: CGFloat) -> AnyTransition {
-        .asymmetric(
-            insertion: .modifier(
-                active: NotchBlurMorphModifier(blurRadius: 3.0, scale: 0.97, offsetY: 0, opacity: 0),
-                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
-            )
+        let fade = AnyTransition.modifier(
+            active: NotchBlurMorphModifier(blurRadius: 3.0, scale: 0.97, offsetY: 0, opacity: 0),
+            identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+        )
+        return .asymmetric(
+            insertion: fade
             .combined(with: .offset(x: direction * 16))
             .animation(SaumMotion.Notch.content.delay(0.02)),
-            removal: .modifier(
-                active: NotchBlurMorphModifier(blurRadius: 3.0, scale: 0.97, offsetY: 0, opacity: 0),
-                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
-            )
+            removal: fade
             .combined(with: .offset(x: -direction * 12))
             .animation(SaumMotion.Notch.exit)
         )
@@ -151,13 +159,7 @@ struct NotchTierReveal: ViewModifier {
             .scaleEffect(visible ? 1 : 0.982, anchor: .top)
             .offset(y: visible ? 0 : -offsetY)
             .onAppear {
-                guard !reduceMotion else {
-                    revealed = true
-                    return
-                }
-                withAnimation(SaumMotion.Notch.content.delay(delay)) {
-                    revealed = true
-                }
+                withNotchMotion(SaumMotion.Notch.content.delay(delay), reduceMotion: reduceMotion) { revealed = true }
             }
     }
 }
@@ -178,13 +180,7 @@ struct NotchWingUnfold: ViewModifier {
             .offset(x: active ? 0 : initialOffset)
             .scaleEffect(active ? 1.0 : 0.95, anchor: edge == .leading ? .trailing : .leading)
             .onAppear {
-                guard !reduceMotion else {
-                    unfolded = true
-                    return
-                }
-                withAnimation(SaumMotion.Notch.content.delay(delay)) {
-                    unfolded = true
-                }
+                withNotchMotion(SaumMotion.Notch.content.delay(delay), reduceMotion: reduceMotion) { unfolded = true }
             }
     }
 }
@@ -200,13 +196,7 @@ struct NotchHoverHandlePill: View {
             .fill(Color.white.opacity(active ? 0.34 : 0.14))
             .frame(width: active ? 28 : 16, height: 2.5)
             .onAppear {
-                guard !reduceMotion else {
-                    expanded = true
-                    return
-                }
-                withAnimation(SaumMotion.Notch.emphasis.delay(0.02)) {
-                    expanded = true
-                }
+                withNotchMotion(SaumMotion.Notch.emphasis.delay(0.02), reduceMotion: reduceMotion) { expanded = true }
             }
     }
 }
@@ -220,69 +210,39 @@ struct NotchHUDGlyph: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
 
-    private var isMoon: Bool {
-        symbolName.contains("moon")
-    }
-
     var body: some View {
         let active = settled || reduceMotion
+        let motion: (scale: CGFloat, offsetY: CGFloat, opacity: Double) = switch kind {
+        case .focusOn: (active ? 1.0 : 0.95, 0, 1.0)
+        case .focusOff: (active ? 0.94 : 1.08, 0, active ? 0.68 : 1.0)
+        case .capsOn: (active ? 1.0 : 0.95, active ? 0 : 5.5, 1.0)
+        case .capsOff: (1.0, active ? 0 : -4.5, 1.0)
+        case .powerConnected, .powerDisconnected: (1.0, 0, 1.0)
+        }
         Image(systemName: symbolName)
             .symbolRenderingMode(.monochrome)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(tint)
-            .rotationEffect(.degrees(kind == .focusOn && isMoon && !active ? -26 : 0))
-            .scaleEffect(initialScale(active: active))
-            .offset(y: initialOffsetY(active: active))
-            .opacity(initialOpacity(active: active))
+            .rotationEffect(.degrees(kind == .focusOn && symbolName.contains("moon") && !active ? -26 : 0))
+            .scaleEffect(motion.scale)
+            .offset(y: motion.offsetY)
+            .opacity(motion.opacity)
             .frame(width: NotchFocusHUD.iconWidth)
             .onAppear {
-                guard !reduceMotion else {
-                    settled = true
-                    return
-                }
                 let anim: Animation = switch kind {
                 case .focusOn, .capsOn:
                     SaumMotion.Notch.emphasis.delay(SaumChoreography.wingDelay)
                 case .focusOff, .capsOff, .powerConnected, .powerDisconnected:
                     SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)
                 }
-                withAnimation(anim) {
+                withNotchMotion(anim, reduceMotion: reduceMotion) {
                     settled = true
                 }
             }
             .accessibilityHidden(true)
     }
 
-    private func initialScale(active: Bool) -> CGFloat {
-        switch kind {
-        case .focusOn, .capsOn:
-            return active ? 1.0 : 0.95
-        case .focusOff:
-            return active ? 0.94 : 1.08
-        case .capsOff, .powerConnected, .powerDisconnected:
-            return 1.0
-        }
-    }
 
-    private func initialOffsetY(active: Bool) -> CGFloat {
-        switch kind {
-        case .capsOn:
-            return active ? 0 : 5.5
-        case .capsOff:
-            return active ? 0 : -4.5
-        default:
-            return 0
-        }
-    }
-
-    private func initialOpacity(active: Bool) -> Double {
-        switch kind {
-        case .focusOff:
-            return active ? 0.68 : 1.0
-        default:
-            return 1.0
-        }
-    }
 }
 
 /// Single-shot damped bell swing for schedule reminders and newly arriving notifications.
@@ -348,13 +308,7 @@ struct NotchScheduleAccentBar: View {
             .frame(width: 3, height: 28)
             .scaleEffect(y: (unfurled || reduceMotion) ? 1.0 : 0.22, anchor: .top)
             .onAppear {
-                guard !reduceMotion else {
-                    unfurled = true
-                    return
-                }
-                withAnimation(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay)) {
-                    unfurled = true
-                }
+                withNotchMotion(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay), reduceMotion: reduceMotion) { unfurled = true }
             }
     }
 }

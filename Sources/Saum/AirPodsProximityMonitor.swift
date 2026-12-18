@@ -273,6 +273,8 @@ final class AirPodsProximityMonitor {
 }
 
 /// Off-main-thread `CBCentralManager` bridge that parses Apple Continuity `0x07` packets on a serial BLE queue.
+/// Mutable scanner and delivery state stays on the serial utility queue, enforced by `dispatchPrecondition`.
+/// Packet acknowledgements hop back to that queue and must match the delivery generation before advancing it.
 private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unchecked Sendable {
     private struct CoreState: Equatable {
         let model: AirPodsModel

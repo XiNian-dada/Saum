@@ -52,7 +52,7 @@ extension NotchIslandSurfaceView {
                         hitSize: 28,
                         pressScale: 0.90,
                         helpText: appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"),
-                        action: onDismissAllNotifications
+                        action: actions.handler(.dismissAllNotifications)
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -73,8 +73,8 @@ extension NotchIslandSurfaceView {
                         language: appState.language,
                         showDismiss: items.count >= 2,
                         hapticsEnabled: !previewMusic && !appState.suppressPreferencesPersistence,
-                        onOpen: { onOpenNotification(row.item) },
-                        onDismiss: { onDismissNotification(row.id) }
+                        onOpen: { actions.send(.openNotification(row.item)) },
+                        onDismiss: { actions.send(.dismissNotification(row.id)) }
                     )
                     .transition(
                         reduceMotion
@@ -97,7 +97,7 @@ extension NotchIslandSurfaceView {
                 }
 
                 if model.notificationOverflowCount > 0 {
-                    Button(action: onCycleNotifications) {
+                    Button(action: actions.handler(.cycleNotifications)) {
                         HStack(spacing: 4) {
                             Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
                             Image(systemName: "chevron.right")

@@ -87,9 +87,8 @@ private func trimmingTrailingWhitespace(_ text: String) -> String {
 }
 
 /// Metal-backed 60fps Apple Music Sing word-by-word lyric renderer for the expanded Now Playing card.
-/// Renders per-syllable feathered left-to-right liquid illumination, pure-glyph additive outer bloom
-/// + crisp source-over inner OLED halo (zero blend-mode flash on syllable completion or line exit),
-/// and monotonic rising-tide elevation inside a single `Canvas`.
+/// Renders feathered left-to-right syllable illumination and monotonic rising-tide elevation
+/// inside a single `Canvas`, using the same cached glyphs throughout each wave.
 struct NotchTimedLyricLine: View {
     static let defaultMaxWidth: CGFloat = 364
 
@@ -131,8 +130,6 @@ struct NotchTimedLyricLine: View {
         let font = NotchLyricLayoutCache.font(size: layout.fontSize, weight: .bold)
         let originXOffset = (size.width - layout.containerWidth) * 0.5
         let originYOffset = (size.height - layout.canvasHeight) * 0.5
-        let auraColor = Color.white
-        let crestColor = Color.white
 
         let prepared: [(item: LyricLineLayout.PlacedWord, rect: CGRect, motion: SongLyrics.Word.Motion)] = layout.items.map { item in
             let motion = reduceMotion
@@ -161,18 +158,9 @@ struct NotchTimedLyricLine: View {
                 rect: entry.rect,
                 font: font,
                 displayScale: displayScale,
-                auraColor: auraColor,
-                crestColor: crestColor,
                 highlightColor: highlightColor,
                 liftPoints: 1.65,
                 sustainScaleFactor: 0.095,
-                auraBaseRadius: 0,
-                auraGlowRadius: 0,
-                auraAlpha: 0,
-                auraLayerOpacity: 0,
-                coreHaloBaseRadius: 0,
-                coreHaloGlowRadius: 0,
-                coreHaloAlpha: 0,
                 reduceMotion: reduceMotion
             )
         }
@@ -214,8 +202,6 @@ struct NotchCompactTimedLyricLine: View {
             height: size.height
         )
         let font = NotchLyricLayoutCache.font(size: layout.fontSize, weight: .semibold)
-        let auraColor = Color.white
-        let crestColor = Color.white
 
         let overflow = max(0, layout.totalWidth - size.width)
         let scrollX: CGFloat = {
@@ -269,18 +255,9 @@ struct NotchCompactTimedLyricLine: View {
                     rect: entry.rect,
                     font: font,
                     displayScale: displayScale,
-                    auraColor: auraColor,
-                    crestColor: crestColor,
                     highlightColor: highlightColor,
                     liftPoints: 0.95,
                     sustainScaleFactor: 0.045,
-                    auraBaseRadius: 0,
-                    auraGlowRadius: 0,
-                    auraAlpha: 0,
-                    auraLayerOpacity: 0,
-                    coreHaloBaseRadius: 0,
-                    coreHaloGlowRadius: 0,
-                    coreHaloAlpha: 0,
                     reduceMotion: reduceMotion
                 )
             }
@@ -326,12 +303,10 @@ private struct LyricRowWave {
     let rowMidY: CGFloat
     let rowHeight: CGFloat
     let waveX: CGFloat
-    let glow: Double
 }
 
-/// Computes one strictly monotonic horizontal liquid wave front per visual row so the active
-/// illumination and subtle optical halo glide seamlessly across adjacent characters with zero
-/// discontinuity, zero glow drop, and zero backward snap at syllable boundaries.
+/// Computes one strictly monotonic horizontal illumination wave per visual row so progress
+/// stays continuous across adjacent syllable boundaries.
 private func rowWaveFronts(
     in entries: [(rect: CGRect, motion: SongLyrics.Word.Motion)],
     aheadFeather: CGFloat
@@ -350,16 +325,12 @@ private func rowWaveFronts(
     for row in rows {
         guard let first = row.first else { continue }
         var waveX: CGFloat?
-        var rowGlow: Double = 0
-        var lastDoneGlow: Double = 0
 
         for (index, item) in row.enumerated() {
             let fill = item.motion.fill
             if fill >= 0.999 {
                 let edgeX = item.rect.maxX
                 waveX = max(waveX ?? edgeX, edgeX)
-                lastDoneGlow = max(lastDoneGlow, item.motion.glow)
-                rowGlow = max(rowGlow, item.motion.glow)
             } else if fill > 0.001 {
                 let startX: CGFloat = if index == 0 {
                     item.rect.minX - aheadFeather
@@ -368,7 +339,6 @@ private func rowWaveFronts(
                 }
                 let candidateX = startX + CGFloat(fill) * max(0, item.rect.maxX - startX)
                 waveX = max(waveX ?? candidateX, candidateX)
-                rowGlow = max(rowGlow, max(item.motion.glow, lastDoneGlow))
             }
         }
 
@@ -376,8 +346,7 @@ private func rowWaveFronts(
             waves.append(LyricRowWave(
                 rowMidY: first.rect.midY,
                 rowHeight: first.rect.height,
-                waveX: resolvedX,
-                glow: min(1.15, max(0, rowGlow))
+                waveX: resolvedX
             ))
         }
     }
@@ -388,7 +357,7 @@ private func matchingRowWave(for rect: CGRect, in waves: [LyricRowWave]) -> Lyri
     waves.first { abs($0.rowMidY - rect.midY) <= max(rect.height, $0.rowHeight) * 0.65 }
 }
 
-/// Shared flash-free per-syllable optical bloom painter used by both expanded and collapsed single-line lyrics.
+/// Shared per-syllable glyph painter for expanded and collapsed lyrics, with a continuous feathered wave mask.
 /// Every syllable on a visual row samples the exact same continuous horizontal wave `[waveX, waveX + aheadFeather]`,
 /// ensuring zero progress snap-back and seamless optical handoff across character boundaries.
 @MainActor
@@ -402,18 +371,9 @@ private func drawSyllable(
     rect: CGRect,
     font: NSFont,
     displayScale: CGFloat,
-    auraColor: Color,
-    crestColor: Color,
     highlightColor: NSColor,
     liftPoints: CGFloat,
     sustainScaleFactor: CGFloat,
-    auraBaseRadius: CGFloat,
-    auraGlowRadius: CGFloat,
-    auraAlpha: Double,
-    auraLayerOpacity: Double,
-    coreHaloBaseRadius: CGFloat,
-    coreHaloGlowRadius: CGFloat,
-    coreHaloAlpha: Double,
     reduceMotion: Bool
 ) {
     let cx = rect.midX
@@ -491,72 +451,16 @@ private func drawSyllable(
     if rect.maxX <= solidX {
         let glowAmt = min(1.15, max(0, motion.glow))
         let litOpacity = 0.95 + 0.05 * min(1, glowAmt)
-        if glowAmt > 0.02, auraAlpha > 0, auraLayerOpacity > 0 {
-            wordCtx.drawLayer { auraLayer in
-                auraLayer.blendMode = .plusLighter
-                auraLayer.addFilter(.shadow(
-                    color: auraColor.opacity(auraAlpha * glowAmt),
-                    radius: auraBaseRadius + auraGlowRadius * CGFloat(glowAmt),
-                    x: 0, y: 0
-                ))
-                auraLayer.opacity = auraLayerOpacity
-                drawLit(&auraLayer, litOpacity)
-            }
-        }
-        if glowAmt > 0.02, coreHaloAlpha > 0 {
-            wordCtx.drawLayer { coreLayer in
-                coreLayer.addFilter(.shadow(
-                    color: crestColor.opacity(coreHaloAlpha * glowAmt),
-                    radius: coreHaloBaseRadius + coreHaloGlowRadius * CGFloat(glowAmt),
-                    x: 0, y: 0
-                ))
-                drawLit(&coreLayer, litOpacity)
-            }
-        } else {
-            drawLit(&wordCtx, litOpacity)
-        }
+        drawLit(&wordCtx, litOpacity)
         return
     }
 
     // 3. Straddling `[solidX, fadeEndX]` — covers BOTH the actively singing character AND the
     //    leading edge of the upcoming character with one identical continuous gradient mask.
     drawDim()
-    let activeGlow = min(1.15, max(motion.glow, wave.glow))
     let fullCanvasRect = CGRect(origin: .zero, size: size)
 
-    if activeGlow > 0.02, auraAlpha > 0, auraLayerOpacity > 0 {
-        wordCtx.drawLayer { auraLayer in
-            auraLayer.blendMode = .plusLighter
-            auraLayer.drawLayer { inner in
-                inner.addFilter(.shadow(
-                    color: auraColor.opacity(auraAlpha * activeGlow),
-                    radius: auraBaseRadius + auraGlowRadius * CGFloat(activeGlow),
-                    x: 0, y: 0
-                ))
-                inner.opacity = auraLayerOpacity
-                inner.draw(glyph.lit, in: glyphRect)
-
-                inner.blendMode = .destinationIn
-                inner.fill(
-                    Path(fullCanvasRect),
-                    with: .linearGradient(
-                        Gradient(colors: [.white, .clear]),
-                        startPoint: CGPoint(x: solidX - 3, y: cy),
-                        endPoint: CGPoint(x: fadeEndX + 3, y: cy)
-                    )
-                )
-            }
-        }
-    }
-
     wordCtx.drawLayer { layer in
-        if activeGlow > 0.02, coreHaloAlpha > 0 {
-            layer.addFilter(.shadow(
-                color: crestColor.opacity(coreHaloAlpha * activeGlow),
-                radius: coreHaloBaseRadius + coreHaloGlowRadius * CGFloat(activeGlow),
-                x: 0, y: 0
-            ))
-        }
         layer.draw(glyph.lit, in: glyphRect)
 
         layer.blendMode = .destinationIn

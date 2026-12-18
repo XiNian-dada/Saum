@@ -433,7 +433,10 @@ extension NotchIslandController {
 
     func receiveUSBEvent(_ notice: USBConnectionNotice) {
         deferredEjections.removeValue(forKey: notice.id)?.cancel()
-        guard notice.kind == .ejected else { presentUSBConnection(notice); return }
+        guard notice.kind == .ejected else {
+            presentUSBConnection(notice)
+            return
+        }
         pendingUSB.invalidate(id: notice.id)
         if model.usbNotice?.id == notice.id { usbUpdateTask?.cancel() }
         deferredEjections[notice.id] = Task { [weak self] in

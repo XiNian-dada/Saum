@@ -86,19 +86,42 @@ private struct OverEarHeadphoneCanvas: View {
         }
     }
 
+    /// Keep normalized control points literal: different models share construction, not geometry.
+    private func bandPath(size: CGSize, ends: ClosedRange<CGFloat>, baseline: CGFloat, controls: ClosedRange<CGFloat>, controlY: CGFloat) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: size.width * ends.lowerBound, y: size.height * baseline))
+            path.addCurve(
+                to: CGPoint(x: size.width * ends.upperBound, y: size.height * baseline),
+                control1: CGPoint(x: size.width * controls.lowerBound, y: size.height * controlY),
+                control2: CGPoint(x: size.width * controls.upperBound, y: size.height * controlY)
+            )
+        }
+    }
+
+    /// Reuse the same immutable path for its fill and hairline so their edges stay perfectly aligned.
+    private func drawOval(_ rect: CGRect, in context: GraphicsContext, fill: GraphicsContext.Shading,
+                          outline: Color, width: CGFloat) {
+        let path = Path(ellipseIn: rect)
+        context.fill(path, with: fill)
+        context.stroke(path, with: .color(outline), lineWidth: width)
+    }
+
+    private func grayscaleGradient(_ shades: [Double], from start: CGFloat, to end: CGFloat) -> GraphicsContext.Shading {
+        .linearGradient(Gradient(colors: shades.map { Color(white: $0) }),
+                        startPoint: CGPoint(x: 0, y: start), endPoint: CGPoint(x: 0, y: end))
+    }
+
+    private func stroke(_ path: Path, in context: GraphicsContext, with shading: GraphicsContext.Shading, width: CGFloat) {
+        context.stroke(path, with: shading, style: StrokeStyle(lineWidth: width, lineCap: .round))
+    }
+
     private func drawAirPodsMax(in ctx: GraphicsContext, size: CGSize) {
         let w = size.width
         let h = size.height
         let cx = w * 0.5
 
         // Translucent knit-mesh canopy inside the arched stainless frame.
-        var canopy = Path()
-        canopy.move(to: CGPoint(x: w * 0.16, y: h * 0.54))
-        canopy.addCurve(
-            to: CGPoint(x: w * 0.84, y: h * 0.54),
-            control1: CGPoint(x: w * 0.15, y: h * 0.05),
-            control2: CGPoint(x: w * 0.85, y: h * 0.05)
-        )
+        var canopy = bandPath(size: size, ends: 0.16...0.84, baseline: 0.54, controls: 0.15...0.85, controlY: 0.05)
         canopy.addLine(to: CGPoint(x: w * 0.78, y: h * 0.54))
         canopy.addCurve(
             to: CGPoint(x: w * 0.22, y: h * 0.54),
@@ -109,39 +132,15 @@ private struct OverEarHeadphoneCanvas: View {
         ctx.fill(canopy, with: .color(Color.white.opacity(0.24)))
 
         // Outer stainless-steel arch rails + telescoping earcup stems.
-        var outerBand = Path()
-        outerBand.move(to: CGPoint(x: w * 0.15, y: h * 0.57))
-        outerBand.addCurve(
-            to: CGPoint(x: w * 0.85, y: h * 0.57),
-            control1: CGPoint(x: w * 0.13, y: h * 0.04),
-            control2: CGPoint(x: w * 0.87, y: h * 0.04)
-        )
-        ctx.stroke(
-            outerBand,
-            with: .linearGradient(
-                Gradient(colors: [Color(white: 0.96), Color(white: 0.74)]),
-                startPoint: CGPoint(x: 0, y: 0),
-                endPoint: CGPoint(x: 0, y: h * 0.55)
-            ),
-            style: StrokeStyle(lineWidth: 1.55, lineCap: .round)
-        )
+        let outerBand = bandPath(size: size, ends: 0.15...0.85, baseline: 0.57, controls: 0.13...0.87, controlY: 0.04)
+        stroke(outerBand, in: ctx, with: grayscaleGradient([0.96, 0.74], from: 0, to: h * 0.55), width: 1.55)
 
         // Crisp inner arch border emphasizing AirPods Max's open knit canopy.
-        var innerBand = Path()
-        innerBand.move(to: CGPoint(x: w * 0.22, y: h * 0.48))
-        innerBand.addCurve(
-            to: CGPoint(x: w * 0.78, y: h * 0.48),
-            control1: CGPoint(x: w * 0.24, y: h * 0.16),
-            control2: CGPoint(x: w * 0.76, y: h * 0.16)
-        )
-        ctx.stroke(innerBand, with: .color(Color.white.opacity(0.55)), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
+        let innerBand = bandPath(size: size, ends: 0.22...0.78, baseline: 0.48, controls: 0.24...0.76, controlY: 0.16)
+        stroke(innerBand, in: ctx, with: .color(Color.white.opacity(0.55)), width: 0.75)
 
         // Brushed aluminum anodized earcups + soft inward memory-foam cushions.
-        let aluminumFill: GraphicsContext.Shading = .linearGradient(
-            Gradient(colors: [Color(white: 0.98), Color(white: 0.76)]),
-            startPoint: CGPoint(x: 0, y: -6),
-            endPoint: CGPoint(x: 0, y: 6)
-        )
+        let aluminumFill = grayscaleGradient([0.98, 0.76], from: -6, to: 6)
         for sign in [-1.0, 1.0] {
             var cupCtx = ctx
             cupCtx.translateBy(x: cx + CGFloat(sign) * w * 0.285, y: h * 0.72)
@@ -173,27 +172,9 @@ private struct OverEarHeadphoneCanvas: View {
         let cx = w * 0.5
 
         // Continuous sculpted matte-graphite arch headband.
-        var band = Path()
-        band.move(to: CGPoint(x: w * 0.16, y: h * 0.60))
-        band.addCurve(
-            to: CGPoint(x: w * 0.84, y: h * 0.60),
-            control1: CGPoint(x: w * 0.13, y: h * 0.04),
-            control2: CGPoint(x: w * 0.87, y: h * 0.04)
-        )
-        ctx.stroke(
-            band,
-            with: .linearGradient(
-                Gradient(colors: [Color(white: 0.48), Color(white: 0.26)]),
-                startPoint: CGPoint(x: 0, y: 0),
-                endPoint: CGPoint(x: 0, y: h * 0.60)
-            ),
-            style: StrokeStyle(lineWidth: 2.8, lineCap: .round)
-        )
-        ctx.stroke(
-            band,
-            with: .color(.white.opacity(0.28)),
-            style: StrokeStyle(lineWidth: 0.65, lineCap: .round)
-        )
+        let band = bandPath(size: size, ends: 0.16...0.84, baseline: 0.60, controls: 0.13...0.87, controlY: 0.04)
+        stroke(band, in: ctx, with: grayscaleGradient([0.48, 0.26], from: 0, to: h * 0.60), width: 2.8)
+        stroke(band, in: ctx, with: .color(.white.opacity(0.28)), width: 0.65)
 
         // Metallic folding hinge collars.
         for sign in [-1.0, 1.0] {
@@ -204,11 +185,7 @@ private struct OverEarHeadphoneCanvas: View {
             )
         }
 
-        let cupFill: GraphicsContext.Shading = .linearGradient(
-            Gradient(colors: [Color(white: 0.46), Color(white: 0.22)]),
-            startPoint: CGPoint(x: 0, y: -5.5),
-            endPoint: CGPoint(x: 0, y: 5.5)
-        )
+        let cupFill = grayscaleGradient([0.46, 0.22], from: -5.5, to: 5.5)
         for sign in [-1.0, 1.0] {
             var cupCtx = ctx
             cupCtx.translateBy(x: cx + CGFloat(sign) * w * 0.275, y: h * 0.72)
@@ -217,13 +194,11 @@ private struct OverEarHeadphoneCanvas: View {
 
             // Padded oval inner leatherette cushion.
             let padRect = CGRect(x: sign < 0 ? 0.4 : -4.2, y: -5.2, width: 3.8, height: 10.4)
-            cupCtx.fill(Path(ellipseIn: padRect), with: .color(Color(white: 0.18)))
-            cupCtx.stroke(Path(ellipseIn: padRect), with: .color(.white.opacity(0.22)), lineWidth: 0.45)
+            drawOval(padRect, in: cupCtx, fill: .color(Color(white: 0.18)), outline: .white.opacity(0.22), width: 0.45)
 
             // Outer oval shell.
             let shellRect = CGRect(x: sign < 0 ? -3.3 : -1.1, y: -5.4, width: 4.4, height: 10.8)
-            cupCtx.fill(Path(ellipseIn: shellRect), with: cupFill)
-            cupCtx.stroke(Path(ellipseIn: shellRect), with: .color(.white.opacity(0.40)), lineWidth: 0.5)
+            drawOval(shellRect, in: cupCtx, fill: cupFill, outline: .white.opacity(0.40), width: 0.5)
 
             let mark = CGRect(x: sign < 0 ? -2.1 : 0.5, y: -1.2, width: 1.6, height: 2.4)
             cupCtx.stroke(BeatsMark().path(in: mark), with: .color(.white.opacity(0.7)), lineWidth: 0.38)
@@ -235,34 +210,15 @@ private struct OverEarHeadphoneCanvas: View {
         let h = size.height
 
         // U-shaped flexible neckband resting upward around collar contour.
-        var collar = Path()
-        collar.move(to: CGPoint(x: w * 0.22, y: h * 0.26))
-        collar.addCurve(
-            to: CGPoint(x: w * 0.78, y: h * 0.26),
-            control1: CGPoint(x: w * 0.10, y: h * 0.92),
-            control2: CGPoint(x: w * 0.90, y: h * 0.92)
-        )
-        ctx.stroke(
-            collar,
-            with: .linearGradient(
-                Gradient(colors: [Color(white: 0.34), Color(white: 0.20)]),
-                startPoint: CGPoint(x: 0, y: h * 0.2),
-                endPoint: CGPoint(x: 0, y: h * 0.85)
-            ),
-            style: StrokeStyle(lineWidth: 2.1, lineCap: .round)
-        )
-        ctx.stroke(
-            collar,
-            with: .color(.white.opacity(0.24)),
-            style: StrokeStyle(lineWidth: 0.5, lineCap: .round)
-        )
+        let collar = bandPath(size: size, ends: 0.22...0.78, baseline: 0.26, controls: 0.10...0.90, controlY: 0.92)
+        stroke(collar, in: ctx, with: grayscaleGradient([0.34, 0.20], from: h * 0.2, to: h * 0.85), width: 2.1)
+        stroke(collar, in: ctx, with: .color(.white.opacity(0.24)), width: 0.5)
 
         // Left & right magnetic earbud heads at top tips.
         for sign in [-1.0, 1.0] {
             let ex = w * 0.5 + CGFloat(sign) * w * 0.28
             let budRect = CGRect(x: ex - 2.3, y: h * 0.14, width: 4.6, height: 4.6)
-            ctx.fill(Path(ellipseIn: budRect), with: .color(Color(white: 0.32)))
-            ctx.stroke(Path(ellipseIn: budRect), with: .color(.white.opacity(0.40)), lineWidth: 0.45)
+            drawOval(budRect, in: ctx, fill: .color(Color(white: 0.32)), outline: .white.opacity(0.40), width: 0.45)
             let mark = CGRect(x: ex - 0.8, y: budRect.midY - 1.2, width: 1.6, height: 2.4)
             ctx.stroke(BeatsMark().path(in: mark), with: .color(.white.opacity(0.8)), lineWidth: 0.38)
         }
@@ -275,14 +231,7 @@ private struct OverEarHeadphoneCanvas: View {
         // Horizontal capsule speaker silhouette.
         let pillRect = CGRect(x: w * 0.08, y: h * 0.30, width: w * 0.84, height: h * 0.40)
         let pillPath = Path(roundedRect: pillRect, cornerRadius: h * 0.20)
-        ctx.fill(
-            pillPath,
-            with: .linearGradient(
-                Gradient(colors: [Color(white: 0.44), Color(white: 0.20)]),
-                startPoint: CGPoint(x: 0, y: pillRect.minY),
-                endPoint: CGPoint(x: 0, y: pillRect.maxY)
-            )
-        )
+        ctx.fill(pillPath, with: grayscaleGradient([0.44, 0.20], from: pillRect.minY, to: pillRect.maxY))
         ctx.stroke(pillPath, with: .color(.white.opacity(0.42)), lineWidth: 0.55)
 
         let grilleRect = pillRect.insetBy(dx: 2.0, dy: 1.8)

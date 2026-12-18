@@ -12,17 +12,12 @@ struct NotchLyricInterludeDots: View {
 
     @State private var pulsing = false
 
-    private var dotColor: Color {
-        _ = tint
-        return .white
-    }
-
     var body: some View {
         let shouldPulse = isPlaying && !reduceMotion && pulsing
         HStack(spacing: spacing) {
             ForEach(0..<3, id: \.self) { idx in
                 Circle()
-                    .fill(dotColor)
+                    .fill(.white)
                     .frame(width: dotSize, height: dotSize)
                     .scaleEffect(reduceMotion ? 1.0 : (shouldPulse ? 1.16 : 0.94))
                     .opacity(reduceMotion ? (isPlaying ? 0.78 : 0.40) : (isPlaying ? (shouldPulse ? 0.92 : 0.36) : 0.40))
@@ -200,38 +195,13 @@ struct NotchAppleMusicLyricsStage: View {
             }
         }
         .clipped()
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .white, location: 0.06),
-                    .init(color: .white, location: 0.93),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+.mask(lyricVerticalMask(top: 0.06, bottom: 0.93))
         .task(id: SyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate, elapsed: track.elapsedAtSnapshot, isPlaying: track.isPlaying,
             duration: track.duration, hasWords: lyrics?.lines.first?.words.isEmpty == false, lineCount: lyrics?.lines.count ?? 0
         )) {
-            syncNow = Date()
-            guard track.isPlaying, track.duration > 1, let lyrics, !lyrics.lines.isEmpty else { return }
-            while !Task.isCancelled {
-                let elapsed = track.estimatedElapsed(at: Date())
-                guard elapsed < track.duration,
-                      let wake = lyrics.frame(at: elapsed, trackDuration: track.duration)?.nextWakeTime,
-                      wake > elapsed, wake <= track.duration else { return }
-                // Add an 8ms past-boundary cushion so macOS timer coalescing never wakes early and double-fires.
-                let delay = max(0.012, wake - elapsed + 0.008)
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                withAnimation(railAnimation) {
-                    syncNow = Date()
-                }
-            }
+            await synchronizeLyricBoundaries(track: track, lyrics: lyrics, animation: railAnimation, now: $syncNow)
         }
     }
 
@@ -580,15 +550,7 @@ struct NotchCollapsedLyricStripView: View {
                 compactLineContent(stageID: stageID, text: cue.text, words: words)
             } else if let frame {
                 if frame.isInterlude {
-                    NotchLyricInterludeDots(
-                        tint: calmAccentNSColor,
-                        isPlaying: track.isPlaying,
-                        reduceMotion: reduceMotion,
-                        dotSize: 4.2,
-                        spacing: 4.5
-                    )
-                    .frame(width: 24, height: 12)
-                    .padding(.bottom, 3)
+                    compactInterlude
                     .id(stageID)
                     .transition(reduceMotion ? .opacity : .compactChinLyricLine)
                 } else if let activeText = frame.activeText {
@@ -598,15 +560,7 @@ struct NotchCollapsedLyricStripView: View {
             } else {
                 // Held chin during a track skip while the next song's lyrics load: keep calm breathing dots
                 // instead of collapsing the chin or flashing an empty bar.
-                NotchLyricInterludeDots(
-                    tint: calmAccentNSColor,
-                    isPlaying: track.isPlaying,
-                    reduceMotion: reduceMotion,
-                    dotSize: 4.2,
-                    spacing: 4.5
-                )
-                .frame(width: 24, height: 12)
-                .padding(.bottom, 3)
+                compactInterlude
                 .id("\(track.trackID):chin:loading")
                 .transition(reduceMotion ? .opacity : .compactChinLyricLine)
             }
@@ -615,18 +569,7 @@ struct NotchCollapsedLyricStripView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 24, alignment: .center)
         .clipped()
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .white, location: 0.12),
-                    .init(color: .white, location: 0.86),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+.mask(lyricVerticalMask(top: 0.12, bottom: 0.86))
         .task(id: SyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate,
@@ -635,21 +578,17 @@ struct NotchCollapsedLyricStripView: View {
             duration: track.duration,
             lineCount: lyrics?.lines.count ?? 0
         )) {
-            syncNow = Date()
-            guard track.isPlaying, track.duration > 1, let lyrics, !lyrics.lines.isEmpty else { return }
-            while !Task.isCancelled {
-                let elapsed = track.estimatedElapsed(at: Date())
-                guard elapsed < track.duration,
-                      let wake = lyrics.frame(at: elapsed, trackDuration: track.duration)?.nextWakeTime,
-                      wake > elapsed, wake <= track.duration else { return }
-                let delay = max(0.012, wake - elapsed + 0.008)
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                withAnimation(lineAnimation) {
-                    syncNow = Date()
-                }
-            }
+            await synchronizeLyricBoundaries(track: track, lyrics: lyrics, animation: lineAnimation, now: $syncNow)
         }
+    }
+
+    private var compactInterlude: some View {
+        NotchLyricInterludeDots(
+            tint: calmAccentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
+            dotSize: 4.2, spacing: 4.5
+        )
+        .frame(width: 24, height: 12)
+        .padding(.bottom, 3)
     }
 
     private func matchedWords(for cueText: String, near frame: SongLyrics.Frame?) -> [SongLyrics.Word] {
@@ -681,5 +620,31 @@ struct NotchCollapsedLyricStripView: View {
         .accessibilityLabel(Text(verbatim: text))
         .id(stageID)
         .transition(reduceMotion ? .opacity : .compactChinLyricLine)
+    }
+}
+
+private func lyricVerticalMask(top: CGFloat, bottom: CGFloat) -> LinearGradient {
+    LinearGradient(stops: [
+        .init(color: .clear, location: 0),
+        .init(color: .white, location: top),
+        .init(color: .white, location: bottom),
+        .init(color: .clear, location: 1)
+    ], startPoint: .top, endPoint: .bottom)
+}
+
+/// Wakes once just past each lyric boundary. Cancellation ends the task without an idle timer.
+@MainActor
+private func synchronizeLyricBoundaries(track: NowPlayingTrack, lyrics: SongLyrics?, animation: Animation, now: Binding<Date>) async {
+    now.wrappedValue = Date()
+    guard track.isPlaying, track.duration > 1, let lyrics, !lyrics.lines.isEmpty else { return }
+    while !Task.isCancelled {
+        let elapsed = track.estimatedElapsed(at: Date())
+        guard elapsed < track.duration,
+              let wake = lyrics.frame(at: elapsed, trackDuration: track.duration)?.nextWakeTime,
+              wake > elapsed, wake <= track.duration else { return }
+        // The 8ms cushion prevents an early timer wake from firing the same boundary twice.
+        try? await Task.sleep(for: .seconds(max(0.012, wake - elapsed + 0.008)))
+        guard !Task.isCancelled else { return }
+        withAnimation(animation) { now.wrappedValue = Date() }
     }
 }

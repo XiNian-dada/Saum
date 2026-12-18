@@ -185,6 +185,14 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
         }
     }
 
+    private func fillWallpaperGradient(in ctx: GraphicsContext, rect: CGRect, colors: [Color]) {
+        ctx.fill(Path(rect), with: .linearGradient(
+            Gradient(colors: colors),
+            startPoint: CGPoint(x: rect.minX, y: rect.minY),
+            endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
+        ))
+    }
+
     private func drawWallpaper(in ctx: GraphicsContext, rect: CGRect, illumination u: CGFloat) {
         ctx.fill(Path(rect), with: .color(Color(white: 0.04)))
         guard u > 0.01 else { return }
@@ -193,18 +201,11 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
         switch variant {
         case .iPhoneDynamicIsland:
             // Apple iPhone 16 Pro / 15 Pro dark titanium luminous ribbon aesthetic (indigo -> warm desert gold).
-            ctx.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.10, green: 0.16, blue: 0.34).opacity(0.95 * alpha),
-                        Color(red: 0.24, green: 0.22, blue: 0.48).opacity(0.90 * alpha),
-                        Color(red: 0.08, green: 0.10, blue: 0.18).opacity(0.95 * alpha)
-                    ]),
-                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-                )
-            )
+            fillWallpaperGradient(in: ctx, rect: rect, colors: [
+                    Color(red: 0.10, green: 0.16, blue: 0.34).opacity(0.95 * alpha),
+                    Color(red: 0.24, green: 0.22, blue: 0.48).opacity(0.90 * alpha),
+                    Color(red: 0.08, green: 0.10, blue: 0.18).opacity(0.95 * alpha)
+            ])
             var ribbon = Path()
             ribbon.move(to: CGPoint(x: rect.minX - 1, y: rect.minY + rect.height * 0.62))
             ribbon.addCurve(
@@ -233,18 +234,11 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
 
         case .iPhoneNotch:
             // Apple iPhone 13 / 12 sapphire -> electric cyan -> iris glass bloom.
-            ctx.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.12, green: 0.24, blue: 0.62).opacity(0.95 * alpha),
-                        Color(red: 0.16, green: 0.56, blue: 0.88).opacity(0.88 * alpha),
-                        Color(red: 0.26, green: 0.20, blue: 0.60).opacity(0.92 * alpha)
-                    ]),
-                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-                )
-            )
+            fillWallpaperGradient(in: ctx, rect: rect, colors: [
+                    Color(red: 0.12, green: 0.24, blue: 0.62).opacity(0.95 * alpha),
+                    Color(red: 0.16, green: 0.56, blue: 0.88).opacity(0.88 * alpha),
+                    Color(red: 0.26, green: 0.20, blue: 0.60).opacity(0.92 * alpha)
+            ])
             let orb = CGRect(x: rect.minX + rect.width * 0.12, y: rect.minY + rect.height * 0.28, width: rect.width * 0.95, height: rect.height * 0.44)
             ctx.fill(
                 Path(ellipseIn: orb),
@@ -261,18 +255,11 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
 
         case .iPhoneSE:
             // Apple iPhone SE (3rd gen) official vibrant coral-crimson & pearl-indigo petal wave.
-            ctx.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.14, green: 0.18, blue: 0.44).opacity(0.95 * alpha),
-                        Color(red: 0.86, green: 0.26, blue: 0.36).opacity(0.85 * alpha),
-                        Color(red: 0.16, green: 0.20, blue: 0.42).opacity(0.95 * alpha)
-                    ]),
-                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-                )
-            )
+            fillWallpaperGradient(in: ctx, rect: rect, colors: [
+                    Color(red: 0.14, green: 0.18, blue: 0.44).opacity(0.95 * alpha),
+                    Color(red: 0.86, green: 0.26, blue: 0.36).opacity(0.85 * alpha),
+                    Color(red: 0.16, green: 0.20, blue: 0.42).opacity(0.95 * alpha)
+            ])
             let petal = CGRect(x: rect.minX + 0.8, y: rect.minY + rect.height * 0.22, width: rect.width - 1.6, height: rect.height * 0.56)
             ctx.fill(
                 Path(ellipseIn: petal),
@@ -290,18 +277,11 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
 
         case .iPhoneClassic:
             // Classic iPhone 8 serene cerulean-blue & silver-aqua studio gradient.
-            ctx.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.16, green: 0.42, blue: 0.74).opacity(0.95 * alpha),
-                        Color(red: 0.42, green: 0.76, blue: 0.92).opacity(0.88 * alpha),
-                        Color(red: 0.14, green: 0.28, blue: 0.52).opacity(0.95 * alpha)
-                    ]),
-                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-                )
-            )
+            fillWallpaperGradient(in: ctx, rect: rect, colors: [
+                    Color(red: 0.16, green: 0.42, blue: 0.74).opacity(0.95 * alpha),
+                    Color(red: 0.42, green: 0.76, blue: 0.92).opacity(0.88 * alpha),
+                    Color(red: 0.14, green: 0.28, blue: 0.52).opacity(0.95 * alpha)
+            ])
             var arc = Path()
             arc.move(to: CGPoint(x: rect.minX, y: rect.maxY * 0.72))
             arc.addQuadCurve(
@@ -315,18 +295,11 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
 
         case .iPadPro:
             // Apple iPad Pro M4 tandem-OLED obsidian canvas with luminous arched sapphire/violet/amber light ribbon.
-            ctx.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.06, green: 0.09, blue: 0.20).opacity(0.96 * alpha),
-                        Color(red: 0.14, green: 0.12, blue: 0.30).opacity(0.94 * alpha),
-                        Color(red: 0.05, green: 0.07, blue: 0.15).opacity(0.96 * alpha)
-                    ]),
-                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-                )
-            )
+            fillWallpaperGradient(in: ctx, rect: rect, colors: [
+                    Color(red: 0.06, green: 0.09, blue: 0.20).opacity(0.96 * alpha),
+                    Color(red: 0.14, green: 0.12, blue: 0.30).opacity(0.94 * alpha),
+                    Color(red: 0.05, green: 0.07, blue: 0.15).opacity(0.96 * alpha)
+            ])
             var wave = Path()
             wave.move(to: CGPoint(x: rect.minX - 1, y: rect.maxY - 1))
             wave.addCurve(
@@ -356,18 +329,11 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
 
         case .iPadMini:
             // Apple iPad mini vibrant lavender-indigo -> sky-cyan flowing wave.
-            ctx.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.26, green: 0.24, blue: 0.64).opacity(0.95 * alpha),
-                        Color(red: 0.56, green: 0.42, blue: 0.94).opacity(0.88 * alpha),
-                        Color(red: 0.22, green: 0.66, blue: 0.92).opacity(0.90 * alpha)
-                    ]),
-                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-                )
-            )
+            fillWallpaperGradient(in: ctx, rect: rect, colors: [
+                    Color(red: 0.26, green: 0.24, blue: 0.64).opacity(0.95 * alpha),
+                    Color(red: 0.56, green: 0.42, blue: 0.94).opacity(0.88 * alpha),
+                    Color(red: 0.22, green: 0.66, blue: 0.92).opacity(0.90 * alpha)
+            ])
             let glow = CGRect(x: rect.minX + rect.width * 0.20, y: rect.minY + rect.height * 0.14, width: rect.width * 0.60, height: rect.height * 0.72)
             ctx.fill(
                 Path(ellipseIn: glow),
@@ -381,18 +347,11 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
 
         case .iPadHomeButton:
             // Classic iPad clean cerulean -> teal-aqua studio gradient.
-            ctx.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.14, green: 0.36, blue: 0.68).opacity(0.95 * alpha),
-                        Color(red: 0.22, green: 0.66, blue: 0.80).opacity(0.88 * alpha),
-                        Color(red: 0.16, green: 0.24, blue: 0.52).opacity(0.95 * alpha)
-                    ]),
-                    startPoint: CGPoint(x: rect.minX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-                )
-            )
+            fillWallpaperGradient(in: ctx, rect: rect, colors: [
+                    Color(red: 0.14, green: 0.36, blue: 0.68).opacity(0.95 * alpha),
+                    Color(red: 0.22, green: 0.66, blue: 0.80).opacity(0.88 * alpha),
+                    Color(red: 0.16, green: 0.24, blue: 0.52).opacity(0.95 * alpha)
+            ])
             var curve = Path()
             curve.move(to: CGPoint(x: rect.minX, y: rect.maxY))
             curve.addQuadCurve(

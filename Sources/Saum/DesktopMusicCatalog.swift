@@ -1,7 +1,7 @@
 import Foundation
 import SaumCore
 
-/// A known duration distinguishes editions of a song; recheck a provisional match when it arrives.
+/// A known duration distinguishes editions of a song. Recheck a provisional match when it arrives.
 struct MusicRecordingKey: Hashable, Sendable {
     let id: String
     let album: String
@@ -24,6 +24,7 @@ actor DesktopMusicCatalog {
         let artwork: URL?
         var qqSongID: Int? = nil
     }
+    private struct Artist: Decodable { let name: String }
     private struct QQSmartbox: Decodable {
         struct Payload: Decodable { let song: Songs? }
         struct Songs: Decodable { let itemlist: [Item]? }
@@ -33,13 +34,12 @@ actor DesktopMusicCatalog {
     private struct QQSongDetailResponse: Decodable {
         struct Block: Decodable { let data: DetailData? }
         struct DetailData: Decodable { let track_info: TrackInfo? }
-        struct Singer: Decodable { let name: String }
         struct Album: Decodable { let mid: String, name: String }
         struct TrackInfo: Decodable {
             let mid: String, name: String
             let id: Int?
             let interval: Double
-            let singer: [Singer]
+            let singer: [Artist]
             let album: Album
         }
         let songinfo: Block?
@@ -47,7 +47,6 @@ actor DesktopMusicCatalog {
     private struct QQSearch: Decodable {
         struct Payload: Decodable { let song: Songs }
         struct Songs: Decodable { let list: [Song] }
-        struct Artist: Decodable { let name: String }
         struct Song: Decodable {
             let songid: Int?
             let songname: String, songmid: String, albummid: String, albumname: String
@@ -57,7 +56,6 @@ actor DesktopMusicCatalog {
         let data: Payload
     }
     private struct NetEaseSong: Decodable {
-        struct Artist: Decodable { let name: String }
         struct Album: Decodable {
             let name: String
             let picUrl: URL?
@@ -151,13 +149,8 @@ actor DesktopMusicCatalog {
             "lyric": ["module": "music.musichallSong.PlayLyricInfo", "method": "GetPlayLyricInfo",
                       "param": ["songID": id, "qrc": 1, "qrc_t": 0, "lrc_t": 0, "ct": 19, "cv": 2111]]
         ]
-        var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!, timeoutInterval: 4)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let data = try await Self.data(for: request, in: session, limit: 384 * 1024)
-        let reply = try JSONDecoder().decode(Response.self, from: data).lyric
+        let response: Response = try await postQQ(payload, timeout: 4, limit: 384 * 1024)
+        let reply = response.lyric
         guard reply?.code == 0, let info = reply?.data, info.songID == id, let hex = info.lyric,
               let xml = QQLyricPayload.decode(hex) else { return nil }
         return SongLyrics(qqXML: xml)
@@ -233,7 +226,6 @@ actor DesktopMusicCatalog {
     }
 
     private func resolveQQDetail(mid: String, track: NowPlayingTrack) async throws -> Recording? {
-        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return nil }
         let payload: [String: Any] = [
             "comm": ["ct": 24, "cv": 0],
             "songinfo": [
@@ -242,13 +234,7 @@ actor DesktopMusicCatalog {
                 "param": ["song_mid": mid]
             ]
         ]
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let data = try await Self.data(for: request, in: session, limit: 256 * 1024)
-        let reply = try JSONDecoder().decode(QQSongDetailResponse.self, from: data)
+        let reply: QQSongDetailResponse = try await postQQ(payload, limit: 256 * 1024)
         guard let info = reply.songinfo?.data?.track_info, !info.mid.isEmpty else { return nil }
         let candidates = [(info.name, info.singer.map(\.name), info.interval, info.album.name)]
         guard DesktopPlayerMetadata.recordingIndex(for: track, candidates: candidates) != nil else { return nil }
@@ -316,14 +302,27 @@ actor DesktopMusicCatalog {
         return validMID ? URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(mid).jpg") : nil
     }
 
+    private func postQQ<T: Decodable>(_ payload: [String: Any], timeout: TimeInterval = 60, limit: Int) async throws -> T {
+        var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        return try await decode(request, limit: limit)
+    }
+
+    private func decode<T: Decodable>(_ request: URLRequest, limit: Int) async throws -> T {
+        let data = try await Self.data(for: request, in: session, limit: limit)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
     private func fetch<T: Decodable>(_ endpoint: String, _ parameters: [String: String], referer: String? = nil) async throws -> T {
         var components = URLComponents(string: endpoint)
         components?.queryItems = parameters.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components?.url else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
-        let data = try await Self.data(for: request, in: session, limit: 384 * 1024)
-        return try JSONDecoder().decode(T.self, from: data)
+        return try await decode(request, limit: 384 * 1024)
     }
 
     nonisolated static func data(for request: URLRequest, in session: URLSession, limit: Int) async throws -> Data {

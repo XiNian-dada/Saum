@@ -21,7 +21,6 @@ actor DesktopPlayerReader {
     private let play = ["播放", "继续播放", "开始播放", "Play", "Resume"]
     private let pause = ["暂停", "暂停播放", "Pause"]
     private var mediaRemoteLibraryCopy: URL?
-    private var mediaRemoteTemporaryDirectory: URL?
     private var mediaRemoteProcessIdentifier: pid_t?
     private var mediaRemoteLastAttemptUptime: TimeInterval?
     private var cachedMediaRemoteTrack: NowPlayingTrack?
@@ -59,7 +58,7 @@ actor DesktopPlayerReader {
                 results[source] = track
                 mediaRemoteSources.insert(source)
             case .inactive:
-                // MediaRemote confirmed a different current player; do not resurrect stale QQ data.
+                // MediaRemote confirmed a different current player. Do not resurrect stale QQ data.
                 break
             case .unavailable:
                 if let previous = previousTracks[source],
@@ -183,7 +182,6 @@ actor DesktopPlayerReader {
                 return nil
             }
             try fileManager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: copy.path)
-            mediaRemoteTemporaryDirectory = directory
             mediaRemoteLibraryCopy = copy
             return copy
         } catch {
@@ -193,8 +191,8 @@ actor DesktopPlayerReader {
     }
 
     deinit {
-        if let mediaRemoteTemporaryDirectory {
-            try? FileManager.default.removeItem(at: mediaRemoteTemporaryDirectory)
+        if let mediaRemoteLibraryCopy {
+            try? FileManager.default.removeItem(at: mediaRemoteLibraryCopy.deletingLastPathComponent())
         }
     }
 
@@ -217,26 +215,18 @@ actor DesktopPlayerReader {
     func seek(to fraction: Double, duration: TimeInterval, source: NowPlayingSource, pid: pid_t) -> Bool {
         guard AXIsProcessTrusted(), let root = application(source, pid) else { return false }
         let clamped = min(max(fraction, 0), 1)
-        let windows = attribute(root, "AXWindows") as? [AXUIElement] ?? []
         var slider: AXUIElement?
-        switch source {
-        case .netEase:
-            for window in windows {
-                if let match = netEaseProgress(in: window)?.slider {
-                    slider = match
-                    break
-                }
+        for window in children(root, "AXWindows") {
+            switch source {
+            case .netEase:
+                slider = netEaseProgress(in: window)?.slider
+            case .qqMusic:
+                guard let bar = playbackBar(in: window) else { continue }
+                slider = children(bar).first { string($0, "AXRole") == "AXSlider" && isAttributeSettable($0, kAXValueAttribute) }
+            default:
+                return false
             }
-        case .qqMusic:
-            for window in windows {
-                guard let bar = children(window).first(where: { ["播放控制栏", "Playback controls"].contains(string($0, "AXDescription")) }) else { continue }
-                if let match = children(bar).first(where: { string($0, "AXRole") == "AXSlider" && isAttributeSettable($0, kAXValueAttribute) }) {
-                    slider = match
-                    break
-                }
-            }
-        default:
-            return false
+            if slider != nil { break }
         }
         guard let slider, isAttributeSettable(slider, kAXValueAttribute) else { return false }
         let minVal = numeric(slider, kAXMinValueAttribute) ?? 0
@@ -254,7 +244,7 @@ actor DesktopPlayerReader {
     }
 
     private func snapshot(_ root: AXUIElement, _ source: NowPlayingSource, includeLyrics: Bool) -> NowPlayingTrack? {
-        let windows = attribute(root, "AXWindows") as? [AXUIElement] ?? []
+        let windows = children(root, "AXWindows")
         var song: (title: String, artist: String)?
         var controls: [String] = []
         var timing: (elapsed: TimeInterval, duration: TimeInterval)?
@@ -264,7 +254,7 @@ actor DesktopPlayerReader {
         switch source {
         case .qqMusic:
             for window in windows {
-                guard let bar = children(window).first(where: { ["播放控制栏", "Playback controls"].contains(string($0, "AXDescription")) }) else { continue }
+                guard let bar = playbackBar(in: window) else { continue }
                 let barChildren = children(bar)
                 controls = barChildren.map { string($0, "AXDescription") }
                 song = controls.lazy.compactMap { DesktopPlayerMetadata.song($0, source: .qqMusic) }.first
@@ -369,8 +359,8 @@ actor DesktopPlayerReader {
                 for key in ["AXValueDescription", "AXValue"] {
                     if let times = DesktopPlayerMetadata.playbackTimes(string(node, key)) { return (times, node) }
                 }
-                if let parent = attribute(node, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID() {
-                    let labels = children(parent as! AXUIElement).filter { string($0, "AXRole") == "AXStaticText" }
+                if let parent = element(node, "AXParent") {
+                    let labels = children(parent).filter { string($0, "AXRole") == "AXStaticText" }
                     let clocks = labels.map { string($0, "AXValue") }.filter { DesktopPlayerMetadata.clock($0) != nil }
                     if clocks.count == 2, let times = DesktopPlayerMetadata.playbackTimes(clocks.joined(separator: "/")) { return (times, node) }
                 }
@@ -408,15 +398,24 @@ actor DesktopPlayerReader {
     }
 
     private func playbackMenu(_ root: AXUIElement) -> [AXUIElement] {
-        guard let menuBar = attribute(root, "AXMenuBar"), CFGetTypeID(menuBar) == AXUIElementGetTypeID() else { return [] }
+        guard let menuBar = element(root, "AXMenuBar") else { return [] }
         let names = ["播放控制", "播放", "控制", "Controls", "Playback", "Player"]
-        guard let item = children(menuBar as! AXUIElement).first(where: { names.contains(string($0, "AXTitle")) }),
+        guard let item = children(menuBar).first(where: { names.contains(string($0, "AXTitle")) }),
               let menu = children(item).first else { return [] }
         return children(menu)
     }
 
-    private func children(_ element: AXUIElement) -> [AXUIElement] {
-        attribute(element, "AXChildren") as? [AXUIElement] ?? []
+    private func playbackBar(in window: AXUIElement) -> AXUIElement? {
+        children(window).first { ["播放控制栏", "Playback controls"].contains(string($0, "AXDescription")) }
+    }
+
+    private func element(_ parent: AXUIElement, _ key: String) -> AXUIElement? {
+        guard let value = attribute(parent, key), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeDowncast(value, to: AXUIElement.self)
+    }
+
+    private func children(_ element: AXUIElement, _ key: String = "AXChildren") -> [AXUIElement] {
+        attribute(element, key) as? [AXUIElement] ?? []
     }
 
     private func string(_ element: AXUIElement, _ key: String) -> String {
@@ -424,14 +423,9 @@ actor DesktopPlayerReader {
     }
 
     private func numeric(_ element: AXUIElement, _ key: String) -> Double? {
-        if let num = attribute(element, key) as? NSNumber {
-            let value = num.doubleValue
-            return value.isFinite ? value : nil
-        }
-        if let str = attribute(element, key) as? String, let value = Double(str), value.isFinite {
-            return value
-        }
-        return nil
+        let value = attribute(element, key)
+        let number = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+        return number.flatMap { $0.isFinite ? $0 : nil }
     }
 
     private func isAttributeSettable(_ element: AXUIElement, _ key: String) -> Bool {
