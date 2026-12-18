@@ -1139,22 +1139,22 @@
 "onboarding.notch.tab.weather" = "天气";
 "onboarding.notch.tab.drop" = "暂存架";
 "onboarding.permissions.title" = "按需开启系统权限";
-"onboarding.permissions.subtitle" = "不授权也可直接使用全部核心监控。每一项系统权限仅对应下方所列的特定增强能力。";
+"onboarding.permissions.subtitle" = "核心监控无需授权。你可以为已开启的功能授予权限，也可以稍后在设置中调整。";
 "onboarding.permissions.optional_badge" = "可选";
 "onboarding.permissions.screen.reason" = "仅用于在扩展菜单栏中预览被隐藏的第三方菜单栏图标。";
-"onboarding.permissions.accessibility.reason" = "用于点按扩展栏隐藏图标、识别桌面音乐播放器与镜像系统通知。";
 "onboarding.permissions.calendar.reason" = "仅在灵动半岛中温和提醒即将开始的日程与会议倒计时。";
 "onboarding.permissions.location.reason" = "按需单次获取所在城市天气与突变预警，不常驻后台追踪位置。";
 "onboarding.permissions.reassurance" = "授权后返回此窗口将自动更新状态；也可随时在「设置」中调整。";
-"onboarding.permissions.deferred" = "权限默认关闭。启用需要权限的功能时，Saum 会说明用途并再请求访问。";
-"onboarding.permissions.continue" = "继续";
+"onboarding.permissions.calendar.connect" = "连接日历…";
+"onboarding.permissions.location.use" = "使用我的位置…";
 "onboarding.ready.title" = "一切就绪";
 "onboarding.ready.subtitle" = "Saum 已就位于屏幕菜单栏边缘，随时为你静默守护系统脉搏。";
-"onboarding.ready.login_hint" = "每次开机自动静默常驻，空闲占用接近零。";
-"onboarding.ready.gesture.click.badge" = "左键菜单栏";
+"onboarding.ready.login_hint" = "登录时自动在菜单栏打开 Saum。";
+"onboarding.ready.gesture.click.badge" = "点按 Saum";
 "onboarding.ready.gesture.click.detail" = "打开实时系统脉搏、进程树、电池与温控面板";
 "onboarding.ready.gesture.shelf.badge" = "右键 / 用力点按";
-"onboarding.ready.gesture.shelf.detail" = "一键收缩让位，或展开扩展菜单栏";
+"onboarding.ready.gesture.shelf.detail" = "显示或隐藏扩展菜单栏";
+"onboarding.ready.gesture.yield.detail" = "暂时收起 Saum，为隐藏的菜单栏图标让出空间";
 "onboarding.ready.gesture.lyrics.detail" = "随时显示或隐藏刘海下方的单行灵动歌词";
 
 /* AirPods Case-Open Proximity Showcase */

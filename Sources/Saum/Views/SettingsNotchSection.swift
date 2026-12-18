@@ -252,7 +252,7 @@ extension SettingsView {
                                 ? "settings.notch.perm.calendar.granted"
                                 : "settings.notch.perm.calendar.missing"),
                             granted: state.calendarAccessStatus == .authorized,
-                            actionTitle: state.t("onboarding.permissions.continue"),
+                            actionTitle: state.t(state.calendarAccessStatus == .denied ? "settings.shelf.perm.authorize" : "onboarding.permissions.calendar.connect"),
                             action: { state.onRequestCalendarAccess?() }
                         )
                     }
@@ -509,6 +509,7 @@ extension SettingsView {
                     }
                 }()),
                 granted: state.weatherLocationAccessStatus == .authorized,
+                actionTitle: state.t(state.weatherLocationAccessStatus == .denied ? "settings.shelf.perm.authorize" : "onboarding.permissions.location.use"),
                 action: { state.onRequestWeatherLocationAccess?() }
             )
 

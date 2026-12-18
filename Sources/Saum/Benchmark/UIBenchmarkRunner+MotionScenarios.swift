@@ -214,7 +214,7 @@ extension UIBenchmarkRunner {
         hooks.openOnboarding(.welcome)
         await motionPause(400)
         func select(_ step: OnboardingStep) {
-            hooks.selectOnboardingStep(step)
+            if !hooks.selectOnboardingStep(step) { self.recordAssertionFailure("Missing onboarding step \(step)") }
         }
         await recordMotion("welcome", hooks.onboardingWindowProvider(), [
             (500, "ready", { select(.ready) }),
@@ -226,11 +226,9 @@ extension UIBenchmarkRunner {
     }
 
     func motionOnboardingPermissions() async {
-        // Exercise the permission rows on an isolated model with the relevant feature enabled.
+        // The daily onboarding window skips granted permissions. Exercise the optional page with a local model.
         let model = OnboardingModel()
-        let shelfMode = appState.prefs.menuBarShelfMode
-        defer { appState.prefs.menuBarShelfMode = shelfMode }
-        appState.prefs.menuBarShelfMode = .bartenderBar
+        model.permissions = [.screenRecording, .accessibility, .calendar, .location]
         let panel = motionPanel(Color.clear, width: 720, height: 648)
         panel.backgroundColor = .windowBackgroundColor
         defer { panel.close() }
@@ -243,14 +241,14 @@ extension UIBenchmarkRunner {
             (380, "entrance", {
                 panel.contentView = NSHostingView(rootView: OnboardingView(state: state, model: model, onSkip: {}, onComplete: {}))
             }),
-            (950, "permissions", { model.currentStep = .permissions }),
+            (950, "permissions", { model.select(.permissions) }),
             (750, "granted", { state.hasAccessibilityPermission = true }),
-            (550, "ready", { model.currentStep = .ready }),
+            (550, "ready", { model.select(.ready) }),
             (700, "back", {
                 model.slideDirection = -1
-                model.currentStep = .permissions
+                model.select(.permissions)
             }),
-            (620, "welcome", { model.currentStep = .welcome })
+            (620, "welcome", { model.select(.welcome) })
         ])
     }
 }

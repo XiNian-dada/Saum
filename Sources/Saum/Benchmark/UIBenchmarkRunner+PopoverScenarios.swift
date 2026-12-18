@@ -799,6 +799,7 @@ extension UIBenchmarkRunner {
                 closeAction()
                 try? await Task.sleep(for: .milliseconds(180))
 
+                appState.prefs = UserPreferences()
                 appState.language = .zhHans
                 hooks.openOnboarding(.welcome)
                 try? await Task.sleep(for: .milliseconds(550))
@@ -814,18 +815,23 @@ extension UIBenchmarkRunner {
                 }
 
                 appState.language = .zhHans
-                hooks.selectOnboardingStep(.permissions)
-                try? await Task.sleep(for: .milliseconds(320))
-                if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_02_permissions.png")
+                if hooks.selectOnboardingStep(.permissions) || !hooks.selectOnboardingStep(.ready) {
+                    recordAssertionFailure("default onboarding should proceed directly to Ready")
                 }
-
-                hooks.selectOnboardingStep(.ready)
                 try? await Task.sleep(for: .milliseconds(320))
                 if let win = hooks.onboardingWindowProvider() {
                     await captureWindowSnapshot(win, filename: "onboarding_03_ready.png")
                 }
-
+                appState.prefs.menuBarShelfMode = .bartenderBar
+                hooks.openOnboarding(.welcome)
+                let needsPermissions = !appState.hasScreenRecordingPermission || !appState.hasAccessibilityPermission
+                if hooks.selectOnboardingStep(.permissions) != needsPermissions {
+                    recordAssertionFailure("replaying onboarding should reflect pending permissions")
+                }
+                if needsPermissions, let win = hooks.onboardingWindowProvider() {
+                    try? await Task.sleep(for: .milliseconds(320))
+                    await captureWindowSnapshot(win, filename: "onboarding_02_permissions.png")
+                }
                 hooks.closeOnboarding()
                 try? await Task.sleep(for: .milliseconds(160))
                 let aliveAfterClose = hooks.isOnboardingAlive()

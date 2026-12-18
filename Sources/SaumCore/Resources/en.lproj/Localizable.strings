@@ -1142,19 +1142,19 @@
 "onboarding.permissions.subtitle" = "Saum works out of the box with zero permissions. Grant only what matches the enhancements you use.";
 "onboarding.permissions.optional_badge" = "Optional";
 "onboarding.permissions.screen.reason" = "Used only to render live previews of hidden menu bar icons in the extended shelf.";
-"onboarding.permissions.accessibility.reason" = "Enables clicking hidden shelf icons, desktop music controls, and mirrored notifications.";
 "onboarding.permissions.calendar.reason" = "Shows subtle upcoming meeting reminders and countdowns inside the Notch Island.";
 "onboarding.permissions.location.reason" = "On-demand city-level lookup for weather greetings and shift alerts; never tracked continuously.";
 "onboarding.permissions.reassurance" = "Status updates automatically when you return from System Settings, and can be changed anytime.";
-"onboarding.permissions.deferred" = "Permissions stay off until you enable a feature that needs them. Saum will explain and request access at that time.";
-"onboarding.permissions.continue" = "Continue";
+"onboarding.permissions.calendar.connect" = "Connect Calendar…";
+"onboarding.permissions.location.use" = "Use My Location…";
 "onboarding.ready.title" = "Ready at the Edge";
 "onboarding.ready.subtitle" = "Saum now lives quietly in your menu bar, keeping your Mac’s pulse a glance away.";
-"onboarding.ready.login_hint" = "Starts silently on login with near-zero idle CPU and memory overhead.";
-"onboarding.ready.gesture.click.badge" = "Click Menu Bar";
+"onboarding.ready.login_hint" = "Open Saum in the menu bar when you log in.";
+"onboarding.ready.gesture.click.badge" = "Click Saum";
 "onboarding.ready.gesture.click.detail" = "Open live telemetry, process tree, battery, and thermal controls";
 "onboarding.ready.gesture.shelf.badge" = "Right-Click or Force Click";
-"onboarding.ready.gesture.shelf.detail" = "Yield menu bar space or toggle the floating overflow shelf";
+"onboarding.ready.gesture.shelf.detail" = "Show or hide the floating overflow bar";
+"onboarding.ready.gesture.yield.detail" = "Temporarily make room for hidden menu bar icons";
 "onboarding.ready.gesture.lyrics.detail" = "Show or hide live single-line lyrics below the collapsed notch";
 
 /* AirPods Case-Open Proximity Showcase */

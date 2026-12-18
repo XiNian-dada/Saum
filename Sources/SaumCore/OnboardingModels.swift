@@ -9,12 +9,31 @@ public enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable, Equatable
     public var id: Int { rawValue }
 }
 
+public enum OnboardingPermission: Hashable, Sendable {
+    case screenRecording, accessibility, calendar, location
+
+    public static func relevant(to preferences: UserPreferences, hasHardwareNotch: Bool) -> Set<Self> {
+        var permissions = Set<Self>()
+        if preferences.menuBarShelfMode == .bartenderBar {
+            permissions.formUnion([.screenRecording, .accessibility])
+        }
+        if preferences.clipboardHistoryEnabled && preferences.clipboardAutoPaste {
+            permissions.insert(.accessibility)
+        }
+        guard hasHardwareNotch, preferences.notchIslandEnabled else { return permissions }
+        if preferences.notchNotificationMode == .accessibilityBanner { permissions.insert(.accessibility) }
+        if preferences.notchShowCalendar { permissions.insert(.calendar) }
+        if preferences.notchShowWeatherGreeting && preferences.weatherLocationMode == .automatic {
+            permissions.insert(.location)
+        }
+        return permissions
+    }
+}
+
 /// Pure step navigation and launch gating rules for onboarding.
 public enum OnboardingStepPlanner {
-    /// Returns the streamlined 3-step macOS onboarding flow (`Welcome -> Permissions -> Ready`).
-    public static func orderedSteps(hasHardwareNotch: Bool) -> [OnboardingStep] {
-        _ = hasHardwareNotch
-        return [.welcome, .permissions, .ready]
+    public static func orderedSteps(pendingPermissions: Set<OnboardingPermission>) -> [OnboardingStep] {
+        pendingPermissions.isEmpty ? [.welcome, .ready] : [.welcome, .permissions, .ready]
     }
 
     public static func nextStep(after current: OnboardingStep, in steps: [OnboardingStep]) -> OnboardingStep? {

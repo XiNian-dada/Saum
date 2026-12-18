@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import SaumCore
 
@@ -9,6 +10,43 @@ import SaumCore
 final class OnboardingModel {
     var currentStep: OnboardingStep = .welcome
     var slideDirection: CGFloat = 1
+    var permissions: Set<OnboardingPermission> = []
+    var stepRevealStages: [Int: Int] = [:]
+    var readyBadgePopped = false
+    var steps: [OnboardingStep] { OnboardingStepPlanner.orderedSteps(pendingPermissions: permissions) }
+
+    @discardableResult
+    func select(_ step: OnboardingStep) -> Bool {
+        guard steps.contains(step) else { return false }
+        currentStep = step
+        return true
+    }
+
+    func refreshStatus(_ state: AppState) {
+        let relevant = OnboardingPermission.relevant(to: state.prefs, hasHardwareNotch: state.hasHardwareNotchScreen)
+        if relevant.contains(.calendar) || relevant.contains(.location) {
+            state.onRefreshNotchStatus?()
+        } else if !relevant.isEmpty {
+            state.onRefreshOverflowPermissions?()
+        }
+        // Keep rows in place while permission dialogs return so their success feedback stays visible.
+        if currentStep == .welcome {
+            permissions = relevant
+            if state.hasScreenRecordingPermission { permissions.remove(.screenRecording) }
+            if state.hasAccessibilityPermission { permissions.remove(.accessibility) }
+            if state.calendarAccessStatus == .authorized { permissions.remove(.calendar) }
+            if state.weatherLocationAccessStatus == .authorized { permissions.remove(.location) }
+        }
+        if !state.suppressPreferencesPersistence {
+            let status = SMAppService.mainApp.status
+            state.launchAtLogin = status == .enabled
+            if status == .requiresApproval {
+                state.launchAtLoginMessage = state.t("settings.login_requires_approval")
+            } else if state.launchAtLogin {
+                state.launchAtLoginMessage = nil
+            }
+        }
+    }
 }
 
 /// Manages the lazily-created first-run onboarding `NSWindow`.
@@ -31,8 +69,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     func show(initialStep: OnboardingStep = .welcome, activateApp: Bool = true) {
-        let steps = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: appState.hasHardwareNotchScreen)
-        model.currentStep = steps.contains(initialStep) ? initialStep : .welcome
+        model.currentStep = .welcome
+        model.refreshStatus(appState)
+        model.select(initialStep)
         model.slideDirection = 1
 
         if let existing = window {
@@ -85,8 +124,6 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
         window = win
         installActivationObserver()
-        appState.onRefreshNotchStatus?()
-        appState.onRefreshOverflowPermissions?()
 
         win.makeKeyAndOrderFront(nil)
         if activateApp {
@@ -121,8 +158,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.window != nil else { return }
-                self.appState.onRefreshNotchStatus?()
-                self.appState.onRefreshOverflowPermissions?()
+                self.model.refreshStatus(self.appState)
             }
         }
     }

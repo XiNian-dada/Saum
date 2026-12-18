@@ -2,16 +2,46 @@ import XCTest
 @testable import SaumCore
 
 final class OnboardingTests: XCTestCase {
-    func testOrderedStepsStreamlinedThreeStepFlow() {
-        let withNotch = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: true)
-        XCTAssertEqual(withNotch, [.welcome, .permissions, .ready])
+    func testDefaultAndFullyGrantedConfigurationsSkipPermissionsInBothDirections() {
+        let defaults = UserPreferences()
+        XCTAssertTrue(OnboardingPermission.relevant(to: defaults, hasHardwareNotch: true).isEmpty)
+        XCTAssertTrue(OnboardingPermission.relevant(to: defaults, hasHardwareNotch: false).isEmpty)
+        let steps = OnboardingStepPlanner.orderedSteps(pendingPermissions: [])
+        XCTAssertEqual(steps, [.welcome, .ready])
+        XCTAssertEqual(OnboardingStepPlanner.nextStep(after: .welcome, in: steps), .ready)
+        XCTAssertEqual(OnboardingStepPlanner.previousStep(before: .ready, in: steps), .welcome)
+    }
 
-        let withoutNotch = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: false)
-        XCTAssertEqual(withoutNotch, [.welcome, .permissions, .ready])
+    func testReplayOnlyIncludesEnabledFeaturesOnAvailableHardware() {
+        var prefs = UserPreferences()
+        prefs.notchIslandEnabled = true
+        prefs.weatherLocationMode = .automatic
+        XCTAssertEqual(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: true), [.calendar])
+        prefs.notchShowCalendar = false
+        XCTAssertTrue(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: true).isEmpty)
+        prefs.notchShowWeatherGreeting = true
+        prefs.notchNotificationMode = .accessibilityBanner
+        XCTAssertEqual(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: true), [.accessibility, .location])
+        XCTAssertTrue(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: false).isEmpty)
+        prefs.weatherLocationMode = .manual
+        prefs.notchNotificationMode = .off
+        XCTAssertTrue(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: true).isEmpty)
+    }
+
+    func testClipboardAndShelfShareOneAccessibilityRequestEvenWithoutANotch() {
+        var prefs = UserPreferences()
+        prefs.clipboardHistoryEnabled = true
+        XCTAssertEqual(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: false), [.accessibility])
+        prefs.clipboardAutoPaste = false
+        XCTAssertTrue(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: false).isEmpty)
+        prefs.menuBarShelfMode = .bartenderBar
+        prefs.clipboardAutoPaste = true
+        XCTAssertEqual(OnboardingPermission.relevant(to: prefs, hasHardwareNotch: false), [.screenRecording, .accessibility])
     }
 
     func testStepNavigationBoundaries() {
-        let steps = OnboardingStepPlanner.orderedSteps(hasHardwareNotch: true)
+        let steps = OnboardingStepPlanner.orderedSteps(pendingPermissions: [.calendar])
+        XCTAssertEqual(steps, [.welcome, .permissions, .ready])
         XCTAssertNil(OnboardingStepPlanner.previousStep(before: .welcome, in: steps))
         XCTAssertEqual(OnboardingStepPlanner.nextStep(after: .welcome, in: steps), .permissions)
         XCTAssertEqual(OnboardingStepPlanner.previousStep(before: .permissions, in: steps), .welcome)

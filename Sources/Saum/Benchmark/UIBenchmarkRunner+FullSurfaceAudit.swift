@@ -385,6 +385,7 @@ extension UIBenchmarkRunner {
         prefs.menuBarShelfMode = .bartenderBar
         prefs.notchIslandEnabled = true
         prefs.notchShowCalendar = true
+        prefs.notchShowWeatherGreeting = true
         prefs.weatherLocationMode = .automatic
         prefs.clipboardHistoryEnabled = true
         prefs.clipboardAutoPaste = true
@@ -393,7 +394,7 @@ extension UIBenchmarkRunner {
         for (step, file) in [(OnboardingStep.welcome, "fs_05_onboarding_welcome.png"),
                              (.permissions, "fs_05_onboarding_permissions.png"),
                              (.ready, "fs_05_onboarding_ready.png")] {
-            hooks.selectOnboardingStep(step)
+            guard hooks.selectOnboardingStep(step) else { continue }
             try? await Task.sleep(for: .milliseconds(380))
             if let window = hooks.onboardingWindowProvider() { await captureWindowSnapshot(window, filename: file) }
         }

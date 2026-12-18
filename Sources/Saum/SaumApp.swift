@@ -372,7 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 )
             },
             openOnboarding: { [weak self] step in self?.presentOnboarding(initialStep: step, activateApp: false) },
-            selectOnboardingStep: { [weak self] step in self?.onboardingController?.model.currentStep = step },
+            selectOnboardingStep: { [weak self] step in self?.onboardingController?.model.select(step) ?? false },
             closeOnboarding: { [weak self] in self?.onboardingController?.dismiss(markCompleted: false, completedNormally: false) },
             onboardingWindowProvider: { [weak self] in self?.onboardingController?.windowForBench },
             isOnboardingAlive: { [weak self] in self?.onboardingController?.isWindowAlive ?? false },
