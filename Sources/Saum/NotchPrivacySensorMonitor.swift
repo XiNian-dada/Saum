@@ -41,8 +41,8 @@ final class NotchPrivacySensorMonitor {
     private var screenRecordingConfirmTask: Task<Void, Never>?
     private var fastProbeTask: Task<Void, Never>?
 
-    private var launchObserver: NSObjectProtocol?
-    private var terminateObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var isDisplaySleeping = false
     private var cachedPIDBundles: [pid_t: String] = [:]
     private var screenRecordingProbeCount: UInt64 = 0
 
@@ -80,6 +80,7 @@ final class NotchPrivacySensorMonitor {
         pendingScreenRecordingActivation = false
         pendingScreenRecordingDeactivation = false
         lastNegativeStatusFingerprint = nil
+        isDisplaySleeping = false
         screenRecordingProbeCount = 0
         cachedPIDBundles = Dictionary(
             uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { app in
@@ -154,38 +155,44 @@ final class NotchPrivacySensorMonitor {
                 }
             }
         }
-        launchObserver = wsCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: .main,
-            using: handleWorkspaceEvent
-        )
-        terminateObserver = wsCenter.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main,
-            using: handleWorkspaceEvent
-        )
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main, using: handleWorkspaceEvent))
+        }
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if let self, self.isRunning, self.generation == gen { self.isDisplaySleeping = true }
+                }
+            })
+        }
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isRunning, self.generation == gen, self.isDisplaySleeping else { return }
+                    self.isDisplaySleeping = false
+                    self.lastNegativeStatusFingerprint = nil
+                    self.requestFastScreenRecordingCheck()
+                }
+            })
+        }
 
         rebindAudioInputListeners()
         rebindCameraListeners()
 
         // Seed initial state silently (still informs resting dot if a sensor is already active on start).
         let hw = Self.readHardwareSnapshot()
-        if hw.cameraActive || hw.microphoneActive {
-            lastCamOrMicActiveAt = .now
-        }
+        if hw.cameraActive || hw.microphoneActive { lastCamOrMicActiveAt = .now }
         let baseline = Self.composeSnapshot(hw: hw, screenActive: false, screenSource: nil)
         _ = tracker.update(baseline)
         onSnapshotChanged?(baseline, [])
 
         screenRecordingTask = Task { [weak self] in
             guard let self, self.isRunning, self.generation == gen else { return }
-            await self.performScreenRecordingProbe(isInitialBaseline: true, generation: gen)
+            if !self.isDisplaySleeping { await self.performScreenRecordingProbe(isInitialBaseline: true, generation: gen) }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(2500))
                 guard !Task.isCancelled, self.isRunning, self.generation == gen else { return }
-                await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen)
+                if !self.isDisplaySleeping { await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen) }
             }
         }
     }
@@ -210,17 +217,14 @@ final class NotchPrivacySensorMonitor {
         lastCamOrMicActiveAt = nil
         pendingScreenRecordingDeactivation = false
         lastNegativeStatusFingerprint = nil
+        isDisplaySleeping = false
         cachedPIDBundles.removeAll(keepingCapacity: false)
 
         let wsCenter = NSWorkspace.shared.notificationCenter
-        if let obs = launchObserver {
+        for obs in workspaceObservers {
             wsCenter.removeObserver(obs)
-            launchObserver = nil
         }
-        if let obs = terminateObserver {
-            wsCenter.removeObserver(obs)
-            terminateObserver = nil
-        }
+        workspaceObservers.removeAll()
 
         if let block = audioDevicesBlock {
             var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -276,6 +280,7 @@ final class NotchPrivacySensorMonitor {
     }
 
     private func requestFastScreenRecordingCheck() {
+        guard !isDisplaySleeping else { return }
         let gen = generation
         fastProbeTask?.cancel()
         fastProbeTask = Task { [weak self] in

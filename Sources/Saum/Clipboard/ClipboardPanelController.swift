@@ -42,6 +42,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         if previousApp?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
             previousApp = nil
         }
+        monitor.setPanelVisible(true)
         let anchor = ClipboardCaretLocator.resolveAnchor(frontmostPID: frontmost?.processIdentifier)
         let target = panel ?? makePanel()
         panel = target
@@ -97,6 +98,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     func close() {
         presentationGeneration &+= 1
         activeSelectionToken = nil
+        monitor.setPanelVisible(false)
         monitor.releasePanelPayloadCache()
         guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
         panel.orderOut(nil)

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import SaumCore
@@ -7,11 +8,17 @@ struct SettingsClipboardSection: View {
     @State private var bundleID = ""
     @State private var confirmsClearAll = false
     @State private var confirmsClearUnpinned = false
-    @State private var excludedAppDetails: [String: ExcludedAppDetails] = [:]
+    @State private var excludedAppDetails: [String: ExcludedAppDetails?] = [:]
 
     private struct ExcludedAppDetails {
         let displayName: String
         let icon: NSImage
+    }
+
+    private struct ResolvedExcludedApp: Sendable {
+        let identifier: String
+        let displayName: String?
+        let icon: CGImage?
     }
 
     var body: some View {
@@ -115,7 +122,7 @@ struct SettingsClipboardSection: View {
                 }
                 ForEach(state.prefs.clipboardExcludedBundleIDs, id: \.self) { identifier in
                     HStack {
-                        if let details = excludedAppDetails[identifier] {
+                        if let entry = excludedAppDetails[identifier], let details = entry {
                             Image(nsImage: details.icon)
                                 .resizable().frame(width: 20, height: 20)
                             Text(details.displayName)
@@ -138,9 +145,8 @@ struct SettingsClipboardSection: View {
                 }
             }
         }
-        .onAppear(perform: refreshExcludedAppDetails)
-        .onChange(of: state.prefs.clipboardExcludedBundleIDs) { _, _ in
-            refreshExcludedAppDetails()
+        .task(id: state.prefs.clipboardExcludedBundleIDs) {
+            await refreshExcludedAppDetails(for: state.prefs.clipboardExcludedBundleIDs)
         }
     }
 
@@ -207,18 +213,61 @@ struct SettingsClipboardSection: View {
         AppDelegate.sharedDelegate.syncClipboardState()
     }
 
-    private func refreshExcludedAppDetails() {
-        let identifiers = Set(state.prefs.clipboardExcludedBundleIDs)
-        excludedAppDetails = excludedAppDetails.filter { identifiers.contains($0.key) }
+    private func refreshExcludedAppDetails(for bundleIDs: [String]) async {
+        let identifiers = Set(bundleIDs)
+        if excludedAppDetails.keys.contains(where: { !identifiers.contains($0) }) {
+            excludedAppDetails = excludedAppDetails.filter { identifiers.contains($0.key) }
+        }
+        let missing = Array(Set(bundleIDs.filter { excludedAppDetails[$0] == nil }))
+        guard !missing.isEmpty else { return }
 
-        for identifier in identifiers where excludedAppDetails[identifier] == nil {
+        let resolved = await Task.detached(priority: .utility) {
+            Self.resolveExcludedAppsOffMain(missing)
+        }.value
+        guard !Task.isCancelled else { return }
+
+        let current = Set(state.prefs.clipboardExcludedBundleIDs)
+        var updated = excludedAppDetails.filter { current.contains($0.key) }
+        for item in resolved where current.contains(item.identifier) {
+            if let name = item.displayName, let cgImage = item.icon {
+                let image = NSImage(cgImage: cgImage, size: NSSize(width: 20, height: 20))
+                updated[item.identifier] = .some(ExcludedAppDetails(displayName: name, icon: image))
+            } else {
+                updated[item.identifier] = .some(nil)
+            }
+        }
+        excludedAppDetails = updated
+    }
+
+    nonisolated private static func resolveExcludedAppsOffMain(_ identifiers: [String]) -> [ResolvedExcludedApp] {
+        var results: [ResolvedExcludedApp] = []
+        results.reserveCapacity(identifiers.count)
+        for identifier in identifiers {
+            if Task.isCancelled { break }
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
+                results.append(ResolvedExcludedApp(identifier: identifier, displayName: nil, icon: nil))
                 continue
             }
-            excludedAppDetails[identifier] = ExcludedAppDetails(
-                displayName: FileManager.default.displayName(atPath: url.path),
-                icon: NSWorkspace.shared.icon(forFile: url.path)
-            )
+            let displayName = FileManager.default.displayName(atPath: url.path)
+            let icon = downsampleIcon(NSWorkspace.shared.icon(forFile: url.path))
+            results.append(ResolvedExcludedApp(identifier: identifier, displayName: displayName, icon: icon))
         }
+        return results
+    }
+
+    nonisolated private static func downsampleIcon(_ source: NSImage) -> CGImage? {
+        let size = NSSize(width: 20, height: 20)
+        guard let context = CGContext(
+            data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.scaleBy(x: 2.0, y: 2.0)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        source.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
     }
 }

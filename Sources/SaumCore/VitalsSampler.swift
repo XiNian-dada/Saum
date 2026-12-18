@@ -103,7 +103,7 @@ public actor VitalsSampler {
         let cpu = sampleCPU()
         let mem = Self.readMemoryStats(totalBytes: cachedTotalMemoryBytes)
         let pressure = Self.readMemoryPressure()
-        let disk = sampleDiskUsage(now: now)
+        let disk = sampleDiskUsage(now: now, lightweightClosedMode: lightweightClosedMode)
         let uptime = ProcessInfo.processInfo.systemUptime
 
         let loads: (Double, Double, Double)
@@ -114,7 +114,7 @@ public actor VitalsSampler {
         if lightweightClosedMode {
             closedTickCounter &+= 1
             loads = (0, 0, 0)
-            // Check swap & disk I/O only every 3rd closed tick (~12s) for anomaly alerts; skip getifaddrs unless menu bar net is active.
+            // Check swap and disk I/O every 3rd closed tick for anomaly alerts, and skip getifaddrs unless menu bar net is active.
             if closedTickCounter % 3 == 1 {
                 swap = Self.readSwapUsage()
                 lastClosedSwap = swap
@@ -364,8 +364,9 @@ public actor VitalsSampler {
         return (0, 0, 0)
     }
 
-    private func sampleDiskUsage(now: Date) -> (total: UInt64, free: UInt64, importantFree: UInt64, mountPath: String) {
-        if let cached = cachedDiskUsage, now.timeIntervalSince(cached.timestamp) < 60.0 {
+    private func sampleDiskUsage(now: Date, lightweightClosedMode: Bool) -> (total: UInt64, free: UInt64, importantFree: UInt64, mountPath: String) {
+        let cacheTTL = lightweightClosedMode ? 300.0 : 60.0
+        if let cached = cachedDiskUsage, now.timeIntervalSince(cached.timestamp) < cacheTTL {
             return (cached.total, cached.free, cached.importantFree, cached.mountPath)
         }
         let fresh = Self.readDiskUsage()

@@ -7,14 +7,17 @@ import SaumCore
 extension AppState {
     // MARK: - Private Polling & Enforcement
     func startLoops() {
+        registerSleepWakeObservers()
         vitalsTask = Task { [weak self] in
             guard let self else { return }
             // Zero-SMC CPU tick baseline warmup.
             _ = await self.vitalsSampler.sample(includeThermalPower: false, lightweightClosedMode: true)
             try? await Task.sleep(for: .milliseconds(250))
             while !Task.isCancelled {
-                await self.refreshVitalsOnce()
-                let interval: Duration = self.isPopoverOpen ? .milliseconds(2500) : .seconds(4)
+                let sleepingClosed = self.isDisplaySleeping && !self.isPopoverOpen
+                if !sleepingClosed || self.requiresSleepHardwareSafetyCheck { await self.refreshVitalsOnce() }
+                let interval: Duration = sleepingClosed ? (self.requiresSleepHardwareSafetyCheck ? .seconds(30) : .seconds(15))
+                    : (self.isPopoverOpen ? .milliseconds(2500) : .seconds(4))
                 try? await Task.sleep(for: interval)
             }
         }
@@ -23,9 +26,10 @@ extension AppState {
             // Stagger initial audit 1.5s after launch so startup never stacks vitals + processes + audits simultaneously.
             try? await Task.sleep(for: .milliseconds(1500))
             guard let self else { return }
+            if !self.isDisplaySleeping { await self.refreshAuditsOnce() }
             while !Task.isCancelled {
-                await self.refreshAuditsOnce()
-                try? await Task.sleep(for: .seconds(180))
+                try? await Task.sleep(for: .seconds(self.isPopoverOpen ? 180 : 600))
+                if !self.isDisplaySleeping { await self.refreshAuditsOnce() }
             }
         }
     }
@@ -52,14 +56,39 @@ extension AppState {
                 }
             } else {
                 // Background closed state: lightweight zero-fork `proc_pid_rusage` check
-                // every 8s so runaway CPU tracking and Mach-timebase rusage baselines stay fresh on open.
+                // stays responsive to hot processes while reducing idle scans.
                 while !Task.isCancelled && !self.isPopoverOpen {
-                    try? await Task.sleep(for: .seconds(8))
+                    let interval: Duration = self.isDisplaySleeping ? .seconds(16)
+                        : (self.backgroundUserProcesses.isEmpty ? .seconds(12) : .seconds(8))
+                    try? await Task.sleep(for: interval)
                     guard !Task.isCancelled && !self.isPopoverOpen else { break }
-                    await self.refreshLightweightProcessesOnce()
+                    if !self.isDisplaySleeping { await self.refreshLightweightProcessesOnce() }
                 }
             }
         }
+    }
+    var requiresSleepHardwareSafetyCheck: Bool {
+        hardwareControlEnabled && (prefs.fanAutoCurveEnabled || prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive)
+    }
+    private func registerSleepWakeObservers() {
+        guard sleepWakeObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let events: [(Notification.Name, Bool)] = [(NSWorkspace.screensDidSleepNotification, false),
+            (NSWorkspace.willSleepNotification, false), (NSWorkspace.screensDidWakeNotification, true),
+            (NSWorkspace.didWakeNotification, true)]
+        sleepWakeObservers = events.map { name, wake in center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.handleDisplaySleepChange(isWake: wake) }
+        } }
+    }
+    private func handleDisplaySleepChange(isWake: Bool) {
+        guard isWake else {
+            isDisplaySleeping = true
+            return
+        }
+        guard isDisplaySleeping else { return }
+        isDisplaySleeping = false
+        rescheduleProcessLoop()
+        Task { await refreshVitalsOnce() }
     }
     func refreshBatteryOnlyAsync() async {
         guard batteryPresence != .absent else { return }
@@ -181,25 +210,21 @@ extension AppState {
                     includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
                 )
             }
-
             lastVitalsSampleAt = now
             lastCompletedVitalsProbePlan = plan
             latestSampledVitals = sampled
             if isPopoverOpen || shouldPublishClosedVitals(from: self.vitals, to: sampled) {
                 self.vitals = sampled
             }
-
             internalCPUHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.cpuTotalPercent))
             if internalCPUHistory.count > 30 { internalCPUHistory.removeFirst(internalCPUHistory.count - 30) }
             internalMemoryHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.memoryUsedPercent))
             if internalMemoryHistory.count > 30 { internalMemoryHistory.removeFirst(internalMemoryHistory.count - 30) }
-
             if isPopoverOpen {
                 self.lastUpdated = now
                 self.cpuHistory = internalCPUHistory
                 self.memoryHistory = internalMemoryHistory
             }
-
             if batteryFreshlySampled {
                 await enforceBatteryPolicyIfNeeded(telemetry: latestSampledBattery)
             }
@@ -234,7 +259,6 @@ extension AppState {
         if resolution.isFreshPresent || batteryChanged { onBatteryTelemetrySampled?(resolution.telemetry) }
         return resolution.isFreshPresent
     }
-
     func applySampledFans(_ sampled: [FanInfo], forcePublish: Bool) {
         latestSampledFans = sampled
         let manual = sampled.contains { $0.mode == .manual }
@@ -247,7 +271,6 @@ extension AppState {
             }
         }
     }
-
     private func fansEquivalentAtWholeRPM(_ lhs: [FanInfo], _ rhs: [FanInfo]) -> Bool {
         guard lhs.count == rhs.count else { return false }
         return zip(lhs, rhs).allSatisfy { previous, next in
@@ -256,14 +279,12 @@ extension AppState {
                 && previous.mode == next.mode
         }
     }
-
     func updateActiveBatteryOverrideFlag() {
         let active = isDischargeActive || (latestSampledBattery?.isAdapterInhibitedSMC == true)
         if hasActiveBatteryOverride != active {
             hasActiveBatteryOverride = active
         }
     }
-
     func shouldPublishClosedBattery(from prev: BatteryTelemetry?, to next: BatteryTelemetry?) -> Bool {
         guard !prefs.menuBarDotOnly && prefs.showMenuBarBattery else { return false }
         guard let prev, let next else { return prev != next }
@@ -273,13 +294,11 @@ extension AppState {
             || prev.isChargingInhibitedSMC != next.isChargingInhibitedSMC
             || prev.isAdapterInhibitedSMC != next.isAdapterInhibitedSMC
     }
-
     func shouldPublishClosedFans(from prev: [FanInfo], to next: [FanInfo]) -> Bool {
         guard !prefs.menuBarDotOnly && prefs.showMenuBarFanRPM else { return false }
         guard let p0 = prev.first, let n0 = next.first else { return prev.isEmpty != next.isEmpty }
         return Int(p0.actualRPM.rounded()) != Int(n0.actualRPM.rounded()) || p0.mode != n0.mode
     }
-
     func batteryDecision(
         for battery: BatteryTelemetry, limitEnabled: Bool, topUp: Bool? = nil
     ) -> BatteryChargeController.Action {
@@ -298,11 +317,9 @@ extension AppState {
               !isManagingHelper,
               let bat = telemetry ?? latestSampledBattery ?? battery else { return }
         guard prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive || bat.isAdapterInhibitedSMC else { return }
-
         let now = Date()
         if let last = lastBatteryEnforceAt, now.timeIntervalSince(last) < 10 { return }
         lastBatteryEnforceAt = now
-
         let limitEnabled = prefs.chargeLimitEnabled
         let action = batteryDecision(for: bat, limitEnabled: limitEnabled)
         guard action != .none else { return }

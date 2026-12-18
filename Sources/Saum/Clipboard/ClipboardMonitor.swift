@@ -37,6 +37,7 @@ final class ClipboardMonitor {
     private var resumeTask: Task<Void, Never>?
     private var previousActiveBundleID: String?
     private var previousActiveAppName: String?
+    private var isPanelVisible = false
 
     init(store: ClipboardHistoryStore = ClipboardHistoryStore(), pasteboard: NSPasteboard = .general) {
         self.pasteboard = pasteboard
@@ -346,18 +347,34 @@ final class ClipboardMonitor {
         }
     }
 
-    private func startTimer() {
+    func setPanelVisible(_ visible: Bool) {
+        guard isPanelVisible != visible else { return }
+        isPanelVisible = visible
+        guard timer != nil else { return }
+        if visible {
+            checkPasteboard()
+        }
+        timer?.cancel()
+        timer = nil
+        startTimer(preserveBaseline: true)
+    }
+
+    private func startTimer(preserveBaseline: Bool = false) {
         guard timer == nil, recording.canRecord, isMonitoring, !observers.isEmpty else { return }
-        // Establish a fresh baseline without reading anything copied during the pause.
-        lastChangeCount = pasteboard.changeCount
-        let activeApp = NSWorkspace.shared.frontmostApplication
-        previousActiveBundleID = activeApp?.bundleIdentifier
-        previousActiveAppName = activeApp?.localizedName
+        if !preserveBaseline {
+            // Establish a fresh baseline without reading anything copied during the pause.
+            lastChangeCount = pasteboard.changeCount
+            let activeApp = NSWorkspace.shared.frontmostApplication
+            previousActiveBundleID = activeApp?.bundleIdentifier
+            previousActiveAppName = activeApp?.localizedName
+        }
+        let intervalMs = isPanelVisible ? 750 : 1800
+        let leewayMs = isPanelVisible ? 200 : 450
         let source = DispatchSource.makeTimerSource(queue: .main)
         source.schedule(
-            deadline: .now() + .milliseconds(750),
-            repeating: .milliseconds(750),
-            leeway: .milliseconds(250)
+            deadline: .now() + .milliseconds(intervalMs),
+            repeating: .milliseconds(intervalMs),
+            leeway: .milliseconds(leewayMs)
         )
         source.setEventHandler { [weak self] in
             self?.checkPasteboard()
@@ -547,6 +564,8 @@ final class ClipboardMonitor {
         }
         addObserver(center, NSWorkspace.willSleepNotification) { $0.updateRecording(.sleep) }
         addObserver(center, NSWorkspace.didWakeNotification) { $0.updateRecording(.wake) }
+        addObserver(center, NSWorkspace.screensDidSleepNotification) { $0.updateRecording(.displaySleep) }
+        addObserver(center, NSWorkspace.screensDidWakeNotification) { $0.updateRecording(.displayWake) }
         let distributed = DistributedNotificationCenter.default()
         addObserver(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.updateRecording(.lock) }
         addObserver(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.updateRecording(.unlock) }

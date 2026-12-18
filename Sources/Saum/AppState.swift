@@ -121,6 +121,8 @@ public final class AppState {
     public internal(set) var portsLogsAlertLevel: HealthLevel?
 
     public var isPopoverOpen = false
+    var isDisplaySleeping = false
+    @ObservationIgnored var sleepWakeObservers: [NSObjectProtocol] = []
     public var lastUpdated: Date?
     public var lastAuditAt: Date?
     public internal(set) var lastStartupAuditAt: Date?
