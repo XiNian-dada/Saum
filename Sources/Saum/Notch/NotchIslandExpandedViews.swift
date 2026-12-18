@@ -25,13 +25,20 @@ extension NotchIslandSurfaceView {
                                 .font(NotchType.micro)
                                 .foregroundStyle(SaumPalette.screenRecordingInUse)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.88)
                         }
                         .padding(.horizontal, 7.5)
                         .padding(.vertical, 3)
                         .background(SaumPalette.screenRecordingInUse.opacity(0.18))
                         .clipShape(Capsule())
                         .help(appState.t("notch.privacy.screen_active"))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(appState.t("notch.privacy.screen_active"))
+                    }
 
+                    expandedCameraMicDots(privacySnap)
+
+                    if privacySnap.screenRecordingActive {
                         if model.focusState.isActive {
                             let tint = NotchIslandController.color(for: model.focusState.tint)
                             Image(systemName: model.focusState.symbolName)
@@ -43,42 +50,29 @@ extension NotchIslandSurfaceView {
                                 .clipShape(Circle())
                                 .help(model.focusState.displayName)
                         }
-                    } else {
-                        if privacySnap.cameraActive || privacySnap.microphoneActive {
-                            let dotColor = privacySnap.cameraActive
-                                ? SaumPalette.cameraInUse
-                                : SaumPalette.microphoneInUse
-                            let helpText = appState.t(privacySnap.cameraActive ? "notch.privacy.dot.camera" : "notch.privacy.dot.mic")
-                            Circle()
-                                .fill(dotColor)
-                                .frame(width: 6.5, height: 6.5)
-                                .shadow(color: dotColor.opacity(0.70), radius: 3)
-                                .help(helpText)
-                        }
-                        if model.focusState.isActive {
-                            let tint = NotchIslandController.color(for: model.focusState.tint)
-                            HStack(spacing: 4.5) {
-                                Image(systemName: model.focusState.symbolName)
-                                    .symbolRenderingMode(.monochrome)
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text(model.focusState.displayName)
-                                    .font(NotchType.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                            .foregroundStyle(tint)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(tint.opacity(0.18))
-                            .clipShape(Capsule())
-                        } else {
-                            Text(formattedShortDate)
-                                .font(NotchType.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(NotchInk.secondary)
+                    } else if model.focusState.isActive {
+                        let tint = NotchIslandController.color(for: model.focusState.tint)
+                        HStack(spacing: 4.5) {
+                            Image(systemName: model.focusState.symbolName)
+                                .symbolRenderingMode(.monochrome)
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(model.focusState.displayName)
+                                .font(NotchType.caption.weight(.semibold))
                                 .lineLimit(1)
-                                .fixedSize()
+                                .truncationMode(.tail)
                         }
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(tint.opacity(0.18))
+                        .clipShape(Capsule())
+                    } else {
+                        Text(formattedShortDate)
+                            .font(NotchType.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NotchInk.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,7 +244,7 @@ extension NotchIslandSurfaceView {
                         .transition(footerSubBarTransition)
                 }
             }
-            .frame(minHeight: 26)
+            .frame(minHeight: 28)
             .modifier(NotchTierReveal(delay: SaumChoreography.footerDelay, offsetY: 4))
         }
         .padding(.horizontal, earRadius + 12)
@@ -264,6 +258,39 @@ extension NotchIslandSurfaceView {
             return content.opacity(allowWallFade ? opacity : 1)
         }
         .clipped()
+    }
+
+    @ViewBuilder
+    private func expandedCameraMicDots(_ privacySnap: PrivacySensorSnapshot) -> some View {
+        if privacySnap.cameraActive || privacySnap.microphoneActive {
+            let helpText: String = switch (privacySnap.cameraActive, privacySnap.microphoneActive) {
+            case (true, true):
+                "\(appState.t("notch.privacy.dot.camera")) · \(appState.t("notch.privacy.dot.mic"))"
+            case (true, false):
+                appState.t("notch.privacy.dot.camera")
+            case (false, _):
+                appState.t("notch.privacy.dot.mic")
+            }
+            HStack(spacing: 4) {
+                if privacySnap.cameraActive {
+                    Circle()
+                        .fill(SaumPalette.cameraInUse)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: SaumPalette.cameraInUse.opacity(0.70), radius: 3)
+                }
+                if privacySnap.microphoneActive {
+                    Circle()
+                        .fill(SaumPalette.microphoneInUse)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: SaumPalette.microphoneInUse.opacity(0.70), radius: 3)
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .help(helpText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(helpText)
+        }
     }
 
     private var footerSubBarTransition: AnyTransition {
@@ -301,22 +328,28 @@ extension NotchIslandSurfaceView {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 24, height: 22)
+                        .frame(width: 26, height: 22)
                         .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
-                        .contentShape(Capsule())
+                        .clipShape(Capsule())
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 24)
+                .frame(minWidth: 28, minHeight: 28)
+                .contentShape(Rectangle())
                 .help(appState.t("footer.more"))
                 .accessibilityLabel(appState.t("footer.more"))
             }
         }
-        .padding(.horizontal, 3)
-        .frame(height: 22)
-        .background(NotchSurface.controlFill, in: Capsule())
-        .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-        .clipShape(Capsule())
+        .padding(.horizontal, 2)
+        .frame(minHeight: 28)
+        .background {
+            Capsule()
+                .fill(NotchSurface.controlFill)
+                .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
+                .frame(height: 22)
+        }
         .fixedSize()
     }
 
@@ -416,35 +449,11 @@ extension NotchIslandSurfaceView {
             HStack(spacing: 4) {
                 ForEach(0..<presets.count, id: \.self) { index in
                     let mins = presets[index]
-                    Button(appState.f("notch.timer.preset_fmt", mins)) {
+                    footerPresetPill(appState.f("notch.timer.preset_fmt", mins), tint: amber) {
                         onStartTimer(TimeInterval(mins * 60), false)
                     }
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.90))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
-                    .background(
-                        ZStack {
-                            Capsule().fill(amber.opacity(0.18))
-                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
-                        }
-                    )
-                    .clipShape(Capsule())
-                    .buttonStyle(NotchTactileButtonStyle())
                 }
-                Button(action: onToggleTimerPresets) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .scaleEffect(0.84)
-                        .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(NotchSurface.controlFill, in: Circle())
-                        .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                }
-                .buttonStyle(NotchTactileButtonStyle())
+                footerPresetCloseButton(action: onToggleTimerPresets)
             }
             .transition(footerSubBarTransition)
         }
@@ -502,37 +511,34 @@ extension NotchIslandSurfaceView {
                     .scaleEffect(0.82)
                     .foregroundStyle(NotchInk.secondary)
                     .frame(width: 22, height: 22)
-                    .contentShape(Circle())
                     .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                     .background(Color.white.opacity(0.10), in: Circle())
+                    .frame(minWidth: 26, minHeight: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(NotchTactileButtonStyle())
             .help(appState.t("notch.timer.cancel"))
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
-        .background(tint.opacity(0.16), in: Capsule())
-        .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.5))
+        .padding(.leading, 8)
+        .padding(.trailing, 5)
+        .background {
+            Capsule()
+                .fill(tint.opacity(0.16))
+                .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.5))
+                .frame(height: 26)
+        }
         .fixedSize()
         .contextMenu { timerAdjustments(timer) }
     }
 
     @ViewBuilder
     private func timerAdjustments(_ timer: NotchTimerState) -> some View {
-        Button(appState.f("notch.timer.adjust_plus_fmt", 1)) {
-            onExtendTimer(60)
-        }
-        Button(appState.f("notch.timer.adjust_plus_fmt", 5)) {
-            onExtendTimer(5 * 60)
-        }
-        Button(appState.f("notch.timer.adjust_plus_fmt", 10)) {
-            onExtendTimer(10 * 60)
-        }
+        Button(appState.f("notch.timer.adjust_plus_fmt", 1)) { onExtendTimer(60) }
+        Button(appState.f("notch.timer.adjust_plus_fmt", 5)) { onExtendTimer(5 * 60) }
+        Button(appState.f("notch.timer.adjust_plus_fmt", 10)) { onExtendTimer(10 * 60) }
         Divider()
-        Button(appState.f("notch.timer.adjust_minus_fmt", 1)) {
-            onExtendTimer(-60)
-        }
-        .disabled(timer.remainingSeconds(at: model.clockTick) <= 60)
+        Button(appState.f("notch.timer.adjust_minus_fmt", 1)) { onExtendTimer(-60) }
+            .disabled(timer.remainingSeconds(at: model.clockTick) <= 60)
     }
 
     @ViewBuilder
@@ -548,6 +554,8 @@ extension NotchIslandSurfaceView {
                         .frame(width: 22, height: 22)
                         .background(warmGold.opacity(0.18), in: Capsule())
                         .overlay(Capsule().strokeBorder(warmGold.opacity(0.36), lineWidth: 0.5))
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .help("\(statusTip) (\(appState.t("keep_awake.stop")))")
@@ -578,14 +586,20 @@ extension NotchIslandSurfaceView {
                             .frame(width: 22, height: 22)
                             .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                             .background(Color.white.opacity(0.10), in: Circle())
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(NotchTactileButtonStyle())
                     .help(appState.t("keep_awake.stop"))
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(warmGold.opacity(0.16), in: Capsule())
-                .overlay(Capsule().strokeBorder(warmGold.opacity(0.34), lineWidth: 0.5))
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
+                .background {
+                    Capsule()
+                        .fill(warmGold.opacity(0.16))
+                        .overlay(Capsule().strokeBorder(warmGold.opacity(0.34), lineWidth: 0.5))
+                        .frame(height: 26)
+                }
                 .fixedSize()
                 .help(statusTip)
                 .contextMenu {
@@ -595,25 +609,10 @@ extension NotchIslandSurfaceView {
             }
         } else if model.showKeepAwakePresetBar {
             HStack(spacing: 4) {
-                keepAwakePresetButton(appState.t("keep_awake.preset.short_30m")) {
-                    onStartKeepAwakeTimed(30 * 60)
-                }
-                keepAwakePresetButton(appState.t("keep_awake.preset.short_1h")) {
-                    onStartKeepAwakeTimed(60 * 60)
-                }
-                keepAwakePresetButton(appState.t("keep_awake.preset.short_indef")) {
-                    onStartKeepAwakeIndefinite()
-                }
-                Button(action: onToggleKeepAwakePresets) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .scaleEffect(0.84)
-                        .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(NotchSurface.controlFill, in: Circle())
-                        .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                }
-                .buttonStyle(NotchTactileButtonStyle())
+                footerPresetPill(appState.t("keep_awake.preset.short_30m"), tint: warmGold) { onStartKeepAwakeTimed(30 * 60) }
+                footerPresetPill(appState.t("keep_awake.preset.short_1h"), tint: warmGold) { onStartKeepAwakeTimed(60 * 60) }
+                footerPresetPill(appState.t("keep_awake.preset.short_indef"), tint: warmGold) { onStartKeepAwakeIndefinite() }
+                footerPresetCloseButton(action: onToggleKeepAwakePresets)
             }
             .transition(footerSubBarTransition)
         }
@@ -643,24 +642,48 @@ extension NotchIslandSurfaceView {
         Button(appState.t("keep_awake.stop"), action: onStopKeepAwake)
     }
 
-    func keepAwakePresetButton(_ title: String, action: @escaping () -> Void) -> some View {
-        let warmGold = Color(red: 0.96, green: 0.78, blue: 0.44)
-        return Button(title, action: action)
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(.white.opacity(0.90))
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(
-                ZStack {
-                    Capsule().fill(warmGold.opacity(0.18))
-                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
-                }
-            )
-            .clipShape(Capsule())
-            .buttonStyle(NotchTactileButtonStyle())
+    func footerPresetPill(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.90))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(
+                    ZStack {
+                        Capsule().fill(tint.opacity(0.18))
+                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
+                    }
+                )
+                .clipShape(Capsule())
+                .frame(minWidth: 28, minHeight: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+    }
+
+    func footerPresetCloseButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
+                .scaleEffect(0.84)
+                .foregroundStyle(NotchInk.secondary)
+                .frame(width: 22, height: 22)
+                .background(
+                    ZStack {
+                        Circle().fill(NotchSurface.controlFill)
+                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
+                    }
+                )
+                .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
+                .clipShape(Circle())
+                .frame(minWidth: 28, minHeight: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NotchTactileButtonStyle())
     }
 
 }

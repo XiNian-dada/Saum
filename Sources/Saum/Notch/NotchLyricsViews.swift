@@ -527,9 +527,26 @@ struct NotchCollapsedLyricStripView: View {
 
     @State private var syncNow = Date()
 
-    private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
+    private var calmAccentNSColor: NSColor { Self.calmChinAccentColor(from: accentNSColor) }
+    private var lyricHighlightColor: Color { Color(nsColor: calmAccentNSColor) }
     private var lineAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.14) : SaumMotion.Notch.content
+    }
+
+    /// Blends ~72% warm white with 28% resolved album accent (clamped to high brightness and low saturation <= 0.26)
+    /// so resting collapsed-chin lyrics stay calm in peripheral vision during long coding or reading sessions.
+    private static func calmChinAccentColor(from accent: NSColor) -> NSColor {
+        let resolved = NotchLyricHighlightColor.resolve(accent)
+        guard let rgb = resolved.usingColorSpace(.deviceRGB) ?? accent.usingColorSpace(.deviceRGB) else {
+            return NSColor(calibratedWhite: 0.97, alpha: 1.0)
+        }
+        let r = min(max(0.72 * 1.000 + 0.28 * rgb.redComponent, 0), 1)
+        let g = min(max(0.72 * 0.992 + 0.28 * rgb.greenComponent, 0), 1)
+        let b = min(max(0.72 * 0.980 + 0.28 * rgb.blueComponent, 0), 1)
+        let blended = NSColor(deviceRed: r, green: g, blue: b, alpha: 1.0)
+        var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, alpha: CGFloat = 0
+        blended.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
+        return NSColor(deviceHue: hue, saturation: min(sat, 0.26), brightness: max(bri, 0.94), alpha: 1.0)
     }
 
     private struct SyncTaskKey: Equatable {
@@ -541,9 +558,7 @@ struct NotchCollapsedLyricStripView: View {
         let lineCount: Int
     }
 
-    private var currentElapsed: TimeInterval {
-        track.estimatedElapsed(at: syncNow)
-    }
+    private var currentElapsed: TimeInterval { track.estimatedElapsed(at: syncNow) }
 
     var body: some View {
         let frame = track.duration > 1.0 ? lyrics?.frame(at: currentElapsed, trackDuration: track.duration) : nil
@@ -566,14 +581,14 @@ struct NotchCollapsedLyricStripView: View {
             } else if let frame {
                 if frame.isInterlude {
                     NotchLyricInterludeDots(
-                        tint: accentNSColor,
+                        tint: calmAccentNSColor,
                         isPlaying: track.isPlaying,
                         reduceMotion: reduceMotion,
                         dotSize: 4.2,
                         spacing: 4.5
                     )
                     .frame(width: 24, height: 12)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 3)
                     .id(stageID)
                     .transition(reduceMotion ? .opacity : .compactChinLyricLine)
                 } else if let activeText = frame.activeText {
@@ -584,14 +599,14 @@ struct NotchCollapsedLyricStripView: View {
                 // Held chin during a track skip while the next song's lyrics load: keep calm breathing dots
                 // instead of collapsing the chin or flashing an empty bar.
                 NotchLyricInterludeDots(
-                    tint: accentNSColor,
+                    tint: calmAccentNSColor,
                     isPlaying: track.isPlaying,
                     reduceMotion: reduceMotion,
                     dotSize: 4.2,
                     spacing: 4.5
                 )
                 .frame(width: 24, height: 12)
-                .padding(.bottom, 2)
+                .padding(.bottom, 3)
                 .id("\(track.trackID):chin:loading")
                 .transition(reduceMotion ? .opacity : .compactChinLyricLine)
             }
@@ -604,8 +619,8 @@ struct NotchCollapsedLyricStripView: View {
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: .white, location: 0.16),
-                    .init(color: .white, location: 0.84),
+                    .init(color: .white, location: 0.12),
+                    .init(color: .white, location: 0.86),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
@@ -648,7 +663,7 @@ struct NotchCollapsedLyricStripView: View {
                 NotchCompactTimedLyricLine(
                     words: words,
                     track: track,
-                    accentNSColor: accentNSColor,
+                    accentNSColor: calmAccentNSColor,
                     reduceMotion: reduceMotion
                 )
             } else {
@@ -658,10 +673,10 @@ struct NotchCollapsedLyricStripView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                     .truncationMode(.tail)
-                    .padding(.bottom, 2)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
         }
+        .padding(.bottom, 3)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: text))
         .id(stageID)

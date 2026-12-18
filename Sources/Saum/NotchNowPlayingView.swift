@@ -364,6 +364,7 @@ struct NotchNowPlayingCardView: View {
                 )
                 .id(MusicRecordingKey(track))
                 .transition(.identity)
+                .zIndex(1)
             }
 
             // Apple Music Synchronized 3-Line Lyrics Stage
@@ -603,7 +604,7 @@ private struct NotchNowPlayingScrubberRow: View {
                     trailingColor: Color.white.opacity(isEngaged ? 0.96 : 0.84),
                     gleamIntensity: 0
                 )
-                .frame(height: 16)
+                .frame(height: 24)
                 .overlay(alignment: .leading) {
                     if let hoverFraction, canSeek, dragScrubFraction == nil {
                         Rectangle().fill(.white.opacity(0.48))
@@ -632,7 +633,8 @@ private struct NotchNowPlayingScrubberRow: View {
                 .modifier(MusicScrubGesture(width: w, fraction: $dragScrubFraction, hover: $hoverFraction, onSeek: onSeek))
                 .help(L10n.string("notch.music.scrub_help", language: language))
             }
-            .frame(height: 16)
+            .frame(height: 24)
+            .padding(.vertical, -4)
             .allowsHitTesting(canSeek)
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: L10n.string("notch.music.progress", language: language)))

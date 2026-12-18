@@ -26,6 +26,7 @@ struct NotchIslandSurfaceView: View {
     var onOpenNotification: (NotchNotificationItem) -> Void = { _ in }
     var onDismissNotification: (String) -> Void = { _ in }
     var onDismissAllNotifications: () -> Void = {}
+    var onCycleNotifications: () -> Void = {}
     var onStartTimer: (TimeInterval, Bool) -> Void = { _, _ in }
     var onExtendTimer: (TimeInterval) -> Void = { _ in }
     var onToggleTimerPause: () -> Void = {}
@@ -95,7 +96,6 @@ struct NotchIslandSurfaceView: View {
             return 11
         }
     }
-
     var elevation: NotchElevation {
         switch model.phase {
         case .collapsed:
@@ -108,7 +108,6 @@ struct NotchIslandSurfaceView: View {
             return .sheet
         }
     }
-
     var semanticAmbientTint: Color? {
         switch model.phase {
         case .nowPlaying:
@@ -189,7 +188,6 @@ struct NotchIslandSurfaceView: View {
             return nil
         }
     }
-
     var completionEventID: String? {
         switch model.phase {
         case .downloadProgress:
@@ -211,7 +209,6 @@ struct NotchIslandSurfaceView: View {
             return nil
         }
     }
-
     func topAnchorTransition(offsetY: CGFloat) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
         return .notchMorph(offsetY: offsetY, scale: 0.97, blurRadius: 3)
@@ -292,7 +289,6 @@ struct NotchIslandSurfaceView: View {
                             SaumSpecularSheen(progress: completionSheenProgress, peakOpacity: SaumEdgeLight.cardSheenOpacity, bandWidthFraction: 0.32)
                         }
                     }
-
                     // SwiftUI can reorder a departing sibling behind equal-z content during removal.
                     .zIndex(-1)
 
@@ -720,7 +716,11 @@ struct NotchIslandSurfaceView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 VStack(spacing: 4) {
-                    HStack(spacing: 5) { glyph; indicator; caption }
+                    HStack(spacing: 5) {
+                        glyph
+                        indicator
+                        caption
+                    }
                     detail
                 }
                 .padding(.horizontal, earRadius + 12)

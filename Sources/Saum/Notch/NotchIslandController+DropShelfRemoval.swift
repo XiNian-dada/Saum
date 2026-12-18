@@ -28,6 +28,21 @@ extension NotchIslandController {
         undo.task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled, let self else { return }
+            if self.isPointerInsideIsland {
+                while self.isPointerInsideIsland {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled else { return }
+                }
+                while true {
+                    try? await Task.sleep(for: .milliseconds(1800))
+                    guard !Task.isCancelled else { return }
+                    if !self.isPointerInsideIsland { break }
+                    while self.isPointerInsideIsland {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard !Task.isCancelled else { return }
+                    }
+                }
+            }
             withAnimation(self.notchAnimation(SaumMotion.Notch.exit)) {
                 self.commitDropShelfClearUndo()
             }

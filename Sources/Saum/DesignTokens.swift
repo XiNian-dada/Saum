@@ -103,9 +103,9 @@ enum NotchInk {
     /// Regular rows, action labels, idle utility icons.
     static let secondary = Color.white.opacity(0.80)
     /// Weekday headers, secondary captions, timestamps.
-    static let tertiary = Color.white.opacity(0.46)
+    static let tertiary = Color.white.opacity(0.56)
     /// Disabled controls, muted placeholders.
-    static let quaternary = Color.white.opacity(0.22)
+    static let quaternary = Color.white.opacity(0.26)
 }
 
 /// Restrained dark-surface fill and top-lit specular highlight tokens for Bento cards & controls inside the pure-black shell.

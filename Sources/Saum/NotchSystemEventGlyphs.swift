@@ -580,31 +580,31 @@ struct NotchAirPodsListeningModeGlyph: View {
     }
 
     var body: some View {
-        ZStack {
-            if mode != .off {
-                Circle()
-                    .fill(accentColor.opacity(0.24))
-                    .frame(width: 16, height: 16)
-                    .blur(radius: 3.5)
-                    .frame(width: 22, height: 22)
-                    .clipShape(Circle())
-                    .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: mode)
-            }
+        Color.clear
+            .frame(width: compact ? 24 : 42, height: 22)
+            .overlay {
+                ZStack {
+                    if mode != .off {
+                        Circle()
+                            .fill(accentColor.opacity(0.24))
+                            .frame(width: 16, height: 16)
+                            .blur(radius: 3.5)
+                            .frame(width: 22, height: 22)
+                            .clipShape(Circle())
+                            .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: mode)
+                    }
 
-            AirPodsListeningModeCanvas(
-                mode: mode,
-                pulse: reduceMotion ? 1.0 : pulseProgress
-            )
-            .frame(width: compact ? 22 : 28, height: compact ? 22 : 22)
-        }
-        .frame(width: compact ? 24 : 42, height: 22)
-        .clipped()
-        .onAppear {
-            triggerPulse()
-        }
-        .onChange(of: mode) { _, _ in
-            triggerPulse()
-        }
+                    AirPodsListeningModeCanvas(
+                        mode: mode,
+                        pulse: reduceMotion ? 1.0 : pulseProgress
+                    )
+                    .frame(width: compact ? 24 : 28, height: 26)
+                }
+                .frame(width: compact ? 24 : 42, height: 26)
+                .clipped()
+            }
+            .onAppear { triggerPulse() }
+            .onChange(of: mode) { _, _ in triggerPulse() }
     }
 
     func triggerPulse() {
@@ -664,8 +664,8 @@ struct AirPodsListeningModeCanvas: View, Animatable {
             case .noiseCancellation:
                 // Protective indigo acoustic shield contracting inward around the listener
                 let tint = Color(red: 0.40, green: 0.58, blue: 1.0)
-                let innerR: CGFloat = 7.4 + (1.0 - p) * 2.2
-                let outerR: CGFloat = 9.9 + (1.0 - p) * 2.6
+                let innerR: CGFloat = 7.2 + (1.0 - p) * 1.4
+                let outerR: CGFloat = 9.4 + (1.0 - p) * 1.4
                 for side in [-1.0, 1.0] {
                     let startA = side > 0 ? -52.0 : 128.0
                     let endA = side > 0 ? 52.0 : 232.0

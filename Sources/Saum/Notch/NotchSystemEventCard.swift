@@ -17,12 +17,24 @@ struct NotchSystemEventCard: View {
     let onDismiss: (() -> Void)?
 
     static let wideDetailsHeight: CGFloat = 38
+    static let listeningModeWideDetailsHeight: CGFloat = 32
     static let crowdedDetailsHeight: CGFloat = 58
 
     var wideBottomHorizontalPadding: CGFloat { 24 }
 
-    static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
+    private var isListeningMode: Bool {
+        if case .listeningMode = payload { return true }
+        return false
+    }
+
+    static func wideDetailsHeight(for payload: NotchSystemEventPayload?) -> CGFloat {
+        if case .listeningMode = payload { return listeningModeWideDetailsHeight }
+        return wideDetailsHeight
+    }
+
+    static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect], for payload: NotchSystemEventPayload? = nil) -> CGFloat? {
         let available = NotchRestingLayout.sideClearance(cutout: cutout, menuBar: bar, statusFrames: statusFrames) - 10
+        if case .listeningMode = payload { return available >= 44 ? min(72, available) : nil }
         return available >= 54 ? min(76, available) : nil
     }
 
@@ -44,8 +56,8 @@ struct NotchSystemEventCard: View {
 
                     bottomRow(compact: false)
                         .padding(.horizontal, wideBottomHorizontalPadding)
-                        .padding(.bottom, 8)
-                        .frame(height: Self.wideDetailsHeight, alignment: .center)
+                        .padding(.bottom, isListeningMode ? 6 : 8)
+                        .frame(height: Self.wideDetailsHeight(for: payload), alignment: .center)
                         .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
                 }
             } else {
@@ -304,25 +316,29 @@ struct NotchSystemEventCard: View {
         foreground: Color = .white.opacity(0.92),
         fill: Color,
         stroke: Color? = nil,
-        horizontalPadding: CGFloat = 7,
+        horizontalPadding: CGFloat = 8,
         action: @escaping () -> Void
     ) -> some View {
-        Button(title, action: action)
-            .font(NotchType.caption.weight(.semibold))
-            .foregroundStyle(foreground)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, 3)
-            .background(fill, in: Capsule())
-            .overlay {
-                if let stroke {
-                    Capsule().strokeBorder(stroke, lineWidth: 0.5)
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(NotchType.caption.weight(.semibold))
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, 3.5)
+                .background(fill, in: Capsule())
+                .overlay {
+                    if let stroke {
+                        Capsule().strokeBorder(stroke, lineWidth: 0.5)
+                    }
                 }
-            }
-            .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
-            .accessibilityLabel(Text(verbatim: title))
-            .accessibilityHint(Text(verbatim: L10n.string("notch.event.action_hint", language: language)))
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityHint(Text(verbatim: L10n.string("notch.event.action_hint", language: language)))
     }
 
     @ViewBuilder

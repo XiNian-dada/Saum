@@ -23,6 +23,8 @@ final class NotchGesturePanel: NSPanel {
     private var rubberBandAccumulatedPull: CGFloat = 0
     private var verticalAccumulatedY: CGFloat = 0
     private var verticalConsumedInGesture = false
+    private var beganAtVerticalScrollTop = true
+    private var interceptedVerticalGesture = false
 
     override var canBecomeKey: Bool { allowsKeyboardFocus }
 
@@ -63,7 +65,15 @@ final class NotchGesturePanel: NSPanel {
         let interceptsHorizontal = interceptsHorizontalScrollProvider?() ?? false
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
+        let physicalDownDelta = event.isDirectionInvertedFromDevice ? dy : -dy
+        let activeScrollView = activeVerticalScrollView(at: event.locationInWindow)
         guard event.momentumPhase == [] else {
+            if interceptedVerticalGesture {
+                if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+                    interceptedVerticalGesture = false
+                }
+                return
+            }
             if !interceptsHorizontal || abs(dy) >= abs(dx) { super.scrollWheel(with: event) }
             return
         }
@@ -72,12 +82,27 @@ final class NotchGesturePanel: NSPanel {
             horizontalConsumedInGesture = false
             verticalAccumulatedY = 0
             verticalConsumedInGesture = false
+            if event.phase == .began {
+                interceptedVerticalGesture = false
+                beganAtVerticalScrollTop = activeScrollView.map(isScrollViewAtTop) ?? true
+            } else {
+                beganAtVerticalScrollTop = true
+            }
+        }
+        if abs(dy) >= abs(dx), let activeScrollView, activeScrollView.documentView != nil {
+            let atTop = isScrollViewAtTop(activeScrollView)
+            let mayCollapse = event.phase != [] && physicalDownDelta < 0 && atTop && beganAtVerticalScrollTop
+            if !mayCollapse {
+                verticalAccumulatedY = 0
+                super.scrollWheel(with: event)
+                return
+            }
         }
         if event.phase != .ended && event.phase != .cancelled && abs(dy) > abs(dx) && !verticalConsumedInGesture {
-            let physicalDownDelta = event.isDirectionInvertedFromDevice ? dy : -dy
             verticalAccumulatedY += physicalDownDelta
             if abs(verticalAccumulatedY) > 14 {
                 verticalConsumedInGesture = event.phase != []
+                interceptedVerticalGesture = true
                 onVerticalSwipeDelta?(verticalAccumulatedY)
                 verticalAccumulatedY = 0
                 return
@@ -167,6 +192,28 @@ final class NotchGesturePanel: NSPanel {
         }
 
         super.scrollWheel(with: event)
+    }
+
+    private func isScrollViewAtTop(_ scrollView: NSScrollView) -> Bool {
+        guard let documentView = scrollView.documentView else { return true }
+        if documentView.isFlipped {
+            return scrollView.contentView.bounds.origin.y <= 0.5
+        }
+        return scrollView.contentView.bounds.maxY >= documentView.frame.height - 0.5
+    }
+
+    private func activeVerticalScrollView(at locationInWindow: CGPoint) -> NSScrollView? {
+        guard let contentView else { return nil }
+        var view = contentView.superview?.hitTest(locationInWindow) ?? contentView.hitTest(locationInWindow)
+        while let current = view {
+            if let scrollView = current as? NSScrollView,
+               let documentView = scrollView.documentView,
+               documentView.frame.height > scrollView.contentView.bounds.height + 1 {
+                return scrollView
+            }
+            view = current.superview
+        }
+        return nil
     }
 }
 
@@ -459,19 +506,15 @@ struct NotchCircleIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            let circle = Image(systemName: systemName)
+            let diameter: CGFloat = 22
+            let hit = hitSize ?? max(diameter, 28)
+            Image(systemName: systemName)
                 .font(.system(size: fontSize, weight: fontWeight))
                 .foregroundStyle(NotchInk.secondary)
-                .frame(width: 22, height: 22)
+                .frame(width: diameter, height: diameter)
                 .notchControlChrome(in: Circle())
-            if let hitSize {
-                circle
-                    .frame(width: hitSize, height: hitSize)
-                    .contentShape(Rectangle())
-            } else {
-                circle
-                    .contentShape(Circle())
-            }
+                .frame(width: hit, height: hit)
+                .contentShape(Circle())
         }
         .buttonStyle(NotchTactileButtonStyle(pressScale: pressScale))
         .help(helpText)

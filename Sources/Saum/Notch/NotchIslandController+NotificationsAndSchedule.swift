@@ -362,6 +362,17 @@ extension NotchIslandController {
         }
     }
 
+    @MainActor
+    func cycleNotificationOverflow() {
+        guard model.phase == .notificationStack, notificationQueue.overflowCount > 0 else { return }
+        notificationQueue.rotateOverflowPage()
+        performNotchHaptic(.alignment)
+        withAnimation(notchAnimation(SaumMotion.Notch.content)) {
+            model.visibleNotifications = visibleNotificationRows()
+            model.notificationOverflowCount = notificationQueue.overflowCount
+        }
+    }
+
     func scheduleNextNotificationExpiration() {
         notificationExpiryTask?.cancel()
         notificationExpiryTask = nil

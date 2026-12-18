@@ -49,7 +49,7 @@ extension NotchIslandSurfaceView {
                         systemName: "xmark",
                         fontSize: 10,
                         fontWeight: .semibold,
-                        hitSize: 24,
+                        hitSize: 28,
                         pressScale: 0.90,
                         helpText: appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"),
                         action: onDismissAllNotifications
@@ -97,16 +97,28 @@ extension NotchIslandSurfaceView {
                 }
 
                 if model.notificationOverflowCount > 0 {
-                    Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
+                    Button(action: onCycleNotifications) {
+                        HStack(spacing: 4) {
+                            Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 8.5, weight: .semibold))
+                        }
                         .font(NotchType.micro.weight(.medium))
                         .foregroundStyle(NotchInk.tertiary)
                         .monospacedDigit()
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
-                        .visualEffect { content, proxy in
-                            let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
-                            return content.opacity(allowWallFade ? max(0, min(1, room / 6)) : 1)
-                        }
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 24)
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(Capsule())
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 4)
+                    .visualEffect { content, proxy in
+                        let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
+                        return content.opacity(allowWallFade ? max(0, min(1, room / 6)) : 1)
+                    }
                 }
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 8)

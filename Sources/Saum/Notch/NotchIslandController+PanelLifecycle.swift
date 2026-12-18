@@ -342,6 +342,7 @@ extension NotchIslandController {
             onOpenNotification: { [weak self] item in self?.openNotificationItem(item) },
             onDismissNotification: { [weak self] id in self?.dismissNotificationItem(id: id) },
             onDismissAllNotifications: { [weak self] in self?.dismissAllNotifications(userInitiated: true) },
+            onCycleNotifications: { [weak self] in self?.cycleNotificationOverflow() },
             onStartTimer: { [weak self] duration, isBreak in self?.startTimer(duration: duration, isBreak: isBreak) },
             onExtendTimer: { [weak self] delta in self?.extendTimer(by: delta) },
             onToggleTimerPause: { [weak self] in self?.toggleTimerPause() },

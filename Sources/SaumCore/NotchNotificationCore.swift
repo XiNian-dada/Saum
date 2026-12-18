@@ -165,6 +165,14 @@ public struct NotchNotificationQueue: Sendable, Equatable {
         items.isEmpty
     }
 
+    /// Advances the hidden notification page so the next queued burst becomes visible.
+    public mutating func rotateOverflowPage() {
+        guard items.count > Self.maxVisibleCount else { return }
+        let visiblePage = Array(items.prefix(Self.maxVisibleCount))
+        items.removeFirst(Self.maxVisibleCount)
+        items.append(contentsOf: visiblePage)
+    }
+
     var recentFingerprintCount: Int {
         recentFingerprints.count
     }

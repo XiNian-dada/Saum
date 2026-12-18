@@ -190,7 +190,25 @@ final class NotchIslandModel {
     var downloadCardItem: DownloadProgressItem?
     var isDownloadInteractionActive = false
     var onDownloadInteractionChanged: ((Bool) -> Void)?
-    var systemEventWingWidth: CGFloat?
+    private var rawSystemEventWingWidth: CGFloat?
+    var systemEventWingWidth: CGFloat? {
+        get {
+            if case .listeningMode = systemEvent {
+                if let raw = rawSystemEventWingWidth {
+                    return min(72, raw)
+                }
+                if hasHardwareNotch, restingSideClearance < 10_000 {
+                    let available = restingSideClearance - 10
+                    return available >= 44 ? min(72, available) : nil
+                }
+                return nil
+            }
+            return rawSystemEventWingWidth
+        }
+        set {
+            rawSystemEventWingWidth = newValue
+        }
+    }
     var systemEventDetailsRevealed = false
     var activeTimer: NotchTimerState?
     var showTimerPresetBar: Bool = false
@@ -445,8 +463,8 @@ final class NotchIslandModel {
                 if calendarAccess != .authorized {
                     return 46
                 }
-                // Day-strip header (34pt) + card padding (20pt) + adaptive scrollable event list height.
-                return 54 + expandedEventListHeight
+                // Day-strip header (28pt) + dividers/spacing (15pt) + card padding (20pt) + adaptive scrollable event list height.
+                return 63 + expandedEventListHeight
             }()
             return topBarHeight + footerAndChrome + calendarHeight
         case .dropShelf:
@@ -500,7 +518,7 @@ final class NotchIslandModel {
             if weatherWingWidth != nil { return notchHeight + NotchWeatherGreetingCard.wideDetailsHeight }
             return notchHeight + NotchWeatherGreetingCard.crowdedDetailsHeight
         case .systemEvent:
-            if systemEventWingWidth != nil { return notchHeight + NotchSystemEventCard.wideDetailsHeight }
+            if systemEventWingWidth != nil { return notchHeight + NotchSystemEventCard.wideDetailsHeight(for: systemEvent) }
             return notchHeight + NotchSystemEventCard.crowdedDetailsHeight
         case .volumeHUD:
             return max(notchHeight + 4, 38)

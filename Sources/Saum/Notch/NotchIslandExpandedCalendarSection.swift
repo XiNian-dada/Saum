@@ -9,7 +9,7 @@ extension NotchIslandSurfaceView {
         let agenda = model.currentDayAgenda
         let dayRange = NotchSchedulePlanner.defaultDayOffsetRange
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             if model.calendarAccess != .authorized {
                 HStack(spacing: 8) {
                     Image(systemName: "calendar")
@@ -34,7 +34,7 @@ extension NotchIslandSurfaceView {
             } else {
                 // Sleek 7-day Switcher Header (Arrows + Relative Day Label | 7 Interactive Day Pips with Event Dots)
                 HStack(spacing: 6) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 1) {
                         Button {
                             onSelectDayOffset(model.selectedDayOffset - 1)
                         } label: {
@@ -51,6 +51,8 @@ extension NotchIslandSurfaceView {
                                     }
                                 )
                                 .clipShape(Circle())
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
                         .disabled(model.selectedDayOffset <= dayRange.lowerBound)
@@ -96,6 +98,8 @@ extension NotchIslandSurfaceView {
                                     }
                                 )
                                 .clipShape(Circle())
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
                         .disabled(model.selectedDayOffset >= dayRange.upperBound)
@@ -105,7 +109,7 @@ extension NotchIslandSurfaceView {
 
                     Spacer(minLength: 4)
 
-                    HStack(spacing: 3) {
+                    HStack(spacing: 2) {
                         ForEach(resolvedSevenDayAgendas) { item in
                             let isSelected = (item.dayOffset == model.selectedDayOffset)
                             let isToday = (item.dayOffset == 0)
@@ -152,6 +156,8 @@ extension NotchIslandSurfaceView {
                                         }
                                     }
                                 }
+                                .frame(width: 25, height: 28)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(NotchTactileButtonStyle())
                             .accessibilityLabel(dayHeaderTitle(for: item))
@@ -159,7 +165,7 @@ extension NotchIslandSurfaceView {
                         }
                     }
                 }
-                .frame(height: 24)
+                .frame(height: 28)
 
                 Rectangle()
                     .fill(Color.white.opacity(0.08))
