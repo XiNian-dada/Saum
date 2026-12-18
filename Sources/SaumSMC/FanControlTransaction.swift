@@ -79,7 +79,8 @@ enum FanControlTransaction {
         var attempted: [String] = []
         do {
             for change in changes {
-                // Some drivers apply an update before reporting its failure.
+                // Firmware may apply a write before returning an error. Probe live state before recovery;
+                // blindly replaying old bytes can undo a later safety transition or be rejected by firmware.
                 attempted.append(change.key)
                 try write(change.key, change.bytes)
             }

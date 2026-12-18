@@ -71,7 +71,8 @@ public enum DischargeControlTransaction {
         do {
             // Inhibit charging (including CH0C) before asserting CH0I/CHIE.
             try writeCharging(disabledChargingState)
-            // A driver may apply a write before reporting failure, so even a throwing write needs recovery.
+            // IOKit can report a write failure after firmware changed the register; a blind retry is unsafe.
+            // Read back and verify discharge is disabled before restoring any original charging state.
             dischargeWriteAttempted = true
             try writeDischarge()
             guard try readbackVerify() else { throw SMCError.unsupportedType("discharge readback verification") }

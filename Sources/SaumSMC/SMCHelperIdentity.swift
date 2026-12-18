@@ -25,9 +25,7 @@ public struct SMCHelperIdentity {
     public init?(allowedUID: uid_t, publisherDigest: String) {
         guard allowedUID != 0, Self.isPublisherDigest(publisherDigest) else { return nil }
         let expression = "identifier \"\(Self.appIdentifier)\""
-        var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess,
-              let requirement else { return nil }
+        guard let requirement = Self.createRequirement(expression) else { return nil }
         self.allowedUID = allowedUID
         self.requirement = requirement
         self.pinnedPublisherDigest = publisherDigest
@@ -36,9 +34,7 @@ public struct SMCHelperIdentity {
     public init?(allowedUID: uid_t, codeHash: String) {
         guard allowedUID != 0, Self.isCodeHash(codeHash) else { return nil }
         let expression = "identifier \"\(Self.appIdentifier)\" and cdhash H\"\(codeHash)\""
-        var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess,
-              let requirement else { return nil }
+        guard let requirement = Self.createRequirement(expression) else { return nil }
         self.allowedUID = allowedUID
         self.requirement = requirement
         self.pinnedPublisherDigest = nil
@@ -78,23 +74,14 @@ public struct SMCHelperIdentity {
     }
 
     public static func currentAppCodeHash() -> String? {
-        var code: SecCode?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
-              validateRunningCode(code, requirement: nil, pinnedPublisherDigest: nil),
-              let info = signingInformation(code, flags: SecCSFlags(rawValue: kSecCSSigningInformation)),
-              info[kSecCodeInfoIdentifier] as? String == appIdentifier,
-              leafCertificateDigest(from: info) != nil,
+        guard let info = currentAppSigningInformation(),
               let hash = info[kSecCodeInfoUnique] as? Data else { return nil }
         let hex = hash.map { String(format: "%02x", $0) }.joined()
         return isCodeHash(hex) ? hex : nil
     }
 
     public static func currentAppPublisherDigest() -> String? {
-        var code: SecCode?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
-              validateRunningCode(code, requirement: nil, pinnedPublisherDigest: nil),
-              let info = signingInformation(code, flags: SecCSFlags(rawValue: kSecCSSigningInformation)),
-              info[kSecCodeInfoIdentifier] as? String == appIdentifier,
+        guard let info = currentAppSigningInformation(),
               let digest = leafCertificateDigest(from: info),
               isPublisherDigest(digest) else { return nil }
         return digest
@@ -108,6 +95,22 @@ public struct SMCHelperIdentity {
             else { return false }
         }
         return true
+    }
+
+    private static func createRequirement(_ expression: String) -> SecRequirement? {
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess else { return nil }
+        return requirement
+    }
+
+    private static func currentAppSigningInformation() -> [CFString: Any]? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              validateRunningCode(code, requirement: nil, pinnedPublisherDigest: nil),
+              let info = signingInformation(code, flags: SecCSFlags(rawValue: kSecCSSigningInformation)),
+              info[kSecCodeInfoIdentifier] as? String == appIdentifier,
+              leafCertificateDigest(from: info) != nil else { return nil }
+        return info
     }
 
     private static func leafCertificateDigest(from info: [CFString: Any]) -> String? {
