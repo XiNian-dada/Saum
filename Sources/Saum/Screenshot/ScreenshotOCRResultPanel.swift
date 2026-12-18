@@ -59,7 +59,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         text.textColor = .white
         text.insertionPointColor = .white
         text.font = .systemFont(ofSize: 13)
-        text.textContainerInset = NSSize(width: 4, height: 8)
+        text.textContainerInset = NSSize(width: 0, height: 8)
         text.autoresizingMask = [.width]
         text.isVerticallyResizable = true
         text.textContainer?.widthTracksTextView = true
@@ -71,26 +71,44 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let actions = NSStackView()
         actions.spacing = 8
         actions.translatesAutoresizingMaskIntoConstraints = false
-        for (key, action) in [
-            ("screenshot.ocr.copy_selected", #selector(copySelected)),
-            ("screenshot.ocr.copy_all", #selector(copyAll)),
-            ("screenshot.ocr.open_url", #selector(openURL))
+        for (key, symbol, prominent, action) in [
+            ("screenshot.ocr.copy_selected", "selection.pin.in.out", false, #selector(copySelected)),
+            ("screenshot.ocr.copy_all", "doc.on.doc.fill", true, #selector(copyAll)),
+            ("screenshot.ocr.open_url", "arrow.up.right", false, #selector(openURL))
         ] {
-            let button = NSButton(title: L10n.string(key, language: language), target: self, action: action)
-            button.bezelStyle = .accessoryBarAction
+            let button = ScreenshotPillButton(
+                title: L10n.string(key, language: language),
+                symbolName: symbol,
+                backgroundColor: prominent ? .controlAccentColor : NSColor.white.withAlphaComponent(0.14),
+                cornerRadius: 6,
+                fixedHeight: 26
+            )
+            button.target = self
+            button.action = action
             if key == "screenshot.ocr.open_url" {
                 openButton = button
                 button.isHidden = result.firstURL == nil
             }
             actions.addArrangedSubview(button)
         }
+        let separator = NSView()
+        separator.wantsLayer = true
+        separator.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        glass.addSubview(separator)
+        let contentInset: CGFloat = 16
+        let separatorHeight = 1 / (NSScreen.main?.backingScaleFactor ?? 2)
         glass.addSubview(actions)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
-            scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12),
+            scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: contentInset),
+            scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -contentInset),
             scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: 8),
-            scroll.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
-            actions.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 16),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -8),
+            separator.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 12),
+            separator.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -12),
+            separator.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
+            separator.heightAnchor.constraint(equalToConstant: separatorHeight),
+            actions.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: contentInset),
             actions.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -14),
             actions.trailingAnchor.constraint(lessThanOrEqualTo: glass.trailingAnchor, constant: -12)
         ])

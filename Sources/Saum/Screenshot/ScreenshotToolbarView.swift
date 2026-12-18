@@ -81,6 +81,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         wantsLayer = true
         layer?.cornerRadius = 14
         layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
         if reduceTransparency {
             layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
         }
@@ -336,6 +337,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             groups.orientation = .vertical
             groups.alignment = .leading
         }
+        groups.spacing = wrapsActions ? 6 : 4
         pendingWrapTransition = previousWrapsActions != wrapsActions
         pendingColorTransition = previousColorMenu != usesColorMenu
         pendingLayoutPresentation = presentation
@@ -403,7 +405,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         let animation = CAKeyframeAnimation(keyPath: "opacity")
         animation.values = [opacity, 0, 0, 1]
         animation.keyTimes = [0, 0.12, 0.62, 1]
-        animation.duration = 0.12
+        animation.duration = 0.15
         animation.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeOut), count: 3)
         animation.beginTime = layer.convertTime(startTime, from: nil)
         layer.add(animation, forKey: "saum.toolbarLayout.opacity")
@@ -443,7 +445,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         button.toolTip = tooltip
         button.setAccessibilityLabel(tooltip)
         button.wantsLayer = true
-        button.layer?.cornerRadius = 7
+        button.layer?.cornerRadius = 6
         button.layer?.cornerCurve = .continuous
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
@@ -467,7 +469,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             symbolWeight: .semibold,
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .controlAccentColor,
-            cornerRadius: 8,
+            cornerRadius: 6,
             horizontalPadding: 11,
             fixedHeight: 26
         )
@@ -523,11 +525,25 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 @MainActor
 final class ScreenshotPillButton: NSButton {
     private let symbolImage: NSImage?
-    private let labelAttributed: NSAttributedString
+    private var labelAttributed: NSAttributedString
+    private let labelFont: NSFont
+    private let labelColor: NSColor
     private let horizontalPadding: CGFloat
     private let fixedHeight: CGFloat
     private let iconTitleSpacing: CGFloat
     private let fillColor: NSColor
+
+    override var title: String {
+        didSet {
+            labelAttributed = NSAttributedString(
+                string: title,
+                attributes: [.font: labelFont, .foregroundColor: labelColor]
+            )
+            setAccessibilityLabel(title)
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
 
     init(
         title: String,
@@ -537,7 +553,7 @@ final class ScreenshotPillButton: NSButton {
         font: NSFont = NSFont.systemFont(ofSize: 12, weight: .semibold),
         foregroundColor: NSColor = .white,
         backgroundColor: NSColor,
-        cornerRadius: CGFloat = 7,
+        cornerRadius: CGFloat = 6,
         horizontalPadding: CGFloat = 10,
         fixedHeight: CGFloat = 24,
         iconTitleSpacing: CGFloat = 5
@@ -550,6 +566,8 @@ final class ScreenshotPillButton: NSButton {
         } else {
             self.symbolImage = nil
         }
+        self.labelFont = font
+        self.labelColor = foregroundColor
         self.labelAttributed = NSAttributedString(
             string: title,
             attributes: [.font: font, .foregroundColor: foregroundColor]

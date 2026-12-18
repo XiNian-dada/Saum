@@ -13,8 +13,15 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     func present(image: NSImage, at rect: NSRect, language: AppLanguage) {
         self.image = image
         self.language = language
-        originalSize = rect.size
-        let panel = ScreenshotReferencePanel(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        let minimumSide: CGFloat = 64
+        let sourceSize = NSSize(width: max(1, rect.width), height: max(1, rect.height))
+        let scale = max(1, minimumSide / min(sourceSize.width, sourceSize.height))
+        originalSize = NSSize(width: sourceSize.width * scale, height: sourceSize.height * scale)
+        let pinRect = NSRect(
+            x: rect.midX - originalSize.width * 0.5, y: rect.midY - originalSize.height * 0.5,
+            width: originalSize.width, height: originalSize.height
+        )
+        let panel = ScreenshotReferencePanel(contentRect: pinRect, styleMask: [.borderless], backing: .buffered, defer: false)
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = true
@@ -29,7 +36,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         panel.onZoom = { [weak self] delta in self?.changeZoom(by: delta) }
         panel.onResetZoom = { [weak self] in self?.setZoom(1) }
         panel.onSave = { [weak self] in self?.saveImage() }
-        let view = ScreenshotPinnedImageView(frame: CGRect(origin: .zero, size: rect.size))
+        let view = ScreenshotPinnedImageView(frame: CGRect(origin: .zero, size: originalSize))
         view.image = image
         view.onCopy = { [weak self] in self?.copyImage() }
         view.onSave = { [weak self] in self?.saveImage() }
@@ -39,7 +46,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         view.closeTitle = L10n.string("screenshot.pin.close", language: language)
         view.imageScaling = .scaleAxesIndependently
         view.wantsLayer = true
-        view.layer?.cornerRadius = 3
+        view.layer?.cornerRadius = 6
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 1 / (panel.screen?.backingScaleFactor ?? 2)
@@ -49,7 +56,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         controls.spacing = 2
         controls.wantsLayer = true
         controls.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
-        controls.layer?.cornerRadius = 12
+        controls.layer?.cornerRadius = 15
         controls.layer?.cornerCurve = .continuous
         controls.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         let specs = [
@@ -59,7 +66,9 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         ]
         for (symbol, key, action) in specs {
             let title = L10n.string(key, language: language)
-            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title) ?? NSImage(), target: self, action: action)
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            let button = NSButton(image: image ?? NSImage(), target: self, action: action)
             button.isBordered = false
             button.contentTintColor = .white
             button.toolTip = title
@@ -98,7 +107,8 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     }
 
     private func setZoom(_ value: CGFloat) {
-        zoom = min(3, max(0.25, value))
+        let minimumZoom = 64 / max(1, min(originalSize.width, originalSize.height))
+        zoom = min(3, max(minimumZoom, value))
         guard let panel else { return }
         let size = NSSize(width: originalSize.width * zoom, height: originalSize.height * zoom)
         panel.setFrame(NSRect(x: panel.frame.midX - size.width / 2, y: panel.frame.midY - size.height / 2,

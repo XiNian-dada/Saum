@@ -40,10 +40,10 @@ final class ScreenshotFlyInAnimator {
         }
 
         let initialMouse = NSEvent.mouseLocation
-        let hostScreen = NSScreen.screens.first { $0.frame.contains(initialMouse) }
-            ?? NSScreen.screens.first { $0.frame.intersects(sourceRect) }
-            ?? NSScreen.main
-        let canvasFrame = hostScreen?.frame ?? sourceRect.insetBy(dx: -120, dy: -120)
+        let sourceScreen = NSScreen.screens.first { $0.frame.intersects(sourceRect) }
+        let hostScreen = NSScreen.screens.first { $0.frame.contains(initialMouse) } ?? sourceScreen ?? NSScreen.main
+        let canvasFrame = sourceScreen.map { $0.frame.union(hostScreen?.frame ?? $0.frame) }
+            ?? hostScreen?.frame ?? sourceRect.insetBy(dx: -120, dy: -120)
         let backingScale = hostScreen?.backingScaleFactor ?? 2.0
 
         let window = makeOverlayWindow(frame: canvasFrame)
@@ -84,10 +84,15 @@ final class ScreenshotFlyInAnimator {
             return
         }
 
-        let canvasFrame = sourceRect.union(targetRect).insetBy(dx: -48, dy: -48)
-        let hostScreen = NSScreen.screens.first { $0.frame.intersects(targetRect) }
-            ?? NSScreen.screens.first { $0.frame.intersects(sourceRect) }
-            ?? NSScreen.main
+        let sourceScreen = NSScreen.screens.first { $0.frame.intersects(sourceRect) }
+        let targetScreen = NSScreen.screens.first { $0.frame.intersects(targetRect) }
+        let canvasFrame: CGRect
+        if let sourceScreen, let targetScreen, sourceScreen.frame != targetScreen.frame {
+            canvasFrame = sourceScreen.frame.union(targetScreen.frame).insetBy(dx: -48, dy: -48)
+        } else {
+            canvasFrame = sourceRect.union(targetRect).insetBy(dx: -48, dy: -48)
+        }
+        let hostScreen = targetScreen ?? sourceScreen ?? NSScreen.main
         let backingScale = hostScreen?.backingScaleFactor ?? 2.0
 
         let window = makeOverlayWindow(frame: canvasFrame)
@@ -294,8 +299,9 @@ final class ScreenshotFlyInAnimator {
                 width: startSize.width + (chaseSize.width - startSize.width) * easedShrink,
                 height: startSize.height + (chaseSize.height - startSize.height) * easedShrink
             )
-            var currentCorner = 6.0 + 4.0 * easedShrink
+            var currentCorner: CGFloat = 6 + 4 * CGFloat(easedShrink)
             var currentOpacity: Float = 1.0
+            var currentBorderAlpha: CGFloat = 0.28
 
             if catchStartTime == nil, (elapsed >= 0.24 && distance <= 24) || elapsed >= 0.40 {
                 catchStartTime = now
@@ -311,14 +317,16 @@ final class ScreenshotFlyInAnimator {
                     width: catchStartSize.width + (vanishSize.width - catchStartSize.width) * easedFade,
                     height: catchStartSize.height + (vanishSize.height - catchStartSize.height) * easedFade
                 )
-                currentCorner = 10.0 + 2.0 * easedFade
+                currentCorner = 10 + 2 * CGFloat(easedFade)
                 currentOpacity = Float(max(0.0, 1.0 - easedFade))
+                currentBorderAlpha *= CGFloat(max(0.0, 1.0 - easedFade))
                 if fadeT >= 1.0 {
                     self.finish()
                     return
                 }
             }
 
+            currentCorner = min(currentCorner, min(currentSize.width, currentSize.height) * 0.35)
             let localPos = CGPoint(
                 x: position.x - (self.window?.frame.minX ?? 0),
                 y: position.y - (self.window?.frame.minY ?? 0)
@@ -329,6 +337,7 @@ final class ScreenshotFlyInAnimator {
             containerLayer.opacity = currentOpacity
             imageLayer.bounds = CGRect(origin: .zero, size: currentSize)
             imageLayer.cornerRadius = currentCorner
+            imageLayer.borderColor = NSColor.white.withAlphaComponent(currentBorderAlpha).cgColor
             // Hand over at contact, while the thumbnail still covers the cursor.
             // Keep tracking through the fade if the pointer starts moving again.
             if currentOpacity <= 0.75, hypot(mouse.x - position.x, mouse.y - position.y) <= 1 {

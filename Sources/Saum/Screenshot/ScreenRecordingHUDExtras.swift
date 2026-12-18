@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SaumCore
 
 @MainActor
@@ -49,7 +50,8 @@ final class ScreenRecordingCountdown {
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
         let button = NSButton(frame: NSRect(x: 0, y: 34, width: cardWidth, height: cardHeight - 38))
         button.isBordered = false
-        button.font = .monospacedDigitSystemFont(ofSize: 60, weight: .medium)
+        button.font = .systemFont(ofSize: 60, weight: .medium)
+        button.wantsLayer = true
         button.contentTintColor = .white
         button.target = self
         button.action = #selector(skip)
@@ -85,18 +87,43 @@ final class ScreenRecordingCountdown {
         panel.makeKeyAndOrderFront(nil)
         defer { close() }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let steps = reduced ? [0] : [3, 2, 1]
-        for number in steps {
-            button.title = number == 0
-                ? L10n.string("screenshot.recording.starting", language: language) : String(number)
-            button.font = .monospacedDigitSystemFont(ofSize: number == 0 ? 20 : 60, weight: .medium)
-            for _ in 0..<(reduced ? 4 : 14) {
+        let clock = ContinuousClock()
+        var deadline = clock.now
+        for number in [3, 2, 1] {
+            if Task.isCancelled || cancelRequested { return false }
+            if skipRequested { return true }
+            button.title = String(number)
+            button.font = .systemFont(ofSize: 60, weight: .medium)
+            if !reduced { animateTick(button) }
+            deadline += .milliseconds(700)
+            while clock.now < deadline {
                 if Task.isCancelled || cancelRequested { return false }
                 if skipRequested { return true }
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
+                do { try await clock.sleep(until: min(deadline, clock.now + .milliseconds(50))) } catch { return false }
             }
         }
         return !Task.isCancelled && !cancelRequested
+    }
+
+    private func animateTick(_ button: NSButton) {
+        guard let layer = button.layer else { return }
+        let initialScale = CATransform3DMakeScale(0.95, 0.95, 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = CATransform3DIdentity
+        layer.opacity = 1
+        CATransaction.commit()
+        let scale = CABasicAnimation(keyPath: "transform")
+        scale.fromValue = NSValue(caTransform3D: initialScale)
+        scale.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = 0.72
+        opacity.toValue = 1
+        let tick = CAAnimationGroup()
+        tick.animations = [scale, opacity]
+        tick.duration = 0.13
+        tick.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(tick, forKey: "countdownTick")
     }
 
     func close() {
@@ -116,6 +143,20 @@ final class ScreenRecordingCountdown {
 
 private final class CountdownPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+@MainActor
+func centeredCaptureHUDFrame(_ panel: NSWindow, fittingSize: NSSize) -> NSRect {
+    guard let screen = panel.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) ?? NSScreen.main else {
+        return NSRect(x: panel.frame.midX - fittingSize.width * 0.5, y: panel.frame.minY,
+                      width: fittingSize.width, height: fittingSize.height)
+    }
+    let visible = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+    let width = min(fittingSize.width, visible.width)
+    let height = min(fittingSize.height, visible.height)
+    let centerX = min(max(panel.frame.midX, visible.minX + width * 0.5), visible.maxX - width * 0.5)
+    let originY = min(max(panel.frame.minY, visible.minY), visible.maxY - height)
+    return NSRect(x: centerX - width * 0.5, y: originY, width: width, height: height)
 }
 
 @MainActor

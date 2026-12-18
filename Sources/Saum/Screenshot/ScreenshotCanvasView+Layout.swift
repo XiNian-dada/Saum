@@ -11,7 +11,7 @@ extension ScreenshotCanvasView {
         toolbarView.layoutSubtreeIfNeeded()
         let size = toolbarView.fittingSize
         let margin: CGFloat = 12
-        let preferredX = preservingOrigin ? toolbarView.frame.minX : floor(selection.midX - size.width * 0.5)
+        let preferredX = floor(selection.midX - size.width * 0.5)
         let x = min(max(bounds.minX + margin, preferredX),
                     max(bounds.minX + margin, bounds.maxX - size.width - margin))
         let below = selection.maxY + margin

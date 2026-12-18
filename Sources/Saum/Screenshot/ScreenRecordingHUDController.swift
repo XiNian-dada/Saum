@@ -170,7 +170,7 @@ final class ScreenRecordingHUDController {
     func updateMotionBenchmark(status: ScreenRecordingStatus, elapsedSeconds: TimeInterval, audioMuted: Bool) {
         timerLabel?.stringValue = ScreenRecordingConfiguration.formatElapsed(elapsedSeconds)
         refreshHUDState(status)
-        refreshAudioButton(available: true, active: !audioMuted)
+        if status != .finalizing { refreshAudioButton(available: true, active: !audioMuted) }
     }
 
     func closeMotionBenchmark() {
@@ -288,11 +288,14 @@ final class ScreenRecordingHUDController {
         stack.addArrangedSubview(cancelBtn)
         controls = [audioBtn, pauseBtn, stopBtn, cancelBtn]
         audioBtn.isEnabled = false
+        audioBtn.alphaValue = 0.45
         pauseBtn.isEnabled = false
+        pauseBtn.alphaValue = 0.45
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
+        spinner.isHidden = true
         savingSpinner = spinner
         stack.addArrangedSubview(spinner)
         let savingText = NSTextField(labelWithString: L10n.string("screenshot.recording.saving", language: language))
@@ -301,7 +304,6 @@ final class ScreenRecordingHUDController {
         savingText.isHidden = true
         savingLabel = savingText
         stack.addArrangedSubview(savingText)
-
         container.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
@@ -458,12 +460,13 @@ final class ScreenRecordingHUDController {
         let finalizing = status == .finalizing
         controls.forEach { $0.isEnabled = !finalizing }
         controls.forEach { $0.alphaValue = finalizing ? 0.35 : 1 }
+        savingSpinner?.isHidden = !finalizing
         if finalizing { savingSpinner?.startAnimation(nil) }
         else { savingSpinner?.stopAnimation(nil) }
         savingLabel?.isHidden = !finalizing
         if let panel = hudPanel, let content = panel.contentView {
             content.layoutSubtreeIfNeeded()
-            panel.setFrame(NSRect(origin: panel.frame.origin, size: content.fittingSize), display: true)
+            panel.setFrame(centeredCaptureHUDFrame(panel, fittingSize: content.fittingSize), display: true)
         }
         let isPaused = status == .paused
         statusDotView?.layer?.backgroundColor = (isPaused ? NSColor.systemOrange : NSColor.systemRed).cgColor
@@ -542,14 +545,11 @@ final class ScreenRecordingHUDController {
     }
 
     private func refreshAudioButton(available: Bool, active: Bool) {
-        guard let audioBtn = audioButton else { return }
+        guard session.status != .finalizing, let audioBtn = audioButton else { return }
         audioBtn.isEnabled = available
         audioBtn.alphaValue = available ? 1.0 : 0.45
         let symbol = active ? "speaker.wave.2.fill" : "speaker.slash.fill"
-        let label = L10n.string(
-            active ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
-            language: language
-        )
+        let label = L10n.string(active ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off", language: language)
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
         image?.isTemplate = true
@@ -721,7 +721,7 @@ final class ScreenRecordingHUDController {
             symbolWeight: .semibold,
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .systemRed,
-            cornerRadius: 7,
+            cornerRadius: 6,
             horizontalPadding: 10,
             fixedHeight: 24,
             iconTitleSpacing: 5
@@ -736,7 +736,7 @@ final class ScreenRecordingHUDController {
             title: title,
             font: NSFont.systemFont(ofSize: 12, weight: .medium),
             backgroundColor: NSColor.white.withAlphaComponent(0.14),
-            cornerRadius: 7,
+            cornerRadius: 6,
             horizontalPadding: 10,
             fixedHeight: 24
         )

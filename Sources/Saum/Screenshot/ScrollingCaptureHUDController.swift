@@ -226,12 +226,14 @@ final class ScrollingCaptureHUDController {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
+        spinner.isHidden = true
         busyIndicator = spinner
         rootStack.addArrangedSubview(spinner)
         let busyLabel = NSTextField(labelWithString: "")
         busyLabel.identifier = NSUserInterfaceItemIdentifier("scroll-busy-label")
         busyLabel.font = .systemFont(ofSize: 10, weight: .medium)
         busyLabel.textColor = NSColor.white.withAlphaComponent(0.7)
+        busyLabel.isHidden = true
         rootStack.addArrangedSubview(busyLabel)
         rootStack.addArrangedSubview(makeIconButton(
             symbol: "rectangle.rightthird.inset.filled",
@@ -282,11 +284,14 @@ final class ScrollingCaptureHUDController {
         if isFinishing, let hintLabel {
             hintLabel.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
         }
-        if isFinishing,
-           let label = hudPanel?.contentView?.subviews.compactMap({ $0 as? NSStackView })
+        busyIndicator?.isHidden = !isFinishing
+        if let label = hudPanel?.contentView?.subviews.compactMap({ $0 as? NSStackView })
             .flatMap(\.arrangedSubviews).compactMap({ $0 as? NSTextField })
             .first(where: { $0.identifier?.rawValue == "scroll-busy-label" }) {
-            label.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
+            label.isHidden = !isFinishing
+            if isFinishing {
+                label.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
+            }
         }
 
         if let autoBtn = autoScrollButton {
@@ -307,7 +312,7 @@ final class ScrollingCaptureHUDController {
             container.layoutSubtreeIfNeeded()
             let fitted = container.fittingSize
             if abs(panel.frame.width - fitted.width) > 4 {
-                panel.setFrame(NSRect(origin: panel.frame.origin, size: fitted), display: true)
+                panel.setFrame(centeredCaptureHUDFrame(panel, fittingSize: fitted), display: true)
             }
         }
     }
@@ -527,7 +532,7 @@ final class ScrollingCaptureHUDController {
             symbolWeight: .bold,
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .controlAccentColor,
-            cornerRadius: 7,
+            cornerRadius: 6,
             horizontalPadding: 10,
             fixedHeight: 24,
             iconTitleSpacing: 5
